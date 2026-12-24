@@ -5837,13 +5837,15 @@ fn bacnet_cov_status_request_matches(result: &Value, request_id: u8) -> bool {
 }
 
 fn bacnet_cov_ack_identity_matches(
-    result: &Value,
+    result: Option<&Value>,
     expected_operation: &str,
     expected_device: u64,
 ) -> bool {
-    result.get("state").and_then(Value::as_str) == Some("acknowledged")
-        && result.get("operation").and_then(Value::as_str) == Some(expected_operation)
-        && result.get("device_instance").and_then(Value::as_u64) == Some(expected_device)
+    result.is_some_and(|result| {
+        result.get("state").and_then(Value::as_str) == Some("acknowledged")
+            && result.get("operation").and_then(Value::as_str) == Some(expected_operation)
+            && result.get("device_instance").and_then(Value::as_u64) == Some(expected_device)
+    })
 }
 
 pub(crate) fn replay_bacnet_client_cov_for_session(
@@ -5998,7 +6000,7 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
                         }
                         Some("acknowledged") => {
                             if !bacnet_cov_ack_identity_matches(
-                                result.expect("acknowledged COV status has a result"),
+                                result,
                                 &expected_operation,
                                 expected_device,
                             ) {
@@ -8941,16 +8943,16 @@ mod tests {
             "operation": "subscribe",
             "device_instance": 4001
         });
-        assert!(bacnet_cov_ack_identity_matches(&result, "subscribe", 4001));
-        assert!(!bacnet_cov_ack_identity_matches(&result, "renew", 4001));
-        assert!(!bacnet_cov_ack_identity_matches(&result, "subscribe", 4002));
+        assert!(bacnet_cov_ack_identity_matches(Some(&result), "subscribe", 4001));
+        assert!(!bacnet_cov_ack_identity_matches(Some(&result), "renew", 4001));
+        assert!(!bacnet_cov_ack_identity_matches(Some(&result), "subscribe", 4002));
         assert!(!bacnet_cov_ack_identity_matches(
-            &serde_json::json!({
+            Some(&serde_json::json!({
                 "request_id": 17,
                 "state": "pending",
                 "operation": "subscribe",
                 "device_instance": 4001
-            }),
+            })),
             "subscribe",
             4001,
         ));
