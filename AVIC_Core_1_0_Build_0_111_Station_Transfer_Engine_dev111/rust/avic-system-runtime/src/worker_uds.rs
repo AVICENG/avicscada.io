@@ -37,6 +37,39 @@ use std::time::Duration;
 
 const MAX_CACHED_APP_RESPONSES: usize = 64;
 
+fn write_cached_app_response<W: Write>(
+    cache: &BTreeMap<u64, (u64, WorkerFrameKind, Vec<u8>)>,
+    header: &WorkerFrameHeader,
+    response_kind: WorkerFrameKind,
+    output: &mut W,
+) -> io::Result<bool> {
+    let Some(payload) = cache
+        .get(&header.sequence)
+        .filter(|(correlation_id, kind, _)| {
+            *correlation_id == header.correlation_id && *kind == response_kind
+        })
+        .map(|(_, _, payload)| payload.as_slice())
+    else {
+        return Ok(false);
+    };
+    let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+    reply[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+    reply[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+    reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+    reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+    reply[10..12].copy_from_slice(&(response_kind as u16).to_be_bytes());
+    reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+    reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+    reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+    reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+    reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+    reply[WORKER_HEADER_SIZE..].copy_from_slice(payload);
+    validate_worker_frame(&reply)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+    output.write_all(&reply)?;
+    Ok(true)
+}
+
 /// A service-owned private directory from which all Worker UDS paths are derived.
 /// The caller supplies the expected service UID from trusted startup configuration;
 /// no path or UID may be taken from a Host Control IPC request.
@@ -665,39 +698,16 @@ impl WorkerUdsEndpoint {
                     .lock()
                     .map_err(|_| WorkerUdsError::Io("BACnet RPC response cache poisoned".into()))?;
                 if sequence.duplicate {
-                    let cached = response_cache
-                        .get(&header.sequence)
-                        .filter(|(correlation_id, response_kind, _)| {
-                            *correlation_id == header.correlation_id
-                                && *response_kind == WorkerFrameKind::AppResponse2
-                        })
-                        .map(|(_, _, payload)| payload.clone());
-                    let Some(payload) = cached else {
+                    stream.set_write_timeout(Some(self.io_timeout))?;
+                    if !write_cached_app_response(
+                        &response_cache,
+                        &header,
+                        WorkerFrameKind::AppResponse2,
+                        &mut stream,
+                    )? {
                         self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
                         return Err(WorkerUdsError::DuplicateApplicationRequest);
-                    };
-                    let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
-                    reply[0..4]
-                        .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
-                    reply[4..6].copy_from_slice(
-                        &crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes(),
-                    );
-                    reply[6..8].copy_from_slice(
-                        &crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes(),
-                    );
-                    reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-                    reply[10..12]
-                        .copy_from_slice(&(WorkerFrameKind::AppResponse2 as u16).to_be_bytes());
-                    reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-                    reply[20..20 + header.worker_id.len()]
-                        .copy_from_slice(header.worker_id.as_bytes());
-                    reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
-                    reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
-                    reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
-                    reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
-                    validate_worker_frame(&reply)?;
-                    stream.set_write_timeout(Some(self.io_timeout))?;
-                    stream.write_all(&reply)?;
+                    }
                     return Ok((peer, header, 1));
                 }
                 let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
@@ -814,39 +824,16 @@ impl WorkerUdsEndpoint {
                     .lock()
                     .map_err(|_| WorkerUdsError::Io("BACnet RPC response cache poisoned".into()))?;
                 if sequence.duplicate {
-                    let cached = response_cache
-                        .get(&header.sequence)
-                        .filter(|(correlation_id, response_kind, _)| {
-                            *correlation_id == header.correlation_id
-                                && *response_kind == WorkerFrameKind::AppResponse1
-                        })
-                        .map(|(_, _, payload)| payload.clone());
-                    let Some(payload) = cached else {
+                    stream.set_write_timeout(Some(self.io_timeout))?;
+                    if !write_cached_app_response(
+                        &response_cache,
+                        &header,
+                        WorkerFrameKind::AppResponse1,
+                        &mut stream,
+                    )? {
                         self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
                         return Err(WorkerUdsError::DuplicateApplicationRequest);
-                    };
-                    let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
-                    reply[0..4]
-                        .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
-                    reply[4..6].copy_from_slice(
-                        &crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes(),
-                    );
-                    reply[6..8].copy_from_slice(
-                        &crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes(),
-                    );
-                    reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-                    reply[10..12]
-                        .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
-                    reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-                    reply[20..20 + header.worker_id.len()]
-                        .copy_from_slice(header.worker_id.as_bytes());
-                    reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
-                    reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
-                    reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
-                    reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
-                    validate_worker_frame(&reply)?;
-                    stream.set_write_timeout(Some(self.io_timeout))?;
-                    stream.write_all(&reply)?;
+                    }
                     return Ok((peer, header, 1));
                 }
                 let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
@@ -2318,6 +2305,83 @@ mod tests {
         fs::create_dir(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path
+    }
+
+    #[test]
+    fn bacnet_uds_cached_response_replays_after_lost_socket_write() {
+        struct DropFirstResponse {
+            writes: usize,
+        }
+
+        impl Write for DropFirstResponse {
+            fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
+                self.writes += 1;
+                if self.writes == 1 {
+                    Err(io::Error::new(io::ErrorKind::BrokenPipe, "injected lost response"))
+                } else {
+                    Ok(0)
+                }
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let request = WorkerFrameHeader {
+            kind: WorkerFrameKind::AppRequest2,
+            flags: 0,
+            payload_len: 0,
+            worker_id: "bacnet-a".into(),
+            station_generation: 7,
+            sequence: 11,
+            correlation_id: 13,
+        };
+        let response_payload = br#"{"rpc_id":"cov-1","action":"complete"}"#.to_vec();
+        let mut cache = BTreeMap::new();
+        let mut station_commits = 0usize;
+
+        // The Station action and session sequence are committed before the
+        // endpoint writes its reply. A failed socket write must not redispatch.
+        station_commits += 1;
+        cache.insert(
+            request.sequence,
+            (
+                request.correlation_id,
+                WorkerFrameKind::AppResponse2,
+                response_payload.clone(),
+            ),
+        );
+
+        let mut dropped = DropFirstResponse { writes: 0 };
+        assert_eq!(
+            write_cached_app_response(
+                &cache,
+                &request,
+                WorkerFrameKind::AppResponse2,
+                &mut dropped,
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+
+        let mut retry = Vec::new();
+        assert!(write_cached_app_response(
+            &cache,
+            &request,
+            WorkerFrameKind::AppResponse2,
+            &mut retry,
+        )
+        .unwrap());
+        let parsed = validate_worker_frame(&retry).unwrap();
+        assert_eq!(parsed.kind, WorkerFrameKind::AppResponse2);
+        assert_eq!(parsed.worker_id, request.worker_id);
+        assert_eq!(parsed.station_generation, request.station_generation);
+        assert_eq!(parsed.sequence, request.sequence);
+        assert_eq!(parsed.correlation_id, request.correlation_id);
+        assert_eq!(&retry[WORKER_HEADER_SIZE..], response_payload);
+        assert_eq!(station_commits, 1);
     }
 
     #[test]
