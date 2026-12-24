@@ -473,6 +473,10 @@ impl HostGenerationLedger {
                         | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
                         | (LedgerInstanceState::Stopped, LedgerInstanceState::Active)
                         | (
+                            LedgerInstanceState::Stopped,
+                            LedgerInstanceState::Quarantined
+                        )
+                        | (
                             LedgerInstanceState::Prepared,
                             LedgerInstanceState::Quarantined
                         )
@@ -570,6 +574,10 @@ impl HostGenerationLedger {
                 | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
                 | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
                 | (LedgerInstanceState::Stopped, LedgerInstanceState::Active)
+                | (
+                    LedgerInstanceState::Stopped,
+                    LedgerInstanceState::Quarantined
+                )
                 | (
                     LedgerInstanceState::Prepared,
                     LedgerInstanceState::Quarantined
