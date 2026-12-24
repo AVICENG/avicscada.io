@@ -225,6 +225,24 @@ static void build_source_address(
     memcpy(routed_source->adr, link_source->mac, link_source->mac_len);
 }
 
+static void build_station_source(
+    BACNET_ADDRESS *station_source,
+    uint16_t ingress_network,
+    const BACNET_ADDRESS *link_source,
+    const BACNET_ADDRESS *decoded_source)
+{
+    *station_source = *link_source;
+    if (decoded_source->net != 0u) {
+        /* Preserve previous-hop MAC for replies, but expose original SNET/SADR. */
+        station_source->net = decoded_source->net;
+        station_source->len = decoded_source->len;
+        memcpy(station_source->adr, decoded_source->adr,
+            decoded_source->len);
+    } else {
+        station_source->net = ingress_network;
+    }
+}
+
 static avic_bacnet_network_result forward_one(
     avic_bacnet_network_port *egress,
     const BACNET_ADDRESS *link_destination,
@@ -343,19 +361,11 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     }
 
     if (destination.net == 0u) {
-        BACNET_ADDRESS local_source = *source;
-        if (decoded_source.net != 0u) {
-            /* Keep the previous-hop link MAC for replies while exposing the
-             * original remote SNET/SADR to the Station services. */
-            local_source.net = decoded_source.net;
-            local_source.len = decoded_source.len;
-            memcpy(local_source.adr, decoded_source.adr,
-                decoded_source.len);
-        } else {
-            local_source.net = ingress_network;
-        }
+        BACNET_ADDRESS local_source;
         if (layer->deliver == NULL)
             return AVIC_BACNET_NETWORK_NO_ROUTE;
+        build_station_source(&local_source, ingress_network, source,
+            &decoded_source);
         return layer->deliver(layer->deliver_context, &local_source,
             npdu, npdu_length)
             ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
@@ -366,23 +376,40 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
 
     if (destination.net == BACNET_BROADCAST_NETWORK) {
         size_t forwarded = 0u;
-        avic_bacnet_network_result last = AVIC_BACNET_NETWORK_NO_ROUTE;
+        int forwarding_failed = 0;
+        BACNET_ADDRESS local_source;
+        if (layer->deliver == NULL)
+            return AVIC_BACNET_NETWORK_NO_ROUTE;
+        build_station_source(&local_source, ingress_network, source,
+            &decoded_source);
+        if (!layer->deliver(layer->deliver_context, &local_source,
+                npdu, npdu_length))
+            return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+        if (npdu_data.hop_count <= 1u)
+            return AVIC_BACNET_NETWORK_OK;
         for (size_t i = 0u; i < layer->port_count; ++i) {
             avic_bacnet_network_port *egress = &layer->ports[i];
             BACNET_ADDRESS broadcast;
+            BACNET_ADDRESS global_destination;
+            avic_bacnet_network_result send_result;
             if (egress->enabled == 0u ||
                 egress->network_number == ingress_network)
                 continue;
             memset(&broadcast, 0, sizeof(broadcast));
-            BACNET_ADDRESS global_destination;
             memset(&global_destination, 0, sizeof(global_destination));
             global_destination.net = BACNET_BROADCAST_NETWORK;
-            last = forward_one(egress, &broadcast, &routed_source,
+            send_result = forward_one(egress, &broadcast, &routed_source,
                 &npdu_data, npdu + apdu_offset, apdu_length,
                 &global_destination);
-            if (last == AVIC_BACNET_NETWORK_OK) ++forwarded;
+            if (send_result == AVIC_BACNET_NETWORK_OK)
+                ++forwarded;
+            else
+                forwarding_failed = 1;
         }
-        return forwarded != 0u ? AVIC_BACNET_NETWORK_OK : last;
+        if (forwarding_failed != 0)
+            return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+        return forwarded != 0u ? AVIC_BACNET_NETWORK_OK :
+            AVIC_BACNET_NETWORK_OK;
     }
 
     avic_bacnet_network_port *egress =
