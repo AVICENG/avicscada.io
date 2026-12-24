@@ -84,19 +84,21 @@ impl SerialLease {
     }
 }
 
-#[cfg(unix)]
 impl Drop for SerialLease {
     fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
-
         // Release the process-wide claim only with the owning lease. The
         // retained descriptor continues to fence the endpoint until this
         // destructor runs after Worker reap.
         release_endpoint(&self.endpoint_key);
-        // TIOCEXCL is not reliably cleared by closing the final descriptor on
-        // all supported tty drivers. Release the kernel exclusivity explicitly.
-        unsafe {
-            libc::ioctl(self._handle.as_raw_fd(), libc::TIOCNXCL);
+
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // TIOCEXCL is not reliably cleared by closing the final descriptor
+            // on all supported tty drivers. Release kernel exclusivity explicitly.
+            unsafe {
+                libc::ioctl(self._handle.as_raw_fd(), libc::TIOCNXCL);
+            }
         }
     }
 }
