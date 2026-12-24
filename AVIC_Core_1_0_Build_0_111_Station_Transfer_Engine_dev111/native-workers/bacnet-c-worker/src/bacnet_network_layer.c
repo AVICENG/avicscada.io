@@ -187,6 +187,7 @@ size_t avic_bacnet_network_layer_purge_expired(
         if (now_ms >= route->last_update_ms &&
             now_ms - route->last_update_ms >= lifetime_ms) {
             uint16_t expired_network = route->destination_network;
+            forget_route_discovery(layer, expired_network);
             layer->routes[index] = layer->routes[layer->route_count - 1u];
             memset(&layer->routes[layer->route_count - 1u], 0,
                 sizeof(layer->routes[layer->route_count - 1u]));
