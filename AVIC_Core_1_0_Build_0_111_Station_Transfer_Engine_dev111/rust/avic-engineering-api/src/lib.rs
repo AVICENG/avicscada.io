@@ -9513,8 +9513,10 @@ mod tests {
         let admin = store.principal_for_user("admin-1").unwrap();
 
         store
-            .assign_role_authorized(&admin, RoleAssignment {
-                assignment_id: "project-viewer".into(),
+            .assign_role_authorized(
+                &admin,
+                RoleAssignment {
+                    assignment_id: "project-viewer".into(),
                 user_id: "engineer-1".into(),
                 role_id: "viewer".into(),
                 scope: RoleAssignmentScope::Project,
@@ -9522,12 +9524,15 @@ mod tests {
                 project_id: Some("project-A".into()),
                 station_id: None,
                 assigned_by: "admin-1".into(),
-                assigned_at: "2026-12-23T00:00:00Z".into(),
-            })
+                    assigned_at: "2026-12-23T00:00:00Z".into(),
+                },
+            )
             .unwrap();
         store
-            .assign_role_authorized(&admin, RoleAssignment {
-                assignment_id: "station-engineer".into(),
+            .assign_role_authorized(
+                &admin,
+                RoleAssignment {
+                    assignment_id: "station-engineer".into(),
                 user_id: "engineer-1".into(),
                 role_id: "engineer".into(),
                 scope: RoleAssignmentScope::Station,
@@ -9535,8 +9540,9 @@ mod tests {
                 project_id: Some("project-A".into()),
                 station_id: Some("station-A".into()),
                 assigned_by: "admin-1".into(),
-                assigned_at: "2026-12-23T00:00:00Z".into(),
-            })
+                    assigned_at: "2026-12-23T00:00:00Z".into(),
+                },
+            )
             .unwrap();
         let audit = avic_security_core::audit::AuditChain::open(
             directory.path().join("identity-audit.jsonl"),
