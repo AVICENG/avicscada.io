@@ -273,6 +273,60 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
     assert(layer.route_count == 0u);
 }
 
+
+static void test_who_is_router_replies_with_known_network(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress_capture, egress_capture;
+    BACNET_ADDRESS requester, next_hop;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    uint8_t who_is[16];
+    int header_length, offset;
+
+    memset(&ingress_capture, 0, sizeof(ingress_capture));
+    memset(&egress_capture, 0, sizeof(egress_capture));
+    memset(&requester, 0, sizeof(requester));
+    memset(&next_hop, 0, sizeof(next_hop));
+    requester.mac_len = 1u;
+    requester.mac[0] = 5u;
+    next_hop.mac_len = 1u;
+    next_hop.mac[0] = 6u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ingress_capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress_capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 200u, &next_hop) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK, true,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(who_is, NULL, NULL, &network_data)
+        == header_length);
+    who_is[header_length] = 0x01u;
+    who_is[header_length + 1] = 0x90u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &requester, who_is,
+        (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
+    assert(ingress_capture.sends == 1u);
+    assert(ingress_capture.destination.mac_len == 1u);
+    assert(ingress_capture.destination.mac[0] == 5u);
+    offset = bacnet_npdu_decode(ingress_capture.npdu,
+        ingress_capture.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK);
+    assert(ingress_capture.npdu[offset] == 0x01u);
+    assert(ingress_capture.npdu[offset + 1] == 0x90u);
+    assert(egress_capture.sends == 0u);
+}
+
 int main(void)
 {
     test_direct_network_forwarding_preserves_snet_sadr();
@@ -280,6 +334,7 @@ int main(void)
     test_local_apdu_is_delivered_with_ingress_network();
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
+    test_who_is_router_replies_with_known_network();
     puts("BACnet shared Network Layer tests passed");
     return 0;
 }
