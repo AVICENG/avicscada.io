@@ -4945,14 +4945,25 @@ static json_t *do_check_point_priority_array(
     json_t *error = NULL;
     if (!resolve_point_target(w, payload, kind, &entry,
             &object_type, &object_instance, &timeout_ms, &error)) return error;
+
+    /* Niagara probes Priority_Array with ReadProperty(property=87,index=0).
+     * Only BACnet's explicit PROPERTY/UNKNOWN_PROPERTY Error confirms that
+     * the property is absent. Timeout, access-denied, abort, reject, malformed
+     * response and every other failure remain unknown and fail closed. */
     int supported = probe_priority_array(
         entry, object_type, object_instance, timeout_ms);
-    json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s}",
+    const char *state = supported ? "present"
+        : (read_error_class == ERROR_CLASS_PROPERTY &&
+           read_error_code == ERROR_CODE_UNKNOWN_PROPERTY)
+            ? "absent" : "unknown";
+    json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s,s:i,s:i}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
         "property_id", 87,
         "supported", supported,
-        "strategy", "read_property_probe");
+        "state", state,
+        "error_class", (int)read_error_class,
+        "error_code", (int)read_error_code);
     if (!result) {
         *kind = "point_priority_array_error";
         return error_payload("OUT_OF_MEMORY", "Unable to build Priority_Array probe result");
