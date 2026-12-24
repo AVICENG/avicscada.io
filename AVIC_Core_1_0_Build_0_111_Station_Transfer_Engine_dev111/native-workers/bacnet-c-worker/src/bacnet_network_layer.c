@@ -1187,6 +1187,7 @@ int avic_bacnet_network_layer_send(
     BACNET_ADDRESS local_destination;
     BACNET_ADDRESS link_destination;
     avic_bacnet_network_layer_port *egress = NULL;
+    avic_bacnet_network_route *route = NULL;
     uint16_t encoded_length;
     int header_length;
     unsigned sent = 0u;
@@ -1235,14 +1236,10 @@ int avic_bacnet_network_layer_send(
             local_destination.net = 0u;
             local_destination.len = 0u;
         } else {
-            for (size_t i = 0u; i < layer->route_count; ++i) {
-                avic_bacnet_network_route *route = &layer->routes[i];
-                if (route->enabled != 0u &&
-                    route->destination_network == destination->net) {
-                    egress = find_port(layer, route->egress_network);
-                    link_destination = route->next_hop;
-                    break;
-                }
+            route = find_route(layer, destination->net);
+            if (route != NULL) {
+                egress = find_port(layer, route->egress_network);
+                link_destination = route->next_hop;
             }
         }
     }
