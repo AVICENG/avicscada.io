@@ -202,9 +202,6 @@ static void test_global_broadcast_hop_one_is_not_forwarded(void)
     capture_t egress;
     delivery_capture_t delivered;
     BACNET_ADDRESS ingress_source;
-    BACNET_ADDRESS decoded_destination, decoded_source;
-    BACNET_NPDU_DATA decoded_data;
-    int offset;
     uint8_t packet[32];
     const uint8_t apdu[] = { 0x10u };
     memset(&egress, 0, sizeof(egress));
