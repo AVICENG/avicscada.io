@@ -1,6 +1,11 @@
+#define _XOPEN_SOURCE 600
 #include "mstp_serial_hal.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #define CHECK_STATUS(label, actual, expected) do { \
     avic_mstp_serial_status observed = (actual); \
@@ -33,6 +38,49 @@ int main(void)
     CHECK_STATUS("invalid inherited handle",
                  avic_mstp_serial_parse_inherited_handle("2147483647", &parsed_handle),
                  AVIC_MSTP_SERIAL_INVALID_HANDLE);
+#ifndef _WIN32
+    {
+        intptr_t first = -1;
+        intptr_t second = -1;
+        int first_fd = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+        int second_fd = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+        char first_text[32];
+        char second_text[32];
+        if (first_fd < 0 || second_fd < 0 ||
+            grantpt(first_fd) != 0 || unlockpt(first_fd) != 0 ||
+            grantpt(second_fd) != 0 || unlockpt(second_fd) != 0) {
+            (void)fprintf(stderr, "unable to create PTYs for indexed handle test\n");
+            if (first_fd >= 0) (void)close(first_fd);
+            if (second_fd >= 0) (void)close(second_fd);
+            return __LINE__;
+        }
+        (void)snprintf(first_text, sizeof(first_text), "%d", first_fd);
+        (void)snprintf(second_text, sizeof(second_text), "%d", second_fd);
+        if (setenv("AVIC_WORKER_SERIAL_FD_0", first_text, 1) != 0 ||
+            setenv("AVIC_WORKER_SERIAL_FD_1", second_text, 1) != 0) {
+            (void)close(first_fd);
+            (void)close(second_fd);
+            return __LINE__;
+        }
+        CHECK_STATUS("indexed first inherited handle",
+            avic_mstp_serial_parse_inherited_handle_at(0u, &first),
+            AVIC_MSTP_SERIAL_OK);
+        CHECK_STATUS("indexed second inherited handle",
+            avic_mstp_serial_parse_inherited_handle_at(1u, &second),
+            AVIC_MSTP_SERIAL_OK);
+        if (first != (intptr_t)first_fd || second != (intptr_t)second_fd || first == second) {
+            (void)fprintf(stderr, "indexed serial descriptors were not resolved independently\n");
+            (void)close(first_fd);
+            (void)close(second_fd);
+            return __LINE__;
+        }
+        (void)close(first_fd);
+        (void)close(second_fd);
+    }
+#endif
+    CHECK_STATUS("serial handle index limit",
+        avic_mstp_serial_parse_inherited_handle_at(32u, &parsed_handle),
+        AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
     CHECK_STATUS("null config",
                  avic_mstp_serial_configure_inherited((intptr_t)-1, NULL),
                  AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
