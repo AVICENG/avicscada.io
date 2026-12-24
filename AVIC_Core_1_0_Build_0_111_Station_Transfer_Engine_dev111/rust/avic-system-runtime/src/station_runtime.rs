@@ -653,6 +653,28 @@ impl StationRuntime {
         self.bacnet_port_dispatches.iter().filter(move |((id, _), _)| id == network_id).map(|(_, dispatch)| dispatch)
     }
 
+    /// Resolve a Niagara manager operation through the exact port declared by
+    /// the signed Station Artifact. None means the Network/port pair is unknown;
+    /// a disabled or unsupported operation is returned as an explicit error.
+    pub fn resolve_bacnet_manager_port_dispatch(
+        &self,
+        network_id: &str,
+        port_id: &str,
+        manager: avic_engineering_core::bacnet_manager_contract::BacnetManagerId,
+        owner: avic_engineering_core::bacnet_manager_contract::BacnetManagerOwner,
+        operation: avic_engineering_core::bacnet_manager_contract::BacnetManagerOperation,
+    ) -> Option<Result<avic_engineering_core::bacnet_manager_contract::BacnetManagerPortDispatch, avic_engineering_core::bacnet_manager_contract::BacnetManagerDispatchError>> {
+        let station = self.station_model.as_ref()?;
+        let port = station.networks.iter()
+            .find(|network| network.id == network_id)?
+            .drivers.iter()
+            .flat_map(|driver| driver.bacnet_ports.iter())
+            .find(|port| port.identity.port_id == port_id)?;
+        Some(avic_engineering_core::bacnet_manager_contract::resolve_manager_port_dispatch(
+            manager, owner, operation, port,
+        ))
+    }
+
     /// Read-only driver protocol catalog sealed into the same deployment.
     pub fn driver_catalog(&self) -> Option<&[DriverManifest]> {
         self.driver_catalog.as_deref()
