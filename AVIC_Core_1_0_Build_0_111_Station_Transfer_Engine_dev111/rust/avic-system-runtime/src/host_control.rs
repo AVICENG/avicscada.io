@@ -5234,6 +5234,18 @@ fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize)
     bacnet_poll_batch_failure(result, expected_count).is_none()
 }
 
+fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
+    let Some(rows) = result.get("items").and_then(Value::as_array) else {
+        return false;
+    };
+    rows.len() == expected_count
+        && rows.iter().all(|row| {
+            row.get("status").and_then(Value::as_str) == Some("success")
+                && row.get("telemetry_delivery").and_then(Value::as_str)
+                    == Some("ingress_admitted")
+        })
+}
+
 fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'static str> {
     if result.get("batch_error").is_some() {
         return Some("bacnet_poll_worker_batch_failed");
