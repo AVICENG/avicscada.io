@@ -125,6 +125,70 @@ pub struct ResolvedPointManifest {
     pub serial_config: Option<Value>,
 }
 
+fn merge_signed_serial_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    serial: &Value,
+) -> Result<String, &'static str> {
+    let serial = serial
+        .as_object()
+        .ok_or("driver_instance_serial_config_invalid")?;
+    let endpoint = serial
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty() && value.len() < 256)
+        .ok_or("driver_instance_serial_endpoint_missing")?;
+
+    // Only the signed Station manifest may select the physical endpoint and
+    // serial framing. Existing worker settings are assertions, never overrides.
+    for key in [
+        "baud_rate",
+        "data_bits",
+        "stop_bits",
+        "parity",
+        "flow_control",
+        "rtscts",
+        "xonxoff",
+    ] {
+        if let Some(signed_value) = serial.get(key) {
+            if worker_config
+                .get(key)
+                .is_some_and(|existing| existing != signed_value)
+            {
+                return Err("driver_instance_serial_config_mismatch");
+            }
+            worker_config.insert(key.to_owned(), signed_value.clone());
+        }
+    }
+    if let Some(baud_rate) = serial.get("baud_rate") {
+        if !baud_rate.as_u64().is_some_and(|value| value > 0) {
+            return Err("driver_instance_serial_config_invalid");
+        }
+    }
+    if let Some(data_bits) = serial.get("data_bits") {
+        if !matches!(data_bits.as_u64(), Some(7 | 8)) {
+            return Err("driver_instance_serial_config_invalid");
+        }
+    }
+    if let Some(stop_bits) = serial.get("stop_bits") {
+        if !matches!(stop_bits.as_u64(), Some(1 | 2)) {
+            return Err("driver_instance_serial_config_invalid");
+        }
+    }
+    if let Some(parity) = serial.get("parity").and_then(Value::as_str) {
+        if !matches!(parity, "N" | "E" | "O" | "none" | "even" | "odd") {
+            return Err("driver_instance_serial_config_invalid");
+        }
+    }
+    if worker_config
+        .get("serial_port")
+        .is_some_and(|existing| existing.as_str().is_some_and(|value| value != endpoint))
+    {
+        return Err("driver_instance_serial_config_mismatch");
+    }
+    worker_config.insert("serial_port".to_owned(), Value::String(endpoint.to_owned()));
+    Ok(endpoint.to_owned())
+}
+
 fn merge_signed_mstp_config(
     worker_config: &mut serde_json::Map<String, Value>,
     serial: &Value,
@@ -1464,6 +1528,7 @@ pub fn provision_driver_instance_transaction(
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
         fbd_input_bindings: resolved.fbd_input_bindings,
+        bacnet_port_dispatches: resolved.bacnet_port_dispatches,
         serial_config: resolved.serial_config,
     };
     if table
