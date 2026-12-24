@@ -12,6 +12,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "..");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function loginWorkbench(page) {
+  await page.locator("#login-username").fill("test-engineer");
+  await page.locator("#login-password").fill("test-password");
+  await page.locator("#login-form button[type=submit]").click();
+  await page.locator("#project-form").waitFor({ state: "visible" });
+}
+
 function node(projectId, hasChildren = false) {
   return {
     node_id: `application/${projectId}-app`,
@@ -30,6 +37,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
   const requests = { betaChildren: 0 };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname === "/api/v1/auth/login" && request.method === "POST") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ access_token: "test-access-token", token_type: "Bearer", expires_in: 3600 }));
+      return;
+    }
     if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "index.html")));
@@ -126,6 +138,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
+    await loginWorkbench(page);
 
     const primaryValueProperties = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
@@ -446,6 +459,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
   let runtimeReads = 0;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname === "/api/v1/auth/login" && request.method === "POST") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ access_token: "test-access-token", token_type: "Bearer", expires_in: 3600 }));
+      return;
+    }
     if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "index.html")));
@@ -563,6 +581,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=sim`);
+    await loginWorkbench(page);
     const expand = async (label) => {
       const row = page.locator(".tree-row").filter({ hasText: label }).first();
       await row.click();
@@ -649,6 +668,11 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
   let discoveryRequests = 0;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname === "/api/v1/auth/login" && request.method === "POST") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ access_token: "test-access-token", token_type: "Bearer", expires_in: 3600 }));
+      return;
+    }
     const send = (status, body) => {
       response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
       response.end(JSON.stringify(body));
@@ -735,6 +759,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     const pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=site-a`);
+    await loginWorkbench(page);
     const row = page.locator(".tree-row").filter({ hasText: "Device Manager" });
     await row.waitFor();
     await row.click({ button: "right" });
@@ -743,6 +768,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     assert.equal(discoveryRequests, 1, "context menu action must use the existing discovery inbox endpoint");
 
     await page.reload();
+    await loginWorkbench(page);
     const refreshedRow = page.locator(".tree-row").filter({ hasText: "Device Manager" });
     await refreshedRow.waitFor();
     await refreshedRow.click();
