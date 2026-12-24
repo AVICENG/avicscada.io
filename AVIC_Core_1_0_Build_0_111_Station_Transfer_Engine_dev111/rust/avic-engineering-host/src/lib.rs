@@ -17,6 +17,7 @@ use avic_engineering_core::{
     transactional_engineering_store::{
         EngineeringSnapshotStoreError, TransactionalEngineeringStore,
     },
+    station_file_resource::StationFileResourceStore,
     BlockTypeRegistry,
 };
 use avic_security_core::{
@@ -309,6 +310,7 @@ pub enum AuthenticationFailure {
 pub enum EngineeringHostError {
     NonLoopbackBindAddress(IpAddr),
     Store(EngineeringSnapshotStoreError),
+    StationFileStore(avic_engineering_core::station_file_resource::StationFileResourceStoreError),
     NoCommittedSnapshot,
     Listener(std::io::Error),
     Serve(std::io::Error),
@@ -331,6 +333,7 @@ impl fmt::Display for EngineeringHostError {
                 formatter,
                 "Transactional Store initialization failed: {error:?}"
             ),
+            Self::StationFileStore(error) => write!(formatter, "Station File Resource Store initialization failed: {error:?}"),
             Self::NoCommittedSnapshot => formatter.write_str(
                 "Engineering Host refuses to start without a committed configuration snapshot",
             ),
@@ -397,6 +400,7 @@ fn verify_supervisor_client(
 /// registry used by the read-only Workbench API.
 pub struct EngineeringHost {
     store: TransactionalEngineeringStore,
+    station_file_resources: StationFileResourceStore,
     registry: BlockTypeRegistry,
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
@@ -427,6 +431,9 @@ impl EngineeringHost {
         audit.verify().map_err(EngineeringHostError::Audit)?;
         authenticator.bind_audit_chain(Arc::clone(&audit));
 
+        let station_file_root = config.store_root.join("station-files");
+        let station_file_resources = StationFileResourceStore::open(station_file_root)
+            .map_err(EngineeringHostError::StationFileStore)?;
         let store = TransactionalEngineeringStore::open(config.store_root)
             .map_err(EngineeringHostError::Store)?;
         store.verify().map_err(EngineeringHostError::Store)?;
@@ -439,6 +446,7 @@ impl EngineeringHost {
 
         Ok(Self {
             store,
+            station_file_resources,
             registry,
             runtimes: RuntimeStationRegistry::new(),
             supervisors: SupervisorWorkerRegistry::new(),
@@ -450,6 +458,12 @@ impl EngineeringHost {
 
     /// Cloneable registry handle for lifecycle owners. A Runtime node must be
     /// registered only after its generation and deployment identity are verified.
+    /// Canonical Station File Resource store shared with Runtime Host through
+    /// the Engineering Store root; BACnet File objects are projections only.
+    pub fn station_file_resource_store(&self) -> StationFileResourceStore {
+        self.station_file_resources.clone()
+    }
+
     pub fn runtime_registry(&self) -> RuntimeStationRegistry {
         self.runtimes.clone()
     }
