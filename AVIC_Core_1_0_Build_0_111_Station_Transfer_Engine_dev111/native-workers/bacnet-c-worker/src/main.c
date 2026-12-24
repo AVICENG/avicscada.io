@@ -146,10 +146,36 @@ typedef struct {
     avic_bacnet_network_link ip_network_link;
     mstp_runtime_port_t *mstp_ports;
     size_t mstp_port_count;
+    size_t mstp_receive_cursor;
 } worker_t;
 
 static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
+static uint16_t active_receive_network;
+
+static uint16_t worker_worker_datalink_receive(
+    BACNET_ADDRESS *source, uint8_t *npdu, uint16_t capacity,
+    unsigned timeout_ms)
+{
+    worker_t *worker = active_network_worker;
+    if (worker == NULL)
+        return worker_datalink_receive(source, npdu, capacity, timeout_ms);
+    for (size_t offset = 0u; offset < worker->mstp_port_count; ++offset) {
+        size_t index = (worker->mstp_port_count == 0u) ? 0u :
+            (worker->mstp_receive_cursor + offset) % worker->mstp_port_count;
+        mstp_runtime_port_t *port = &worker->mstp_ports[index];
+        if (!port->started) continue;
+        uint16_t received = avic_bacnet_network_link_receive(
+            &port->link, source, npdu, capacity);
+        if (received > 0u) {
+            active_receive_network = port->network_number;
+            worker->mstp_receive_cursor = (index + 1u) % worker->mstp_port_count;
+            return received;
+        }
+    }
+    active_receive_network = (uint16_t)worker->network_number;
+    return worker_datalink_receive(source, npdu, capacity, timeout_ms);
+}
 
 static int bacnet_station_network_send(
     BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
@@ -199,10 +225,12 @@ static void dispatch_bacnet_network_npdu(
         npdu_handler(source, npdu, npdu_length);
         return;
     }
+    uint16_t ingress_network = active_receive_network != 0u
+        ? active_receive_network
+        : (uint16_t)active_network_worker->network_number;
+    active_receive_network = 0u;
     dispatch_bacnet_network_npdu_on_port(
-        active_network_worker,
-        (uint16_t)active_network_worker->network_number,
-        source, npdu, npdu_length);
+        active_network_worker, ingress_network, source, npdu, npdu_length);
 }
 static BACNET_ADDRESS active_cov_source;
 static int active_cov_source_valid;
@@ -1478,7 +1506,7 @@ static int read_object_property_raw(
             BACNET_ADDRESS source = {0};
             uint8_t rx[MAX_MPDU] = {0};
             uint16_t received =
-                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
             if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 read_state = -6;
@@ -1808,7 +1836,7 @@ static json_t *read_object_values_rpm_group(
             BACNET_ADDRESS source = { 0 };
             uint8_t rx[MAX_MPDU] = { 0 };
             uint16_t received =
-                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
             if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 rpm_state = -6;
@@ -2523,7 +2551,7 @@ static json_t *do_who_has(json_t *payload, const char **kind)
         BACNET_ADDRESS source = { 0 };
         uint8_t rx[MAX_MPDU] = { 0 };
         uint16_t received =
-            datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
         if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
         if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
             who_has_active = 0;
@@ -2651,7 +2679,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
-        uint16_t n = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+        uint16_t n = worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
         if (n > 0) dispatch_bacnet_network_npdu(&source, rx, n);
         if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
             *kind = "discover_error";
@@ -3903,7 +3931,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             BACNET_ADDRESS source = {0};
             uint8_t rx[MAX_MPDU] = {0};
             uint16_t received =
-                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
             if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 write_state = -6;
@@ -4979,7 +5007,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
             uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
             BACNET_ADDRESS source = { 0 };
             uint8_t rx[MAX_MPDU] = { 0 };
-            uint16_t received = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            uint16_t received = worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
             if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 history_state = -6;
@@ -5557,7 +5585,7 @@ static int change_device_id_probe(uint32_t target_instance, unsigned timeout_ms)
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
         uint16_t received =
-            datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
         if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
         if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
             clock_ok = 0;
@@ -5646,7 +5674,7 @@ static int change_device_id_write(
             BACNET_ADDRESS source = {0};
             uint8_t rx[MAX_MPDU] = {0};
             uint16_t received =
-                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
             if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 write_state = -6;
