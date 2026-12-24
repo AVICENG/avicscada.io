@@ -2479,6 +2479,42 @@ mod tests {
     }
 
     #[test]
+    fn multi_port_bacnet_discovery_observation_requires_port_provenance() {
+        let mut document = fixture();
+        document.stations[0].networks[0].drivers[0].bacnet_ports = vec![
+            BacnetNetworkPort {
+                identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                    network_id: "network-a".into(),
+                    port_id: "ip/uplink".into(),
+                    network_number: 100,
+                },
+                transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+                enabled: true,
+                mstp: None,
+            },
+        ];
+        document.discovery_inbox.push(DiscoveryObservation {
+            id: "obs-port-required".into(),
+            source_driver_id: "driver-a".into(),
+            port_id: None,
+            protocol: ProtocolId("bacnet".into()),
+            protocol_address: "device:2002".into(),
+            origin: DeviceOrigin::Unknown,
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 8_500,
+            identity_evidence: vec![],
+        });
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::MissingBacnetPort(
+                "obs-port-required".into()
+            ))
+        );
+        document.discovery_inbox[0].port_id = Some("ip/uplink".into());
+        assert_eq!(validate_station_document(&document), Ok(()));
+    }
+
+    #[test]
     fn legacy_device_json_without_origin_deserializes_as_unknown() {
         let device: Device = serde_json::from_value(serde_json::json!({
             "id": "legacy-device",
