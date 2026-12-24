@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <errno.h>
 #include <limits.h>
+#include <float.h>
+#include <math.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5599,7 +5601,7 @@ static int valid_cov_subscription_keys(json_t *payload)
     static const char *const allowed[] = {
         "request_id", "operation", "device_instance", "object_type",
         "object_instance", "process_identifier", "property_id",
-        "array_index", "confirmed", "lifetime_seconds", "timeout_ms"
+        "array_index", "cov_increment", "confirmed", "lifetime_seconds", "timeout_ms"
     };
     return object_has_only_keys(payload, allowed,
         sizeof(allowed) / sizeof(allowed[0]));
@@ -5622,6 +5624,8 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     json_int_t process_value, lifetime_value, timeout_value;
     json_int_t property_value = -1;
     json_int_t array_value = -1;
+    double cov_increment_value = 0.0;
+    json_t *cov_increment_json = json_object_get(payload, "cov_increment");
     const char *operation = strval(payload, "operation");
     json_t *confirmed_json = json_object_get(payload, "confirmed");
     const discovery_entry_t *entry = NULL;
@@ -5685,6 +5689,15 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         return error_payload("INVALID_COV_ARRAY_INDEX",
             "array_index requires property_id and an unsigned value");
     }
+    if (cov_increment_json &&
+        (!property_json || is_unsubscribe ||
+         !(json_is_real(cov_increment_json) || json_is_integer(cov_increment_json)) ||
+         (cov_increment_value = json_number_value(cov_increment_json)) < 0.0 ||
+         !isfinite(cov_increment_value) || cov_increment_value > FLT_MAX)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_INCREMENT",
+            "cov_increment must be a finite non-negative BACnet REAL on a property subscription");
+    }
 
     for (unsigned i = 0; i < discovery_count; ++i) {
         if (discovery_entries[i].device_instance == (uint32_t)device_value) {
@@ -5722,6 +5735,10 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
             (BACNET_PROPERTY_ID)property_value;
         subscription.monitoredProperty.property_array_index =
             array_json ? (BACNET_ARRAY_INDEX)array_value : BACNET_ARRAY_ALL;
+    }
+    if (cov_increment_json) {
+        subscription.covIncrementPresent = true;
+        subscription.covIncrement = (float)cov_increment_value;
     }
 
     /*
