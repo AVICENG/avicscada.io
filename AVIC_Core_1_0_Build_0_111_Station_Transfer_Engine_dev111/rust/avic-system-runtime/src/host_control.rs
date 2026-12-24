@@ -7612,8 +7612,7 @@ mod tests {
             ]
         });
         assert!(
-            bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()])
-                .unwrap()
+            bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()]).unwrap()
                 == (Vec::<String>::new(), Vec::<String>::new())
         );
         assert_eq!(
