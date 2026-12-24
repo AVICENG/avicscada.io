@@ -160,6 +160,55 @@ fn merge_signed_mstp_config(
     Ok(endpoint.to_owned())
 }
 
+fn merge_signed_mstp_ports_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    serial: &Value,
+) -> Result<Vec<String>, &'static str> {
+    let ports = serial
+        .as_object()
+        .and_then(|object| object.get("ports"))
+        .and_then(Value::as_array)
+        .filter(|ports| !ports.is_empty() && ports.len() <= 32)
+        .ok_or("driver_instance_serial_config_invalid")?;
+    let mut endpoints = Vec::with_capacity(ports.len());
+    let mut normalized_ports = Vec::with_capacity(ports.len());
+    for (index, port) in ports.iter().enumerate() {
+        let mut normalized = serde_json::Map::new();
+        let endpoint = merge_signed_mstp_config(&mut normalized, port)?;
+        if endpoints.iter().any(|existing| existing == &endpoint) {
+            return Err("driver_instance_serial_endpoint_duplicate");
+        }
+        endpoints.push(endpoint);
+        normalized.insert("port_id".to_owned(), Value::String(format!("port-{index}")));
+        normalized_ports.push(Value::Object(normalized));
+    }
+    let normalized = Value::Array(normalized_ports);
+    if worker_config
+        .get("ports")
+        .is_some_and(|existing| existing != &normalized)
+    {
+        return Err("driver_instance_serial_config_mismatch");
+    }
+    worker_config.insert("ports".to_owned(), normalized);
+    // Keep the legacy singular field bound to the first port for older
+    // worker diagnostics; the indexed descriptor contract carries all ports.
+    if let Some(first) = worker_config
+        .get("ports")
+        .and_then(Value::as_array)
+        .and_then(|ports| ports.first())
+        .and_then(Value::as_object)
+    {
+        for key in ["serial_port", "baud_rate", "node_role", "station_mac",
+            "max_master", "max_info_frames", "data_bits", "stop_bits",
+            "parity", "direction_control"] {
+            if let Some(value) = first.get(key) {
+                worker_config.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    Ok(endpoints)
+}
+
 fn merge_signed_serial_config(
     worker_config: &mut serde_json::Map<String, Value>,
     serial: &Value,
@@ -1558,7 +1607,7 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        let serial_endpoint = if matches!(
+        let serial_endpoints = if matches!(
             protocol,
             DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp
         ) {
@@ -1572,25 +1621,45 @@ impl StagedStartDriverInstance {
                 .as_mut()
                 .and_then(Value::as_object_mut)
                 .ok_or("driver_instance_staged_start_input_invalid")?;
-            let endpoint = if protocol == DriverProtocol::BacnetMstp {
-                merge_signed_mstp_config(config, serial)?
+            if protocol == DriverProtocol::BacnetMstp {
+                if serial.as_object().is_some_and(|object| object.contains_key("ports")) {
+                    Some(merge_signed_mstp_ports_config(config, serial)?)
+                } else {
+                    Some(vec![merge_signed_mstp_config(config, serial)?])
+                }
             } else {
-                merge_signed_serial_config(config, serial)?
-            };
-            Some(endpoint)
+                Some(vec![merge_signed_serial_config(config, serial)?])
+            }
         } else {
             if manifest.serial_config.is_some() {
                 return Err("driver_instance_unexpected_serial_config");
             }
             None
         };
-        let start_result = supervisor.start_deferred_for_verified_artifact(
-            &manifest.verified_identity,
-            &manifest.manifest_id,
-            prepared.artifact_generation,
-            prepared.spec.clone(),
-            serial_endpoint.as_deref(),
-        );
+        let start_result = match serial_endpoints.as_deref() {
+            Some(endpoints) if protocol == DriverProtocol::BacnetMstp && endpoints.len() > 1 =>
+                supervisor.start_deferred_for_verified_artifact_with_serial_endpoints(
+                    &manifest.verified_identity,
+                    &manifest.manifest_id,
+                    prepared.artifact_generation,
+                    prepared.spec.clone(),
+                    endpoints,
+                ),
+            Some(endpoints) => supervisor.start_deferred_for_verified_artifact(
+                &manifest.verified_identity,
+                &manifest.manifest_id,
+                prepared.artifact_generation,
+                prepared.spec.clone(),
+                endpoints.first().map(String::as_str),
+            ),
+            None => supervisor.start_deferred_for_verified_artifact(
+                &manifest.verified_identity,
+                &manifest.manifest_id,
+                prepared.artifact_generation,
+                prepared.spec.clone(),
+                None,
+            ),
+        };
         if start_result.is_err() {
             let reaped = match supervisor.lifecycle_state(&prepared.spec.id) {
                 Err(crate::SupervisorError::UnknownWorker(_)) => true,
