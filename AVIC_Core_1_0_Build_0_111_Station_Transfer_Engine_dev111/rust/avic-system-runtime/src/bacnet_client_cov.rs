@@ -55,15 +55,14 @@ impl CovRegistry {
         if k.device_instance > 4_194_303 { return Err(CovError::InvalidDevice); }
         if k.object_type > 1023 { return Err(CovError::InvalidObjectType); }
         if k.object_instance > 4_194_303 { return Err(CovError::InvalidObjectInstance); }
-        if k.process_identifier == 0 { return Err(CovError::InvalidProcess); }
         if k.array_index.is_some() && k.property_identifier.is_none() { return Err(CovError::InvalidPropertyReference); }
         Ok(())
     }
     fn begin(&mut self, key: &CovKey, op: CovOperation, now: u64, generation: u64, epoch: u64) -> Result<u8, CovError> {
         if generation == 0 || epoch == 0 { return Err(CovError::InvalidFence); }
         for _ in 0..=u8::MAX {
-            let id = self.next_invoke_id.max(1);
-            self.next_invoke_id = id.wrapping_add(1).max(1);
+            let id = self.next_invoke_id;
+            self.next_invoke_id = id.wrapping_add(1);
             if !self.pending.contains_key(&id) {
                 self.pending.insert(id, Pending { key: key.clone(), operation: op, generation, epoch,
                     deadline_ms: now.saturating_add(REQUEST_TIMEOUT_MS) });
