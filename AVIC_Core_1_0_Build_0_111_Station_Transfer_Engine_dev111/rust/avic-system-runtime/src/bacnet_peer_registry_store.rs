@@ -442,6 +442,47 @@ mod tests {
     }
 
     #[test]
+    fn peer_revocation_waits_for_inflight_authorized_file_transaction() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = private_tempdir();
+        let path = dir.path().join("peers.json");
+        let mut store = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
+        store.replace_grants(vec![grant()]).unwrap();
+        let shared = store.shared_registry();
+
+        // This is the same read guard held by the AtomicWriteFile commit
+        // adapter from its final authorization through durable FileStore CAS.
+        let transaction_guard = shared.read().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let source_ip = grant().source_ip;
+        let revoke = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let result = store.revoke_source_ip(source_ip);
+            finished_tx.send(result).unwrap();
+        });
+
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(
+            finished_rx.recv_timeout(Duration::from_millis(50)).is_err(),
+            "revocation must not become visible while an authorized file commit holds the read guard"
+        );
+        drop(transaction_guard);
+        assert!(finished_rx
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap());
+        revoke.join().unwrap();
+
+        let registry = shared.read().unwrap();
+        assert!(registry.grants()[0].revoked);
+        drop(registry);
+        fs::remove_dir_all(dir.path()).unwrap();
+    }
+
+    #[test]
     fn refuses_wrong_station_generation_and_corrupt_snapshot() {
         let dir = private_tempdir();
         let path = dir.path().join("peers.json");
