@@ -571,23 +571,10 @@ fn build_linux_station_provisioning(
                 peer_registry_store,
                 move || dispatcher_clock.now_ms(),
             )
-            .with_station_file_store(
+            .with_station_file_store_and_peer_registry(
                 file_store,
-                move |principal, request, binding, object| {
-                    let now_ms = file_authorization_clock.now_ms();
-                    let registry = file_peer_registry
-                        .read()
-                        .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
-                    registry
-                        .authorize_request_from_binding(
-                            principal,
-                            request,
-                            binding,
-                            Some((object.object_type, object.instance)),
-                            now_ms,
-                        )
-                        .map_err(|error| format!("bacnet_file_peer_authorization:{error:?}"))
-                },
+                file_peer_registry,
+                move || file_authorization_clock.now_ms(),
                 station_bacnet_file_modification_clock,
             )
             .with_host_control_client_slot(host_client_slot)
