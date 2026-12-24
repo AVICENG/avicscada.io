@@ -5670,6 +5670,32 @@ mod tests {
         assert_eq!(wpm_commit_replay.transaction_id, wpm_commit.transaction_id);
         assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 3);
 
+        // A bad later WPM item must reject the entire batch without publishing
+        // the valid prefix or any of its audit records.
+        let projection_before_invalid_wpm = store
+            .load_bacnet_server_projection("s")
+            .unwrap()
+            .expect("committed BACnet Server projection");
+        let mut invalid_wpm_events = wpm_events.clone();
+        invalid_wpm_events[1].resulting_revision += 1;
+        assert!(store
+            .commit_bacnet_server_write(
+                "rpc-wpm-invalid",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &wpm_candidate,
+                &invalid_wpm_events,
+            )
+            .is_err());
+        assert_eq!(
+            store.load_bacnet_server_projection("s").unwrap().unwrap(),
+            projection_before_invalid_wpm
+        );
+        assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 3);
+
         let mut tampered = candidate.clone();
         tampered.object_name = "Unrelated mutation".into();
         assert!(store
