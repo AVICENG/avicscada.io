@@ -659,6 +659,12 @@ impl CommandAuthorityStore {
     where
         F: FnOnce(&PointCommandOwner) -> Result<(), ()>,
     {
+        // A durable owner is the authoritative physical-write blocker. Check it
+        // before looking up the current lease: revoke/expiry/restart may remove
+        // that lease, but must never make the occupied Point appear free.
+        if self.owners.contains_key(&o.point_id) {
+            return Err(AuthorityError::OwnerConflict);
+        }
         let l = self
             .leases
             .get(&o.lease_id)
@@ -678,9 +684,6 @@ impl CommandAuthorityStore {
             || !Self::valid(&o.command_id)
         {
             return Err(AuthorityError::Fenced);
-        }
-        if self.owners.contains_key(&o.point_id) {
-            return Err(AuthorityError::OwnerConflict);
         }
         audit(&o).map_err(|_| AuthorityError::AuditRejected)?;
         self.append(Event::Acquire { owner: o })
@@ -1095,7 +1098,10 @@ mod tests {
 
         let mut second = first;
         second.lease_id = "l2".into();
-        s.grant(second, 2, |_| Ok(())).unwrap();
+        // Simulate a legacy/corrupt-but-checksummed WAL containing overlapping
+        // active grants. The public grant API correctly rejects this state; the
+        // principal resolver must still fail closed if it is encountered on replay.
+        s.append(Event::Grant { lease: second }).unwrap();
         let ambiguous = s.admission_snapshot_for_principal("p1", "pt1", "write", 50);
         assert!(ambiguous.lease.is_none());
         assert_eq!(ambiguous.generation, 2);
@@ -1763,6 +1769,8 @@ mod tests {
     fn point_owner_rollback_rejects_expired_previous_lease() {
         let d = tempdir().unwrap();
         let p = d.path().join("expired-rollback.wal");
+        let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
+        let epoch = store.fencing_epoch();
         let previous = PointCommandOwner {
             point_id: "pt1".into(),
             command_id: "cmd-before".into(),
@@ -1771,7 +1779,7 @@ mod tests {
             priority: 8,
             command_priority: CommandPriority::Operator,
             generation: 2,
-            fencing_epoch: 3,
+            fencing_epoch: epoch,
             operation: "write".into(),
         };
         let replacement = PointCommandOwner {
@@ -1780,8 +1788,6 @@ mod tests {
             principal_id: "p2".into(),
             ..previous.clone()
         };
-        let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
-        let epoch = store.fencing_epoch();
         let mut previous_lease = lease(epoch);
         previous_lease.expires_at_ns = 100;
         store.grant(previous_lease, 1, |_| Ok(())).unwrap();
