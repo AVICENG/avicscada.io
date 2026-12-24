@@ -596,6 +596,31 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             }
         },
     )
+    .with_binding_peer_authorizer({
+        let expected_worker = worker_id.to_owned();
+        move |principal, request, binding, objects| {
+            let expected_object = BacnetObjectId {
+                object_type: 1,
+                instance: 90,
+            };
+            if principal.principal_id != "integration-admin"
+                || principal.station_id != station_id
+                || binding.worker_id() != expected_worker
+                || binding.generation() != generation
+                || binding.epoch() != request.worker_epoch
+                || request.station_generation != generation
+                || !matches!(
+                    request.service,
+                    BacnetServerRpcService::ReadProperty
+                        | BacnetServerRpcService::WriteProperty
+                )
+                || objects.as_slice() != [expected_object]
+            {
+                return Err("BACnet integration peer/object binding rejected".to_owned());
+            }
+            Ok(())
+        }
+    })
     .with_point_write_dispatcher({
         let controller_value = Arc::clone(&simulated_controller_value);
         let write_count = Arc::clone(&controller_write_count);
