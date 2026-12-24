@@ -50,6 +50,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "bacnet-schedule-calendar.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/bacnet-runtime-readback.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-runtime-readback.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/bacnet-point-manager-model.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-point-manager-model.js")));
+      return;
+    }
 
     const match = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/tree\/children$/);
     if (match) {
@@ -456,6 +466,16 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
       response.end(await readFile(path.join(webRoot, "bacnet-schedule-calendar.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/bacnet-runtime-readback.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-runtime-readback.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/bacnet-point-manager-model.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-point-manager-model.js")));
+      return;
+    }
     if (url.pathname.endsWith("/tree/children")) {
       const parent = url.searchParams.get("parent_id");
       let nodes = children.get(parent) || [];
@@ -651,6 +671,16 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     if (url.pathname === "/engineering-tree/bacnet-schedule-calendar.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "bacnet-schedule-calendar.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/bacnet-runtime-readback.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-runtime-readback.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/bacnet-point-manager-model.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-point-manager-model.js")));
       return;
     }
     if (url.pathname === "/api/v1/projects/site-a/tree/children") {
