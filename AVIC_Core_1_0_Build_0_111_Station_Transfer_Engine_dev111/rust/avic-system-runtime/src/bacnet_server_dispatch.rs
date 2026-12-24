@@ -4240,6 +4240,17 @@ mod tests {
                 }
             );
         }
+
+        // Niagara checks the standard object-type registry before the
+        // createEnabled flag. Unknown types must not be collapsed into the
+        // dynamicCreationNotSupported response used for known types.
+        assert_eq!(
+            map_object_lifecycle_error(BacnetObjectLifecycleError::UnknownObjectType),
+            BacnetServerRpcOutcome::Error {
+                error_class: 1,
+                error_code: 36,
+            }
+        );
     }
 
     #[test]
