@@ -112,7 +112,7 @@ and reset behavior. The test is part of the BACnet C Worker CTest suite.
 Linux and Windows execution is still required before claiming this gate
 verified.
 
-## Client desired-state WAL — release blocker
+## Client desired-state WAL — implemented, awaiting verification
 
 The current `BacnetClientCovJournalStore` is a separate Station-owned journal
 for client subscription intent. It uses checksummed full-state records and
