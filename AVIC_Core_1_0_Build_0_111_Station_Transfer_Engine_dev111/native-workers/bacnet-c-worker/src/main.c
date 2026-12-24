@@ -61,7 +61,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/basic/service/s_rp.h"
 #include "bacnet/basic/service/s_wp.h"
 #include "bacnet/basic/service/s_cov.h"
-#include "bacnet/basic/service/s_ts.h"
+#include "bacnet/timesync.h"
 #include "bacnet_server_value_codec.h"
 #include "bacnet/basic/service/s_rpm.h"
 #include "bacnet/basic/service/s_readrange.h"
