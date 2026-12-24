@@ -5579,6 +5579,21 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
                 "failure_code", "DEVICE_INSTANCE_READBACK_MISMATCH");
         }
         uint32_t old_instance = entries[i]->device_instance;
+        /* Readback has confirmed the remote identity. Record it before
+         * mutating local caches so every later local failure returns the
+         * complete confirmed prefix for Station reconciliation. */
+        if (json_array_append_new(changed, json_pack("{s:i,s:i}",
+                "old_device_instance", (int)old_instance,
+                "new_device_instance", (int)target_ids[i])) != 0) {
+            *kind = "change_device_ids_result";
+            return json_pack("{s:o,s:b,s:b,s:b,s:s,s:I}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
+                "reconciliation_required", 1,
+                "failure_code", "CHANGE_RESULT_ALLOCATION_FAILED",
+                "failed_index", (json_int_t)i);
+        }
         address_remove_device(old_instance);
         entries[i]->device_instance = target_ids[i];
         address_add(target_ids[i],
@@ -5597,9 +5612,6 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
                 "reconciliation_required", 1,
                 "failure_code", "TELEMETRY_BINDING_REMAP_CONFLICT");
         }
-        json_array_append_new(changed, json_pack("{s:i,s:i}",
-            "old_device_instance", (int)old_instance,
-            "new_device_instance", (int)target_ids[i]));
     }
 
     *kind = "change_device_ids_result";
