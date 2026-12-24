@@ -983,6 +983,7 @@ static int start_stack(worker_t *w) {
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_WRITE_PROPERTY, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_SUBSCRIBE_COV, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_COV_NOTIFICATION, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
