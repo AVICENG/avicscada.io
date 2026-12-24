@@ -1655,11 +1655,13 @@ mod tests {
         let pending = HostControlPendingRequest { receiver };
         sender
             .send(Ok(
-                br#"{"results":[{"ok":{"command_id":"one"}},{"error":"worker_timeout"}]}"#
-                    .to_vec(),
+                br#"{"results":[{"ok":{"command_id":"one"}},{"error":"worker_timeout"}]}"#.to_vec(),
             ))
             .unwrap();
-        let results = pending.try_wait_bacnet_point_write_batch().unwrap().unwrap();
+        let results = pending
+            .try_wait_bacnet_point_write_batch()
+            .unwrap()
+            .unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0], Ok(serde_json::json!({"command_id":"one"})));
         assert_eq!(results[1], Err("worker_timeout".to_owned()));
