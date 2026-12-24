@@ -5859,12 +5859,24 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
             "state", "pending");
     }
     if (state == 1) {
-        result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
+        result = json_pack("{s:i,s:i,s:s,s:s,s:i,s:i,s:i,s:i,s:b}",
             "request_id", (int)transaction->request_id,
             "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "acknowledged",
             "operation", transaction->operation,
-            "device_instance", (int)transaction->device_instance);
+            "device_instance", (int)transaction->device_instance,
+            "object_type", (int)transaction->object_type,
+            "object_instance", (int)transaction->object_instance,
+            "process_identifier", (int)transaction->process_identifier,
+            "property_subscription", transaction->property_subscription != 0);
+        if (result && transaction->property_subscription) {
+            json_object_set_new(result, "property_identifier",
+                json_integer((json_int_t)transaction->property_identifier));
+            if (transaction->array_index != BACNET_ARRAY_ALL) {
+                json_object_set_new(result, "array_index",
+                    json_integer((json_int_t)transaction->array_index));
+            }
+        }
     } else if (state == -2) {
         result = json_pack("{s:i,s:i,s:s,s:s,s:i,s:i}",
             "request_id", (int)transaction->request_id,
