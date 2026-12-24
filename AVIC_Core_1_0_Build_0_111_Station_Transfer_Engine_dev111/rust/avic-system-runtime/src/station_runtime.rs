@@ -856,11 +856,9 @@ impl StationRuntime {
                 .filter(|driver| driver.id == snapshot.key.driver_instance_id)
                 .flat_map(|driver| driver.devices.iter())
                 .filter(|device| {
-                    device
-                        .protocol_address
-                        .strip_prefix("device:")
-                        .and_then(|value| value.parse::<u32>().ok())
-                        == Some(snapshot.key.device_instance)
+                    avic_engineering_core::station_model::bacnet_device_instance_from_protocol_address(
+                        &device.protocol_address,
+                    ) == Some(snapshot.key.device_instance)
                 });
             let Some(device) = devices.next() else {
                 continue;
