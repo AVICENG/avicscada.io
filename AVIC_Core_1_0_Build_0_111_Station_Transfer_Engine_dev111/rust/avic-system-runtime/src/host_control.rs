@@ -808,21 +808,23 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     fn acknowledge_bacnet_client_cov(
         &self,
+        driver_instance_id: &str,
         request_id: u8,
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<(), &'static str> {
-        let _ = (request_id, now_monotonic_ms, worker_epoch);
+        let _ = (driver_instance_id, request_id, now_monotonic_ms, worker_epoch);
         Err("station_runtime_bacnet_client_cov_ack_not_configured")
     }
 
     fn fail_bacnet_client_cov(
         &self,
+        driver_instance_id: &str,
         request_id: u8,
         reason: &str,
         worker_epoch: u64,
     ) -> Result<(), &'static str> {
-        let _ = (request_id, reason, worker_epoch);
+        let _ = (driver_instance_id, request_id, reason, worker_epoch);
         Err("station_runtime_bacnet_client_cov_failure_not_configured")
     }
 
@@ -10641,6 +10643,7 @@ impl HostControlRequest {
                                 .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
                             let station_request = deps.runtime_client.begin_bacnet_client_cov(
                                 crate::bacnet_client_cov::CovKey {
+                                    driver_instance_id: driver_instance_id.clone(),
                                     device_instance: u32::try_from(device_instance)
                                         .map_err(|_| "bacnet_cov_device_invalid")?,
                                     object_type: u16::try_from(object_type)
@@ -10805,6 +10808,7 @@ impl HostControlRequest {
                                 .map_err(|_| "bacnet_cov_request_id_invalid")?;
                             let station_transition = if state == "acknowledged" {
                                 deps.runtime_client.acknowledge_bacnet_client_cov(
+                                    &driver_instance_id,
                                     station_request_id,
                                     deps.runtime_client.monotonic_now_ms()?,
                                     binding.epoch,
