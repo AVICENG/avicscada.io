@@ -1642,10 +1642,9 @@ impl StagedStartDriverInstance {
 
         let serial_endpoints = if matches!(
             protocol,
-            DriverProtocol::ModbusRtu
-                | DriverProtocol::BacnetMstp
-                | DriverProtocol::BacnetIp
-        ) && (protocol != DriverProtocol::BacnetIp || manifest.serial_config.is_some()) {
+            DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp
+        ) && (protocol != DriverProtocol::BacnetIp || manifest.serial_config.is_some())
+        {
             let serial = manifest
                 .serial_config
                 .as_ref()
@@ -1679,7 +1678,8 @@ impl StagedStartDriverInstance {
         let start_result = match serial_endpoints.as_deref() {
             Some(endpoints)
                 if matches!(protocol, DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp)
-                    && endpoints.len() > 1 => {
+                    && endpoints.len() > 1 =>
+            {
                 supervisor.start_deferred_for_verified_artifact_with_serial_endpoints(
                     &manifest.verified_identity,
                     &manifest.manifest_id,
