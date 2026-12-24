@@ -4355,11 +4355,10 @@ fn run_bacnet_point_write_command_once(
         .runtime_client
         .reserve_command_before_dispatch(frame.clone(), trusted_binding.clone())
         .map_err(|_| "station_runtime_command_reservation_failed")?;
-    let dispatch_now_ms = deps
-        .runtime_client
-        .monotonic_now_ms()
-        .map_err(|_| "station_runtime_clock_unavailable")?;
-    let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
+    // The admission snapshot above can become stale while ownership and the
+    // Priority_Array transition are persisted. Revalidate live Station authority
+    // immediately before crossing the Host -> Worker boundary. Failures flow
+    // through worker_result so an in-flight priority transition becomes uncertain.
 
     // Roll back ownership only while this invocation's owner is still current.
     // If this invocation transferred ownership, restore the exact previous owner
@@ -4637,14 +4636,89 @@ fn run_bacnet_point_write_command_once(
         None
     };
 
-    let worker_result = run_bacnet_point_worker_write_command(
-        supervisor,
-        &worker_id,
-        &frame,
-        &trusted_binding,
-        reservation_sequence,
-        dispatch_now_ns,
-        serde_json::json!({
+    let worker_result = (|| {
+        let dispatch_now_ms = deps
+            .runtime_client
+            .monotonic_now_ms()
+            .map_err(|_| "station_runtime_clock_unavailable")?;
+        let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
+        if dispatch_now_ns >= deadline_monotonic_ns {
+            return Err("bacnet_write_command_deadline_expired");
+        }
+
+        let final_authority = deps
+            .runtime_client
+            .command_authority_snapshot_for_principal(
+                principal_id,
+                point_id,
+                operation,
+                dispatch_now_ns,
+            )
+            .map_err(|_| "station_command_authority_unavailable")?;
+        let final_lease = final_authority
+            .lease
+            .as_ref()
+            .ok_or("station_command_lease_missing_or_expired")?;
+        if final_authority.generation != record.prepared.artifact_generation
+            || final_authority.fencing_epoch != active.epoch
+            || final_authority.owner.as_ref() != Some(&durable_owner)
+            || final_lease.lease_id != admission.lease.lease_id
+            || final_lease.principal_id != principal_id
+            || final_lease.station_id != station_id
+            || final_lease.generation != record.prepared.artifact_generation
+            || final_lease.fencing_epoch != active.epoch
+            || final_lease.expires_at_ns <= dispatch_now_ns
+            || !final_lease.point_scope.contains(point_id)
+            || !final_lease.operations.contains(operation)
+            || (operation == "write"
+                && !final_lease.allowed_bacnet_priorities.contains(&priority_slot))
+        {
+            return Err("station_command_authority_changed_before_dispatch");
+        }
+
+        let final_arbitration = deps
+            .runtime_client
+            .station_command_arbitration_snapshot(point_id, operation, dispatch_now_ns)
+            .map_err(|_| "station_command_arbitration_unavailable")?;
+        if final_arbitration.active_generation != record.prepared.artifact_generation
+            || final_arbitration.active_fencing_epoch != active.epoch
+            || final_arbitration.owner.as_ref() != Some(&durable_owner)
+        {
+            return Err("station_command_arbitration_changed_before_dispatch");
+        }
+
+        let final_point = deps
+            .runtime_client
+            .bacnet_point_command_snapshot(
+                point_id,
+                dispatch_now_ns,
+                crate::station_runtime::BACNET_POINT_COMMAND_MAX_AGE_NS,
+            )
+            .map_err(|_| "station_runtime_bacnet_command_snapshot_unavailable")?
+            .ok_or("station_runtime_bacnet_command_snapshot_missing")?;
+        if final_point.station_id != station_id
+            || final_point.point_id != point_id
+            || final_point.driver_id != driver_instance_id
+            || final_point.generation != record.prepared.artifact_generation
+            || !final_point.matches_bacnet_target(
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                priority,
+            )
+        {
+            return Err("bacnet_write_station_binding_changed_before_dispatch");
+        }
+
+        run_bacnet_point_worker_write_command(
+            supervisor,
+            &worker_id,
+            &frame,
+            &trusted_binding,
+            reservation_sequence,
+            dispatch_now_ns,
+            serde_json::json!({
             "command_id": request_id,
             "reservation_sequence": reservation_sequence,
             "device_instance": device_instance,
@@ -4657,7 +4731,8 @@ fn run_bacnet_point_write_command_once(
             "timeout_ms": timeout_ms
         }),
         (object_type, object_instance),
-    );
+    )
+    })();
 
     let command_result = match (priority_transition, worker_result) {
         (Some(transition), Ok(result)) => {
