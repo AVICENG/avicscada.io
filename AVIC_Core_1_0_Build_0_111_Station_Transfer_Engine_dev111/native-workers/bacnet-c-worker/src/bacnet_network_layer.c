@@ -448,10 +448,12 @@ static void set_router_status(
             break;
         }
     }
-    if (route == NULL && status == AVIC_BACNET_ROUTER_BUSY) {
+    if (route == NULL &&
+        (status == AVIC_BACNET_ROUTER_BUSY ||
+         status == AVIC_BACNET_ROUTER_AVAILABLE)) {
         /* add_route normally flushes queued traffic after learning. A Busy
-         * advertisement must first install the route as Busy, so suppress
-         * that flush until the status has been applied. */
+         * advertisement must first install the route as Busy; Available is
+         * flushed below after the status update. */
         size_t pending_count = layer->pending_count;
         layer->pending_count = 0u;
         avic_bacnet_network_result add_status =
