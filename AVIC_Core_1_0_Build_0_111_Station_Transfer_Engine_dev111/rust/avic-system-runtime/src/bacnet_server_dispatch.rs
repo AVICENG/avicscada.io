@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity, clippy::needless_lifetimes)]
+
 //! Concrete Station-owner BACnet confirmed-service dispatcher.
 //!
 //! The dispatcher owns a private working copy of the Niagara-derived BACnet
@@ -4224,7 +4226,6 @@ fn stable_bacnet_write_command_id_survives_worker_epoch_change_only_within_retry
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bacnet_server_rpc::BacnetServerRpcTransport;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
