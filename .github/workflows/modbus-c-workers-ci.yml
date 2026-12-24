@@ -122,7 +122,7 @@ jobs:
         run: ctest --test-dir build/modbus-workers -C Release --output-on-failure
 
       - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.91.1
 
       - name: Build staged-start test Worker
         run: cargo build --manifest-path rust/avic-system-runtime/Cargo.toml --bin avic-host-test-worker
