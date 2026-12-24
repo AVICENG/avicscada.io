@@ -7791,29 +7791,86 @@ mod tests {
             minimum: None,
             maximum: None,
         };
-        assert!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
-            &good, CommandPriority::Operator, 16, 100, false).is_ok());
+        assert!(admit_final_bacnet_point_command(
+            &request,
+            &lease,
+            &arbitration,
+            &good,
+            CommandPriority::Operator,
+            16,
+            100,
+            false
+        )
+        .is_ok());
 
         let mut changed = good;
         changed.quality_good = false;
-        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
-            &changed, CommandPriority::Operator, 16, 100, false).unwrap_err().reason,
-            crate::command_admission::AdmissionDenial::PointQualityNotGood);
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                false
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::PointQualityNotGood
+        );
 
         changed = good;
         changed.fresh = false;
-        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
-            &changed, CommandPriority::Operator, 16, 100, false).unwrap_err().reason,
-            crate::command_admission::AdmissionDenial::PointStale);
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                false
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::PointStale
+        );
 
         changed = good;
         changed.interlocks_permissive = false;
-        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
-            &changed, CommandPriority::Operator, 16, 100, false).unwrap_err().reason,
-            crate::command_admission::AdmissionDenial::InterlockNotPermissive);
-        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
-            &changed, CommandPriority::Operator, 16, 100, true).unwrap_err().reason,
-            crate::command_admission::AdmissionDenial::InterlockNotPermissive);
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                false
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::InterlockNotPermissive
+        );
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                true
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::InterlockNotPermissive
+        );
     }
 
     #[test]
