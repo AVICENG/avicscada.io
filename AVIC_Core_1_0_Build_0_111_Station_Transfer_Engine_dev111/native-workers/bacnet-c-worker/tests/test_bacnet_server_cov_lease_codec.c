@@ -80,7 +80,9 @@ static void test_station_lease_to_routed_bacnet_ip_cov_notification(void)
     assert(delivery_id == 45u);
     assert(confirmed == 1);
     assert(destination.net == 2001u);
-    assert(destination.len == 0u);
+    assert(destination.len == 6u);
+    assert(destination.adr[0] == 192u && destination.adr[1] == 0u
+        && destination.adr[2] == 2u && destination.adr[3] == 42u);
     assert(destination.mac_len == 6u);
     assert(destination.mac[0] == 192u && destination.mac[1] == 0u
         && destination.mac[2] == 2u && destination.mac[3] == 42u);
@@ -114,7 +116,8 @@ static void test_station_lease_to_mstp_cov_notification(void)
     assert(delivery_id == 44u);
     assert(confirmed == 1);
     assert(destination.net == 2001u);
-    assert(destination.len == 0u);
+    assert(destination.len == 1u);
+    assert(destination.adr[0] == 42u);
     assert(destination.mac_len == 1u);
     assert(destination.mac[0] == 42u);
     assert(notification.subscriberProcessIdentifier == 78u);
