@@ -53,6 +53,9 @@ static void test_transport_handle_contract_is_fail_closed(void)
     assert(avic_bacnet_network_ports_add(&ports, "ip/reserved", 65535,
         AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) ==
         AVIC_BACNET_PORTS_INVALID_NETWORK_NUMBER);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/zero-network", 0,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) ==
+        AVIC_BACNET_PORTS_INVALID_NETWORK_NUMBER);
 }
 
 static void test_disabled_port_is_retained_but_not_scheduled(void)
@@ -70,7 +73,7 @@ static void test_runtime_gate_rejects_registry_only_multiport_claims(void)
 {
     avic_bacnet_network_ports ports;
     avic_bacnet_network_ports_init(&ports);
-    assert(avic_bacnet_network_ports_add(&ports, "ip/default", 0,
+    assert(avic_bacnet_network_ports_add(&ports, "ip/default", 1,
         AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
         AVIC_BACNET_PORTS_OK);
@@ -84,7 +87,7 @@ static void test_runtime_gate_rejects_registry_only_multiport_claims(void)
     assert(avic_bacnet_network_ports_add(&ports, "ip/nonzero-network", 10,
         AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
-        AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
+        AVIC_BACNET_PORTS_OK);
 
     avic_bacnet_network_ports_init(&ports);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
@@ -114,7 +117,7 @@ static void test_capacity_is_bounded(void)
     avic_bacnet_network_ports_init(&ports);
     for (unsigned i = 0u; i < AVIC_BACNET_MAX_NETWORK_PORTS; ++i) {
         (void)snprintf(id, sizeof(id), "ip/port-%u", i);
-        assert(avic_bacnet_network_ports_add(&ports, id, (uint16_t)i,
+        assert(avic_bacnet_network_ports_add(&ports, id, (uint16_t)(i + 1u),
             AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
     }
     assert(avic_bacnet_network_ports_add(&ports, "ip/overflow", 1000,
