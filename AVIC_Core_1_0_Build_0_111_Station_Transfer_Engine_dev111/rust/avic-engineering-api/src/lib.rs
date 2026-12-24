@@ -3154,8 +3154,35 @@ async fn change_bacnet_device_ids(
             .and_then(|value| value.get("changed"))
             .and_then(serde_json::Value::as_array)
             .ok_or(ApiError::Unavailable)?;
-        if changed.len() != request.current_device_instances.len() {
+        let all_writes_acknowledged = result
+            .get("result")
+            .and_then(|value| value.get("all_writes_acknowledged"))
+            .and_then(serde_json::Value::as_bool)
+            .ok_or(ApiError::Unavailable)?;
+        let reconciliation_required = result
+            .get("result")
+            .and_then(|value| value.get("reconciliation_required"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if changed.len() > request.current_device_instances.len()
+            || (all_writes_acknowledged
+                && changed.len() != request.current_device_instances.len())
+            || (!all_writes_acknowledged && !reconciliation_required)
+        {
             return Err(ApiError::Unavailable);
+        }
+        if changed.is_empty() {
+            return Ok(serde_json::json!({
+                "project_id": project_id,
+                "station_id": station_id,
+                "driver_id": driver_id,
+                "worker_id": result.get("worker_id"),
+                "runtime_generation": result.get("runtime_generation"),
+                "change": result.get("result"),
+                "all_writes_acknowledged": false,
+                "reconciliation_required": true,
+                "station_configuration_committed": false
+            }));
         }
 
         for change in changed {
@@ -3308,6 +3335,8 @@ async fn change_bacnet_device_ids(
             "worker_id": result.get("worker_id"),
             "runtime_generation": result.get("runtime_generation"),
             "change": result.get("result"),
+            "all_writes_acknowledged": all_writes_acknowledged,
+            "reconciliation_required": reconciliation_required,
             "station_configuration_committed": true
         }))
     });
