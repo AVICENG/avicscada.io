@@ -5887,6 +5887,13 @@ pub(crate) struct PendingBacnetClientCovStatus {
     deadline: std::time::Instant,
 }
 
+fn bacnet_cov_status_error_is_retryable(error: &str) -> bool {
+    // A lost Host/Worker IPC response does not prove that the remote BACnet
+    // transaction failed. Keep its request ID and poll again until its bounded
+    // deadline; terminal protocol/identity errors still fail closed.
+    error == "bacnet_point_worker_command_failed"
+}
+
 /// Dispatch one bounded slice of Station-owned client COV work. Pending TSM
 /// transactions are polled once per Host cycle; no per-subscription sleep or
 /// long wait can stall the Supervisor owner loop.
@@ -6057,6 +6064,13 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
                         );
                     }
                 }
+            }
+            Err(error) if bacnet_cov_status_error_is_retryable(error) => {
+                // The C Worker may have completed the APDU even if the status
+                // frame was lost. Retain the same Station request correlation
+                // and retry the read; never issue a duplicate subscription just
+                // because one status RPC failed transiently.
+                remaining.push(transaction);
             }
             Err(error) => {
                 failed += 1;
@@ -9149,6 +9163,19 @@ mod tests {
         assert!(!bacnet_cov_status_request_matches(
             &serde_json::json!({"request_id": "17", "state": "pending"}),
             17,
+        ));
+    }
+
+    #[test]
+    fn cov_status_ipc_transport_failure_is_retried_without_failing_intent() {
+        assert!(bacnet_cov_status_error_is_retryable(
+            "bacnet_point_worker_command_failed"
+        ));
+        assert!(!bacnet_cov_status_error_is_retryable(
+            "bacnet_cov_subscription_status_invalid"
+        ));
+        assert!(!bacnet_cov_status_error_is_retryable(
+            "bacnet_cov_status_correlation_mismatch"
         ));
     }
 
