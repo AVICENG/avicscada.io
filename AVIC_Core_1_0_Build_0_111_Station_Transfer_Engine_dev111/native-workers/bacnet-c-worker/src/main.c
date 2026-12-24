@@ -123,7 +123,7 @@ typedef struct {
     int initialized, supervisor_handshake, configured, started, stopping;
     avic_bacnet_telemetry_publisher *telemetry;
     char host[64];
-    unsigned port, local_port, device_instance, timeout_ms;
+    unsigned port, local_port, network_number, device_instance, timeout_ms;
     avic_bacnet_network_ports network_ports;
     avic_bacnet_network_layer network_layer;
     avic_bacnet_network_link ip_network_link;
@@ -153,7 +153,8 @@ static void dispatch_bacnet_network_npdu(
         return;
     }
     result = avic_bacnet_network_layer_receive(
-        &active_network_worker->network_layer, 0u,
+        &active_network_worker->network_layer,
+        (uint16_t)active_network_worker->network_number,
         source, npdu, npdu_length);
     if (result != AVIC_BACNET_NETWORK_OK) {
         fprintf(stderr, "BACnet Network Layer dropped NPDU: %s\n",
@@ -546,7 +547,7 @@ static int object_has_only_keys(json_t *object,
 
 static int valid_bacnet_ip_config_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "protocol", "host", "port", "local_port", "device_instance", "timeout_ms",
+        "protocol", "host", "port", "local_port", "network_number", "device_instance", "timeout_ms",
         "data_plane", "point_bindings"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
@@ -1185,7 +1186,8 @@ static int start_stack(worker_t *w) {
     avic_bacnet_network_layer_init(
         &w->network_layer, bacnet_network_deliver_to_station, w);
     if (avic_bacnet_network_layer_add_port(
-            &w->network_layer, 0u, avic_bacnet_network_link_send,
+            &w->network_layer, (uint16_t)w->network_number,
+            avic_bacnet_network_link_send,
             &w->ip_network_link) != AVIC_BACNET_NETWORK_OK) {
         datalink_cleanup();
         return 0;
@@ -6044,14 +6046,15 @@ static int process(worker_t *w,json_t *r) {
             w->configured = 0;
             avic_bacnet_telemetry_publisher_destroy(w->telemetry);
             w->telemetry = NULL;
-            const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,dev,to;
+            const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,network_number,dev,to;
             if(!valid_bacnet_ip_config_keys(p)||
                !proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
                !intval(p,"port",&port)||port<1||port>65535||
                !intval(p,"local_port",&local_port)||local_port<1||local_port>65535||
+               !intval(p,"network_number",&network_number)||network_number<1||network_number>AVIC_BACNET_MAX_NETWORK_NUMBER||
                !intval(p,"device_instance",&dev)||dev<0||dev>BACNET_MAX_INSTANCE||
                !intval(p,"timeout_ms",&to)||to<100||to>30000){
-                out=error_payload("INVALID_CONFIGURATION","Expected bacnet-ip, IPv4 endpoint, remote port, local_port, device_instance and timeout_ms 100..30000");
+                out=error_payload("INVALID_CONFIGURATION","Expected bacnet-ip, IPv4 endpoint, remote/local UDP ports, positive network_number, device_instance and timeout_ms 100..30000");
             }else{BACNET_ADDRESS endpoint={0};
                 if (!parse_ipv4(host,(unsigned)port,&endpoint)) {
                     out=error_payload("INVALID_CONFIGURATION","BACnet/IP host must be a valid IPv4 address");
@@ -6067,7 +6070,7 @@ static int process(worker_t *w,json_t *r) {
                         avic_bacnet_network_ports_init(&w->network_ports);
                         avic_bacnet_ports_status port_status =
                             avic_bacnet_network_ports_add(&w->network_ports,
-                                "ip/default", 0u, AVIC_BACNET_PORT_IP,
+                                "ip/default", (uint16_t)network_number, AVIC_BACNET_PORT_IP,
                                 (intptr_t)-1, 1u);
                         if (port_status != AVIC_BACNET_PORTS_OK) {
                             avic_bacnet_telemetry_publisher_destroy(w->telemetry);
@@ -6075,7 +6078,7 @@ static int process(worker_t *w,json_t *r) {
                             out = error_payload("BACNET_NETWORK_PORT_INVALID",
                                 avic_bacnet_ports_status_string(port_status));
                         } else {
-                            strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
+                            strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->network_number=(unsigned)network_number;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
                             out_kind="configured";out=json_pack("{s:b,s:s,s:b,s:i}",
                                 "configured",1,"protocol","bacnet-ip",
                                 "telemetry_enabled",telemetry_configured == 1,
