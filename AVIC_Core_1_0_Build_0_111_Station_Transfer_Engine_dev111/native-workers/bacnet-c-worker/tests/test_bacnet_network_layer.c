@@ -274,8 +274,8 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
     assert(decoded_source.net == 100u);
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
     assert(decoded_data.hop_count == 4u);
-    assert(avic_bacnet_network_layer_remove_route(&layer, 400u)
-        == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_port_enabled(
+        &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 0u);
 }
 
