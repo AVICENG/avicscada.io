@@ -30,13 +30,28 @@ static size_t event_count;
 static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
 {
     if (!left || !right || left->len > MAX_MAC_LEN || right->len > MAX_MAC_LEN ||
-        left->mac_len > MAX_MAC_LEN || right->mac_len > MAX_MAC_LEN) {
+        left->mac_len > MAX_MAC_LEN || right->mac_len > MAX_MAC_LEN ||
+        left->net != right->net) {
         return 0;
     }
-    return left->net == right->net && left->len == right->len &&
-        left->mac_len == right->mac_len &&
-        memcmp(left->adr, right->adr, left->len) == 0 &&
-        memcmp(left->mac, right->mac, left->mac_len) == 0;
+
+    /* For routed peers the NPDU source is SNET/SADR while the datalink MAC
+     * identifies the previous-hop router. Correlate by the routed address,
+     * not by that router's MAC. Direct peers still match their link MAC. */
+    if (left->len != 0u && right->len != 0u) {
+        return left->len == right->len
+            && memcmp(left->adr, right->adr, left->len) == 0;
+    }
+    if (left->len != 0u) {
+        return left->len == right->mac_len
+            && memcmp(left->adr, right->mac, left->len) == 0;
+    }
+    if (right->len != 0u) {
+        return right->len == left->mac_len
+            && memcmp(right->adr, left->mac, right->len) == 0;
+    }
+    return left->mac_len == right->mac_len
+        && memcmp(left->mac, right->mac, left->mac_len) == 0;
 }
 
 static size_t pending_count(void)
