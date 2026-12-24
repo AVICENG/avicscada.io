@@ -5917,7 +5917,11 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
         ) {
             Ok(_) => {
                 dispatched += 1;
-                pending.push((command.request_id, operation.to_owned(), u64::from(command.key.device_instance)));
+                pending.push((
+                    command.request_id,
+                    operation.to_owned(),
+                    u64::from(command.key.device_instance),
+                ));
             }
             Err(error) => {
                 failed += 1;
