@@ -15126,7 +15126,7 @@ mod bacnet_mstp_serial_manifest_tests {
         });
         let mut config = serde_json::Map::new();
         let endpoints = merge_signed_mstp_ports_config(&mut config, &serial).unwrap();
-        assert_eq!(endpoints, ["/dev/ttyS4", "/dev/ttyS5"]);
+        assert_eq!(endpoints, vec!["/dev/ttyS4".to_owned(), "/dev/ttyS5".to_owned()]);
         assert_eq!(config["ports"][0]["port_id"], "port-0");
         assert_eq!(config["ports"][1]["port_id"], "port-1");
         assert_eq!(config["ports"][0]["serial_port"], "/dev/ttyS4");
