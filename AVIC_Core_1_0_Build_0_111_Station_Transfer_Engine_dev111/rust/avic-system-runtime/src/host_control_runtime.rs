@@ -1702,6 +1702,12 @@ mod tests {
             ]),
             Err(HostControlSubmitError::InvalidPayload)
         ));
+        assert!(client
+            .submit_bacnet_point_write_batch_for_principal(vec![make_request(
+                "valid-present-value",
+                u64::from(u32::MAX),
+            )])
+            .is_ok());
         runtime.shutdown().unwrap();
     }
 
