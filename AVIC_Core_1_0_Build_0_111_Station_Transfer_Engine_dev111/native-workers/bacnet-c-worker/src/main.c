@@ -1393,6 +1393,7 @@ static int start_stack(worker_t *w) {
         if (avic_mstp_dlmstp_port_start(
                 &port->session, port->inherited_handle, w->generation,
                 &port->session.config) != AVIC_MSTP_SERIAL_OK) {
+            avic_mstp_dlmstp_port_stop(&port->session, w->generation);
             for (size_t j = 0u; j < i; ++j) {
                 avic_mstp_dlmstp_port_stop(
                     &w->mstp_ports[j].session, w->generation);
