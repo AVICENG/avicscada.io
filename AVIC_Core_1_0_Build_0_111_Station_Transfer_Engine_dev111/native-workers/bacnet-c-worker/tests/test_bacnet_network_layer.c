@@ -625,7 +625,7 @@ static void test_port_start_advertises_other_networks_and_its_network_number(voi
     capture_t capture;
     BACNET_ADDRESS next_hop, decoded_destination, decoded_source;
     BACNET_NPDU_DATA decoded_data;
-    uint16_t offset;
+    int offset;
     memset(&capture, 0, sizeof(capture));
     memset(&next_hop, 0, sizeof(next_hop));
     next_hop.mac_len = 1u;
@@ -642,7 +642,7 @@ static void test_port_start_advertises_other_networks_and_its_network_number(voi
         == AVIC_BACNET_NETWORK_OK);
     assert(capture.sends == 2u);
     assert(capture.first_destination.mac_len == 0u);
-    offset = (uint16_t)bacnet_npdu_decode(capture.first_npdu,
+    offset = bacnet_npdu_decode(capture.first_npdu,
         capture.first_npdu_length, &decoded_destination,
         &decoded_source, &decoded_data);
     assert(offset > 0);
@@ -653,7 +653,7 @@ static void test_port_start_advertises_other_networks_and_its_network_number(voi
     assert(capture.first_npdu[offset + 2u] == 1u);
     assert(capture.first_npdu[offset + 3u] == 144u);
 
-    offset = (uint16_t)bacnet_npdu_decode(capture.npdu,
+    offset = bacnet_npdu_decode(capture.npdu,
         capture.npdu_length, &decoded_destination,
         &decoded_source, &decoded_data);
     assert(offset > 0);
