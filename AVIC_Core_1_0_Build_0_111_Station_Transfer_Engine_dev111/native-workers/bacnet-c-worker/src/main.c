@@ -153,7 +153,7 @@ static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
 static uint16_t active_receive_network;
 
-static uint16_t datalink_receive(
+static uint16_t worker_datalink_receive(
     BACNET_ADDRESS *source, uint8_t *npdu, uint16_t capacity,
     unsigned timeout_ms)
 {
