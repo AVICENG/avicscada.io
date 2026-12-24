@@ -632,6 +632,7 @@ pub(crate) mod signature_tests {
             point_ids: vec!["ahu.sat".into()],
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
@@ -862,6 +863,7 @@ mod tests {
             point_ids: point_ids.iter().map(|value| (*value).to_owned()).collect(),
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
@@ -912,6 +914,7 @@ mod tests {
             point_ids: vec!["ahu.sat".into()],
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
