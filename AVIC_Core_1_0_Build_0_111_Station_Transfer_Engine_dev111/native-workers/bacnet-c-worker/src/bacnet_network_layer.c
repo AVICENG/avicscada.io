@@ -838,6 +838,9 @@ static avic_bacnet_network_result reply_network_reject(
     memset(&reply_destination, 0, sizeof(reply_destination));
     if (decoded_source->net != 0u && decoded_source->len != 0u) {
         reply_destination = *decoded_source;
+        reply_destination.mac_len = decoded_source->len;
+        memcpy(reply_destination.mac, decoded_source->adr,
+            decoded_source->len);
     } else {
         reply_destination.net = ingress_network;
         reply_destination.mac_len = link_source->mac_len;
