@@ -2703,6 +2703,23 @@ struct BacnetPriorityReadback {
     observed_at_ns: u64,
 }
 
+/// A Priority_Array proof is valid only when every read came from the exact
+/// active Worker session generation. Equal artifact generations alone are not
+/// sufficient to join observations across a Worker restart.
+fn validate_bacnet_priority_readback_identity(
+    readback: &BacnetPriorityReadback,
+    expected_worker_id: &str,
+    expected_runtime_generation: u64,
+) -> Result<(), &'static str> {
+    if expected_worker_id.trim().is_empty() || readback.worker_id != expected_worker_id {
+        return Err("bacnet_priority_recovery_readback_worker_mismatch");
+    }
+    if expected_runtime_generation == 0 || readback.generation != expected_runtime_generation {
+        return Err("bacnet_priority_worker_generation_changed");
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn read_bacnet_priority_slot(
     supervisor: &mut crate::WorkerSupervisor,
@@ -2857,6 +2874,11 @@ fn reconcile_bacnet_priority_before_write(
         0,
         timeout_ms,
     )?;
+    validate_bacnet_priority_readback_identity(
+        &array_length,
+        active.worker_id(),
+        worker_binding.generation,
+    )?;
     let generation = array_length.generation;
     if array_length
         .typed_value
@@ -2884,9 +2906,11 @@ fn reconcile_bacnet_priority_before_write(
         u64::from(transition.requested_priority),
         timeout_ms,
     )?;
-    if requested_readback.generation != generation {
-        return Err("bacnet_priority_worker_generation_changed");
-    }
+    validate_bacnet_priority_readback_identity(
+        &requested_readback,
+        active.worker_id(),
+        generation,
+    )?;
     let mut observations = vec![crate::bacnet_priority::PrioritySlotObservation {
         priority: transition.requested_priority,
         typed_value: requested_readback.typed_value.clone(),
@@ -2908,9 +2932,11 @@ fn reconcile_bacnet_priority_before_write(
             u64::from(previous_priority),
             timeout_ms,
         )?;
-        if previous_readback.generation != generation {
-            return Err("bacnet_priority_worker_generation_changed");
-        }
+        validate_bacnet_priority_readback_identity(
+            &previous_readback,
+            active.worker_id(),
+            generation,
+        )?;
         observations.push(crate::bacnet_priority::PrioritySlotObservation {
             priority: previous_priority,
             typed_value: previous_readback.typed_value,
@@ -7762,6 +7788,28 @@ mod tests {
         assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
             &changed, CommandPriority::Operator, 16, 100, true).unwrap_err().reason,
             crate::command_admission::AdmissionDenial::InterlockNotPermissive);
+    }
+
+    #[test]
+    fn priority_array_recovery_requires_one_exact_worker_and_runtime_generation() {
+        let readback = BacnetPriorityReadback {
+            generation: 44,
+            typed_value: serde_json::json!({"value_type":"null","value":null}),
+            worker_id: "bacnet-worker-a".into(),
+            sequence: 12,
+            observed_at_ns: 900,
+        };
+        assert!(validate_bacnet_priority_readback_identity(
+            &readback, "bacnet-worker-a", 44
+        ).is_ok());
+        assert_eq!(
+            validate_bacnet_priority_readback_identity(&readback, "bacnet-worker-b", 44),
+            Err("bacnet_priority_recovery_readback_worker_mismatch")
+        );
+        assert_eq!(
+            validate_bacnet_priority_readback_identity(&readback, "bacnet-worker-a", 45),
+            Err("bacnet_priority_worker_generation_changed")
+        );
     }
 
     #[test]
