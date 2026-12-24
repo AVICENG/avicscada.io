@@ -1337,6 +1337,14 @@ pub fn provision_driver_instance_transaction(
         (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, _) => {
             return Err("driver_instance_serial_config_missing");
         }
+        (DriverProtocol::BacnetIp, Some(config))
+            if config
+                .get("ports")
+                .and_then(Value::as_array)
+                .is_some_and(|ports| !ports.is_empty() && ports.len() < u8::MAX as usize) => {}
+        (DriverProtocol::BacnetIp, Some(_)) => {
+            return Err("driver_instance_serial_config_invalid");
+        }
         (_, None) => {}
         (_, Some(_)) => return Err("driver_instance_unexpected_serial_config"),
     }
