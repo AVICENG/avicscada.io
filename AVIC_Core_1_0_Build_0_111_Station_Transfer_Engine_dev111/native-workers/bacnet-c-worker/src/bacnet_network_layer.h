@@ -16,6 +16,8 @@ extern "C" {
 #define AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES 128u
 #define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS 1000u
 #define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_LIFETIME_MS 60000u
+#define AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_NPDUS 32u
+#define AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS 5000u
 
 typedef int (*avic_bacnet_network_send_fn)(
     void *context, const BACNET_ADDRESS *link_destination,
@@ -47,6 +49,14 @@ typedef struct avic_bacnet_network_discovery {
     unsigned used;
 } avic_bacnet_network_discovery;
 
+typedef struct avic_bacnet_pending_npdu {
+    uint16_t destination_network;
+    uint16_t npdu_length;
+    uint64_t queued_at_ms;
+    unsigned used;
+    uint8_t npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+} avic_bacnet_pending_npdu;
+
 typedef struct avic_bacnet_network_layer {
     avic_bacnet_network_layer_port ports[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS];
     size_t port_count;
@@ -54,6 +64,8 @@ typedef struct avic_bacnet_network_layer {
     size_t route_count;
     avic_bacnet_network_discovery discoveries[AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES];
     size_t discovery_count;
+    avic_bacnet_pending_npdu pending[AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_NPDUS];
+    size_t pending_count;
     avic_bacnet_network_deliver_fn deliver;
     void *deliver_context;
     /* Monotonic clock supplied by the owning Worker event loop. */
