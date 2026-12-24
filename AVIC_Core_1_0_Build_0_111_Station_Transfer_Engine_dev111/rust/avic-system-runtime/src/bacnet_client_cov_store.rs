@@ -484,6 +484,28 @@ mod tests {
         let _ = fs::remove_file(path.with_extension("client-cov.lock"));
     }
 
+
+    #[test]
+    fn client_cov_journal_persists_configured_increment() {
+        let path = path("increment");
+        let mut configured = intent(false);
+        configured.cov_increment = Some(
+            crate::bacnet_client_cov::CovIncrement::new(0.125).unwrap()
+        );
+        {
+            let (mut store, recovered) =
+                BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            assert!(recovered.is_empty());
+            store.persist(&[configured.clone()]).unwrap();
+        }
+        let (store, recovered) =
+            BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        assert_eq!(recovered, vec![configured]);
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("client-cov.lock"));
+    }
+
     #[test]
     fn client_cov_journal_truncates_only_a_torn_final_record() {
         let path = path("torn");
