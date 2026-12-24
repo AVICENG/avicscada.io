@@ -175,10 +175,21 @@ fn merge_signed_mstp_ports_config(
     for (index, port) in ports.iter().enumerate() {
         let mut normalized = serde_json::Map::new();
         let endpoint = merge_signed_mstp_config(&mut normalized, port)?;
+        let network_number = port
+            .get("network_number")
+            .and_then(Value::as_u64)
+            .filter(|number| (1..=65_534).contains(number))
+            .ok_or("driver_instance_serial_network_number_invalid")?;
         if endpoints.iter().any(|existing| existing == &endpoint) {
             return Err("driver_instance_serial_endpoint_duplicate");
         }
+        if normalized_ports.iter().any(|existing: &Value| {
+            existing.get("network_number").and_then(Value::as_u64) == Some(network_number)
+        }) {
+            return Err("driver_instance_serial_network_number_duplicate");
+        }
         endpoints.push(endpoint);
+        normalized.insert("network_number".to_owned(), Value::from(network_number));
         normalized.insert("port_id".to_owned(), Value::String(format!("port-{index}")));
         normalized_ports.push(Value::Object(normalized));
     }
@@ -1628,8 +1639,10 @@ impl StagedStartDriverInstance {
 
         let serial_endpoints = if matches!(
             protocol,
-            DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp
-        ) {
+            DriverProtocol::ModbusRtu
+                | DriverProtocol::BacnetMstp
+                | DriverProtocol::BacnetIp
+        ) && (protocol != DriverProtocol::BacnetIp || manifest.serial_config.is_some()) {
             let serial = manifest
                 .serial_config
                 .as_ref()
@@ -1640,14 +1653,16 @@ impl StagedStartDriverInstance {
                 .as_mut()
                 .and_then(Value::as_object_mut)
                 .ok_or("driver_instance_staged_start_input_invalid")?;
-            if protocol == DriverProtocol::BacnetMstp {
+            if matches!(protocol, DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp) {
                 if serial
                     .as_object()
                     .is_some_and(|object| object.contains_key("ports"))
                 {
                     Some(merge_signed_mstp_ports_config(config, serial)?)
-                } else {
+                } else if protocol == DriverProtocol::BacnetMstp {
                     Some(vec![merge_signed_mstp_config(config, serial)?])
+                } else {
+                    return Err("driver_instance_serial_config_invalid");
                 }
             } else {
                 Some(vec![merge_signed_serial_config(config, serial)?])
@@ -1659,7 +1674,9 @@ impl StagedStartDriverInstance {
             None
         };
         let start_result = match serial_endpoints.as_deref() {
-            Some(endpoints) if protocol == DriverProtocol::BacnetMstp && endpoints.len() > 1 => {
+            Some(endpoints)
+                if matches!(protocol, DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp)
+                    && endpoints.len() > 1 => {
                 supervisor.start_deferred_for_verified_artifact_with_serial_endpoints(
                     &manifest.verified_identity,
                     &manifest.manifest_id,
