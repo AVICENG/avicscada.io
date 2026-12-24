@@ -493,8 +493,7 @@ impl TreeIndex {
                     port_node.bacnet_port_id = Some(port.identity.port_id.clone());
                     port_node.bacnet_port_transport = Some(port.transport);
                     port_node.bacnet_port_enabled = Some(port.enabled);
-                    port_node.bacnet_port_network_number =
-                        Some(port.identity.network_number);
+                    port_node.bacnet_port_network_number = Some(port.identity.network_number);
                     self.add(port_node);
                 }
             }
