@@ -1729,7 +1729,7 @@ mod tests {
         let engineer_principal = store.principal_for_user("user-1").unwrap();
         assert_eq!(
             engineer_principal.require_bacnet_lease_authority(
-                "install-A",
+                "installation-1",
                 "project-A",
                 "station-A"
             ),
