@@ -90,6 +90,28 @@ codec test checks the encoded/decoded increment. Linux and Windows CI for the
 current branch revision remain pending; the Niagara compliance row stays
 Not verified until those checks complete.
 
+## Inbound COV notification admission
+
+The C Worker now maintains a bounded 255-entry notification allowlist that is
+separate from the transient TSM transaction table. A Subscribe/renew entry is
+installed only after the matching remote SimpleACK; an unsubscribe entry is
+removed only after its SimpleACK. Worker stop clears the volatile allowlist,
+and Station restart reconciliation repopulates it by replaying durable intent.
+
+Before publishing COV values to Station telemetry, the Worker requires the
+source BACnet address, initiating device instance, subscriber process ID,
+monitored object, and property/array reference to match an acknowledged
+subscription. Object subscriptions admit Present_Value and Status_Flags;
+property subscriptions admit the exact monitored property/index plus
+Status_Flags. Unsolicited, stale, wrong-process, wrong-object, wrong-property
+and wrong-source notifications are dropped before quality or value updates.
+
+A dedicated C test covers source/process/object/property/index mismatch,
+Status_Flags handling, object subscriptions, unsubscribe removal, capacity,
+and reset behavior. The test is part of the BACnet C Worker CTest suite.
+Linux and Windows execution is still required before claiming this gate
+verified.
+
 ## Client desired-state WAL — release blocker
 
 The current `BacnetClientCovJournalStore` is a separate Station-owned journal
