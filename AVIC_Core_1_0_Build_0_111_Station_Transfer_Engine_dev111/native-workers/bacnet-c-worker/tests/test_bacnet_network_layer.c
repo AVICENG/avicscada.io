@@ -1615,6 +1615,32 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     assert(layer.pending_count == 0u);
     assert(ingress_capture.sends == 3u);
 
+    /* A subsequent empty IRT request returns the learned portInfo bytes. */
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(initialize, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    initialize[header_length] = 0u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, initialize,
+        (uint16_t)(header_length + 1u)) == AVIC_BACNET_NETWORK_OK);
+    assert(ingress_capture.sends == 4u);
+    offset = bacnet_npdu_decode(ingress_capture.npdu,
+        ingress_capture.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_INIT_RT_TABLE_ACK);
+    assert(ingress_capture.npdu[offset] == 2u);
+    /* Direct network 100 is first; DNET 400 retains one 0x55 portInfo byte. */
+    assert(ingress_capture.npdu[offset + 1u] == 0u &&
+        ingress_capture.npdu[offset + 2u] == 100u);
+    assert(ingress_capture.npdu[offset + 4u] == 0u);
+    assert(ingress_capture.npdu[offset + 5u] == 0x01u &&
+        ingress_capture.npdu[offset + 6u] == 0x90u);
+    assert(ingress_capture.npdu[offset + 8u] == 1u);
+    assert(ingress_capture.npdu[offset + 9u] == 0x55u);
+
     /* Truncated Initialize-Routing-Table entries are rejected atomically. */
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
