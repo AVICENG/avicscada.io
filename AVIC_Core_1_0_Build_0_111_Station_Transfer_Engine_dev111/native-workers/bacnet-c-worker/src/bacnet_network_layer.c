@@ -223,6 +223,7 @@ static avic_bacnet_network_route *find_route(
             layer->now_ms >= route->busy_until_ms) {
             route->router_status = AVIC_BACNET_ROUTER_AVAILABLE;
             route->busy_until_ms = 0u;
+            forget_route_discovery(layer, route->destination_network);
         }
         if (route->enabled != 0u &&
             route->router_status == AVIC_BACNET_ROUTER_AVAILABLE &&
