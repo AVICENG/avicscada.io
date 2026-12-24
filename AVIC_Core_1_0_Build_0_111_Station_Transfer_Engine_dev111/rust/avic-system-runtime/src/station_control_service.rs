@@ -412,6 +412,7 @@ pub struct StationRuntimeControlClient {
 
 /// Adapter used by Rust Host provisioning. It exposes only bounded
 /// owner-thread commands and never grants access to mutable Runtime state.
+#[derive(Clone)]
 pub struct HostStationRuntimeControlAdapter {
     client: StationRuntimeControlClient,
     timeout: Duration,
