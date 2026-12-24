@@ -358,6 +358,10 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
     assert(ip.sends == 6u && mstp.sends == 5u);
     assert(layer.discovery_count == 1u);
+    assert(layer.pending_count == 1u);
+    (void)avic_bacnet_network_layer_purge_expired(
+        &layer, 73000u, 24u * 60u * 60u * 1000u);
+    assert(layer.pending_count == 0u);
 }
 
 static void test_transit_unknown_dnet_requests_router_discovery(void)
