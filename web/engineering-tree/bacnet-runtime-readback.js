@@ -11,7 +11,8 @@ export function bacnetRuntimeReadbackMatches(snapshot, pointId, expectedValue, b
   if (!snapshot || !Array.isArray(snapshot.points) || !baseline
       || snapshot.generation !== baseline.generation) return false;
   const sample = snapshot.points.find(point => point?.point_id === pointId)?.value;
-  if (!sample || !Number.isSafeInteger(sample.sequence) || sample.sequence <= baseline.sequence) {
+  if (!sample || !Number.isSafeInteger(sample.sequence) || sample.sequence <= baseline.sequence
+      || sample.generation !== baseline.generation || sample.quality !== "Good") {
     return false;
   }
   const actual = sample.value;
