@@ -1090,7 +1090,11 @@ static void cov_unconfirmed_notification_handler(
 
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
-    if (avic_bacnet_network_ports_enabled_count(&w->network_ports) == 0u)
+    /* Do not report RUNNING for registry entries that dlenv_init() cannot
+     * instantiate. Until the shared Niagara NetworkLayer is wired, this
+     * Worker supports exactly one enabled BACnet/IP port on network 0. */
+    if (avic_bacnet_network_ports_validate_ip_runtime(&w->network_ports) !=
+        AVIC_BACNET_PORTS_OK)
         return 0;
     snprintf(local_port, sizeof(local_port), "%u", w->local_port);
     snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
@@ -6028,6 +6032,10 @@ static int process(worker_t *w,json_t *r) {
         }
     } else if(!strcmp(kind,"start")){
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
+        else if (avic_bacnet_network_ports_validate_ip_runtime(&w->network_ports) !=
+            AVIC_BACNET_PORTS_OK)
+            out=error_payload("BACNET_NETWORK_TOPOLOGY_UNSUPPORTED",
+                "This C Worker build can start only one enabled BACnet/IP port on network 0; multi-port IP/MS-TP requires the shared Niagara NetworkLayer");
         else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED","BACnet/IP datalink initialization failed");
         else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",1);}
     } else if(!strcmp(kind,"who_has")){
