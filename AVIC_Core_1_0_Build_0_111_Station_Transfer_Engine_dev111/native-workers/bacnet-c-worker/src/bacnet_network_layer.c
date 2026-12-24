@@ -17,6 +17,18 @@ static avic_bacnet_network_layer_port *find_port(
     return NULL;
 }
 
+static avic_bacnet_network_layer_port *find_port_any(
+    avic_bacnet_network_layer *layer, uint16_t network_number)
+{
+    if (layer == NULL) return NULL;
+    for (size_t i = 0u; i < layer->port_count; ++i) {
+        avic_bacnet_network_layer_port *port = &layer->ports[i];
+        if (port->network_number == network_number)
+            return port;
+    }
+    return NULL;
+}
+
 void avic_bacnet_network_layer_init(
     avic_bacnet_network_layer *layer,
     avic_bacnet_network_deliver_fn deliver,
@@ -98,7 +110,10 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
         next_hop->mac_len == 0u || next_hop->mac_len > MAX_MAC_LEN ||
         find_port(layer, egress_network) == NULL)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
-    if (find_port(layer, destination_network) != NULL)
+    /* A configured local network remains directly connected while its
+     * port is disabled. Never let a learned remote route shadow that DNET;
+     * otherwise re-enabling the port creates an ambiguous router table. */
+    if (find_port_any(layer, destination_network) != NULL)
         return AVIC_BACNET_NETWORK_DUPLICATE_NETWORK;
     for (size_t i = 0u; i < layer->route_count; ++i) {
         avic_bacnet_network_route *route = &layer->routes[i];
