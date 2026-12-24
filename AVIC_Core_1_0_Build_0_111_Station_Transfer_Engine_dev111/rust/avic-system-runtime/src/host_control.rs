@@ -3750,6 +3750,23 @@ fn run_bacnet_point_write_command_once(
         )
         .map_err(|_| "station_runtime_bacnet_command_snapshot_unavailable")?
         .ok_or("station_runtime_bacnet_command_snapshot_missing")?;
+    // The Host manifest and the live Station model are independent trusted
+    // inputs. Require an exact three-way match (Host request, signed artifact
+    // binding, Station ProxyExt) before admitting a physical command. This
+    // prevents a stale or cross-generation Station model from redirecting a
+    // valid exported Server Point to another controller object.
+    if station_owned_point.station_id != station_id
+        || station_owned_point.point_id != point_id
+        || station_owned_point.generation != record.prepared.artifact_generation
+        || !station_owned_point.proxy.is_valid()
+        || station_owned_point.proxy.device_instance != device_instance
+        || u64::from(station_owned_point.proxy.object_type) != object_type
+        || u64::from(station_owned_point.proxy.object_instance) != object_instance
+        || u64::from(station_owned_point.proxy.property_id) != property_id
+        || station_owned_point.proxy.array_index.is_some()
+    {
+        return Err("bacnet_write_station_proxy_manifest_mismatch");
+    }
     let admission = PointCommandAdmissionContext {
         lease: admission_lease,
         arbitration,
