@@ -192,34 +192,6 @@ static void test_global_broadcast_hop_one_is_local_only(void)
 
 
 
-static void test_global_broadcast_hop_one_is_local_only(void)
-{
-    avic_bacnet_network_layer layer;
-    capture_t egress;
-    delivery_capture_t delivered;
-    BACNET_ADDRESS ingress_source;
-    uint8_t packet[32];
-    const uint8_t apdu[] = { 0x10u };
-    memset(&egress, 0, sizeof(egress));
-    memset(&delivered, 0, sizeof(delivered));
-    memset(&ingress_source, 0, sizeof(ingress_source));
-    ingress_source.mac_len = 1u;
-    ingress_source.mac[0] = 7u;
-    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
-    assert(avic_bacnet_network_layer_add_port(
-        &layer, 100u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
-    assert(avic_bacnet_network_layer_add_port(
-        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
-    uint16_t length = make_npdu(packet, sizeof(packet),
-        BACNET_BROADCAST_NETWORK, 0xffu, 1u, apdu, sizeof(apdu));
-    assert(avic_bacnet_network_layer_receive(
-        &layer, 100u, &ingress_source, packet, length)
-        == AVIC_BACNET_NETWORK_OK);
-    assert(delivered.deliveries == 1u);
-    assert(egress.sends == 0u);
-}
-
-
 static void test_local_apdu_is_delivered_with_ingress_network(void)
 {
     avic_bacnet_network_layer layer;
@@ -332,12 +304,6 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
     assert(decoded_source.net == 100u);
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
     assert(decoded_data.hop_count == 4u);
-    uint16_t one_hop_length = make_npdu(request, sizeof(request),
-        400u, 12u, 1u, apdu, sizeof(apdu));
-    assert(avic_bacnet_network_layer_receive(
-        &layer, 100u, &ingress_source, request, one_hop_length)
-        == AVIC_BACNET_NETWORK_HOP_LIMIT);
-    assert(egress.sends == 1u);
     uint16_t one_hop_length = make_npdu(request, sizeof(request),
         400u, 12u, 1u, apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
