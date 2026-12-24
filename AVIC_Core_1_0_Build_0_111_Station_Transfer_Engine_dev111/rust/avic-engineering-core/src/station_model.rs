@@ -852,7 +852,9 @@ pub fn validate_station_document(
             // Device may select a port contributed by another BACnet driver
             // on this same Network; transport choice never creates a second
             // Device/Point manager hierarchy.
-            let network_bacnet_ports: Vec<_> = network.drivers.iter()
+            let network_bacnet_ports: Vec<_> = network
+                .drivers
+                .iter()
                 .flat_map(|driver| driver.bacnet_ports.iter().cloned())
                 .collect();
             if !network_bacnet_ports.is_empty()
@@ -1569,7 +1571,9 @@ pub fn validate_station_document(
         }
         if let Some(port_id) = observation.port_id.as_deref() {
             if observation.protocol.0 != "bacnet"
-                || !network_bacnet_ports.iter().any(|port| port.identity.port_id == port_id)
+                || !network_bacnet_ports
+                    .iter()
+                    .any(|port| port.identity.port_id == port_id)
             {
                 return Err(StationModelError::UnknownBacnetPort {
                     entity_id: observation.id.clone(),
@@ -2520,20 +2524,17 @@ mod tests {
     #[test]
     fn multi_port_bacnet_discovery_observation_requires_port_provenance() {
         let mut document = fixture();
-        document.stations[0].networks[0].drivers[0].bacnet_ports = vec![
-            BacnetNetworkPort {
-                identity: crate::bacnet_port_contract::BacnetPortIdentity {
-                    network_id: "network-a".into(),
-                    port_id: "ip/uplink".into(),
-                    network_number: 100,
-                },
-                transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
-                enabled: true,
-                mstp: None,
+        document.stations[0].networks[0].drivers[0].bacnet_ports = vec![BacnetNetworkPort {
+            identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                network_id: "network-a".into(),
+                port_id: "ip/uplink".into(),
+                network_number: 100,
             },
-        ];
-        document.stations[0].networks[0].drivers[0].devices[0].port_id =
-            Some("ip/uplink".into());
+            transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+            enabled: true,
+            mstp: None,
+        }];
+        document.stations[0].networks[0].drivers[0].devices[0].port_id = Some("ip/uplink".into());
         document.discovery_inbox.push(DiscoveryObservation {
             id: "obs-port-required".into(),
             source_driver_id: "driver-a".into(),
@@ -2648,7 +2649,9 @@ mod tests {
             enabled: true,
             mstp: None,
         }];
-        document.stations[0].networks[0].drivers[0].bacnet_ports.clear();
+        document.stations[0].networks[0].drivers[0]
+            .bacnet_ports
+            .clear();
         document.stations[0].networks[0].drivers[0].devices[0].port_id =
             Some("ip/secondary".into());
         document.stations[0].networks[0].drivers.push(port_owner);
@@ -2673,11 +2676,14 @@ mod tests {
         let network = &mut station.networks[0];
         network.kind = NetworkKind::Bacnet;
         network.configuration = Some(NetworkConfiguration::Bacnet);
-        document.driver_catalog[0].supported_transports = vec![TransportKind::Ip, TransportKind::Serial];
+        document.driver_catalog[0].supported_transports =
+            vec![TransportKind::Ip, TransportKind::Serial];
 
         network.drivers[0].bacnet_ports = vec![BacnetNetworkPort {
             identity: crate::bacnet_port_contract::BacnetPortIdentity {
-                network_id: "network-a".into(), port_id: "ip/uplink".into(), network_number: 100,
+                network_id: "network-a".into(),
+                port_id: "ip/uplink".into(),
+                network_number: 100,
             },
             transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
             enabled: true,
@@ -2689,32 +2695,44 @@ mod tests {
         mstp_driver.id = "driver-b".into();
         mstp_driver.name = "BACnet MS/TP Port Binding".into();
         mstp_driver.transport = TransportBinding::Serial {
-            port_name: "/dev/ttyUSB0".into(), baud_rate: 38_400,
+            port_name: "/dev/ttyUSB0".into(),
+            baud_rate: 38_400,
         };
         mstp_driver.protocol_configuration = Some(DriverProtocolConfiguration::Unconfigured {
-            protocol_id: "bacnet".into(), transport: TransportKind::Serial,
+            protocol_id: "bacnet".into(),
+            transport: TransportKind::Serial,
         });
         mstp_driver.devices.clear();
         mstp_driver.bacnet_ports = vec![BacnetNetworkPort {
             identity: crate::bacnet_port_contract::BacnetPortIdentity {
-                network_id: "network-a".into(), port_id: "mstp/floor-1".into(), network_number: 200,
+                network_id: "network-a".into(),
+                port_id: "mstp/floor-1".into(),
+                network_number: 200,
             },
             transport: crate::bacnet_port_contract::BacnetPortTransport::Mstp,
             enabled: true,
             mstp: Some(crate::bacnet_port_contract::MstpPortConfig {
-                serial_port: "/dev/ttyUSB0".into(), baud_rate: 38_400,
+                serial_port: "/dev/ttyUSB0".into(),
+                baud_rate: 38_400,
                 node_role: crate::bacnet_port_contract::MstpNodeRole::Master,
-                station_mac: 10, max_master: 127, max_info_frames: 1,
-                direction_control: crate::bacnet_port_contract::Rs485DirectionControl::KernelManaged,
+                station_mac: 10,
+                max_master: 127,
+                max_info_frames: 1,
+                direction_control:
+                    crate::bacnet_port_contract::Rs485DirectionControl::KernelManaged,
             }),
         }];
         network.drivers.push(mstp_driver);
 
         document.discovery_inbox.push(DiscoveryObservation {
-            id: "obs-on-mstp".into(), source_driver_id: "driver-a".into(),
-            port_id: Some("mstp/floor-1".into()), protocol: ProtocolId("bacnet".into()),
-            protocol_address: "device:2002".into(), origin: DeviceOrigin::Unknown,
-            observed_at_unix_ms: 1_800_000_000_000, confidence_basis_points: 8_500,
+            id: "obs-on-mstp".into(),
+            source_driver_id: "driver-a".into(),
+            port_id: Some("mstp/floor-1".into()),
+            protocol: ProtocolId("bacnet".into()),
+            protocol_address: "device:2002".into(),
+            origin: DeviceOrigin::Unknown,
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 8_500,
             identity_evidence: vec![],
         });
         assert_eq!(validate_station_document(&document), Ok(()));
