@@ -221,6 +221,29 @@ impl EngineeringPrincipal {
             && self.can_read_station(project_id, station_id)
     }
 
+    fn can_configure_driver_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    "driver.configure",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(DRIVER_CONFIGURE_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
     /// Convert only a trusted Security Core principal. HTTP input must never
     /// be used to construct either principal.
     pub fn from_security_principal(
@@ -1098,6 +1121,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
 
     if let Some(command) = discovery {
         router = router
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/stop",
+                post(stop_bacnet_driver),
+            )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/discovery/inbox",
                 post(record_discovery_inbox),
@@ -2041,6 +2068,121 @@ where
             Err(error) => return Err(error),
         }
     }
+}
+
+async fn stop_bacnet_driver(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+
+    let batch = current_discovery_batch(
+        &command.store,
+        &command.registry,
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+    )?;
+    if batch.protocol != "bacnet" {
+        return Err(ApiError::BadRequest(
+            "Driver Stop endpoint is reserved for BACnet drivers",
+        ));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_configure_driver_at(
+        &entry.installation_id,
+        &project_id,
+        &station_id,
+    ) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = entry.client;
+    let installation_id = entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        request_supervisor_stop_driver_instance(
+            client,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_id,
+            &request_id,
+        )
+    });
+    match time::timeout(Duration::from_secs(30), task).await {
+        Ok(Ok(result)) => result.map(Json),
+        Ok(Err(_join_error)) => Err(ApiError::Internal),
+        Err(_elapsed) => Err(ApiError::Unavailable),
+    }
+}
+
+fn request_supervisor_stop_driver_instance(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    request_id: &str,
+) -> Result<serde_json::Value, ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": "stop_driver_instance",
+        "payload": {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_instance_id": driver_instance_id
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(25))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str)
+        != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response.get("request_id").and_then(serde_json::Value::as_str)
+            != Some(request_id)
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let result = response
+        .get("result")
+        .filter(|value| value.is_object())
+        .cloned()
+        .ok_or(ApiError::Unavailable)?;
+    if result.get("state").and_then(serde_json::Value::as_str) != Some("stopped") {
+        return Err(ApiError::Unavailable);
+    }
+    Ok(result)
 }
 
 async fn learn_bacnet_points(
