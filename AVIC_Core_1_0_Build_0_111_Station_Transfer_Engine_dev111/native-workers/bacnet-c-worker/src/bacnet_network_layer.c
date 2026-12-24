@@ -343,7 +343,8 @@ static avic_bacnet_network_result forward_one(
     const BACNET_NPDU_DATA *received_npdu_data,
     const uint8_t *apdu,
     uint16_t apdu_length,
-    const BACNET_ADDRESS *routed_destination)
+    const BACNET_ADDRESS *routed_destination,
+    int decrement_hop_count)
 {
     uint8_t outgoing[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
     BACNET_NPDU_DATA outgoing_data = *received_npdu_data;
@@ -352,9 +353,15 @@ static avic_bacnet_network_result forward_one(
     int header_length;
     size_t total_length;
 
-    if (received_npdu_data->hop_count == 0u)
-        return AVIC_BACNET_NETWORK_HOP_LIMIT;
-    outgoing_data.hop_count = (uint8_t)(received_npdu_data->hop_count - 1u);
+    if (decrement_hop_count != 0) {
+        /* Niagara decrements routed traffic and drops it when the resulting
+         * hop count reaches zero. Directly connected forwarding is not routed
+         * through another router and therefore preserves the hop count. */
+        if (received_npdu_data->hop_count <= 1u)
+            return AVIC_BACNET_NETWORK_HOP_LIMIT;
+        outgoing_data.hop_count =
+            (uint8_t)(received_npdu_data->hop_count - 1u);
+    }
     source = *routed_source;
     if (routed_destination != NULL) {
         destination = *routed_destination;
@@ -494,7 +501,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         if (!layer->deliver(layer->deliver_context, &local_source,
                 npdu, npdu_length))
             return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
-        if (npdu_data.hop_count == 0u)
+        if (npdu_data.hop_count <= 1u)
             return AVIC_BACNET_NETWORK_OK;
         for (size_t i = 0u; i < layer->port_count; ++i) {
             avic_bacnet_network_layer_port *egress = &layer->ports[i];
@@ -509,7 +516,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             global_destination.net = BACNET_BROADCAST_NETWORK;
             send_result = forward_one(egress, &broadcast, &routed_source,
                 &npdu_data, npdu + apdu_offset, apdu_length,
-                &global_destination);
+                &global_destination, 1);
             if (send_result != AVIC_BACNET_NETWORK_OK)
                 forwarding_failed = 1;
         }
@@ -539,7 +546,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         routed_destination = &destination;
     }
     return forward_one(egress, &link_destination, &routed_source,
-        &npdu_data, npdu + apdu_offset, apdu_length, routed_destination);
+        &npdu_data, npdu + apdu_offset, apdu_length, routed_destination,
+        route != NULL);
 }
 
 const char *avic_bacnet_network_result_string(
