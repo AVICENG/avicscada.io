@@ -3976,6 +3976,7 @@ fn hex_id(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bacnet_server_contract::BacnetPriority;
     use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
@@ -5471,7 +5472,7 @@ mod tests {
         // metadata after this APDU was staged but before its durable commit.
         let mut concurrent_device = store.load_bacnet_server_projection("s").unwrap().unwrap();
         concurrent_device.object_name = "AVIC-Station-Renamed".into();
-        let current = store.inner.load_current().unwrap();
+        let current = store.inner.load_current().unwrap().unwrap();
         let projection_id = format!("bacnet-server.{}", hex_id("s"));
         let mut resources = current
             .resources
