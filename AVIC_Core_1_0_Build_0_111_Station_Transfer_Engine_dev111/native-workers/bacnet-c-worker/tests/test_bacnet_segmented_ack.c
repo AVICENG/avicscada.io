@@ -14,11 +14,14 @@ int avic_bacnet_segmented_ack_append_for_test(
     uint8_t **complete_data, uint16_t *complete_length,
     uint8_t *complete_service_choice);
 void avic_bacnet_segmented_ack_clear_for_test(void);
+void avic_bacnet_segmented_ack_set_test_transport(
+    void (*get_address)(BACNET_ADDRESS *),
+    int (*send_pdu)(BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned));
 
 static unsigned SegmentAck_Count;
 static uint8_t Last_SegmentAck[4];
 
-void bip_get_my_address(BACNET_ADDRESS *address)
+static void test_get_my_address(BACNET_ADDRESS *address)
 {
     memset(address, 0, sizeof(*address));
     address->net = 0;
@@ -32,7 +35,7 @@ void bip_get_my_address(BACNET_ADDRESS *address)
     address->mac[5] = 0xc0;
 }
 
-int bip_send_pdu(
+static int test_send_pdu(
     BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
     uint8_t *pdu, unsigned pdu_len)
 {
@@ -84,6 +87,8 @@ static int append_segment(
 
 static void reset_test_state(void)
 {
+    avic_bacnet_segmented_ack_set_test_transport(
+        test_get_my_address, test_send_pdu);
     avic_bacnet_segmented_ack_clear_for_test();
     SegmentAck_Count = 0;
     memset(Last_SegmentAck, 0, sizeof(Last_SegmentAck));
