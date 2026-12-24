@@ -209,7 +209,11 @@ impl CovRegistry {
         if self.pending.values().any(|pending| &pending.key == key) {
             return Err(CovError::OperationPending);
         }
-        let snapshot = self.subscriptions.get(key).cloned().ok_or(CovError::NotFound)?;
+        let snapshot = self
+            .subscriptions
+            .get(key)
+            .cloned()
+            .ok_or(CovError::NotFound)?;
         if snapshot.state != CovState::Active {
             return Err(CovError::OperationPending);
         }
@@ -559,7 +563,9 @@ mod tests {
     fn explicit_renewal_requires_active_matching_subscription_and_ack() {
         let mut registry = CovRegistry::default();
         let subscribe = registry.subscribe(key(), true, 300, 1_000, 7, 3).unwrap();
-        registry.acknowledge(subscribe.request_id, 2_000, 7, 3).unwrap();
+        registry
+            .acknowledge(subscribe.request_id, 2_000, 7, 3)
+            .unwrap();
 
         assert_eq!(
             registry.renew(&key(), false, 600, 3_000, 7, 3),
@@ -568,8 +574,13 @@ mod tests {
         let renewal = registry.renew(&key(), true, 600, 3_000, 7, 3).unwrap();
         assert_eq!(renewal.operation, CovOperation::Renew);
         assert_eq!(renewal.lifetime_seconds, 600);
-        assert_eq!(registry.snapshot(&key()).unwrap().state, CovState::PendingRenew);
-        registry.acknowledge(renewal.request_id, 4_000, 7, 3).unwrap();
+        assert_eq!(
+            registry.snapshot(&key()).unwrap().state,
+            CovState::PendingRenew
+        );
+        registry
+            .acknowledge(renewal.request_id, 4_000, 7, 3)
+            .unwrap();
         let active = registry.snapshot(&key()).unwrap();
         assert_eq!(active.state, CovState::Active);
         assert_eq!(active.lifetime_seconds, 600);
