@@ -357,7 +357,6 @@ mod tests {
         assert_eq!(metadata.last_modified_unix_ms, None);
     }
 
-
     #[test]
     fn discovers_unexported_station_files_and_marks_existing_exports() {
         let device = device();
