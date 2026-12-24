@@ -3624,8 +3624,8 @@ fn run_bacnet_change_device_ids(
                 details: serde_json::json!({
                     "station_id": station_id,
                     "driver_instance_id": driver_instance_id,
-                    "current_device_instances": current,
-                    "new_device_instances": targets,
+                    "current_device_instances": current.clone(),
+                    "new_device_instances": targets.clone(),
                     "phase": phase,
                     "request_id": request_id,
                 }),
