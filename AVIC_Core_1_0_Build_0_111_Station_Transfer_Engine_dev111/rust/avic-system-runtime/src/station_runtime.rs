@@ -1404,8 +1404,8 @@ impl StationRuntime {
         worker_epoch: u64,
     ) -> Result<(), CovError> {
         self.bacnet_client_cov.acknowledge(
-            request_id,
             driver_instance_id,
+            request_id,
             now_monotonic_ms,
             self.generation,
             worker_epoch,
@@ -1421,7 +1421,7 @@ impl StationRuntime {
         worker_epoch: u64,
     ) -> Result<(), CovError> {
         self.bacnet_client_cov
-            .fail(request_id, driver_instance_id, reason, self.generation, worker_epoch)
+            .fail(driver_instance_id, request_id, reason, self.generation, worker_epoch)
     }
 
     /// Reconcile desired subscriptions after a Worker epoch changes.
