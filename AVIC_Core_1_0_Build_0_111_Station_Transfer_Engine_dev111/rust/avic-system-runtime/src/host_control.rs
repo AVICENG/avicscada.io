@@ -3387,10 +3387,12 @@ fn run_bacnet_time_synchronize(
     let mode = probe
         .get("mode")
         .and_then(Value::as_str)
+        .map(str::to_owned)
         .ok_or("bacnet_time_sync_mode_missing")?;
     let scope = probe
         .get("scope")
         .and_then(Value::as_str)
+        .map(str::to_owned)
         .ok_or("bacnet_time_sync_scope_missing")?;
     let audit_event = |phase: &str, outcome: &str| -> Result<(), &'static str> {
         let seed = format!("{request_id}:bacnet-time-sync:{phase}:{principal_id}");
@@ -10367,36 +10369,41 @@ impl HostControlRequest {
                                             .and_then(Value::as_str)
                                             .unwrap_or("failed");
                                         if state == "pending" {
-                                            return Ok(value);
+                                            Ok(value)
+                                        } else {
+                                            match SystemTime::now().duration_since(UNIX_EPOCH) {
+                                                Err(_) => Err("audit_clock_unavailable"),
+                                                Ok(now) => {
+                                                    let seed = format!(
+                                                        "{request_id}:bacnet-cov:status:{principal_id}:{state}:{}",
+                                                        now.as_nanos()
+                                                    );
+                                                    let digest = Sha256::digest(seed.as_bytes());
+                                                    let event_id = format!(
+                                                        "bacnet-cov-{}",
+                                                        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                                                    );
+                                                    match deps.audit_chain.append(AuditEvent {
+                                                        event_id,
+                                                        occurred_at: format!("unix-seconds:{}", now.as_secs()),
+                                                        actor_id: principal_id,
+                                                        action: "bacnet.client_cov.subscription.status".to_owned(),
+                                                        resource_type: "bacnet_device_manager".to_owned(),
+                                                        resource_id: driver_instance_id.clone(),
+                                                        outcome: state.to_owned(),
+                                                        details: serde_json::json!({
+                                                            "installation_id": installation_id,
+                                                            "project_id": project_id,
+                                                            "station_id": station_id,
+                                                            "request_id": request_id
+                                                        }),
+                                                    }) {
+                                                        Ok(_) => Ok(value),
+                                                        Err(_) => Err("audit_append_failed"),
+                                                    }
+                                                }
+                                            }
                                         }
-                                        let now = SystemTime::now()
-                                            .duration_since(UNIX_EPOCH)
-                                            .map_err(|_| "audit_clock_unavailable")?;
-                                        let seed = format!(
-                                            "{request_id}:bacnet-cov:status:{principal_id}:{state}:{}",
-                                            now.as_nanos()
-                                        );
-                                        let digest = Sha256::digest(seed.as_bytes());
-                                        let event_id = format!(
-                                            "bacnet-cov-{}",
-                                            digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-                                        );
-                                        deps.audit_chain.append(AuditEvent {
-                                            event_id,
-                                            occurred_at: format!("unix-seconds:{}", now.as_secs()),
-                                            actor_id: principal_id,
-                                            action: "bacnet.client_cov.subscription.status".to_owned(),
-                                            resource_type: "bacnet_device_manager".to_owned(),
-                                            resource_id: driver_instance_id.clone(),
-                                            outcome: state.to_owned(),
-                                            details: serde_json::json!({
-                                                "installation_id": installation_id,
-                                                "project_id": project_id,
-                                                "station_id": station_id,
-                                                "request_id": request_id
-                                            }),
-                                        }).map(|_| ()).map_err(|_| "audit_append_failed")?;
-                                        Ok(value)
                                     }
                                     Err(error) => Err(error),
                                 }
