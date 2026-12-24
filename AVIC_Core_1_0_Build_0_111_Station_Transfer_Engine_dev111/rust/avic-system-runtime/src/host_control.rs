@@ -193,11 +193,11 @@ fn merge_bacnet_port_dispatches_config(
     let mut mstp_ports = Vec::new();
 
     for dispatch in dispatches {
-        if dispatch.network_id != network_id
+        if dispatch.network_id.as_str() != network_id
             || dispatch.port_id.trim().is_empty()
             || dispatch.port_id.len() > 128
             || dispatch.backend != BacnetPortWorkerBackend::BacnetCWorker
-            || port_ids.iter().any(|id| *id == dispatch.port_id)
+            || port_ids.iter().any(|id| *id == dispatch.port_id.as_str())
             || dispatch.network_number == 0
             || dispatch.network_number == u16::MAX
             || network_numbers.contains(&dispatch.network_number)
