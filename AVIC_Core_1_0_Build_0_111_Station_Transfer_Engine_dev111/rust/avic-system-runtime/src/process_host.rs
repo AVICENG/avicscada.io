@@ -1122,6 +1122,60 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn multiple_serial_leases_are_inherited_by_one_worker() {
+        use std::ffi::OsString;
+        use std::os::fd::FromRawFd;
+
+        fn pty_endpoint() -> (File, String) {
+            let master_fd = unsafe {
+                libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
+            };
+            assert!(master_fd >= 0, "posix_openpt failed: {}", io::Error::last_os_error());
+            let master = unsafe { File::from_raw_fd(master_fd) };
+            assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
+            assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);
+            let name = unsafe { libc::ptsname(master_fd) };
+            assert!(!name.is_null());
+            let endpoint = unsafe { std::ffi::CStr::from_ptr(name) }
+                .to_str().unwrap().to_owned();
+            (master, endpoint)
+        }
+
+        let (_master_a, endpoint_a) = pty_endpoint();
+        let (_master_b, endpoint_b) = pty_endpoint();
+        let lease_a = crate::serial_lease::SerialLease::acquire(
+            "supervisor-multi-handoff-a", &endpoint_a).unwrap();
+        let lease_b = crate::serial_lease::SerialLease::acquire(
+            "supervisor-multi-handoff-b", &endpoint_b).unwrap();
+
+        let (mut worker, containment) = WorkerProcess::spawn_with_serial_handles(
+            Path::new("/bin/sh"),
+            &[
+                OsString::from("-c"),
+                OsString::from(
+                    "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && \
+                     test \"$AVIC_WORKER_SERIAL_FD_0\" = 198 && \
+                     test \"$AVIC_WORKER_SERIAL_FD_1\" = 199 && \
+                     test -t 198 && test -t 199 && \
+                     readlink /proc/self/fd/198 >/dev/null && \
+                     readlink /proc/self/fd/199 >/dev/null"
+                ),
+            ],
+            &[lease_a.worker_handle(), lease_b.worker_handle()],
+        ).expect("one Worker must receive both Supervisor serial leases");
+        let exit = worker.wait().expect("Worker must be reaped");
+        assert_eq!(exit.code(), Some(0), "Worker did not receive both inherited serial descriptors");
+        drop(containment);
+
+        for lease in [lease_a.worker_handle(), lease_b.worker_handle()] {
+            let flags = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(lease), libc::F_GETFD) };
+            assert_ne!(flags & libc::FD_CLOEXEC, 0,
+                "child handoff must not clear CLOEXEC on Supervisor lease descriptors");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn serial_lease_handle_is_inherited_only_at_the_dedicated_worker_fd() {
         use std::ffi::OsString;
         use std::os::fd::FromRawFd;
