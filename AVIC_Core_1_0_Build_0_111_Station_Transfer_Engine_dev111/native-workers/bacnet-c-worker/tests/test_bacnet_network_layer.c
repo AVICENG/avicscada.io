@@ -266,6 +266,41 @@ static void test_local_apdu_is_delivered_with_ingress_network(void)
         delivered.source.mac[0] == 11u);
 }
 
+static void test_global_broadcast_routes_without_local_apdu_consumer(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t egress;
+    BACNET_ADDRESS ingress_source;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+
+    memset(&egress, 0, sizeof(egress));
+    memset(&ingress_source, 0, sizeof(ingress_source));
+    ingress_source.mac_len = 1u;
+    ingress_source.mac[0] = 7u;
+    /* A router-only Network Layer may have no local APDU consumer. */
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet),
+        BACNET_BROADCAST_NETWORK, 0xffu, 2u, apdu, sizeof(apdu));
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, packet, length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(egress.sends == 1u);
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    int offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == BACNET_BROADCAST_NETWORK);
+    assert(decoded_data.hop_count == 1u);
+    assert(decoded_source.net == 100u);
+}
+
 static void test_hop_limit_and_duplicate_network_are_rejected(void)
 {
     avic_bacnet_network_layer layer;
