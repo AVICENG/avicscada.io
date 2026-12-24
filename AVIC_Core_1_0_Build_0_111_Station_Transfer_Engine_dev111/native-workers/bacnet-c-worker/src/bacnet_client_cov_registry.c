@@ -89,7 +89,7 @@ int avic_bacnet_cov_client_apply(
 {
     cov_client_subscription_t *match = NULL;
     cov_client_subscription_t *free_slot = NULL;
-    if (!target || device_instance > (uint32_t)BACNET_MAX_INSTANCE ||
+    if (!target || device_instance > (uint32_t)BACNET_MAX_INSTANCE - 1u ||
         object_type >= 64u ||
         object_instance > (uint32_t)BACNET_MAX_INSTANCE ||
         (property_subscription != 0 && property_subscription != 1))
@@ -131,7 +131,7 @@ int avic_bacnet_cov_client_notification_matches(
     const BACNET_COV_DATA *notification)
 {
     if (!source || !notification ||
-        notification->initiatingDeviceIdentifier > (uint32_t)BACNET_MAX_INSTANCE ||
+        notification->initiatingDeviceIdentifier > (uint32_t)BACNET_MAX_INSTANCE - 1u ||
         (uint32_t)notification->monitoredObjectIdentifier.type >= 64u ||
         notification->monitoredObjectIdentifier.instance > (uint32_t)BACNET_MAX_INSTANCE ||
         !notification->listOfValues)
