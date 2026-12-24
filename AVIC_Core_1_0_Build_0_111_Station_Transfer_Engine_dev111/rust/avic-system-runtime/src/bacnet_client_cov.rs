@@ -430,11 +430,11 @@ impl CovRegistry {
             worker_epoch: epoch,
         })
     }
-    pub fn tick(&mut self, now: u64, generation: u64, epoch: u64) -> Vec<CovCommand> {
+    pub fn tick(&mut self, driver_instance_id: &str, now: u64, generation: u64, epoch: u64) -> Vec<CovCommand> {
         let expired: Vec<(u8, u64, u64)> = self
             .pending
             .iter()
-            .filter_map(|(id, p)| (p.deadline_ms <= now).then_some((*id, p.generation, p.epoch)))
+            .filter_map(|(id, p)| (p.key.driver_instance_id == driver_instance_id && p.deadline_ms <= now).then_some((*id, p.generation, p.epoch)))
             .collect();
         // Expire against the request's own fence so stale pending IDs are released;
         // fail() updates a snapshot only if it still carries that same fence.
@@ -459,7 +459,8 @@ impl CovRegistry {
             .subscriptions
             .values()
             .filter(|s| {
-                s.state == CovState::Active
+                s.key.driver_instance_id == driver_instance_id
+                    && s.state == CovState::Active
                     && s.station_generation == generation
                     && s.worker_epoch == epoch
                     && s.renew_at_ms.is_some_and(|t| t <= now)
@@ -492,6 +493,7 @@ impl CovRegistry {
     /// Re-subscribe desired entries after restart; old pending invoke IDs are discarded.
     pub fn worker_restarted(
         &mut self,
+        driver_instance_id: &str,
         now: u64,
         generation: u64,
         epoch: u64,
@@ -499,8 +501,10 @@ impl CovRegistry {
         if generation == 0 || epoch == 0 {
             return Err(CovError::InvalidFence);
         }
-        self.pending.clear();
-        let keys: Vec<CovKey> = self.subscriptions.keys().cloned().collect();
+        self.pending.retain(|_, pending| pending.key.driver_instance_id != driver_instance_id);
+        let keys: Vec<CovKey> = self.subscriptions.keys()
+            .filter(|key| key.driver_instance_id == driver_instance_id)
+            .cloned().collect();
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
             let s = self
@@ -655,7 +659,7 @@ mod tests {
             r.snapshot(&key()).unwrap().state,
             CovState::PendingUnsubscribe
         );
-        let replay = r.worker_restarted(3, 8, 4).unwrap();
+        let replay = r.worker_restarted("driver-1", 3, 8, 4).unwrap();
         assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
         assert_eq!(replay[0].lifetime_seconds, 0);
         let _ = cancel;
@@ -668,7 +672,7 @@ mod tests {
             r.acknowledge("driver-1", c.request_id, 1, 8, 3),
             Err(CovError::StaleFence)
         );
-        let replay = r.worker_restarted(2, 8, 4).unwrap();
+        let replay = r.worker_restarted("driver-1", 2, 8, 4).unwrap();
         assert_eq!(replay.len(), 1);
         assert_eq!(replay[0].station_generation, 8);
         assert_eq!(replay[0].worker_epoch, 4);
@@ -746,7 +750,7 @@ mod tests {
         let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
         assert_eq!(cancel.operation, CovOperation::Unsubscribe);
 
-        let replay = r.worker_restarted(30, 8, 4).unwrap();
+        let replay = r.worker_restarted("driver-1", 30, 8, 4).unwrap();
         assert_eq!(replay.len(), 1);
         assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
         assert_eq!(replay[0].lifetime_seconds, 0);
