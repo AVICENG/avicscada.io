@@ -1763,6 +1763,8 @@ mod tests {
     fn point_owner_rollback_rejects_expired_previous_lease() {
         let d = tempdir().unwrap();
         let p = d.path().join("expired-rollback.wal");
+        let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
+        let epoch = store.fencing_epoch();
         let previous = PointCommandOwner {
             point_id: "pt1".into(),
             command_id: "cmd-before".into(),
@@ -1771,7 +1773,7 @@ mod tests {
             priority: 8,
             command_priority: CommandPriority::Operator,
             generation: 2,
-            fencing_epoch: 3,
+            fencing_epoch: epoch,
             operation: "write".into(),
         };
         let replacement = PointCommandOwner {
@@ -1780,8 +1782,6 @@ mod tests {
             principal_id: "p2".into(),
             ..previous.clone()
         };
-        let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
-        let epoch = store.fencing_epoch();
         let mut previous_lease = lease(epoch);
         previous_lease.expires_at_ns = 100;
         store.grant(previous_lease, 1, |_| Ok(())).unwrap();
