@@ -69,6 +69,7 @@ typedef struct avic_bacnet_pending_npdu {
     uint8_t retry_count;
     uint8_t transit;
     uint16_t ingress_network;
+    uint16_t source_network;
     unsigned used;
     BACNET_ADDRESS link_source;
     uint8_t npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
@@ -85,6 +86,8 @@ typedef struct avic_bacnet_network_layer {
     size_t pending_count;
     avic_bacnet_network_deliver_fn deliver;
     void *deliver_context;
+    BACNET_ADDRESS local_source_address;
+    unsigned local_source_address_set;
     /* Monotonic clock supplied by the owning Worker event loop. */
     uint64_t now_ms;
 } avic_bacnet_network_layer;
@@ -110,6 +113,10 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_port(
     uint16_t network_number,
     avic_bacnet_network_send_fn send,
     void *context);
+/* Station-originated NPDUs carry this local SNET/SADR identity. */
+avic_bacnet_network_result avic_bacnet_network_layer_set_source_address(
+    avic_bacnet_network_layer *layer,
+    const BACNET_ADDRESS *source_address);
 
 avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
     avic_bacnet_network_layer *layer,
