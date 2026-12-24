@@ -45,11 +45,12 @@ if(TARGET bacnet-stack)
 endif()
 
 # Build the IP and MS/TP protocol components into the single BACnet worker.
-# IMPORTANT: BACDL_MULTIPLE only enables stack datalink selection support; it
-# does NOT create Niagara-style concurrent NetworkPort contexts. main.c still
-# uses the global dlenv_init() path and the MS/TP adapter is not yet wired into
-# its RX/TX loop. Do not mark MS/TP or multi-port BACnet as operational until
-# each port has an independent link context and shared NPDU/router dispatch.
+# IMPORTANT: BACDL_MULTIPLE only enables stack datalink selection support.
+# The MS/TP adapter now keeps independent per-port FSM/queue state by selecting
+# the upstream dlmstp port context before each synchronous operation. However,
+# main.c still initializes BACnet/IP through dlenv_init() and does not yet
+# multiplex IP + MS/TP ingress/egress through one shared NPDU/router layer.
+# Do not claim Niagara multi-port Network parity until that integration exists.
 if(TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PUBLIC BACDL_MULTIPLE=1)
 endif()
