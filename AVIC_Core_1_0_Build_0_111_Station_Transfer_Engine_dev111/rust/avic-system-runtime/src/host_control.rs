@@ -8,6 +8,16 @@
     clippy::clone_on_copy
 )]
 
+// Host Control mirrors the versioned RPC contract; its typed payloads and
+// explicit argument lists intentionally remain visible at this trust boundary.
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::needless_borrow,
+    clippy::let_and_return,
+    clippy::clone_on_copy
+)]
+
 //! Strict, versioned local control-plane request envelope.
 //!
 //! DEV340-B starts with read-only operations. Mutations are gated until the
@@ -211,6 +221,16 @@ fn is_bacnet_driver_id(driver_id: &str) -> bool {
         driver_protocol_for_id(driver_id),
         Some(DriverProtocol::BacnetIp | DriverProtocol::BacnetMstp)
     )
+}
+
+fn stop_can_skip_endpoint_fence(
+    state: &crate::host_instance_table::HostInstanceState,
+    runtime_session_present: bool,
+    endpoint_descriptor_attached: bool,
+) -> bool {
+    *state == crate::host_instance_table::HostInstanceState::Quarantined
+        && !runtime_session_present
+        && !endpoint_descriptor_attached
 }
 
 fn stop_can_skip_endpoint_fence(
@@ -5325,6 +5345,7 @@ fn bacnet_poll_failed_point_ids(
 }
 
 #[cfg(test)]
+#[cfg(test)]
 fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
     bacnet_poll_batch_failure(result, expected_count).is_none()
 }
@@ -7737,6 +7758,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quarantined_stop_retry_skips_only_already_removed_endpoint() {
+        let quarantined = crate::host_instance_table::HostInstanceState::Quarantined;
+        let active = crate::host_instance_table::HostInstanceState::Active;
+        assert!(stop_can_skip_endpoint_fence(&quarantined, false, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, true, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, false, true));
+        assert!(!stop_can_skip_endpoint_fence(&active, false, false));
+    }
+
+    #[test]
     fn final_bacnet_admission_rejects_latest_station_contract_changes_before_dispatch() {
         let request = CommandRequest {
             command_id: "cmd-final".into(),
@@ -9900,6 +9931,8 @@ impl HostControlRequest {
                         Ok(status) if status.state == crate::WorkerState::Stopped => {
                             let finalize_result = (|| -> Result<(), &'static str> {
                                 if let Some(session) = runtime_session.as_ref() {
+                                    let deps = provisioning_deps
+                                        .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                     let deps = provisioning_deps
                                         .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                     deps.runtime_client
