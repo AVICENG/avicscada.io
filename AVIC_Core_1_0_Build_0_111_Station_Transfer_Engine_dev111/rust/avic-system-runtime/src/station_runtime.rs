@@ -4407,6 +4407,61 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_poll_quality_transitions_preserve_last_value_and_source_timestamp() {
+        let mut runtime = StationRuntime::new("station-bacnet-quality", 9).unwrap();
+        runtime.start().unwrap();
+        let mut good = point(9, 4);
+        good.source_timestamp_ns = Some(1_234_567);
+        runtime.publish_point("zone.temperature", good).unwrap();
+
+        let point_ids = vec!["zone.temperature".to_owned()];
+        assert_eq!(
+            runtime.mark_worker_points_quality(
+                "worker:hvac-01",
+                &point_ids,
+                PointQuality::Bad,
+                2_000,
+                2_000,
+            ),
+            Ok(1)
+        );
+        let bad = runtime.point_snapshot("zone.temperature").unwrap();
+        assert_eq!(bad.value, Value::from(21.5));
+        assert_eq!(bad.quality, PointQuality::Bad);
+        assert_eq!(bad.source_timestamp_ns, Some(1_234_567));
+        assert_eq!(bad.sequence, 5);
+
+        assert_eq!(
+            runtime.mark_worker_points_quality(
+                "worker:hvac-01",
+                &point_ids,
+                PointQuality::CommLost,
+                3_000,
+                3_000,
+            ),
+            Ok(1)
+        );
+        let lost = runtime.point_snapshot("zone.temperature").unwrap();
+        assert_eq!(lost.value, Value::from(21.5));
+        assert_eq!(lost.quality, PointQuality::CommLost);
+        assert_eq!(lost.source_timestamp_ns, Some(1_234_567));
+        assert_eq!(lost.sequence, 6);
+        assert_eq!(
+            runtime.mark_worker_points_quality(
+                "worker:hvac-01",
+                &point_ids,
+                PointQuality::CommLost,
+                4_000,
+                4_000,
+            ),
+            Ok(0)
+        );
+        let events = runtime.point_publications_since(0, 10).unwrap();
+        assert_eq!(events.last().unwrap().point.quality, PointQuality::CommLost);
+        assert_eq!(events.last().unwrap().point.sequence, 6);
+    }
+
+    #[test]
     fn station_scheduler_runs_only_when_due_and_skips_missed_periods() {
         use crate::fbd_runtime::{FbdExecutionEngine, FbdSignal};
         use avic_engineering_core::{
