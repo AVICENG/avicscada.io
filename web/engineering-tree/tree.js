@@ -2808,11 +2808,13 @@ function renderRuntime(host,snapshot) {
 function refreshBacnetPointManagerRuntimeTable(node,snapshot) {
   const learned=state.bacnetPointLearnResults.get(node.node_id);
   const points=learned?.result?.worker?.result?.existing_points||[];
-  const samples=new Map((snapshot.points||[]).map(item=>[item.point_id,item.value]));
+  const pointsById=new Map(points.map(point=>[point.point_id,point]));
+  const runtimePoints=Array.isArray(snapshot?.points)?snapshot.points:[];
+  const samples=new Map(runtimePoints.map(item=>[item.point_id,item.value]));
   const table=$("detail-content").querySelector(".bacnet-point-manager-grid table");
   if(!table) return;
   for(const row of table.querySelectorAll("tr[data-runtime-point-id]")) {
-    const point=points.find(item=>item.point_id===row.dataset.runtimePointId);
+    const point=pointsById.get(row.dataset.runtimePointId);
     if(!point) continue;
     const projected=bacnetPointManagerWithPriorityArrayProbe(point,
       state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(node,{
