@@ -6150,6 +6150,21 @@ fn run_bacnet_point_worker_command(
                 return Err("bacnet_calendar_details_result_invalid");
             }
         }
+        "time_synchronized" => {
+            let requested_mode = worker_payload.get("mode").and_then(Value::as_str);
+            let requested_scope = worker_payload.get("scope").and_then(Value::as_str);
+            if payload.as_object().is_none_or(|fields| fields.len() != 2)
+                || payload.get("mode").and_then(Value::as_str) != requested_mode
+                || payload.get("scope").and_then(Value::as_str) != requested_scope
+                || !matches!(requested_mode, Some("local" | "utc"))
+                || !matches!(
+                    requested_scope,
+                    Some("local_network_ports" | "global_broadcast")
+                )
+            {
+                return Err("bacnet_time_synchronization_result_invalid");
+            }
+        }
         "who_has_result" => {
             let results = payload.get("results").and_then(Value::as_array);
             let truncated = payload.get("truncated").and_then(Value::as_bool);
