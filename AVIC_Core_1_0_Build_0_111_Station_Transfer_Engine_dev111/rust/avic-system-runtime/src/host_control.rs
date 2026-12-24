@@ -10432,6 +10432,31 @@ impl HostControlRequest {
                                         if state == "pending" {
                                             Ok(value)
                                         } else {
+                                            let worker_id = driver.as_ref()
+                                                .ok_or("driver_instance_not_registered")?
+                                                .prepared.spec.id.clone();
+                                            let binding = supervisor.runtime_binding(&worker_id)
+                                                .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                                            let station_request_id = u8::try_from(request_id)
+                                                .map_err(|_| "bacnet_cov_request_id_invalid")?;
+                                            let station_transition = if state == "acknowledged" {
+                                                deps.runtime_client.acknowledge_bacnet_client_cov(
+                                                    station_request_id,
+                                                    deps.runtime_client.monotonic_now_ms()?,
+                                                    binding.epoch(),
+                                                )
+                                            } else {
+                                                let reason = value.get("result")
+                                                    .and_then(|payload| payload.get("code"))
+                                                    .and_then(Value::as_str)
+                                                    .unwrap_or("worker_cov_failed");
+                                                deps.runtime_client.fail_bacnet_client_cov(
+                                                    station_request_id, reason, binding.epoch(),
+                                                )
+                                            };
+                                            if let Err(error) = station_transition {
+                                                return Err(error);
+                                            }
                                             match SystemTime::now().duration_since(UNIX_EPOCH) {
                                                 Err(_) => Err("audit_clock_unavailable"),
                                                 Ok(now) => {
