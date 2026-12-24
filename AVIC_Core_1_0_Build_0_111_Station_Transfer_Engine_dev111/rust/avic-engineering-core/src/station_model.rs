@@ -2607,6 +2607,41 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_devices_and_discovery_resolve_ports_contributed_by_another_driver_on_same_network() {
+        let mut document = fixture();
+        let mut port_owner = document.stations[0].networks[0].drivers[0].clone();
+        port_owner.id = "driver-b".into();
+        port_owner.name = "BACnet Port Owner".into();
+        port_owner.devices.clear();
+        port_owner.bacnet_ports = vec![BacnetNetworkPort {
+            identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                network_id: "network-a".into(),
+                port_id: "ip/secondary".into(),
+                network_number: 101,
+            },
+            transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+            enabled: true,
+            mstp: None,
+        }];
+        document.stations[0].networks[0].drivers[0].bacnet_ports.clear();
+        document.stations[0].networks[0].drivers[0].devices[0].port_id =
+            Some("ip/secondary".into());
+        document.stations[0].networks[0].drivers.push(port_owner);
+        document.discovery_inbox.push(DiscoveryObservation {
+            id: "obs-shared-network-port".into(),
+            source_driver_id: "driver-a".into(),
+            port_id: Some("ip/secondary".into()),
+            protocol: ProtocolId("bacnet".into()),
+            protocol_address: "device:2002".into(),
+            origin: DeviceOrigin::Unknown,
+            observed_at_unix_ms: 1_800_000_000_000,
+            confidence_basis_points: 8_500,
+            identity_evidence: vec![],
+        });
+        assert_eq!(validate_station_document(&document), Ok(()));
+    }
+
+    #[test]
     fn rejects_transport_that_does_not_match_network_kind() {
         let mut document = fixture();
         document.stations[0].networks[0].kind = NetworkKind::Serial;
