@@ -107,6 +107,16 @@ impl HostControlClientSlot {
         Ok(())
     }
 
+    /// Submit through the currently attached Host Owner; an empty slot is a hard denial.
+    pub(crate) fn submit_bacnet_point_write(
+        &self,
+        request: HostBacnetPointWriteRequest,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
+        self.client()
+            .ok_or(HostControlSubmitError::ServiceStopped)?
+            .submit_bacnet_point_write_for_principal(request)
+    }
+
     pub(crate) fn client(&self) -> Option<HostControlClient> {
         self.client.read().ok()?.clone()
     }
