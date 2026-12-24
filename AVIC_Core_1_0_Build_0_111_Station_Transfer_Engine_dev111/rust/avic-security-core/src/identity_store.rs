@@ -275,6 +275,9 @@ impl ScopedPrincipal {
         station_id: &str,
     ) -> Result<(), ScopedAccessDenied> {
         for permission_id in ["bacnet.priority.delegate", "bacnet.lease.manage"] {
+            if !self.has_permission(permission_id) {
+                return Err(ScopedAccessDenied::MissingPermission);
+            }
             self.require(
                 permission_id,
                 Scope::Station,
@@ -659,15 +662,6 @@ impl IdentityStore {
         self.commit_unlocked(database)
     }
 
-    pub(crate) fn revoke_role(&self, assignment_id: &str) -> Result<(), IdentityStoreError> {
-        validate_identifier("assignment_id", assignment_id)?;
-        let _lock = StoreLock::acquire(&self.path)?;
-        let mut database = self.load_unlocked()?;
-        if database.role_assignments.remove(assignment_id).is_none() {
-            return Err(IdentityStoreError::AssignmentNotFound);
-        }
-        self.commit_unlocked(database)
-    }
 
     /// Build effective permissions exclusively from persisted assignments.
     /// No role IDs, scopes or object ancestry are accepted from the client.
