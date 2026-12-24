@@ -1,0 +1,199 @@
+//! Bounded Station-owned lifecycle for outbound BACnet client COV subscriptions.
+//! BACnet APDU encoding/TSM remains in the pinned C Worker stack.
+use std::collections::BTreeMap;
+
+pub const MAX_SUBSCRIPTIONS: usize = 256;
+pub const MAX_LIFETIME_SECONDS: u32 = 86_400;
+pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CovKey {
+    pub device_instance: u32,
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub process_identifier: u32,
+    pub property_identifier: Option<u32>,
+    pub array_index: Option<u32>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CovOperation { Subscribe, Renew, Unsubscribe }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CovState { PendingSubscribe, Active, PendingRenew, PendingUnsubscribe, Failed }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CovCommand {
+    pub invoke_id: u8, pub operation: CovOperation, pub key: CovKey,
+    pub confirmed: bool, pub lifetime_seconds: u32,
+    pub station_generation: u64, pub worker_epoch: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CovSnapshot {
+    pub key: CovKey, pub confirmed: bool, pub lifetime_seconds: u32, pub state: CovState,
+    pub expires_at_ms: Option<u64>, pub renew_at_ms: Option<u64>,
+    pub last_error: Option<String>, pub station_generation: u64, pub worker_epoch: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CovError {
+    InvalidDevice, InvalidObjectType, InvalidObjectInstance, InvalidProcess,
+    InvalidPropertyReference, InvalidLifetime, InvalidFence, Capacity,
+    AlreadyExists, NotFound, NoInvokeIds, UnknownInvokeId, StaleFence, InvalidErrorText,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pending {
+    key: CovKey, operation: CovOperation, generation: u64, epoch: u64, deadline_ms: u64,
+}
+#[derive(Clone, Debug)]
+pub struct CovRegistry {
+    subscriptions: BTreeMap<CovKey, CovSnapshot>,
+    pending: BTreeMap<u8, Pending>,
+    next_invoke_id: u8,
+}
+impl Default for CovRegistry {
+    fn default() -> Self { Self { subscriptions: BTreeMap::new(), pending: BTreeMap::new(), next_invoke_id: 1 } }
+}
+impl CovRegistry {
+    fn validate_key(k: &CovKey) -> Result<(), CovError> {
+        if k.device_instance > 4_194_303 { return Err(CovError::InvalidDevice); }
+        if k.object_type > 1023 { return Err(CovError::InvalidObjectType); }
+        if k.object_instance > 4_194_303 { return Err(CovError::InvalidObjectInstance); }
+        if k.process_identifier == 0 { return Err(CovError::InvalidProcess); }
+        if k.array_index.is_some() && k.property_identifier.is_none() { return Err(CovError::InvalidPropertyReference); }
+        Ok(())
+    }
+    fn begin(&mut self, key: &CovKey, op: CovOperation, now: u64, generation: u64, epoch: u64) -> Result<u8, CovError> {
+        if generation == 0 || epoch == 0 { return Err(CovError::InvalidFence); }
+        for _ in 0..=u8::MAX {
+            let id = self.next_invoke_id.max(1);
+            self.next_invoke_id = id.wrapping_add(1).max(1);
+            if !self.pending.contains_key(&id) {
+                self.pending.insert(id, Pending { key: key.clone(), operation: op, generation, epoch,
+                    deadline_ms: now.saturating_add(REQUEST_TIMEOUT_MS) });
+                return Ok(id);
+            }
+        }
+        Err(CovError::NoInvokeIds)
+    }
+    pub fn subscribe(&mut self, key: CovKey, confirmed: bool, lifetime: u32, now: u64,
+        generation: u64, epoch: u64) -> Result<CovCommand, CovError> {
+        Self::validate_key(&key)?;
+        if lifetime > MAX_LIFETIME_SECONDS { return Err(CovError::InvalidLifetime); }
+        if self.subscriptions.contains_key(&key) { return Err(CovError::AlreadyExists); }
+        if self.subscriptions.len() >= MAX_SUBSCRIPTIONS { return Err(CovError::Capacity); }
+        let id = self.begin(&key, CovOperation::Subscribe, now, generation, epoch)?;
+        self.subscriptions.insert(key.clone(), CovSnapshot { key: key.clone(), confirmed,
+            lifetime_seconds: lifetime, state: CovState::PendingSubscribe, expires_at_ms: None,
+            renew_at_ms: None, last_error: None, station_generation: generation, worker_epoch: epoch });
+        Ok(CovCommand { invoke_id: id, operation: CovOperation::Subscribe, key, confirmed,
+            lifetime_seconds: lifetime, station_generation: generation, worker_epoch: epoch })
+    }
+    pub fn unsubscribe(&mut self, key: &CovKey, now: u64, generation: u64, epoch: u64)
+        -> Result<CovCommand, CovError> {
+        let s = self.subscriptions.get(key).cloned().ok_or(CovError::NotFound)?;
+        let id = self.begin(key, CovOperation::Unsubscribe, now, generation, epoch)?;
+        let entry = self.subscriptions.get_mut(key).ok_or(CovError::NotFound)?;
+        entry.state = CovState::PendingUnsubscribe; entry.station_generation = generation; entry.worker_epoch = epoch;
+        Ok(CovCommand { invoke_id: id, operation: CovOperation::Unsubscribe, key: key.clone(),
+            confirmed: s.confirmed, lifetime_seconds: 0, station_generation: generation, worker_epoch: epoch })
+    }
+    /// SimpleACK completion; invoke ID and both fencing values must match.
+    pub fn acknowledge(&mut self, id: u8, now: u64, generation: u64, epoch: u64) -> Result<(), CovError> {
+        let p = *self.pending.get(&id).ok_or(CovError::UnknownInvokeId)?;
+        if p.generation != generation || p.epoch != epoch { return Err(CovError::StaleFence); }
+        self.pending.remove(&id);
+        if p.operation == CovOperation::Unsubscribe { self.subscriptions.remove(&p.key); return Ok(()); }
+        let s = self.subscriptions.get_mut(&p.key).ok_or(CovError::NotFound)?;
+        if s.station_generation != generation || s.worker_epoch != epoch { return Err(CovError::StaleFence); }
+        s.state = CovState::Active; s.last_error = None;
+        if s.lifetime_seconds == 0 { s.expires_at_ms = None; s.renew_at_ms = None; }
+        else {
+            let ms = u64::from(s.lifetime_seconds).saturating_mul(1000);
+            s.expires_at_ms = Some(now.saturating_add(ms));
+            s.renew_at_ms = Some(now.saturating_add(ms.saturating_mul(4) / 5));
+        }
+        Ok(())
+    }
+    /// Error, Reject, Abort and timeout share one bounded failure path.
+    pub fn fail(&mut self, id: u8, reason: &str, generation: u64, epoch: u64) -> Result<(), CovError> {
+        if reason.trim().is_empty() || reason.len() > 160 { return Err(CovError::InvalidErrorText); }
+        let p = *self.pending.get(&id).ok_or(CovError::UnknownInvokeId)?;
+        if p.generation != generation || p.epoch != epoch { return Err(CovError::StaleFence); }
+        self.pending.remove(&id);
+        if let Some(s) = self.subscriptions.get_mut(&p.key) {
+            s.state = CovState::Failed; s.last_error = Some(reason.to_owned());
+        }
+        Ok(())
+    }
+    pub fn tick(&mut self, now: u64, generation: u64, epoch: u64) -> Vec<CovCommand> {
+        let expired: Vec<u8> = self.pending.iter().filter_map(|(id,p)| (p.deadline_ms <= now).then_some(*id)).collect();
+        for id in expired { let _ = self.fail(id, "request_timeout", generation, epoch); }
+        let due: Vec<CovKey> = self.subscriptions.values().filter(|s| s.state == CovState::Active
+            && s.station_generation == generation && s.worker_epoch == epoch
+            && s.renew_at_ms.is_some_and(|t| t <= now)).map(|s| s.key.clone()).collect();
+        let mut out = Vec::with_capacity(due.len());
+        for key in due {
+            let Some(s) = self.subscriptions.get(&key).cloned() else { continue; };
+            let Ok(id) = self.begin(&key, CovOperation::Renew, now, generation, epoch) else { continue; };
+            if let Some(entry) = self.subscriptions.get_mut(&key) { entry.state = CovState::PendingRenew; }
+            out.push(CovCommand { invoke_id: id, operation: CovOperation::Renew, key,
+                confirmed: s.confirmed, lifetime_seconds: s.lifetime_seconds,
+                station_generation: generation, worker_epoch: epoch });
+        }
+        out
+    }
+    /// Re-subscribe desired entries after restart; old pending invoke IDs are discarded.
+    pub fn worker_restarted(&mut self, now: u64, generation: u64, epoch: u64) -> Result<Vec<CovCommand>, CovError> {
+        if generation == 0 || epoch == 0 { return Err(CovError::InvalidFence); }
+        self.pending.clear();
+        let keys: Vec<CovKey> = self.subscriptions.keys().cloned().collect();
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            let s = self.subscriptions.get(&key).cloned().ok_or(CovError::NotFound)?;
+            let id = self.begin(&key, CovOperation::Subscribe, now, generation, epoch)?;
+            let entry = self.subscriptions.get_mut(&key).ok_or(CovError::NotFound)?;
+            entry.state = CovState::PendingSubscribe; entry.expires_at_ms = None; entry.renew_at_ms = None;
+            entry.station_generation = generation; entry.worker_epoch = epoch; entry.last_error = None;
+            out.push(CovCommand { invoke_id: id, operation: CovOperation::Subscribe, key,
+                confirmed: s.confirmed, lifetime_seconds: s.lifetime_seconds,
+                station_generation: generation, worker_epoch: epoch });
+        }
+        Ok(out)
+    }
+    pub fn snapshot(&self, key: &CovKey) -> Option<CovSnapshot> { self.subscriptions.get(key).cloned() }
+    pub fn snapshots(&self) -> Vec<CovSnapshot> { self.subscriptions.values().cloned().collect() }
+    pub fn len(&self) -> usize { self.subscriptions.len() }
+    pub fn is_empty(&self) -> bool { self.subscriptions.is_empty() }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn key() -> CovKey { CovKey { device_instance: 123, object_type: 0, object_instance: 9,
+        process_identifier: 1, property_identifier: None, array_index: None } }
+    #[test] fn subscribe_ack_and_renewal() {
+        let mut r = CovRegistry::default();
+        let c = r.subscribe(key(), true, 600, 1_000, 7, 3).unwrap();
+        r.acknowledge(c.invoke_id, 2_000, 7, 3).unwrap();
+        let s = r.snapshot(&key()).unwrap();
+        assert_eq!(s.expires_at_ms, Some(602_000)); assert_eq!(s.renew_at_ms, Some(482_000));
+        assert!(r.tick(481_999, 7, 3).is_empty());
+        assert_eq!(r.tick(482_000, 7, 3)[0].operation, CovOperation::Renew);
+    }
+    #[test] fn unsubscribe_waits_for_ack() {
+        let mut r = CovRegistry::default(); let c = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
+        r.acknowledge(c.invoke_id, 10, 7, 3).unwrap();
+        let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap(); assert_eq!(r.len(), 1);
+        r.acknowledge(cancel.invoke_id, 30, 7, 3).unwrap(); assert!(r.is_empty());
+    }
+    #[test] fn restart_resubscribes_with_new_fence_and_stale_ack_is_rejected() {
+        let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        assert_eq!(r.acknowledge(c.invoke_id, 1, 8, 3), Err(CovError::StaleFence));
+        let replay = r.worker_restarted(2, 8, 4).unwrap(); assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].station_generation, 8); assert_eq!(replay[0].worker_epoch, 4);
+    }
+    #[test] fn timeout_becomes_failed_and_property_reference_is_validated() {
+        let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        r.tick(REQUEST_TIMEOUT_MS, 7, 3);
+        assert_eq!(r.snapshot(&key()).unwrap().state, CovState::Failed);
+        let mut bad = key(); bad.array_index = Some(0);
+        assert_eq!(r.subscribe(bad, true, 60, 0, 7, 3), Err(CovError::InvalidPropertyReference));
+        assert_eq!(c.operation, CovOperation::Subscribe);
+    }
+}
