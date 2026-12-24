@@ -1500,7 +1500,7 @@ mod tests {
                 "instance-a",
                 &manifest_sha256,
                 test_data_plane_descriptor("worker-7", 7, 2, "session-second"),
-                point_bindings,
+                point_bindings.clone(),
             )
             .unwrap();
         let mut next_session = test_active_runtime_session("worker-7", 7, "session-second");
