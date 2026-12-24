@@ -89,6 +89,7 @@ pub enum CovError {
     OperationSuperseded,
     InvalidErrorText,
     ConfigurationMismatch,
+    Persistence,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Pending {
