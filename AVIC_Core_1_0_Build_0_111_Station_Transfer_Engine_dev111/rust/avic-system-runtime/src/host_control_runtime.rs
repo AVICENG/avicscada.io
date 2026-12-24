@@ -120,6 +120,15 @@ impl HostControlClientSlot {
     pub(crate) fn client(&self) -> Option<HostControlClient> {
         self.client.read().ok()?.clone()
     }
+
+    pub(crate) fn submit_bacnet_point_write(
+        &self,
+        request: HostBacnetPointWriteRequest,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
+        self.client()
+            .ok_or(HostControlSubmitError::ServiceStopped)?
+            .submit_bacnet_point_write_for_principal(request)
+    }
 }
 
 /// One accepted Host request whose result can be awaited by a non-owner thread.
