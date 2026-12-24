@@ -1193,6 +1193,54 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_stop_cleanup_is_idempotent_after_partial_quarantine() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let record = table.current.values_mut().next().unwrap();
+        record.state = HostInstanceState::Active;
+        record.data_plane_provisioned = true;
+        record.active_session = Some(test_active_runtime_session(
+            "worker-7",
+            7,
+            "session-stop-7",
+        ));
+        record.prepared.spec.initial_config = Some(serde_json::json!({
+            "protocol": "bacnet-ip",
+            "data_plane": {"endpoint": "/run/worker-7.sock"},
+            "point_bindings": {"AI:1": "plant.room.temp"}
+        }));
+
+        // A confirmed first cleanup may be retried after a later step failed.
+        table
+            .clear_active_runtime_session("install-a", "project-a", "station-a", "instance-a", true, true)
+            .unwrap();
+        table
+            .clear_active_runtime_session("install-a", "project-a", "station-a", "instance-a", true, true)
+            .unwrap();
+
+        // Quarantine is retained until the durable Stopped transition, but a
+        // confirmed reap must still permit the remaining descriptor cleanup.
+        table.current.values_mut().next().unwrap().state = HostInstanceState::Quarantined;
+        table
+            .clear_data_plane_provisioning("install-a", "project-a", "station-a", "instance-a", true, true)
+            .unwrap();
+        table
+            .clear_data_plane_provisioning("install-a", "project-a", "station-a", "instance-a", true, true)
+            .unwrap();
+
+        let record = table.current.values().next().unwrap();
+        assert!(record.active_session.is_none());
+        assert!(!record.data_plane_provisioned);
+        let config = record.prepared.spec.initial_config.as_ref().unwrap();
+        assert!(config.get("data_plane").is_none());
+        assert!(config.get("point_bindings").is_none());
+        assert_eq!(record.state, HostInstanceState::Quarantined);
+    }
+
+    #[test]
     fn host_table_refuses_to_seal_when_any_registered_worker_is_unprovisioned() {
         let mut table = HostInstanceTable::new();
         let descriptor = descriptor(7, "127.0.0.1");
