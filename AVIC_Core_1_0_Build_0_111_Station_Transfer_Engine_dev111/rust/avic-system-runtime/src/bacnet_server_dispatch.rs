@@ -5194,6 +5194,86 @@ mod host_write_readback_tests {
     }
 
     #[test]
+    fn stale_station_generation_rejects_host_completion_before_durable_commit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut runtime = StationRuntime::new("station-1", 10).unwrap();
+        runtime.start().unwrap();
+
+        let request = BacnetServerRpcRequest {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: "stale-host-write".to_owned(),
+            invoke_id: 7,
+            transport: BacnetServerRpcTransport::BacnetIp,
+            source: "192.0.2.10".to_owned(),
+            source_port: 47808,
+            station_generation: 9,
+            worker_epoch: 3,
+            deadline_budget_ms: 1000,
+            service: BacnetServerRpcService::WriteProperty,
+            decoded_request: serde_json::json!({
+                "object": {"object_type": 1, "instance": 17},
+                "property_id": 85,
+                "value": {"kind": "real", "value": 21.5},
+                "priority": 8
+            }),
+        };
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer".to_owned(),
+            station_id: "station-1".to_owned(),
+            expected_station_generation: 9,
+            lease_epoch: 3,
+        };
+        let commits = Arc::new(AtomicUsize::new(0));
+        let commit_counter = Arc::clone(&commits);
+        let mut dispatcher = BacnetServerRuntimeDispatcher::new(
+            test_device(),
+            |_request, _binding| Err("unused".to_owned()),
+            |_principal, _request| Ok(()),
+            |_authorization| Ok(()),
+            |_device, _events| Ok(()),
+        );
+        dispatcher.durable_point_write_commit = Some(Box::new(
+            move |_command_id, _request, _principal, candidate, _events| {
+                commit_counter.fetch_add(1, Ordering::SeqCst);
+                Ok(candidate.clone())
+            },
+        ));
+        dispatcher.pending_point_writes.insert(
+            request.rpc_id.clone(),
+            PendingPointWriteCommit {
+                command_id: "bwp-stale-generation".to_owned(),
+                host_target: (1234, 1, 17, 85),
+                host_priority: 8,
+                request: request.clone(),
+                principal,
+                candidate: test_device(),
+                events: vec![test_event()],
+            },
+        );
+        let response = BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome: BacnetServerRpcOutcome::Ack {
+                encoded_value: serde_json::json!({"host_result": {"result": {}}}),
+            },
+        };
+
+        let completed = dispatcher.complete_pending(&mut runtime, &request, response);
+
+        assert!(matches!(
+            completed.outcome,
+            BacnetServerRpcOutcome::Abort { .. }
+        ));
+        assert_eq!(commits.load(Ordering::SeqCst), 0);
+        assert!(!dispatcher.pending_point_writes.contains_key(&request.rpc_id));
+    }
+
+    #[test]
     fn omitted_priority_keeps_server_slot_16_separate_from_proxy_priority() {
         let mut candidate = test_device();
         let mut event = test_event();
