@@ -110,19 +110,6 @@ impl HostControlClientSlot {
         self.client.read().ok()?.clone()
     }
 
-    /// Submit a typed BACnet point write through the sole Host Owner without
-    /// exposing the underlying client or waiting on the Station owner thread.
-    /// An unattached slot fails closed; callers must retain the pending handle
-    /// and poll it from their continuation rather than blocking the Station.
-    pub(crate) fn submit_bacnet_point_write(
-        &self,
-        request: HostBacnetPointWriteRequest,
-    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
-        let client = self
-            .client()
-            .ok_or(HostControlSubmitError::ServiceStopped)?;
-        client.submit_bacnet_point_write_for_principal(request)
-    }
 }
 
 /// One accepted Host request whose result can be awaited by a non-owner thread.
