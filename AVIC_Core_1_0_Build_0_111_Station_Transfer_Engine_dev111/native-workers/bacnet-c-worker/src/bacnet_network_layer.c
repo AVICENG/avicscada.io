@@ -244,6 +244,18 @@ avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
                 sizeof(layer->routes[layer->route_count - 1u]));
             --layer->route_count;
             forget_route_discovery(layer, destination_network);
+            /* Explicit route withdrawal has the same recovery semantics as
+             * a stopped egress or an aged router entry: accepted application
+             * NPDUs remain queued while the remaining ports rediscover DNET. */
+            for (size_t pending_index = 0u;
+                 pending_index < layer->pending_count; ++pending_index) {
+                if (layer->pending[pending_index].used != 0u &&
+                    layer->pending[pending_index].destination_network ==
+                        destination_network) {
+                    (void)request_router_for_network(layer, destination_network);
+                    break;
+                }
+            }
             return AVIC_BACNET_NETWORK_OK;
         }
     }
