@@ -108,7 +108,7 @@ impl CovRegistry {
         Ok(CovCommand { request_id: id, operation: CovOperation::Unsubscribe, key: key.clone(),
             confirmed: s.confirmed, lifetime_seconds: 0, station_generation: generation, worker_epoch: epoch })
     }
-    /// SimpleACK completion; invoke ID and both fencing values must match.
+    /// SimpleACK completion; Station request ID and both fencing values must match.
     pub fn acknowledge(&mut self, id: u8, now: u64, generation: u64, epoch: u64) -> Result<(), CovError> {
         let p = *self.pending.get(&id).ok_or(CovError::UnknownRequestId)?;
         if p.generation != generation || p.epoch != epoch {
