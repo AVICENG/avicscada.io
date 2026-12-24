@@ -3139,14 +3139,14 @@ async fn change_bacnet_device_ids(
         let object = probe.as_object_mut().ok_or(ApiError::Internal)?;
         object.insert("timeout_ms".to_owned(), serde_json::json!(5_000));
         let result = request_supervisor_bacnet_point_command_with_timeout(
-            client,
-            installation_id,
+            client.clone(),
+            installation_id.clone(),
             project_id.clone(),
             station_id.clone(),
             driver_id.clone(),
-            request_id,
+            request_id.clone(),
             "change_bacnet_device_ids",
-            serde_json::json!({ "session_token": session_token, "probe": probe }),
+            serde_json::json!({ "session_token": session_token.clone(), "probe": probe }),
             Duration::from_secs(batch_timeout_secs),
         )?;
         let changed = result
@@ -3262,7 +3262,7 @@ async fn change_bacnet_device_ids(
         driver.revision = driver.revision.checked_add(1).ok_or(ApiError::Conflict)?;
         station.revision = station.revision.checked_add(1).ok_or(ApiError::Conflict)?;
         document.revision = document.revision.checked_add(1).ok_or(ApiError::Conflict)?;
-        store
+        if store
             .commit_with_expected_station_generation(
                 &transaction_id,
                 expected_station_generation,
@@ -3270,7 +3270,36 @@ async fn change_bacnet_device_ids(
                 &actor,
                 &registry,
             )
-            .map_err(|_| ApiError::Conflict)?;
+            .is_err()
+        {
+            // The remote devices have already changed. If the Station CAS lost
+            // to a concurrent engineering edit, attempt a fenced reverse change
+            // so the network and the still-current Station model do not diverge.
+            let rollback_probe = serde_json::json!({
+                "current_device_instances": request.new_device_instances,
+                "new_device_instances": request.current_device_instances,
+                "timeout_ms": 5_000
+            });
+            let rollback = request_supervisor_bacnet_point_command_with_timeout(
+                client,
+                installation_id,
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "change_bacnet_device_ids",
+                serde_json::json!({
+                    "session_token": session_token,
+                    "probe": rollback_probe
+                }),
+                Duration::from_secs(batch_timeout_secs),
+            );
+            return if rollback.is_ok() {
+                Err(ApiError::Conflict)
+            } else {
+                Err(ApiError::Unavailable)
+            };
+        }
 
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
