@@ -25,7 +25,9 @@ pub mod point_publication_store;
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 use self::bacnet_priority_store::BacnetPriorityJournalStore;
 use self::point_publication_store::{PointPublicationJournalStore, PointPublicationWalPayload};
-use crate::bacnet_client_cov::{CovCommand, CovError, CovKey, CovOperation, CovRegistry, CovSnapshot};
+use crate::bacnet_client_cov::{
+    CovCommand, CovError, CovKey, CovOperation, CovRegistry, CovSnapshot,
+};
 use crate::bacnet_priority::{
     BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation, PriorityTransition,
     PriorityTransitionError,
@@ -1369,11 +1371,18 @@ impl StationRuntime {
     ) -> Result<CovCommand, CovError> {
         match operation {
             CovOperation::Subscribe => self.bacnet_client_cov.subscribe(
-                key, confirmed, lifetime_seconds, now_monotonic_ms,
-                self.generation, worker_epoch,
+                key,
+                confirmed,
+                lifetime_seconds,
+                now_monotonic_ms,
+                self.generation,
+                worker_epoch,
             ),
             CovOperation::Unsubscribe => self.bacnet_client_cov.unsubscribe(
-                &key, now_monotonic_ms, self.generation, worker_epoch,
+                &key,
+                now_monotonic_ms,
+                self.generation,
+                worker_epoch,
             ),
             CovOperation::Renew => self.bacnet_client_cov.renew(
                 &key, confirmed, lifetime_seconds, now_monotonic_ms,
@@ -1390,7 +1399,10 @@ impl StationRuntime {
         worker_epoch: u64,
     ) -> Result<(), CovError> {
         self.bacnet_client_cov.acknowledge(
-            request_id, now_monotonic_ms, self.generation, worker_epoch,
+            request_id,
+            now_monotonic_ms,
+            self.generation,
+            worker_epoch,
         )
     }
 
@@ -1401,7 +1413,8 @@ impl StationRuntime {
         reason: &str,
         worker_epoch: u64,
     ) -> Result<(), CovError> {
-        self.bacnet_client_cov.fail(request_id, reason, self.generation, worker_epoch)
+        self.bacnet_client_cov
+            .fail(request_id, reason, self.generation, worker_epoch)
     }
 
     /// Reconcile desired subscriptions after a Worker epoch changes.
@@ -1411,9 +1424,8 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<Vec<CovCommand>, CovError> {
-        self.bacnet_client_cov.worker_restarted(
-            now_monotonic_ms, self.generation, worker_epoch,
-        )
+        self.bacnet_client_cov
+            .worker_restarted(now_monotonic_ms, self.generation, worker_epoch)
     }
 
     pub fn bacnet_client_cov_tick(
@@ -1421,7 +1433,8 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Vec<CovCommand> {
-        self.bacnet_client_cov.tick(now_monotonic_ms, self.generation, worker_epoch)
+        self.bacnet_client_cov
+            .tick(now_monotonic_ms, self.generation, worker_epoch)
     }
 
     pub fn bacnet_client_cov_snapshot(&self, key: &CovKey) -> Option<CovSnapshot> {
