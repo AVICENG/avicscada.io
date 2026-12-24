@@ -5130,11 +5130,21 @@ mod tests {
         service
             .client()
             .complete_bacnet_cov_delivery(
-                current_binding,
+                current_binding.clone(),
                 retry.delivery_id,
                 Duration::from_secs(2),
             )
             .expect("the replacement authenticated Worker may settle only its newly claimed lease");
+        // Model a lost settlement response: the Worker retries the same
+        // authenticated RPC after Station has durably committed the receipt.
+        service
+            .client()
+            .complete_bacnet_cov_delivery(
+                current_binding,
+                retry.delivery_id,
+                Duration::from_secs(2),
+            )
+            .expect("duplicate settlement retry must return the durable idempotent receipt");
 
         crate::host_control::StationRuntimeControlClient::revoke_binding(
             &adapter,
