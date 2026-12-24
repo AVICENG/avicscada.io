@@ -127,7 +127,9 @@ avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
 
 /* Build a local APDU NPDU and route it through the configured Network
  * Layer ports. A NULL/zero-MAC destination is broadcast on every enabled
- * local network; routed destinations use the learned router table. */
+ * local network; routed destinations use the learned router table. Returns
+ * encoded bytes sent, or bytes accepted into the bounded discovery queue;
+ * zero means the packet was neither sent nor queued. */
 int avic_bacnet_network_layer_send(
     avic_bacnet_network_layer *layer,
     BACNET_ADDRESS *destination,
