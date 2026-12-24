@@ -1786,9 +1786,11 @@ impl StagedStartDriverInstance {
                                     )
                                 })
                                 .map(|result| match result {
-                                    Ok(count) => serde_json::json!({
+                                    Ok((dispatched, acknowledged, failed)) => serde_json::json!({
                                         "state": "reconciled",
-                                        "dispatched": count
+                                        "dispatched": dispatched,
+                                        "acknowledged": acknowledged,
+                                        "failed": failed
                                     }),
                                     Err(error) => serde_json::json!({
                                         "state": "deferred",
@@ -5826,7 +5828,7 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
     table: &HostInstanceTable,
     runtime_client: &dyn StationRuntimeControlClient,
     session: &crate::host_instance_table::ActiveRuntimeSession,
-) -> Result<usize, &'static str> {
+) -> Result<(usize, usize, usize), &'static str> {
     let Some((installation_id, project_id, station_id, driver_instance_id)) =
         table.active_instance_scope(&session.worker_id)
     else {
@@ -6011,13 +6013,9 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
         );
     }
 
-    if failed > 0 && dispatched == 0 {
-        return Err("bacnet_cov_replay_all_commands_failed");
-    }
-    // The caller reports dispatch count; ACK/failure transitions are already
-    // committed to Station's durable desired-state registry.
-    let _ = (acknowledged, failed);
-    Ok(dispatched)
+    // ACK/failure transitions are already committed to Station's durable
+    // desired-state registry; expose counts to the lifecycle response.
+    Ok((dispatched, acknowledged, failed))
 }
 
 fn run_bacnet_point_worker_command(
