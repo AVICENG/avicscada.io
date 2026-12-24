@@ -11747,7 +11747,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(calls.create, 0);
         assert_eq!(calls.commit, 0);
         assert_eq!(calls.cleanup, 0);
-        assert!(table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(
             record.provisioned_manifest.as_ref().unwrap().manifest_id,
