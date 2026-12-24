@@ -693,7 +693,7 @@ mod tests {
     #[test]
     fn durable_intent_restore_does_not_reuse_transient_request_ids() {
         let mut source = CovRegistry::default();
-        let first = source.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        let _first = source.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         let desired = source.desired_subscriptions();
         let mut recovered = CovRegistry::default();
         recovered.restore_desired(desired).unwrap();
