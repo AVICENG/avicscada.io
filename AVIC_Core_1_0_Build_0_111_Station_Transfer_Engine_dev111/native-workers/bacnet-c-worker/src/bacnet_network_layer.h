@@ -13,6 +13,8 @@ extern "C" {
 #define AVIC_BACNET_NETWORK_LAYER_MAX_PORTS 255u
 #define AVIC_BACNET_NETWORK_LAYER_MAX_PDU 4096u
 #define AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES 128u
+#define AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES 128u
+#define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS 1000u
 
 typedef int (*avic_bacnet_network_send_fn)(
     void *context, const BACNET_ADDRESS *link_destination,
@@ -38,11 +40,19 @@ typedef struct avic_bacnet_network_route {
     uint64_t last_update_ms;
 } avic_bacnet_network_route;
 
+typedef struct avic_bacnet_network_discovery {
+    uint16_t destination_network;
+    uint64_t last_request_ms;
+    unsigned used;
+} avic_bacnet_network_discovery;
+
 typedef struct avic_bacnet_network_layer {
     avic_bacnet_network_layer_port ports[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS];
     size_t port_count;
     avic_bacnet_network_route routes[AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES];
     size_t route_count;
+    avic_bacnet_network_discovery discoveries[AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES];
+    size_t discovery_count;
     avic_bacnet_network_deliver_fn deliver;
     void *deliver_context;
     /* Monotonic clock supplied by the owning Worker event loop. */
