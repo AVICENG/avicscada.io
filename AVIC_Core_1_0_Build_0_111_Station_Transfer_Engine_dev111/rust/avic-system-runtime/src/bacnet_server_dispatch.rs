@@ -1479,6 +1479,7 @@ impl BacnetServerRuntimeDispatcher {
         }));
         let modification_clock = std::sync::Arc::new(std::sync::Mutex::new(clock));
         let snapshot_store = store.clone();
+        let snapshot_resources = resources.clone();
         let snapshot_device = self.device.clone();
         self.file_snapshot = Some(Box::new(move |object| {
             let descriptor = snapshot_device
@@ -1487,10 +1488,31 @@ impl BacnetServerRuntimeDispatcher {
                 .values()
                 .find(|descriptor| descriptor.id == object)
                 .ok_or_else(|| "BACnet File descriptor not found".to_owned())?;
-            snapshot_store
-                .load(&descriptor.file)
-                .map(|committed| committed.snapshot)
-                .map_err(|error| format!("Station FileStore load failed: {:?}", error))
+            let resource = snapshot_resources
+                .load(
+                    &descriptor.file.station_id,
+                    &descriptor.file.file_id,
+                    descriptor.file.generation,
+                )
+                .map_err(|error| format!("canonical Station file load failed: {error:?}"))?;
+            let projected = match snapshot_store.load(&descriptor.file) {
+                Ok(projected) => projected,
+                Err(StationBacnetFileStoreError::NotFound) => {
+                    snapshot_store
+                        .provision_from_station_resource(&snapshot_resources, descriptor.clone())
+                        .map_err(|error| format!("Station File projection provision failed: {error:?}"))?;
+                    snapshot_store
+                        .load(&descriptor.file)
+                        .map_err(|error| format!("Station File projection load failed: {error:?}"))?
+                }
+                Err(error) => return Err(format!("Station FileStore load failed: {error:?}")),
+            };
+            if projected.snapshot.content_revision != resource.revision
+                || projected.snapshot.stream_data.as_ref() != Some(&resource.content)
+            {
+                return Err("Station File projection is stale relative to canonical Station resource".to_owned());
+            }
+            Ok(projected.snapshot)
         }));
         let atomic_clock = modification_clock.clone();
         let atomic_store = store.clone();
@@ -1569,6 +1591,7 @@ impl BacnetServerRuntimeDispatcher {
     pub fn with_station_file_store_and_peer_registry<Now, Clock>(
         mut self,
         store: StationBacnetFileStore,
+        resources: avic_engineering_core::station_file_resource::StationFileResourceStore,
         registry: std::sync::Arc<std::sync::RwLock<crate::bacnet_peer_registry::BacnetPeerRegistry>>,
         now_ms: Now,
         clock: Clock,
@@ -1615,6 +1638,7 @@ impl BacnetServerRuntimeDispatcher {
         let atomic_clock = std::sync::Arc::new(std::sync::Mutex::new(clock));
         let commit_clock = std::sync::Arc::clone(&atomic_clock);
         let atomic_store = store.clone();
+        let atomic_resources = resources.clone();
         self.file_write_commit = Some(Box::new(
             move |device, principal, request, ingress, snapshot, plan| {
                 let binding = match &plan {
@@ -1653,7 +1677,8 @@ impl BacnetServerRuntimeDispatcher {
                 let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
                     .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
                 let committed = atomic_store
-                    .commit_atomic_write(
+                    .commit_atomic_write_with_station_resource(
+                        &atomic_resources,
                         principal,
                         object,
                         snapshot.content_revision,
