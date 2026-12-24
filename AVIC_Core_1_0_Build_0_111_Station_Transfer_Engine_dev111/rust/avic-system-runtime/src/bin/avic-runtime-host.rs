@@ -53,21 +53,43 @@ fn station_bacnet_file_modification_clock() -> (
 ) {
     use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     let timestamp: libc::time_t = match now.as_secs().try_into() {
         Ok(value) => value,
         Err(_) => {
             return (
-                BacnetCalendarDate { year: 255, month: 255, day: 255, weekday: 255 },
-                BacnetTime { hour: 255, minute: 255, second: 255, hundredths: 255 },
+                BacnetCalendarDate {
+                    year: 255,
+                    month: 255,
+                    day: 255,
+                    weekday: 255,
+                },
+                BacnetTime {
+                    hour: 255,
+                    minute: 255,
+                    second: 255,
+                    hundredths: 255,
+                },
             );
         }
     };
     let mut local: libc::tm = unsafe { std::mem::zeroed() };
     if unsafe { libc::localtime_r(&timestamp, &mut local) }.is_null() {
         return (
-            BacnetCalendarDate { year: 255, month: 255, day: 255, weekday: 255 },
-            BacnetTime { hour: 255, minute: 255, second: 255, hundredths: 255 },
+            BacnetCalendarDate {
+                year: 255,
+                month: 255,
+                day: 255,
+                weekday: 255,
+            },
+            BacnetTime {
+                hour: 255,
+                minute: 255,
+                second: 255,
+                hundredths: 255,
+            },
         );
     }
     let date = BacnetCalendarDate {
