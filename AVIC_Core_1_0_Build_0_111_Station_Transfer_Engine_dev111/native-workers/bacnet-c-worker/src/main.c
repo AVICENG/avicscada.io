@@ -165,6 +165,8 @@ static void worker_disable_faulted_mstp_port(
         port->port_id);
     (void)avic_bacnet_network_layer_set_port_enabled(
         &worker->network_layer, port->network_number, 0u);
+    (void)avic_bacnet_network_ports_set_enabled(
+        &worker->network_ports, port->network_number, 0u);
     avic_mstp_dlmstp_port_stop(&port->session, worker->generation);
     port->started = 0;
 }
