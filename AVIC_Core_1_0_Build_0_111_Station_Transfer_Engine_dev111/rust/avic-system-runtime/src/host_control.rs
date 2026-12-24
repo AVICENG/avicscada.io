@@ -839,6 +839,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_client_cov_restart_not_configured")
     }
 
+    /// Advance Station-owned client COV renewals, timeouts, and retry backoff.
+    /// The Host dispatcher is the only layer allowed to dispatch returned I/O.
+    fn tick_bacnet_client_cov(
+        &self,
+        _driver_instance_id: &str,
+        _now_monotonic_ms: u64,
+        _worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_runtime_bacnet_client_cov_tick_not_configured")
+    }
+
     /// Publish a point-scoped communication loss for a BACnet poll failure.
     /// Station verifies that every requested Point belongs to this live Worker lane.
     fn mark_bacnet_poll_points_quality(
