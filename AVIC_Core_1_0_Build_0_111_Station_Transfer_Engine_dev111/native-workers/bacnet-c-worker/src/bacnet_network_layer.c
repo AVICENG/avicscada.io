@@ -1202,9 +1202,9 @@ static avic_bacnet_network_result forward_one(
     size_t total_length;
 
     if (decrement_hop_count != 0) {
-        /* A received zero hop count is exhausted. A value of one is
-         * forwarded as zero; the next router will then discard it. */
-        if (received_npdu_data->hop_count == 0u)
+        /* Niagara decrements a routed NPDU and drops it when the
+         * resulting hop count reaches zero. */
+        if (received_npdu_data->hop_count <= 1u)
             return AVIC_BACNET_NETWORK_HOP_LIMIT;
         outgoing_data.hop_count =
             (uint8_t)(received_npdu_data->hop_count - 1u);
@@ -1566,6 +1566,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     avic_bacnet_network_route *route = NULL;
     BACNET_ADDRESS link_destination;
     const BACNET_ADDRESS *routed_destination = NULL;
+    int decrement_hop_count = 1;
     if (destination.len > MAX_MAC_LEN)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     memset(&link_destination, 0, sizeof(link_destination));
@@ -1575,6 +1576,9 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
          * from; a remote DNET uses the learned-route path below instead. */
         if (egress->network_number == ingress_network)
             return AVIC_BACNET_NETWORK_NO_ROUTE;
+        /* A directly connected DNET is delivered on its link without
+         * consuming a router hop, matching Niagara's direct-port path. */
+        decrement_hop_count = 0;
         link_destination.mac_len = destination.len;
         if (destination.len != 0u)
             memcpy(link_destination.mac, destination.adr, destination.len);
@@ -1606,7 +1610,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     }
     return forward_one(egress, &link_destination, &routed_source,
         &npdu_data, npdu + apdu_offset, apdu_length, routed_destination,
-        1);
+        decrement_hop_count);
 }
 
 int avic_bacnet_network_layer_send(
