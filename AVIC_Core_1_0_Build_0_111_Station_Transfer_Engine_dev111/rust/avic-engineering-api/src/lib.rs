@@ -3080,12 +3080,8 @@ async fn change_bacnet_device_ids(
             ));
         }
 
-        let (_, mut snapshot, _) = store
-            .load_current(&registry)
-            .map_err(|_| ApiError::Unavailable)?
-            .ok_or(ApiError::NotFound)?;
-        let expected_station_generation = store
-            .load_current_station_generation()
+        let (_, mut snapshot, _, expected_station_generation) = store
+            .load_current_with_station_generation(&registry)
             .map_err(|_| ApiError::Unavailable)?
             .ok_or(ApiError::NotFound)?;
         let document = snapshot
