@@ -6050,7 +6050,7 @@ async fn grant_bacnet_command_lease(
     Json(request): Json<BacnetCommandLeaseGrant>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     for id in [&project_id, &application_id, &station_id, &driver_id] { validate_id(id)?; }
-    if request.point_ids.is_empty() || request.point_ids.len() > 256
+    if request.point_ids.is_empty() || request.point_ids.len() > 128
         || request.point_ids.iter().any(|id| validate_id(id).is_err())
         || request.allowed_priorities.is_empty()
         || request.allowed_priorities.len() > 16
