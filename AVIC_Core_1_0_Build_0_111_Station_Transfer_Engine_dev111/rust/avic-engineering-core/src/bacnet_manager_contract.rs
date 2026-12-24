@@ -385,11 +385,11 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
 pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Option<&'static str> {
     match job_for_operation(operation)? {
         BacnetDiscoveryJob::Devices => Some("discover"),
-        // Change Device ID is a multi-step mutating Niagara job
-        // (batch preflight -> remote collision check -> WriteProperty ->
-        // readback -> Station commit). The C Worker does not yet implement
-        // that complete correlated transaction, so never advertise a raw
-        // one-shot IPC command for it.
+        // Change Device ID is intentionally absent from this generic
+        // operation-to-IPC map: it is dispatched through the authenticated
+        // Host mutation envelope and dedicated C Worker batch transaction
+        // (collision probe -> WriteProperty -> readback -> Station generation
+        // CAS). Never downgrade it to an uncorrelated one-shot IPC command.
         BacnetDiscoveryJob::ChangeDeviceIds => None,
         BacnetDiscoveryJob::TimeSynchronize => Some("time_synchronize"),
         BacnetDiscoveryJob::WhoHas => Some("who_has"),
