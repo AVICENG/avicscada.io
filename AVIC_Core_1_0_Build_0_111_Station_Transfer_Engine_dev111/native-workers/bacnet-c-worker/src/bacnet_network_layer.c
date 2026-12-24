@@ -375,7 +375,6 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         &decoded_source);
 
     if (destination.net == BACNET_BROADCAST_NETWORK) {
-        size_t forwarded = 0u;
         int forwarding_failed = 0;
         BACNET_ADDRESS local_source;
         if (layer->deliver == NULL)
@@ -401,15 +400,12 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             send_result = forward_one(egress, &broadcast, &routed_source,
                 &npdu_data, npdu + apdu_offset, apdu_length,
                 &global_destination);
-            if (send_result == AVIC_BACNET_NETWORK_OK)
-                ++forwarded;
-            else
+            if (send_result != AVIC_BACNET_NETWORK_OK)
                 forwarding_failed = 1;
         }
         if (forwarding_failed != 0)
             return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
-        return forwarded != 0u ? AVIC_BACNET_NETWORK_OK :
-            AVIC_BACNET_NETWORK_OK;
+        return AVIC_BACNET_NETWORK_OK;
     }
 
     avic_bacnet_network_port *egress =
