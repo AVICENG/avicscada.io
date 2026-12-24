@@ -1184,6 +1184,58 @@ static void test_router_route_lifetime_refresh_and_expiry(void)
         capture.last_npdu[decoded_length + 1] == 0x2eu); /* DNET 302 */
 }
 
+static void test_explicit_route_withdrawal_restarts_pending_discovery(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t first, second;
+    BACNET_ADDRESS router, destination, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+
+    memset(&first, 0, sizeof(first));
+    memset(&second, 0, sizeof(second));
+    memset(&router, 0, sizeof(router));
+    memset(&destination, 0, sizeof(destination));
+    memset(&data, 0, sizeof(data));
+    router.mac_len = 1u;
+    router.mac[0] = 7u;
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 9u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &first) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &second) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 300u, 200u, &router) == AVIC_BACNET_NETWORK_OK);
+
+    layer.routes[0].router_status = AVIC_BACNET_ROUTER_BUSY;
+    layer.routes[0].busy_until_ms = 31000u;
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(layer.pending_count == 1u);
+    assert(first.sends == 1u && second.sends == 1u);
+
+    assert(avic_bacnet_network_layer_remove_route(
+        &layer, 300u) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 0u);
+    assert(layer.pending_count == 1u);
+    assert(layer.discovery_count == 1u);
+    assert(first.sends == 2u && second.sends == 2u);
+
+    int offset = bacnet_npdu_decode(first.npdu, first.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(first.npdu[offset] == 0x01u &&
+        first.npdu[offset + 1u] == 0x2cu);
+}
+
 static void test_stopped_egress_restarts_pending_route_discovery(void)
 {
     avic_bacnet_network_layer layer;
@@ -2085,6 +2137,7 @@ int main(void)
     test_pending_npdu_retries_router_discovery_then_expires();
     test_transit_unknown_dnet_requests_router_discovery();
     test_router_route_lifetime_refresh_and_expiry();
+    test_explicit_route_withdrawal_restarts_pending_discovery();
     test_stopped_egress_restarts_pending_route_discovery();
     test_disabled_local_network_cannot_be_shadowed_by_route();
     test_global_broadcast_routes_without_local_apdu_consumer();
