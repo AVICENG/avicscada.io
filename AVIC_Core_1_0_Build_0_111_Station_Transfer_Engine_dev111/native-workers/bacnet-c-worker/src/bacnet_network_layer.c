@@ -445,9 +445,16 @@ static void set_router_status(
         }
     }
     if (route == NULL && status == AVIC_BACNET_ROUTER_BUSY) {
-        if (avic_bacnet_network_layer_add_route(
-                layer, destination_network, ingress_network, source) ==
-            AVIC_BACNET_NETWORK_OK) {
+        /* add_route normally flushes queued traffic after learning. A Busy
+         * advertisement must first install the route as Busy, so suppress
+         * that flush until the status has been applied. */
+        size_t pending_count = layer->pending_count;
+        layer->pending_count = 0u;
+        avic_bacnet_network_result add_status =
+            avic_bacnet_network_layer_add_route(
+                layer, destination_network, ingress_network, source);
+        layer->pending_count = pending_count;
+        if (add_status == AVIC_BACNET_NETWORK_OK) {
             for (size_t i = 0u; i < layer->route_count; ++i) {
                 if (layer->routes[i].destination_network ==
                     destination_network) {
