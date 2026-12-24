@@ -2591,7 +2591,8 @@ static int valid_who_has_keys(json_t *payload)
         payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
-static json_t *do_who_has(json_t *payload, const char **kind)
+static json_t *do_who_has(
+    worker_t *worker, json_t *payload, const char **kind)
 {
     json_t *identifier = json_object_get(payload, "object_identifier");
     json_t *name_value = json_object_get(payload, "object_name");
@@ -2684,11 +2685,14 @@ static json_t *do_who_has(json_t *payload, const char **kind)
     }
     previous_ms = start_ms;
     who_has_active = 1;
-    if (has_identifier) {
-        Send_WhoHas_Object((int32_t)low, (int32_t)high,
-            object_id.type, object_id.instance);
-    } else {
-        Send_WhoHas_Name((int32_t)low, (int32_t)high, object_name);
+    if (!worker_send_whohas_all_ports(
+            worker, (int32_t)low, (int32_t)high,
+            has_identifier ? &object_id : NULL,
+            has_identifier ? NULL : object_name)) {
+        who_has_active = 0;
+        *kind = "who_has_error";
+        return error_payload("WHO_HAS_SEND_FAILED",
+            "Who-Has could not be sent on the configured BACnet Network Layer ports");
     }
     while (!who_has_overflow) {
         if (!monotonic_milliseconds(&now_ms) ||
@@ -2803,6 +2807,37 @@ static int worker_send_whois_all_ports(
         return 0;
     apdu_length = whois_encode_apdu(
         apdu, (int32_t)low_limit, (int32_t)high_limit);
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu))
+        return 0;
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    return avic_bacnet_network_layer_send_local_broadcast_all_ports(
+        &worker->network_layer, &npdu_data, apdu,
+        (unsigned)apdu_length) > 0;
+}
+
+static int worker_send_whohas_all_ports(
+    worker_t *worker, int32_t low_limit, int32_t high_limit,
+    const BACNET_OBJECT_ID *object_id, const char *object_name)
+{
+    uint8_t apdu[MAX_APDU];
+    BACNET_WHO_HAS_DATA request = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    int apdu_length;
+    if (worker == NULL || low_limit < -1 || high_limit < -1 ||
+        (low_limit >= 0 && high_limit >= 0 && low_limit > high_limit) ||
+        ((object_id == NULL) == (object_name == NULL)))
+        return 0;
+    request.low_limit = low_limit;
+    request.high_limit = high_limit;
+    if (object_id != NULL) {
+        request.is_object_name = false;
+        request.object.identifier = *object_id;
+    } else {
+        request.is_object_name = true;
+        if (!characterstring_init_ansi(&request.object.name, object_name))
+            return 0;
+    }
+    apdu_length = whohas_encode_apdu(apdu, &request);
     if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu))
         return 0;
     npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
@@ -6550,7 +6585,7 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_who_has(p,&out_kind);
+        else out=do_who_has(w,p,&out_kind);
     } else if(!strcmp(kind,"time_synchronize")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
