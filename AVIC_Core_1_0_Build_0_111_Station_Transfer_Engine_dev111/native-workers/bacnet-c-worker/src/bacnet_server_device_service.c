@@ -136,7 +136,7 @@ static void handle_device_request(
     uint8_t service_choice,
     int reinitialize)
 {
-    char source_ip[16];
+    char source_ip[97];
     uint16_t source_port = 0;
     BACNET_CHARACTER_STRING password;
     BACNET_COMMUNICATION_ENABLE_DISABLE dcc_mode = COMMUNICATION_ENABLE;
@@ -146,7 +146,7 @@ static void handle_device_request(
     int decode_status;
     json_t *payload = NULL;
     json_t *response = NULL;
-    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+    if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0) {
