@@ -703,6 +703,7 @@ pub enum StationModelError {
         entity_id: String,
         port_id: String,
     },
+    MissingBacnetPort(String),
     InvalidDeviceAddress(String),
     ConflictingDeviceAddress {
         driver_id: String,
@@ -898,6 +899,9 @@ pub fn validate_station_document(
                     validate_identity(&mut ids, &device.id, &device.name, device.revision)?;
                     if !valid_name(&device.protocol_address) {
                         return Err(StationModelError::InvalidDeviceAddress(device.id.clone()));
+                    }
+                    if !driver.bacnet_ports.is_empty() && device.port_id.is_none() {
+                        return Err(StationModelError::MissingBacnetPort(device.id.clone()));
                     }
                     if let Some(port_id) = device.port_id.as_deref() {
                         if !driver
@@ -1518,6 +1522,9 @@ pub fn validate_station_document(
             return Err(StationModelError::DiscoveryProtocolMismatch(
                 observation.id.clone(),
             ));
+        }
+        if !source_driver.bacnet_ports.is_empty() && observation.port_id.is_none() {
+            return Err(StationModelError::MissingBacnetPort(observation.id.clone()));
         }
         if let Some(port_id) = observation.port_id.as_deref() {
             if !source_driver
@@ -2532,6 +2539,12 @@ mod tests {
         ];
         driver.devices[0].port_id = Some("mstp/floor-1".into());
         assert_eq!(validate_station_document(&document), Ok(()));
+
+        document.stations[0].networks[0].drivers[0].devices[0].port_id = None;
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::MissingBacnetPort("device-a".into()))
+        );
 
         document.stations[0].networks[0].drivers[0].devices[0].port_id =
             Some("mstp/missing".into());
