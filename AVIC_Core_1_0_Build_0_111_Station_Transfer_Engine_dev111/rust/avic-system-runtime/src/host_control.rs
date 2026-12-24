@@ -1766,12 +1766,50 @@ impl StagedStartDriverInstance {
                             return Some(self.rollback(supervisor, table, ledger, deps, code));
                         }
 
+                        // Reconcile durable Station-owned COV intent only after
+                        // the new Worker session is attached and ACTIVE.
+                        let cov_recovery = if self.prepared.spec.expected_identity.driver_id == "bacnet-ip" {
+                            table
+                                .get(
+                                    &self.installation_id,
+                                    &self.project_id,
+                                    &self.station_id,
+                                    &self.driver_instance_id,
+                                )
+                                .and_then(|record| record.active_session.as_ref())
+                                .map(|session| {
+                                    replay_bacnet_client_cov_for_session(
+                                        supervisor,
+                                        table,
+                                        deps.runtime_client.as_ref(),
+                                        session,
+                                    )
+                                })
+                                .map(|result| match result {
+                                    Ok(count) => serde_json::json!({
+                                        "state": "reconciled",
+                                        "dispatched": count
+                                    }),
+                                    Err(error) => serde_json::json!({
+                                        "state": "deferred",
+                                        "error": error
+                                    }),
+                                })
+                                .unwrap_or_else(|| serde_json::json!({
+                                    "state": "deferred",
+                                    "error": "bacnet_cov_active_session_missing"
+                                }))
+                        } else {
+                            serde_json::json!({"state": "not_applicable"})
+                        };
+
                         Some(host_control_success_response_bytes(
                             &self.request_id,
                             self.version,
                             serde_json::json!({
                                 "worker_id": self.prepared.spec.id,
-                                "state": "running"
+                                "state": "running",
+                                "bacnet_cov_recovery": cov_recovery
                             }),
                         ))
                     }
@@ -5817,12 +5855,21 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
         &driver_instance_id, now, session.epoch,
     )?;
     let mut dispatched = 0usize;
+    let mut failed = 0usize;
+    let mut pending = Vec::new();
     for command in commands {
         if command.station_generation != session.runtime_generation
             || command.worker_epoch != session.epoch
             || command.key.driver_instance_id != driver_instance_id
         {
-            return Err("bacnet_cov_replay_command_fence_mismatch");
+            let _ = runtime_client.fail_bacnet_client_cov(
+                &driver_instance_id,
+                command.request_id,
+                "bacnet_cov_replay_command_fence_mismatch",
+                session.epoch,
+            );
+            failed += 1;
+            continue;
         }
         let operation = match command.operation {
             crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
@@ -5857,18 +5904,119 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
             payload,
             Some((u64::from(command.key.object_type), u64::from(command.key.object_instance))),
         ) {
-            Ok(_) => dispatched += 1,
+            Ok(_) => {
+                dispatched += 1;
+                pending.push(command.request_id);
+            }
             Err(error) => {
-                runtime_client.fail_bacnet_client_cov(
+                failed += 1;
+                let _ = runtime_client.fail_bacnet_client_cov(
                     &driver_instance_id,
                     command.request_id,
                     error,
                     session.epoch,
-                )?;
-                return Err(error);
+                );
             }
         }
     }
+
+    // The C Worker continues BACnet TSM processing in its own event loop.
+    // Poll all Station request IDs together so one slow device cannot consume
+    // a separate full timeout and starve the remaining subscriptions.
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS);
+    let mut acknowledged = 0usize;
+    while !pending.is_empty() && std::time::Instant::now() < deadline {
+        let mut still_pending = Vec::new();
+        for request_id in pending.drain(..) {
+            let status = run_bacnet_point_worker_command(
+                supervisor,
+                table,
+                &installation_id,
+                &project_id,
+                &station_id,
+                &driver_instance_id,
+                "cov_subscription_status",
+                "cov_subscription_status_result",
+                serde_json::json!({"request_id": u64::from(request_id)}),
+                None,
+            );
+            match status {
+                Ok(response) => {
+                    let result = response.get("result");
+                    match result
+                        .and_then(|value| value.get("state"))
+                        .and_then(Value::as_str)
+                    {
+                        Some("pending") => still_pending.push(request_id),
+                        Some("acknowledged") => {
+                            match runtime_client.monotonic_now_ms().and_then(|now| {
+                                runtime_client.acknowledge_bacnet_client_cov(
+                                    &driver_instance_id,
+                                    request_id,
+                                    now,
+                                    session.epoch,
+                                )
+                            }) {
+                                Ok(()) => acknowledged += 1,
+                                Err(error) => {
+                                    failed += 1;
+                                    let _ = runtime_client.fail_bacnet_client_cov(
+                                        &driver_instance_id,
+                                        request_id,
+                                        error,
+                                        session.epoch,
+                                    );
+                                }
+                            }
+                        }
+                        _ => {
+                            failed += 1;
+                            let reason = result
+                                .and_then(|value| value.get("code"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("bacnet_cov_worker_failed");
+                            let _ = runtime_client.fail_bacnet_client_cov(
+                                &driver_instance_id,
+                                request_id,
+                                reason,
+                                session.epoch,
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    failed += 1;
+                    let _ = runtime_client.fail_bacnet_client_cov(
+                        &driver_instance_id,
+                        request_id,
+                        error,
+                        session.epoch,
+                    );
+                }
+            }
+        }
+        pending = still_pending;
+        if !pending.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+    for request_id in pending {
+        failed += 1;
+        let _ = runtime_client.fail_bacnet_client_cov(
+            &driver_instance_id,
+            request_id,
+            "bacnet_cov_transaction_timeout",
+            session.epoch,
+        );
+    }
+
+    if failed > 0 && dispatched == 0 {
+        return Err("bacnet_cov_replay_all_commands_failed");
+    }
+    // The caller reports dispatch count; ACK/failure transitions are already
+    // committed to Station's durable desired-state registry.
+    let _ = (acknowledged, failed);
     Ok(dispatched)
 }
 
