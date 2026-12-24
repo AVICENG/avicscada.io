@@ -780,14 +780,14 @@ mod tests {
             ledger
                 .transition(&key(), LedgerInstanceState::Active)
                 .unwrap();
-            // The previous Host may have died while its Worker or Runtime
-            // binding was still live. Recovery must fail closed.
-            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Quarantined));
+            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Active));
         }
         {
             let ledger = HostGenerationLedger::open(&path).unwrap();
             assert_eq!(ledger.high_water_generation(&key()), Some(4));
-            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Active));
+            // The previous Host may have died while its Worker or Runtime
+            // binding was still live. Recovery must fail closed.
+            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Quarantined));
         }
         super::remove_test_ledger(&path);
     }
