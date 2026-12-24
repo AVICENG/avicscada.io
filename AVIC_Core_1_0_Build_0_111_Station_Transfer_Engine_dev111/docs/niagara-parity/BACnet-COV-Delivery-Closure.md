@@ -77,6 +77,13 @@ The earlier statement that repeated terminal settlement was rejected is supersed
 
 This closes the previously documented **terminal-settlement idempotency implementation gap** at the code, unit-test and recorded exact-commit CI levels; it does not close the live replacement-Worker, dropped-RPC-response or physical-peer acceptance items below.
 
+### RPC response replay progress — 2026-12-24
+
+- UDS now routes duplicate AppRequest1 and AppRequest2 replies through one bounded-cache replay helper. A UnixStream pair test injects a closed peer on the first reply write and verifies the cached AppResponse2 frame is readable on a retry connection with the original Worker ID, Station generation, sequence and correlation ID.
+- Windows Named Pipe uses the matching replay helper for AppRequest1 and AppRequest2. Its unit test injects a failed first writer call and verifies the replayed frame metadata and payload.
+- These tests cover transport-write failure at the cached-response helper boundary. They do **not** yet run a real C Worker against the production endpoint with Station committing the settlement and the response being dropped between the two processes. They do not prove cache recovery after endpoint restart.
+- Exact-head CI for these changes is pending; no PASS is claimed here.
+
 ### Remaining COV acceptance
 - Exercise the complete Station → Worker RPC → UDP peer → protocol response → Station durable settlement path, not only the C UDP loopback.
 - Confirmed notification response matrix: SimpleACK, Error, Reject, Abort and TSM timeout, with exact Invoke-ID and delivery-ID correlation.
