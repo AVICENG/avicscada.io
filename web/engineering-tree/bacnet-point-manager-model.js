@@ -41,13 +41,16 @@ export function bacnetPointManagerRow(point, sample) {
   const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
   const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
     && point?.priority_array_checked === true;
+  // Keep the command surface fail-closed: only BACnet output objects with
+  // intrinsic Priority_Array semantics, or value objects with a completed
+  // live Priority_Array check, may be presented as writable.
   const writeStatus = !writablePresentValue ? "readonly"
     : priorityArrayManagedOutput ? "Writable · Priority Array managed"
     : [2, 5, 19].includes(objectType)
       ? !priorityArrayCheckedValue ? "Writable · Priority Array check required"
         : point?.priority_array_used === true ? "Disabled · Priority Array in use"
           : "Writable · Priority Array absent"
-      : "Writable · priority behavior not modeled";
+      : "readonly";
 
   return {
     path: point?.path || "—",
