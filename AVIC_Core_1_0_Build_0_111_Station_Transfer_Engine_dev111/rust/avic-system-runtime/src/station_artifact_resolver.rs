@@ -3223,6 +3223,79 @@ mod tests {
     }
 
     #[test]
+    fn manifest_parser_resolves_one_bacnet_network_with_multiple_mstp_ports() {
+        let mut value = manifest(
+            "bacnet-ip",
+            json!([{
+                "device_instance": 2001,
+                "object_type": 2,
+                "object_instance": 1001,
+                "property_id": 85,
+                "point_id": "ahu_supply_temp"
+            }]),
+        );
+        value["bacnet_network_ports"] = json!([
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "ip-main",
+                    "network_number": 100
+                },
+                "transport": "ip",
+                "enabled": true,
+                "mstp": null
+            },
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "mstp-east",
+                    "network_number": 200
+                },
+                "transport": "mstp",
+                "enabled": true,
+                "mstp": {
+                    "serial_port": "/dev/ttyS4",
+                    "baud_rate": 38400,
+                    "node_role": "master",
+                    "station_mac": 5,
+                    "max_master": 127,
+                    "max_info_frames": 1,
+                    "direction_control": "kernel_managed"
+                }
+            },
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "mstp-west",
+                    "network_number": 201
+                },
+                "transport": "mstp",
+                "enabled": true,
+                "mstp": {
+                    "serial_port": "/dev/ttyS5",
+                    "baud_rate": 76800,
+                    "node_role": "master",
+                    "station_mac": 6,
+                    "max_master": 127,
+                    "max_info_frames": 1,
+                    "direction_control": "none"
+                }
+            }
+        ]);
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.bacnet_port_dispatches.len(), 3);
+        assert_eq!(parsed.bacnet_port_dispatches[0].port_id, "ip-main");
+        assert_eq!(parsed.bacnet_port_dispatches[1].network_number, 200);
+        assert_eq!(parsed.bacnet_port_dispatches[2].port_id, "mstp-west");
+    }
+
+    #[test]
     fn manifest_parser_allows_same_object_tuple_on_distinct_bacnet_devices() {
         let value = manifest(
             "bacnet-ip",
