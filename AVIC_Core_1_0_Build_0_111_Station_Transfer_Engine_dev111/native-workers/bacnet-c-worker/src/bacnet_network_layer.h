@@ -14,10 +14,11 @@ extern "C" {
 #define AVIC_BACNET_NETWORK_LAYER_MAX_PDU 4096u
 #define AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES 128u
 #define AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES 128u
-#define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS 1000u
+#define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS 5000u
 #define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_LIFETIME_MS 60000u
 #define AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_NPDUS 32u
 #define AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS 5000u
+#define AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_RETRIES 3u
 
 typedef int (*avic_bacnet_network_send_fn)(
     void *context, const BACNET_ADDRESS *link_destination,
@@ -53,6 +54,7 @@ typedef struct avic_bacnet_pending_npdu {
     uint16_t destination_network;
     uint16_t npdu_length;
     uint64_t queued_at_ms;
+    uint8_t retry_count;
     unsigned used;
     uint8_t npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
 } avic_bacnet_pending_npdu;
