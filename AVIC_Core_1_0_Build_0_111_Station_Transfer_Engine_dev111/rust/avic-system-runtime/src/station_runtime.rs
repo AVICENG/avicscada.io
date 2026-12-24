@@ -1434,14 +1434,29 @@ impl StationRuntime {
         let previous = self.bacnet_client_cov.clone();
         let command = match operation {
             CovOperation::Subscribe => self.bacnet_client_cov.subscribe_with_increment(
-                key, confirmed, lifetime_seconds, cov_increment, now_monotonic_ms, self.generation, worker_epoch,
+                key.clone(), confirmed, lifetime_seconds, cov_increment, now_monotonic_ms,
+                self.generation, worker_epoch,
             ),
-            CovOperation::Unsubscribe => self.bacnet_client_cov.unsubscribe(
-                &key, now_monotonic_ms, self.generation, worker_epoch,
-            ),
-            CovOperation::Renew => self.bacnet_client_cov.renew(
-                &key, confirmed, lifetime_seconds, now_monotonic_ms, self.generation, worker_epoch,
-            ),
+            CovOperation::Unsubscribe => {
+                if cov_increment.is_some() {
+                    return Err(CovError::InvalidCovIncrement);
+                }
+                self.bacnet_client_cov.unsubscribe(
+                    &key, now_monotonic_ms, self.generation, worker_epoch,
+                )
+            }
+            CovOperation::Renew => {
+                if cov_increment.is_some()
+                    && self.bacnet_client_cov.snapshot(&key)
+                        .is_none_or(|snapshot| snapshot.cov_increment != cov_increment)
+                {
+                    return Err(CovError::ConfigurationMismatch);
+                }
+                self.bacnet_client_cov.renew(
+                    &key, confirmed, lifetime_seconds, now_monotonic_ms,
+                    self.generation, worker_epoch,
+                )
+            }
         }?;
         if let Err(error) = self.persist_bacnet_client_cov_intent() {
             self.bacnet_client_cov = previous;
