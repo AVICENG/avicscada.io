@@ -2591,6 +2591,10 @@ static int valid_who_has_keys(json_t *payload)
         payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+static int worker_send_whohas_all_ports(
+    worker_t *worker, int32_t low_limit, int32_t high_limit,
+    const BACNET_OBJECT_ID *object_id, const char *object_name);
+
 static json_t *do_who_has(
     worker_t *worker, json_t *payload, const char **kind)
 {
