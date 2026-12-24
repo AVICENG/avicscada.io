@@ -6390,4 +6390,59 @@ mod bacnet_priority_station_wal_tests {
         let _ = std::fs::remove_file(ledger_path);
         let _ = std::fs::remove_file(priority_path);
     }
+    #[test]
+    fn station_client_cov_completion_preserves_driver_scope() {
+        let mut runtime = StationRuntime::new("station-client-cov", 4).unwrap();
+        let key = CovKey {
+            driver_instance_id: "driver-b".to_owned(),
+            device_instance: 123,
+            object_type: 0,
+            object_instance: 9,
+            process_identifier: 1,
+            property_identifier: None,
+            array_index: None,
+        };
+        let subscribe = runtime
+            .begin_bacnet_client_cov(
+                key.clone(),
+                CovOperation::Subscribe,
+                true,
+                300,
+                10,
+                7,
+            )
+            .unwrap();
+
+        assert_eq!(
+            runtime.acknowledge_bacnet_client_cov("driver-a", subscribe.request_id, 20, 7),
+            Err(CovError::DriverMismatch)
+        );
+        runtime
+            .acknowledge_bacnet_client_cov("driver-b", subscribe.request_id, 20, 7)
+            .unwrap();
+        assert_eq!(
+            runtime.bacnet_client_cov_snapshot(&key).unwrap().state,
+            crate::bacnet_client_cov::CovState::Active
+        );
+
+        let mut failed_key = key.clone();
+        failed_key.object_instance = 10;
+        let failed = runtime
+            .begin_bacnet_client_cov(
+                failed_key.clone(),
+                CovOperation::Subscribe,
+                false,
+                300,
+                30,
+                7,
+            )
+            .unwrap();
+        runtime
+            .fail_bacnet_client_cov("driver-b", failed.request_id, "remote_reject", 7)
+            .unwrap();
+        let failed_snapshot = runtime.bacnet_client_cov_snapshot(&failed_key).unwrap();
+        assert_eq!(failed_snapshot.state, crate::bacnet_client_cov::CovState::Failed);
+        assert_eq!(failed_snapshot.last_error.as_deref(), Some("remote_reject"));
+    }
+
 }
