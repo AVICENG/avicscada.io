@@ -5644,6 +5644,7 @@ pub enum BacnetDeviceManagerRequestError {
     BatchLengthMismatch,
     InvalidDeviceInstance,
     DuplicateTargetInstance,
+    TargetInstanceAlreadyInUse,
     InvalidWhoHasSelector,
     InvalidWhoHasName,
     InvalidDeviceRange,
@@ -5668,18 +5669,26 @@ impl BacnetChangeDeviceIdsRequest {
         if self.current_device_instances.len() != self.new_device_instances.len() {
             return Err(BacnetDeviceManagerRequestError::BatchLengthMismatch);
         }
-        let mut targets = std::collections::BTreeSet::new();
+        let mut current = std::collections::BTreeSet::new();
         for instance in &self.current_device_instances {
             if *instance > 4_194_302 {
                 return Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance);
             }
+            current.insert(*instance);
         }
+        let mut targets = std::collections::BTreeSet::new();
         for instance in &self.new_device_instances {
             if *instance > 4_194_302 {
                 return Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance);
             }
             if !targets.insert(*instance) {
                 return Err(BacnetDeviceManagerRequestError::DuplicateTargetInstance);
+            }
+            // Niagara's local doLookupDeviceById preflight rejects a target
+            // already assigned to any configured device, including a no-op
+            // or an in-batch swap. Do this before remote Who-Is or any write.
+            if current.contains(instance) {
+                return Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse);
             }
         }
         Ok(())
@@ -5740,6 +5749,22 @@ mod niagara_device_manager_job_contract_tests {
             }
             .validate(),
             Err(BacnetDeviceManagerRequestError::DuplicateTargetInstance)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                current_device_instances: vec![10, 11],
+                new_device_instances: vec![11, 20],
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                current_device_instances: vec![10, 11],
+                new_device_instances: vec![11, 10],
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse)
         );
         assert_eq!(
             BacnetChangeDeviceIdsRequest {
