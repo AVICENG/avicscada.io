@@ -75,6 +75,16 @@ impl StationRuntimeNode {
                     "Station command ledger initialization failed: {error:?}"
                 ))
             })?;
+        if !runtime.has_durable_bacnet_client_cov_journal() {
+            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            runtime
+                .attach_bacnet_client_cov_journal(&client_cov_journal_path)
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station BACnet client COV WAL initialization failed: {error:?}"
+                    ))
+                })?;
+        }
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
@@ -106,6 +116,16 @@ impl StationRuntimeNode {
                     "Station command ledger initialization failed: {error:?}"
                 ))
             })?;
+        if !runtime.has_durable_bacnet_client_cov_journal() {
+            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            runtime
+                .attach_bacnet_client_cov_journal(&client_cov_journal_path)
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station BACnet client COV WAL initialization failed: {error:?}"
+                    ))
+                })?;
+        }
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
@@ -136,6 +156,16 @@ impl StationRuntimeNode {
                     "Station command ledger initialization failed: {error:?}"
                 ))
             })?;
+        if !runtime.has_durable_bacnet_client_cov_journal() {
+            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            runtime
+                .attach_bacnet_client_cov_journal(&client_cov_journal_path)
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station BACnet client COV WAL initialization failed: {error:?}"
+                    ))
+                })?;
+        }
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
@@ -165,6 +195,16 @@ impl StationRuntimeNode {
                     "Station command ledger initialization failed: {error:?}"
                 ))
             })?;
+        if !runtime.has_durable_bacnet_client_cov_journal() {
+            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            runtime
+                .attach_bacnet_client_cov_journal(&client_cov_journal_path)
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station BACnet client COV WAL initialization failed: {error:?}"
+                    ))
+                })?;
+        }
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
