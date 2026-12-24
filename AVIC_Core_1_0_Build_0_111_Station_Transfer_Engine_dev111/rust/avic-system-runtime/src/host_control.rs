@@ -196,6 +196,13 @@ fn driver_protocol_for_id(driver_id: &str) -> Option<DriverProtocol> {
     }
 }
 
+fn is_bacnet_driver_id(driver_id: &str) -> bool {
+    matches!(
+        driver_protocol_for_id(driver_id),
+        Some(DriverProtocol::BacnetIp | DriverProtocol::BacnetMstp)
+    )
+}
+
 /// Resolves and verifies the exact immutable Station Artifact before any Host
 /// resource or Runtime lane is mutated.
 pub trait TrustedManifestResolver: Send + Sync {
@@ -7662,6 +7669,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn driver_instance_stop_is_restricted_to_bacnet_protocols() {
+        assert!(is_bacnet_driver_id("bacnet-ip"));
+        assert!(is_bacnet_driver_id("bacnet-mstp"));
+        assert!(!is_bacnet_driver_id("modbus-tcp"));
+        assert!(!is_bacnet_driver_id("modbus-rtu"));
+        assert!(!is_bacnet_driver_id("knxnet-ip"));
+        assert!(!is_bacnet_driver_id("unknown"));
+    }
+
+    #[test]
     fn niagara_poll_requires_every_point_to_reach_station_telemetry_ingress() {
         let admitted = serde_json::json!({
             "items": [
@@ -9534,6 +9551,17 @@ impl HostControlRequest {
                             .into_bytes()
                         }
                     };
+                    if !is_bacnet_driver_id(
+                        &record.prepared.spec.expected_identity.driver_id,
+                    ) {
+                        return host_control_error_response(
+                            &request_id,
+                            version,
+                            "driver_instance_protocol_not_bacnet",
+                        )
+                        .to_string()
+                        .into_bytes();
+                    }
                     let worker_id = record.prepared.spec.id.clone();
                     if record.state == crate::host_instance_table::HostInstanceState::Stopped {
                         // Stop is idempotent after the durable transition: that
