@@ -364,11 +364,10 @@ fn decode_notification_class_priorities(
     if value.array_index.is_some() || value.priority.is_some() {
         return Err(invalid());
     }
-    let [
-        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(offnormal),
-        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(fault),
-        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(normal),
-    ] = value.values.as_slice()
+    let [avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(
+        offnormal,
+    ), avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(fault), avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(normal)] =
+        value.values.as_slice()
     else {
         return Err(invalid());
     };
@@ -390,12 +389,10 @@ fn decode_notification_class_ack_required(
     if value.array_index.is_some() || value.priority.is_some() {
         return Err(invalid());
     }
-    let [
-        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::BitString {
-            unused_bits: 5,
-            bytes,
-        },
-    ] = value.values.as_slice()
+    let [avic_engineering_core::bacnet_application_value::BacnetApplicationValue::BitString {
+        unused_bits: 5,
+        bytes,
+    }] = value.values.as_slice()
     else {
         return Err(invalid());
     };
@@ -4175,7 +4172,10 @@ mod tests {
             priority: None,
             values: vec![Value::Unsigned(4), Value::Unsigned(8), Value::Unsigned(12)],
         };
-        assert_eq!(decode_notification_class_priorities(&value, 1), Ok([4, 8, 12]));
+        assert_eq!(
+            decode_notification_class_priorities(&value, 1),
+            Ok([4, 8, 12])
+        );
     }
 
     #[test]
@@ -4186,7 +4186,11 @@ mod tests {
             property_id: 86,
             array_index: None,
             priority: None,
-            values: vec![Value::Unsigned(4), Value::Unsigned(256), Value::Unsigned(12)],
+            values: vec![
+                Value::Unsigned(4),
+                Value::Unsigned(256),
+                Value::Unsigned(12),
+            ],
         };
         assert_eq!(
             decode_notification_class_priorities(&out_of_range, 2),
