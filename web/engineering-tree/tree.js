@@ -1181,6 +1181,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     );
     const cells=bacnetPointManagerRow(projectedPoint,sample);
     const row=document.createElement("tr");
+    row.dataset.runtimePointId=point.point_id;
     const icon=document.createElement("td");icon.textContent="●";icon.title="BACnet Station point";row.append(icon);
     for(const column of BACNET_POINT_MANAGER_COLUMNS) {
       const cell=document.createElement("td");cell.dataset.column=column.id;
@@ -2804,6 +2805,26 @@ function renderRuntime(host,snapshot) {
   }
   table.append(tbody);host.append(table);
 }
+function refreshBacnetPointManagerRuntimeTable(node,snapshot) {
+  const learned=state.bacnetPointLearnResults.get(node.node_id);
+  const points=learned?.result?.worker?.result?.existing_points||[];
+  const samples=new Map((snapshot.points||[]).map(item=>[item.point_id,item.value]));
+  const table=$("detail-content").querySelector(".bacnet-point-manager-grid table");
+  if(!table) return;
+  for(const row of table.querySelectorAll("tr[data-runtime-point-id]")) {
+    const point=points.find(item=>item.point_id===row.dataset.runtimePointId);
+    if(!point) continue;
+    const projected=bacnetPointManagerWithPriorityArrayProbe(point,
+      state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(node,{
+        object_type:point.object_type,object_instance:point.object_instance
+      }))?.result?.worker?.result);
+    const cells=bacnetPointManagerRow(projected,samples.get(point.point_id)??null);
+    for(const columnId of ["out","read_status","read_value"]) {
+      const cell=row.querySelector('[data-column="'+columnId+'"]');
+      if(cell) cell.textContent=String(cells[columnId]??"—");
+    }
+  }
+}
 async function refreshRuntime(silent = false) {
   const node=state.selected;
   const identity=selectedRuntimeIdentity(node);
@@ -2821,7 +2842,8 @@ async function refreshRuntime(silent = false) {
     const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
     if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
     applyBacnetRuntimeSnapshot({appId,stationId},snapshot);
-    renderNodeDetails(node);
+    if(node.kind==="bacnet_manager") refreshBacnetPointManagerRuntimeTable(node,snapshot);
+    else renderNodeDetails(node);
     if(!silent)setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
   finally {
