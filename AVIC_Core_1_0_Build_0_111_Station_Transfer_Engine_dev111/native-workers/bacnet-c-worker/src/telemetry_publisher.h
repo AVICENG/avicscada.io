@@ -56,6 +56,18 @@ int avic_bacnet_telemetry_publish_read(
     const json_t *typed_value,
     uint32_t status_flags);
 
+/* Normalize the peer address of the active ingress link for Station RPC.
+ * IPv4 returns dotted address + UDP port; MS/TP returns mstp://network/mac + port 0. */
+int avic_bacnet_server_peer_endpoint(
+    const uint8_t *mac,
+    uint8_t mac_length,
+    uint16_t ingress_network,
+    char endpoint[97],
+    uint16_t *port);
+
+/* The Worker captures this while dispatching an NPDU from a specific port. */
+uint16_t avic_bacnet_worker_active_receive_network(void);
+
 /* Send one decoded inbound BACnet APDU to the Rust Station RPC path.
  * Request is a complete BacnetServerRpcRequest JSON object. No retry is
  * performed because a timeout may follow a committed Station write. */
