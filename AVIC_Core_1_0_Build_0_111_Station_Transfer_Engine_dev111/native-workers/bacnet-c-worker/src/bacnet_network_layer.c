@@ -747,6 +747,86 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         1);
 }
 
+int avic_bacnet_network_layer_send(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length)
+{
+    uint8_t packet[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+    BACNET_ADDRESS local_destination;
+    BACNET_ADDRESS link_destination;
+    avic_bacnet_network_layer_port *egress = NULL;
+    uint16_t encoded_length;
+    int header_length;
+    unsigned sent = 0u;
+    if (layer == NULL || npdu_data == NULL ||
+        (apdu_length != 0u && apdu == NULL) ||
+        apdu_length > sizeof(packet) - 16u)
+        return 0;
+    memset(&local_destination, 0, sizeof(local_destination));
+    memset(&link_destination, 0, sizeof(link_destination));
+
+    if (destination == NULL ||
+        (destination->net == 0u && destination->mac_len == 0u)) {
+        header_length = npdu_encode_pdu(packet, NULL, NULL, npdu_data);
+        if (header_length <= 0 ||
+            (unsigned)header_length + apdu_length > sizeof(packet))
+            return 0;
+        if (apdu_length != 0u)
+            memcpy(packet + header_length, apdu, apdu_length);
+        encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
+        for (size_t i = 0u; i < layer->port_count; ++i) {
+            avic_bacnet_network_layer_port *port = &layer->ports[i];
+            if (port->enabled != 0u &&
+                port->send(port->context, &link_destination,
+                    packet, encoded_length))
+                sent += encoded_length;
+        }
+        return sent > (unsigned)INT_MAX ? INT_MAX : (int)sent;
+    }
+
+    local_destination = *destination;
+    if (destination->net == 0u) {
+        /* Legacy unqualified addresses belong to the primary IP link. */
+        egress = find_port(layer, layer->port_count > 0u ?
+            layer->ports[0].network_number : 0u);
+        link_destination = local_destination;
+    } else {
+        egress = find_port(layer, destination->net);
+        if (egress != NULL) {
+            /* The destination is directly attached: DNET/DADR are not
+             * repeated inside an NPDU on that same physical network. */
+            local_destination.net = 0u;
+            local_destination.len = 0u;
+        } else {
+            for (size_t i = 0u; i < layer->route_count; ++i) {
+                avic_bacnet_network_route *route = &layer->routes[i];
+                if (route->enabled != 0u &&
+                    route->destination_network == destination->net) {
+                    egress = find_port(layer, route->egress_network);
+                    link_destination = route->next_hop;
+                    break;
+                }
+            }
+        }
+    }
+    if (egress == NULL || egress->enabled == 0u) return 0;
+    if (link_destination.mac_len == 0u)
+        link_destination = local_destination;
+    header_length = npdu_encode_pdu(
+        packet, &local_destination, NULL, npdu_data);
+    if (header_length <= 0 ||
+        (unsigned)header_length + apdu_length > sizeof(packet))
+        return 0;
+    if (apdu_length != 0u)
+        memcpy(packet + header_length, apdu, apdu_length);
+    encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
+    return egress->send(egress->context, &link_destination,
+        packet, encoded_length) ? (int)encoded_length : 0;
+}
+
 const char *avic_bacnet_network_result_string(
     avic_bacnet_network_result result)
 {
