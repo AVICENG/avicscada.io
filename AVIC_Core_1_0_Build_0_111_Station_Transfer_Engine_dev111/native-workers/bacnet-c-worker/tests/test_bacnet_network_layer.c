@@ -848,6 +848,103 @@ static void test_routed_local_delivery_keeps_previous_hop_mac(void)
     assert(delivered.source.mac_len == 1u && delivered.source.mac[0] == 5u);
 }
 
+static void test_station_send_selects_direct_network_port(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, mstp;
+    BACNET_ADDRESS destination, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u, 0x20u, 0x30u };
+    int offset;
+    memset(&ip, 0, sizeof(ip));
+    memset(&mstp, 0, sizeof(mstp));
+    memset(&destination, 0, sizeof(destination));
+    destination.net = 200u;
+    destination.mac_len = 1u;
+    destination.mac[0] = 9u;
+    npdu_encode_npdu_data(&data, true, MESSAGE_PRIORITY_NORMAL);
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 0u);
+    assert(mstp.sends == 1u);
+    assert(mstp.destination.mac_len == 1u && mstp.destination.mac[0] == 9u);
+    offset = bacnet_npdu_decode(mstp.npdu, mstp.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 0u);
+    assert(decoded_data.data_expecting_reply);
+    assert((uint16_t)(mstp.npdu_length - (uint16_t)offset) == sizeof(apdu));
+    assert(memcmp(mstp.npdu + offset, apdu, sizeof(apdu)) == 0);
+}
+
+static void test_station_send_routes_remote_network_via_learned_router(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, mstp;
+    BACNET_ADDRESS destination, next_hop, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int offset;
+    memset(&ip, 0, sizeof(ip));
+    memset(&mstp, 0, sizeof(mstp));
+    memset(&destination, 0, sizeof(destination));
+    memset(&next_hop, 0, sizeof(next_hop));
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 12u;
+    next_hop.mac_len = 1u;
+    next_hop.mac[0] = 7u;
+    npdu_encode_npdu_data(&data, true, MESSAGE_PRIORITY_NORMAL);
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 300u, 200u, &next_hop) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 0u);
+    assert(mstp.sends == 1u);
+    assert(mstp.destination.mac_len == 1u && mstp.destination.mac[0] == 7u);
+    offset = bacnet_npdu_decode(mstp.npdu, mstp.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 300u);
+    assert(decoded_destination.len == 1u && decoded_destination.adr[0] == 12u);
+    assert((uint16_t)(mstp.npdu_length - (uint16_t)offset) == sizeof(apdu));
+    assert(memcmp(mstp.npdu + offset, apdu, sizeof(apdu)) == 0);
+}
+
+static void test_station_broadcast_sends_on_every_enabled_port(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, mstp;
+    BACNET_ADDRESS broadcast;
+    BACNET_NPDU_DATA data;
+    const uint8_t apdu[] = { 0x10u };
+    memset(&ip, 0, sizeof(ip));
+    memset(&mstp, 0, sizeof(mstp));
+    memset(&broadcast, 0, sizeof(broadcast));
+    npdu_encode_npdu_data(&data, true, MESSAGE_PRIORITY_NORMAL);
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &broadcast, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 1u);
+    assert(mstp.sends == 1u);
+    assert(ip.destination.mac_len == 0u);
+    assert(mstp.destination.mac_len == 0u);
+}
+
 int main(void)
 {
     test_direct_network_forwarding_preserves_snet_sadr();
@@ -868,6 +965,9 @@ int main(void)
     test_network_number_is_is_consumed_not_delivered_as_apdu();
     test_single_network_accepts_and_advertises_forty_five_ports();
     test_routed_local_delivery_keeps_previous_hop_mac();
+    test_station_send_selects_direct_network_port();
+    test_station_send_routes_remote_network_via_learned_router();
+    test_station_broadcast_sends_on_every_enabled_port();
     puts("BACnet shared Network Layer tests passed");
     return 0;
 }
