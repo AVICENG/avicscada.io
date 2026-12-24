@@ -419,6 +419,10 @@ static avic_bacnet_network_result learn_router_table(
     /* Apply all updates on a private snapshot: malformed/capacity errors
      * cannot expose a partially changed router table. */
     avic_bacnet_network_layer candidate = *layer;
+    /* Build the candidate table without performing I/O side effects. Pending
+     * traffic is replayed only after the complete table is committed. */
+    candidate.discovery_count = 0u;
+    candidate.pending_count = 0u;
     offset = 1u;
     for (uint16_t i = 0u; i < count; ++i) {
         uint16_t network_number = (uint16_t)(
@@ -447,6 +451,20 @@ static avic_bacnet_network_result learn_router_table(
     }
     memcpy(layer->routes, candidate.routes, sizeof(layer->routes));
     layer->route_count = candidate.route_count;
+
+    /* Now that the entire Initialize-Routing-Table was accepted, clear
+     * outstanding lookups and replay queued NPDUs for newly learned DNETs. */
+    offset = 1u;
+    for (uint16_t i = 0u; i < count; ++i) {
+        uint16_t network_number = (uint16_t)(
+            ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
+        uint8_t remote_port_id = payload[offset + 2u];
+        uint8_t info_length = payload[offset + 3u];
+        forget_route_discovery(layer, network_number);
+        if (remote_port_id != 0u)
+            flush_pending_for_route(layer, network_number);
+        offset = (uint16_t)(offset + 4u + info_length);
+    }
     return AVIC_BACNET_NETWORK_OK;
 }
 
