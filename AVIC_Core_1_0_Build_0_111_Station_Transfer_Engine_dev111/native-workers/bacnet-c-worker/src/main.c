@@ -958,6 +958,25 @@ static json_t *read_object_property(
     return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
 }
 
+/* Station point samples carry the source device's four BACnet Status_Flags.
+ * Never synthesize a GOOD-quality sample when the controller cannot provide
+ * a valid four-bit Status_Flags value. */
+static int read_object_status_flags(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    unsigned timeout_ms,
+    uint32_t *flags)
+{
+    if (!entry || !flags) return 0;
+    json_t *value = read_object_property(entry, object_type, object_instance,
+        PROP_STATUS_FLAGS, BACNET_ARRAY_ALL, timeout_ms);
+    if (!value) return 0;
+    int valid = avic_bacnet_status_flags_decode(value, flags);
+    json_decref(value);
+    return valid;
+}
+
 /* Read the live Number_Of_States property before accepting a non-NULL
  * Multi-State Present_Value. The pure validator is shared with codec tests. */
 static int multistate_present_value_in_range(
@@ -3141,10 +3160,18 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
             "ReadProperty succeeded but trusted readback evidence could not be stamped");
     }
 
+    uint32_t status_flags = 0u;
+    if (!read_object_status_flags(entry, (uint32_t)type_value,
+            (uint32_t)instance_value, (unsigned)timeout_value, &status_flags)) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("STATUS_FLAGS_READ_FAILED",
+            "ReadProperty succeeded but the device Status_Flags property could not be established");
+    }
     int delivery = avic_bacnet_telemetry_publish_read(
         w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
         (uint32_t)instance_value, (uint32_t)property_value,
-        (uint32_t)array_index, decoded, 0u);
+        (uint32_t)array_index, decoded, status_flags);
     if (delivery < 0) {
         json_decref(decoded);
         *kind = "read_error";
@@ -3389,10 +3416,19 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "Remote controller acknowledged WriteProperty but readback could not be decoded");
     }
 
+    uint32_t status_flags = 0u;
+    if (!read_object_status_flags(entry, (uint32_t)type_value,
+            (uint32_t)instance_value, (unsigned)timeout_value, &status_flags)) {
+        json_decref(priority_slot);
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("WRITE_READBACK_STATUS_FLAGS_FAILED",
+            "WriteProperty was acknowledged but Status_Flags could not be read for the verified value");
+    }
     int delivery = avic_bacnet_telemetry_publish_read(
         w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
         (uint32_t)instance_value, PROP_PRESENT_VALUE, (uint32_t)BACNET_ARRAY_ALL,
-        readback, 0u);
+        readback, status_flags);
     if (delivery < 0) {
         json_decref(readback);
         *kind = "write_error";
