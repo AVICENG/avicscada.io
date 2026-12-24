@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 const MAGIC: &str = "AVIC-COMMAND-AUTHORITY";
 const VERSION: u32 = 1;
@@ -145,6 +145,7 @@ struct Record {
     checksum: String,
 }
 pub struct CommandAuthorityStore {
+    path: PathBuf,
     station: String,
     file: File,
     seq: u64,
@@ -300,6 +301,7 @@ impl CommandAuthorityStore {
                 .map_err(ioerr)?
         }
         let mut s = Self {
+            path,
             station: station.clone(),
             file,
             seq: 0,
