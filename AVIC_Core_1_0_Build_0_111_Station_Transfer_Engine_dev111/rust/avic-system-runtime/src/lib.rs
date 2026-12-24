@@ -1733,6 +1733,7 @@ mod worker_command_contract_tests {
     fn permits_only_explicit_non_mutating_discovery_and_history_commands() {
         for kind in [
             "discover",
+            "who_has",
             "read",
             "poll_batch",
             "enumerate_point_objects",
