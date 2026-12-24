@@ -2243,6 +2243,8 @@ async fn import_bacnet_points(
                 source_binding,
                 quality_semantics: QualitySemantics::ReportedBySource,
                 access: bacnet_import_point_access(candidate, &writable_objects),
+                bacnet_priority_array_verified: bacnet_import_candidate_is_writable(candidate)
+                    && bacnet_import_write_type_is_verified(candidate, &writable_objects),
                 bacnet_proxy: Some(proxy),
             });
         }
