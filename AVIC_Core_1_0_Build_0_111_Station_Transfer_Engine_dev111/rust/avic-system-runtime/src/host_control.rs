@@ -10663,7 +10663,7 @@ impl HostControlRequest {
                                 u32::try_from(lifetime_seconds)
                                     .map_err(|_| "bacnet_cov_lifetime_invalid")?,
                                 deps.runtime_client.monotonic_now_ms()?,
-                                binding.generation,
+                                binding.epoch,
                             )?;
                             let station_request_id = u64::from(station_request.request_id);
                             let mut worker_payload = serde_json::json!({
@@ -10709,7 +10709,7 @@ impl HostControlRequest {
                                     let station_failure = deps.runtime_client.fail_bacnet_client_cov(
                                         station_request.request_id,
                                         error,
-                                        binding.generation,
+                                        binding.epoch,
                                     );
                                     let audit_failure = audit("failed", "failed");
                                     match (station_failure, audit_failure) {
@@ -10807,7 +10807,7 @@ impl HostControlRequest {
                                 deps.runtime_client.acknowledge_bacnet_client_cov(
                                     station_request_id,
                                     deps.runtime_client.monotonic_now_ms()?,
-                                    binding.generation,
+                                    binding.epoch,
                                 )
                             } else {
                                 let reason = result
@@ -10818,7 +10818,7 @@ impl HostControlRequest {
                                 deps.runtime_client.fail_bacnet_client_cov(
                                     station_request_id,
                                     reason,
-                                    binding.generation,
+                                    binding.epoch,
                                 )
                             };
                             station_transition?;
