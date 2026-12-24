@@ -8,9 +8,18 @@
 #include <string.h>
 
 
-/* Upstream generic dlmstp.c exposes one process-global MSTP_Port and its
- * RS485 callbacks have no context argument. A worker process owns one port. */
-static avic_mstp_dlmstp_port *active_session;
+/* The pinned dlmstp.c has one process-global current-port pointer, but its
+ * protocol FSM and queues live in each mstp_port_struct_t. The worker is
+ * single-threaded: select a port immediately before each stack operation so
+ * several independent MS/TP FSMs can be time-sliced without sharing state. */
+static avic_mstp_dlmstp_port *selected_session;
+static bool mstimer_initialized;
+
+static void select_session(avic_mstp_dlmstp_port *session)
+{
+    selected_session = session;
+    dlmstp_set_interface(session ? (const char *)&session->port : NULL);
+}
 
 static uint32_t monotonic_ms(void)
 {
@@ -20,7 +29,7 @@ static uint32_t monotonic_ms(void)
 static uint32_t driver_silence_ms(void)
 {
     uint32_t now;
-    if (active_session == NULL) return UINT32_MAX;
+    if (selected_session == NULL) return UINT32_MAX;
     now = monotonic_ms();
     return now - active_session->last_activity_ms;
 }
@@ -148,7 +157,10 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_start(
 
     /* Initialize the pinned stack's monotonic millisecond clock before any
      * generic dlmstp timer callback is used. */
-    mstimer_init();
+    if (!mstimer_initialized) {
+        mstimer_init();
+        mstimer_initialized = true;
+    }
     session->last_activity_ms = monotonic_ms();
     session->driver.init = NULL;
     session->driver.send = driver_send;
@@ -263,6 +275,7 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
     if (avic_mstp_config_validate(config) != AVIC_MSTP_CONFIG_OK) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     }
+    select_session(session);
     previous = session->config;
     status = avic_mstp_serial_configure_inherited(session->inherited_handle,
                                                    config);
