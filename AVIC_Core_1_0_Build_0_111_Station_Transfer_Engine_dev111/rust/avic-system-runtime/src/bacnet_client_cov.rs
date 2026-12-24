@@ -2,7 +2,9 @@
 //! BACnet APDU encoding/TSM remains in the pinned C Worker stack.
 use std::collections::BTreeMap;
 
-pub const MAX_SUBSCRIPTIONS: usize = 256;
+// BACnet Stack's Send_COV_Subscribe_Address returns invoke ID 0 when it
+// cannot allocate/send a transaction. Reserve zero as the failure sentinel.
+pub const MAX_SUBSCRIPTIONS: usize = 255;
 pub const MAX_LIFETIME_SECONDS: u32 = 86_400;
 pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
 
@@ -61,12 +63,19 @@ impl CovRegistry {
     }
     fn begin(&mut self, key: &CovKey, op: CovOperation, now: u64, generation: u64, epoch: u64) -> Result<u8, CovError> {
         if generation == 0 || epoch == 0 { return Err(CovError::InvalidFence); }
-        for _ in 0..=u8::MAX {
+        // Invoke ID zero is reserved by the pinned C stack API as its
+        // "not sent / no TSM slot" return value. Never allocate it in Rust.
+        for _ in 0..u8::MAX {
             let id = self.next_invoke_id;
-            self.next_invoke_id = id.wrapping_add(1);
-            if !self.pending.contains_key(&id) {
-                self.pending.insert(id, Pending { key: key.clone(), operation: op, generation, epoch,
-                    deadline_ms: now.saturating_add(REQUEST_TIMEOUT_MS) });
+            self.next_invoke_id = if id == u8::MAX { 1 } else { id + 1 };
+            if id != 0 && !self.pending.contains_key(&id) {
+                self.pending.insert(id, Pending {
+                    key: key.clone(),
+                    operation: op,
+                    generation,
+                    epoch,
+                    deadline_ms: now.saturating_add(REQUEST_TIMEOUT_MS),
+                });
                 return Ok(id);
             }
         }
@@ -417,7 +426,7 @@ mod tests {
         assert_eq!(replay[0].lifetime_seconds, 0);
     }
     #[test]
-    fn invoke_id_pool_uses_all_values_without_reusing_pending_ids() {
+    fn invoke_id_pool_reserves_zero_and_uses_all_255_stack_ids() {
         let mut registry = CovRegistry::default();
         let mut ids = std::collections::BTreeSet::new();
         let mut commands = Vec::with_capacity(MAX_SUBSCRIPTIONS);
@@ -428,14 +437,55 @@ mod tests {
             let command = registry
                 .subscribe(subscription_key, true, 300, 0, 7, 3)
                 .unwrap();
+            assert_ne!(command.invoke_id, 0, "zero is the C stack failure sentinel");
             assert!(ids.insert(command.invoke_id), "invoke ID reused while pending");
             commands.push(command);
         }
 
-        assert_eq!(ids.len(), 256);
+        assert_eq!(ids.len(), 255);
         assert_eq!(commands.first().unwrap().invoke_id, 1);
-        assert_eq!(commands.last().unwrap().invoke_id, 0);
+        assert_eq!(commands.last().unwrap().invoke_id, 255);
         assert_eq!(registry.pending.len(), MAX_SUBSCRIPTIONS);
+
+        let mut overflow_key = key();
+        overflow_key.process_identifier = MAX_SUBSCRIPTIONS as u32;
+        assert_eq!(
+            registry.subscribe(overflow_key, true, 300, 0, 7, 3),
+            Err(CovError::Capacity)
+        );
+    }
+
+    #[test]
+    fn invoke_id_pool_wraps_without_allocating_zero() {
+        let mut registry = CovRegistry::default();
+        let mut ids = std::collections::BTreeSet::new();
+        for process_identifier in 0..MAX_SUBSCRIPTIONS as u32 {
+            let mut subscription_key = key();
+            subscription_key.process_identifier = process_identifier;
+            let command = registry
+                .subscribe(subscription_key, true, 300, 0, 7, 3)
+                .unwrap();
+            ids.insert(command.invoke_id);
+        }
+        assert_eq!(ids.len(), 255);
+
+        // Free one transaction and force the allocator to cross the 255 -> 1
+        // boundary while every other invoke ID remains in flight.
+        let first_key = registry
+            .pending
+            .get(&1)
+            .expect("first invoke ID exists")
+            .key
+            .clone();
+        registry.pending.remove(&1);
+        registry.subscriptions.remove(&first_key);
+        let mut next_key = key();
+        next_key.process_identifier = 999;
+        let next = registry
+            .subscribe(next_key, true, 300, 0, 7, 3)
+            .unwrap();
+        assert_eq!(next.invoke_id, 1);
+        assert_ne!(next.invoke_id, 0);
     }
 
     #[test] fn timeout_becomes_failed_and_property_reference_is_validated() {
