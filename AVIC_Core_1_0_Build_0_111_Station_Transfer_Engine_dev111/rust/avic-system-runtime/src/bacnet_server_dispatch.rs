@@ -1622,11 +1622,9 @@ impl BacnetServerRuntimeDispatcher {
                         .map_err(|error| {
                             format!("Station File projection provision failed: {error:?}")
                         })?;
-                    snapshot_store
-                        .load(&descriptor.file)
-                        .map_err(|error| {
-                            format!("Station File projection load failed: {error:?}")
-                        })?
+                    snapshot_store.load(&descriptor.file).map_err(|error| {
+                        format!("Station File projection load failed: {error:?}")
+                    })?
                 }
                 Err(error) => return Err(format!("Station FileStore load failed: {error:?}")),
             };
