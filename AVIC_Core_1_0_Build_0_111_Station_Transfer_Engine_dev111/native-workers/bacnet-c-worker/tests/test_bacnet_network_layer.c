@@ -266,6 +266,37 @@ static void test_local_apdu_is_delivered_with_ingress_network(void)
         delivered.source.mac[0] == 11u);
 }
 
+static void test_disabled_local_network_cannot_be_shadowed_by_route(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t egress;
+    BACNET_ADDRESS next_hop;
+    memset(&egress, 0, sizeof(egress));
+    memset(&next_hop, 0, sizeof(next_hop));
+    next_hop.mac_len = 1u;
+    next_hop.mac[0] = 9u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_port_enabled(
+        &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
+
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 200u, 100u, &next_hop)
+        == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK);
+    assert(layer.route_count == 0u);
+
+    assert(avic_bacnet_network_layer_set_port_enabled(
+        &layer, 200u, 1u) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 200u, 100u, &next_hop)
+        == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK);
+    assert(layer.route_count == 0u);
+}
+
 static void test_global_broadcast_routes_without_local_apdu_consumer(void)
 {
     avic_bacnet_network_layer layer;
