@@ -4777,7 +4777,7 @@ mod host_write_readback_tests {
         let mut candidate = test_device();
         let mut event = test_event();
         event.object = BacnetObjectId {
-            object_type: 2,
+            object_type: 1,
             instance: 18,
         };
         let exported = BacnetExportObject::new(
@@ -4822,7 +4822,7 @@ mod host_write_readback_tests {
         let object = candidate
             .export_table
             .get(BacnetObjectId {
-                object_type: 2,
+                object_type: 1,
                 instance: 18,
             })
             .unwrap();
