@@ -7462,6 +7462,23 @@ mod tests {
         });
         assert!(!bacnet_poll_batch_all_points_delivered(&partial, 2));
         assert!(!bacnet_poll_batch_all_points_delivered(&admitted, 1));
+
+        assert_eq!(
+            bacnet_poll_batch_failure(&partial, 2),
+            Some("bacnet_poll_point_read_failed")
+        );
+        assert_eq!(
+            bacnet_poll_batch_failure(&disabled, 1),
+            Some("bacnet_poll_telemetry_ingress_not_admitted")
+        );
+        assert_eq!(
+            bacnet_poll_batch_failure(
+                &serde_json::json!({"batch_error": {"code": "BACNET_TIMEOUT"}}),
+                1
+            ),
+            Some("bacnet_poll_worker_batch_failed")
+        );
+        assert_eq!(bacnet_poll_batch_failure(&admitted, 2), None);
     }
 
     fn envelope(operation: &str, payload: Value) -> Vec<u8> {
