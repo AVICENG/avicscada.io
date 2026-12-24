@@ -5673,7 +5673,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         lifetime_value < 0 || lifetime_value > 86400 ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
-        (unsigned)timeout_value != w->timeout_ms ||
+        (unsigned)timeout_value > w->timeout_ms ||
         (is_unsubscribe && lifetime_value != 0) ||
         (!is_unsubscribe && lifetime_value < 300)) {
         *kind = "cov_subscription_error";
