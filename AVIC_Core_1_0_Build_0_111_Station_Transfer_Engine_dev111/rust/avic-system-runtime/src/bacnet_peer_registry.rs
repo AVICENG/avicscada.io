@@ -261,7 +261,7 @@ impl BacnetPeerRegistry {
         #[allow(dead_code)]
         struct SingleObject {
             object: BacnetObjectId,
-            property_id: u32,
+            property_id: Option<u32>,
             array_index: Option<u32>,
             #[serde(default)]
             value: serde_json::Value,
@@ -287,6 +287,8 @@ impl BacnetPeerRegistry {
         struct CreateObject {
             object_type: u16,
             requested_instance: Option<u32>,
+            #[serde(default)]
+            initial_values: Vec<serde_json::Value>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
