@@ -208,9 +208,15 @@ try {
     local_port: 47809,
     network_number: 1,
     device_instance: 4194302,
-    timeout_ms: 10000
+    timeout_ms: 10000,
+    // Niagara clamps configured routerEntryLifetime values to five minutes.
+    router_entry_lifetime_ms: 1
   }, 2);
   if (response.kind !== "configured") throw new Error("Worker rejected BACnet simulator config: " + response.kind);
+  if (response.payload?.router_entry_lifetime_ms !== 300000) {
+    throw new Error("Worker did not apply Niagara's five-minute routerEntryLifetime minimum: "
+      + JSON.stringify(response.payload));
+  }
 
   response = await request("start", {}, 3);
   if (response.kind !== "status") throw new Error("Worker failed to start BACnet/IP datalink: " + response.kind);
