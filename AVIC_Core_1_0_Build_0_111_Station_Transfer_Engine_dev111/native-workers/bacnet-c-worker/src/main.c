@@ -1232,7 +1232,10 @@ static int parse_mstp_port_config(
     if (strcmp(text, "master") == 0) config->node_role = AVIC_MSTP_NODE_MASTER;
     else if (strcmp(text, "slave") == 0) config->node_role = AVIC_MSTP_NODE_SLAVE;
     else return 0;
-    if (!intval(value, "station_mac", &number) || number < 0 || number > 127)
+    if (!intval(value, "station_mac", &number) || number < 0 || number > 254)
+        return 0;
+    if ((config->node_role == AVIC_MSTP_NODE_MASTER && number > 127) ||
+        (config->node_role == AVIC_MSTP_NODE_SLAVE && number < 128))
         return 0;
     config->station_mac = (uint8_t)number;
     if (!intval(value, "max_master", &number) || number < 1 || number > 127)
