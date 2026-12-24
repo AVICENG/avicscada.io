@@ -6624,13 +6624,6 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
     if (!monotonic_milliseconds(&now_ms) || now_ms < *previous_ms) return 0;
     uint64_t delta_ms = now_ms - *previous_ms;
     if (w->started) {
-        /* Niagara's router-table and pending-route maintenance is periodic,
-         * not traffic-driven. Run it on every Worker event-loop tick so stale
-         * routes and queued NPDUs progress even on an otherwise idle bus. */
-        avic_bacnet_network_layer_set_time(&w->network_layer, now_ms);
-        (void)avic_bacnet_network_layer_purge_expired(
-            &w->network_layer, now_ms,
-            AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
         uint16_t received = avic_bacnet_network_link_receive(
@@ -6659,7 +6652,16 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
     }
     *maintenance_ms += delta_ms;
     while (*maintenance_ms >= 1000u) {
-        if (w->started) datalink_maintenance_timer(1u);
+        if (w->started) {
+            /* Niagara's router-table and pending-route maintenance is
+             * periodic, not traffic-driven. Keep it on the Worker maintenance
+             * clock so idle networks still expire routes and retry discovery. */
+            avic_bacnet_network_layer_set_time(&w->network_layer, now_ms);
+            (void)avic_bacnet_network_layer_purge_expired(
+                &w->network_layer, now_ms,
+                AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
+            datalink_maintenance_timer(1u);
+        }
         /* DCC duration is a Station-issued mirror and continues while the
          * Worker is stopped, so a finite disable cannot become permanent. */
         dcc_timer_seconds(1u);
