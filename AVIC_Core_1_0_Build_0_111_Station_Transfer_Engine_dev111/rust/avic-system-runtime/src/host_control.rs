@@ -3649,7 +3649,17 @@ fn run_bacnet_change_device_ids(
     );
     match result {
         Ok(value) => {
-            audit_event("completed", "sent")?;
+            let outcome = if value
+                .get("result")
+                .and_then(|result| result.get("all_writes_acknowledged"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                "completed"
+            } else {
+                "partial_reconciliation_required"
+            };
+            audit_event("completed", outcome)?;
             Ok(value)
         }
         Err(error) => {
