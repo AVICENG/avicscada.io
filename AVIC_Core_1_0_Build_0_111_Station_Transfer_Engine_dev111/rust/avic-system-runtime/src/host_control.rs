@@ -6993,6 +6993,9 @@ fn run_bacnet_point_worker_command(
                         )
                     })
                 })
+                && payload
+                    .get("all_readbacks_verified")
+                    .is_none_or(Value::is_boolean)
                 && payload.get("reconciliation_required").and_then(Value::as_bool)
                     == Some(true)
                 && payload
