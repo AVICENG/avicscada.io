@@ -1736,9 +1736,19 @@ int avic_bacnet_network_layer_send(
 
     local_destination = *destination;
     if (destination->net == 0u) {
-        /* Legacy unqualified addresses belong to the primary IP link. */
-        egress = find_port(layer, layer->port_count > 0u ?
-            layer->ports[0].network_number : 0u);
+        /* Unqualified local addresses use the Station's configured source
+         * network, falling back to the first enabled port for legacy callers. */
+        uint16_t source_network = source_address != NULL ?
+            source_address->net : 0u;
+        if (source_network == 0u) {
+            for (size_t i = 0u; i < layer->port_count; ++i) {
+                if (layer->ports[i].enabled != 0u) {
+                    source_network = layer->ports[i].network_number;
+                    break;
+                }
+            }
+        }
+        egress = find_port(layer, source_network);
         link_destination = local_destination;
     } else {
         egress = find_port(layer, destination->net);
@@ -1761,7 +1771,7 @@ int avic_bacnet_network_layer_send(
             find_port_any(layer, destination->net) != NULL)
             return 0;
         header_length = npdu_encode_pdu(
-            packet, &local_destination, NULL, npdu_data);
+            packet, &local_destination, source_address, npdu_data);
         if (header_length <= 0 ||
             (unsigned)header_length + apdu_length > sizeof(packet))
             return 0;
@@ -1794,7 +1804,7 @@ int avic_bacnet_network_layer_send(
     if (link_destination.mac_len == 0u)
         link_destination = local_destination;
     header_length = npdu_encode_pdu(
-        packet, &local_destination, NULL, npdu_data);
+        packet, &local_destination, source_address, npdu_data);
     if (header_length <= 0 ||
         (unsigned)header_length + apdu_length > sizeof(packet))
         return 0;
