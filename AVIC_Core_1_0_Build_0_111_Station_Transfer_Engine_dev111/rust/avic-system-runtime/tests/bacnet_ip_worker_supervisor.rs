@@ -1654,7 +1654,8 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         "crashed Worker must not report a post-ACK settlement to Station"
     );
 
-    supervisor.stop(worker_id).expect("reap crashed BACnet C Worker");
+    // watchdog_tick observed and reaped the killed process (pid=None).
+    drop(supervisor);
 
     stop_endpoint.store(true, Ordering::Release);
     endpoint_thread.join().unwrap();
