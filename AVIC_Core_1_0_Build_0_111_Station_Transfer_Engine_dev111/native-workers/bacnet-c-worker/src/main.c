@@ -1251,12 +1251,11 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
 
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
-    /* The shared NPDU router is active for the IP ingress path, but this
-     * process still instantiates only the single dlenv_init() IP link. Do not
-     * report RUNNING for MS/TP or additional ports until their sessions are
-     * created and polled by this same Station Network runtime. */
-    if (avic_bacnet_network_ports_validate_ip_runtime(&w->network_ports) !=
-        AVIC_BACNET_PORTS_OK)
+    const avic_bacnet_network_port *ip_port =
+        avic_bacnet_network_ports_by_network(
+            &w->network_ports, (uint16_t)w->network_number);
+    if (ip_port == NULL || ip_port->transport != AVIC_BACNET_PORT_IP ||
+        w->network_ports.count != w->mstp_port_count + 1u)
         return 0;
     snprintf(local_port, sizeof(local_port), "%u", w->local_port);
     snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
@@ -1318,13 +1317,55 @@ static int start_stack(worker_t *w) {
         datalink_cleanup();
         return 0;
     }
-    if (avic_bacnet_network_layer_announce_port(
-            &w->network_layer, (uint16_t)w->network_number) !=
-            AVIC_BACNET_NETWORK_OK) {
-        datalink_cleanup();
-        memset(&w->network_layer, 0, sizeof(w->network_layer));
-        memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
-        return 0;
+    for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+        mstp_runtime_port_t *port = &w->mstp_ports[i];
+        if (avic_mstp_dlmstp_port_start(
+                &port->session, port->inherited_handle, w->generation,
+                &port->session.config) != AVIC_MSTP_SERIAL_OK) {
+            for (size_t j = 0u; j < i; ++j) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[j].session, w->generation);
+                w->mstp_ports[j].started = 0;
+            }
+            datalink_cleanup();
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
+        port->started = 1;
+        avic_bacnet_network_link_init_mstp(
+            &port->link, &port->session, w->generation);
+        if (avic_bacnet_network_layer_add_port(
+                &w->network_layer, port->network_number,
+                avic_bacnet_network_link_send, &port->link) !=
+                AVIC_BACNET_NETWORK_OK) {
+            for (size_t j = 0u; j <= i; ++j) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[j].session, w->generation);
+                w->mstp_ports[j].started = 0;
+            }
+            datalink_cleanup();
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
+    }
+    for (size_t i = 0u; i < w->network_layer.port_count; ++i) {
+        uint16_t network_number = w->network_layer.ports[i].network_number;
+        if (avic_bacnet_network_layer_announce_port(
+                &w->network_layer, network_number) != AVIC_BACNET_NETWORK_OK) {
+            for (size_t j = 0u; j < w->mstp_port_count; ++j) {
+                if (w->mstp_ports[j].started) {
+                    avic_mstp_dlmstp_port_stop(
+                        &w->mstp_ports[j].session, w->generation);
+                    w->mstp_ports[j].started = 0;
+                }
+            }
+            datalink_cleanup();
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
     }
     active_network_worker = w;
     active_cov_worker = w;
@@ -1345,6 +1386,13 @@ static void stop_stack(worker_t *w) {
     avic_bacnet_cov_worker_reset();
     who_has_active = 0;
     who_has_count = 0u;
+    for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+        if (w->mstp_ports[i].started) {
+            avic_mstp_dlmstp_port_stop(
+                &w->mstp_ports[i].session, w->generation);
+            w->mstp_ports[i].started = 0;
+        }
+    }
     memset(&w->network_layer, 0, sizeof(w->network_layer));
     memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
     datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
