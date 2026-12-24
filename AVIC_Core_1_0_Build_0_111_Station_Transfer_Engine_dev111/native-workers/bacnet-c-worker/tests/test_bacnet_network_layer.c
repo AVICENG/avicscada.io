@@ -542,6 +542,46 @@ static void test_initialize_routing_table_ack_does_not_learn_routes(void)
 }
 
 
+static void test_single_network_accepts_and_advertises_forty_five_ports(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS requester, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    uint8_t packet[16];
+    int header_length, offset;
+    memset(&capture, 0, sizeof(capture));
+    memset(&requester, 0, sizeof(requester));
+    requester.mac_len = 1u;
+    requester.mac[0] = 9u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    for (uint16_t i = 0u; i < 45u; ++i) {
+        assert(avic_bacnet_network_layer_add_port(
+            &layer, (uint16_t)(i + 1u), capture_send, &capture)
+            == AVIC_BACNET_NETWORK_OK);
+    }
+    assert(layer.port_count == 45u);
+    assert(layer.ports[0].port_id == 1u);
+    assert(layer.ports[44].port_id == 45u);
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(packet, NULL, NULL, &network_data) == header_length);
+    packet[header_length] = 0u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 1u, &requester, packet, (uint16_t)(header_length + 1u))
+        == AVIC_BACNET_NETWORK_OK);
+    offset = bacnet_npdu_decode(capture.npdu, capture.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type == NETWORK_MESSAGE_INIT_RT_TABLE_ACK);
+    assert(capture.npdu[offset] == 45u);
+    assert(capture.npdu[offset + 3u] == 1u);
+    assert(capture.npdu[offset + (44u * 4u) + 3u] == 45u);
+}
+
+
 static void test_router_table_capacity_failure_is_atomic(void)
 {
     avic_bacnet_network_layer layer;
@@ -639,6 +679,7 @@ int main(void)
     test_initialize_routing_table_empty_request_returns_local_table();
     test_initialize_routing_table_ack_does_not_learn_routes();
     test_router_table_capacity_failure_is_atomic();
+    test_single_network_accepts_and_advertises_forty_five_ports();
     test_routed_local_delivery_keeps_previous_hop_mac();
     puts("BACnet shared Network Layer tests passed");
     return 0;
