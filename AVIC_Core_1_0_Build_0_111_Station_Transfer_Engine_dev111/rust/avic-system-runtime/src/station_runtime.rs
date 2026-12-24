@@ -4627,17 +4627,32 @@ mod tests {
             Point, PointAccess, PointDirection, PointOwner, PointValueType, ScalarType,
             UnitDimension,
         };
-        use avic_engineering_core::{standard_logic_block_registry, FbdGraph, GraphBlock};
+        use avic_engineering_core::{
+            standard_logic_block_registry, FbdGraph, GraphBlock, GraphConnection,
+        };
         use std::time::Duration;
 
         let registry = standard_logic_block_registry().unwrap();
         let graph = FbdGraph {
-            blocks: vec![GraphBlock {
-                id: "not".into(),
-                type_id: "avic.logic.not".into(),
-                type_version: 1,
+            blocks: vec![
+                GraphBlock {
+                    id: "input".into(),
+                    type_id: "avic.io.bool_input".into(),
+                    type_version: 1,
+                },
+                GraphBlock {
+                    id: "not".into(),
+                    type_id: "avic.logic.not".into(),
+                    type_version: 1,
+                },
+            ],
+            connections: vec![GraphConnection {
+                id: "wire-1".into(),
+                source_block_id: "input".into(),
+                source_port_id: "OUT".into(),
+                target_block_id: "not".into(),
+                target_port_id: "IN".into(),
             }],
-            connections: vec![],
         };
         let ir = avic_engineering_core::compile_graph(&registry, &graph).unwrap();
         let engine =
