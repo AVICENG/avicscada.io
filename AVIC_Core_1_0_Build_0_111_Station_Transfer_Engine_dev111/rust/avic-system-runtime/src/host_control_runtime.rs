@@ -996,6 +996,9 @@ fn run_dispatcher_with_watchdog<F>(
                     }
                     Ok(_) => {}
                     Err(error) => {
+                        if restore_session_intent {
+                            cov_initialized_sessions.remove(&session.session_id);
+                        }
                         eprintln!(
                             "AVIC BACnet client COV pump deferred for session {}: {error}",
                             session.session_id
