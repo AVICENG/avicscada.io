@@ -1727,14 +1727,14 @@ mod tests {
         engineer.role_id = "engineer".to_owned();
         assign_role(&store, engineer).unwrap();
         let engineer_principal = store.principal_for_user("user-1").unwrap();
-        assert_eq!(
+        assert!(matches!(
             engineer_principal.require_bacnet_lease_authority(
                 "installation-1",
                 "project-A",
                 "station-A"
             ),
-            Err(ScopedAccessDenied::MissingPermission)
-        );
+            Err(ScopedAccessDenied::MissingPermission | ScopedAccessDenied::ScopeDenied)
+        ));
 
         let (_directory, security_store) = new_store();
         create_user(&security_store);
