@@ -90,6 +90,13 @@ automatic replay IPC builder uses the same model value. The C Worker allowlist
 accepts it only on SubscribeCOVProperty, rejects negative, non-finite,
 object-level and cancellation values, and assigns the decoded value to the
 pinned stack's `covIncrementPresent` / `covIncrement` fields.
+The shared Host payload builder also carries `timeout_ms`. Replay derives
+the configured Worker timeout and bounds each COV transaction by the smaller
+of that value and the Station's 10-second request deadline. Direct engineer
+requests are checked against both limits. The C Worker accepts a per-command
+timeout no greater than its configured timeout, preventing the old exact-
+equality mismatch while keeping Station and Worker deadlines aligned.
+
 The pinned stack encoder emits the optional REAL context field; omission
 continues to use the remote object's default behavior rather than zero.
 
