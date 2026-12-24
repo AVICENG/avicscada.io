@@ -111,7 +111,6 @@ impl StationFileResource {
     }
 }
 
-
 /// Durable per-resource store backed by the same immutable manifest/CAS
 /// primitive used by the engineering configuration store. Each Station/file
 /// identity has its own manifest namespace, so no peer-controlled path is used.
@@ -191,8 +190,13 @@ impl StationFileResourceStore {
             .map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))
     }
 
-    pub fn create(&self, resource: &StationFileResource) -> Result<(), StationFileResourceStoreError> {
-        resource.validate().map_err(StationFileResourceStoreError::InvalidResource)?;
+    pub fn create(
+        &self,
+        resource: &StationFileResource,
+    ) -> Result<(), StationFileResourceStoreError> {
+        resource
+            .validate()
+            .map_err(StationFileResourceStoreError::InvalidResource)?;
         let store = self.resource_store(&resource.station_id, &resource.file_id)?;
         if store.load_current().map_err(|error| {
             StationFileResourceStoreError::Transaction(format!("{error:?}"))
@@ -201,15 +205,17 @@ impl StationFileResourceStore {
         }
         let bytes = serde_json::to_vec(resource)
             .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
-        store.commit(
-            &format!("revision-{}", resource.revision),
-            None,
-            vec![crate::transaction_manifest::ResourceSnapshot {
-                resource_id: "file".into(),
-                revision: resource.revision,
-                bytes,
-            }],
-        ).map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?;
+        store
+            .commit(
+                &format!("revision-{}", resource.revision),
+                None,
+                vec![crate::transaction_manifest::ResourceSnapshot {
+                    resource_id: "file".into(),
+                    revision: resource.revision,
+                    bytes,
+                }],
+            )
+            .map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?;
         Ok(())
     }
 
@@ -220,16 +226,20 @@ impl StationFileResourceStore {
         expected_station_generation: u64,
     ) -> Result<StationFileResource, StationFileResourceStoreError> {
         let store = self.resource_store(station_id, file_id)?;
-        let manifest = store.load_current().map_err(|error| {
-            StationFileResourceStoreError::Transaction(format!("{error:?}"))
-        })?.ok_or(StationFileResourceStoreError::NotFound)?;
+        let manifest = store
+            .load_current()
+            .map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?
+            .ok_or(StationFileResourceStoreError::NotFound)?;
         let snapshot = manifest.resources.get("file").ok_or_else(|| {
             StationFileResourceStoreError::Corrupt("missing file resource".into())
         })?;
         let resource: StationFileResource = serde_json::from_slice(&snapshot.bytes)
             .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
-        resource.validate().map_err(StationFileResourceStoreError::InvalidResource)?;
-        if resource.station_id != station_id || resource.file_id != file_id
+        resource
+            .validate()
+            .map_err(StationFileResourceStoreError::InvalidResource)?;
+        if resource.station_id != station_id
+            || resource.file_id != file_id
             || resource.revision != snapshot.revision
         {
             return Err(StationFileResourceStoreError::Corrupt(
@@ -252,9 +262,7 @@ impl StationFileResourceStore {
         station_id: &str,
         expected_station_generation: u64,
     ) -> Result<Vec<StationFileResource>, StationFileResourceStoreError> {
-        if !valid_token(station_id, MAX_STATION_FILE_ID_BYTES)
-            || expected_station_generation == 0
-        {
+        if !valid_token(station_id, MAX_STATION_FILE_ID_BYTES) || expected_station_generation == 0 {
             return Err(StationFileResourceStoreError::InvalidResource(
                 StationFileResourceError::InvalidIdentity,
             ));
@@ -264,17 +272,18 @@ impl StationFileResourceStore {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => {
-                return Err(StationFileResourceStoreError::Transaction(error.to_string()))
+                return Err(StationFileResourceStoreError::Transaction(
+                    error.to_string(),
+                ))
             }
         };
         let mut resources = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|error| {
-                StationFileResourceStoreError::Transaction(error.to_string())
-            })?;
-            let file_type = entry.file_type().map_err(|error| {
-                StationFileResourceStoreError::Transaction(error.to_string())
-            })?;
+            let entry = entry
+                .map_err(|error| StationFileResourceStoreError::Transaction(error.to_string()))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|error| StationFileResourceStoreError::Transaction(error.to_string()))?;
             if !file_type.is_dir() {
                 continue;
             }
@@ -309,8 +318,11 @@ impl StationFileResourceStore {
         })?;
         let current: StationFileResource = serde_json::from_slice(&snapshot.bytes)
             .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
-        current.validate().map_err(StationFileResourceStoreError::InvalidResource)?;
-        if current.station_id != station_id || current.file_id != file_id
+        current
+            .validate()
+            .map_err(StationFileResourceStoreError::InvalidResource)?;
+        if current.station_id != station_id
+            || current.file_id != file_id
             || current.revision != snapshot.revision
         {
             return Err(StationFileResourceStoreError::Corrupt(
@@ -328,15 +340,17 @@ impl StationFileResourceStore {
             .map_err(StationFileResourceStoreError::InvalidResource)?;
         let bytes = serde_json::to_vec(&next)
             .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
-        store.commit(
-            &format!("revision-{}", next.revision),
-            Some(&manifest.transaction_id),
-            vec![crate::transaction_manifest::ResourceSnapshot {
-                resource_id: "file".into(),
-                revision: next.revision,
-                bytes,
-            }],
-        ).map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?;
+        store
+            .commit(
+                &format!("revision-{}", next.revision),
+                Some(&manifest.transaction_id),
+                vec![crate::transaction_manifest::ResourceSnapshot {
+                    resource_id: "file".into(),
+                    revision: next.revision,
+                    bytes,
+                }],
+            )
+            .map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?;
         Ok(next)
     }
 }
@@ -408,10 +422,7 @@ mod tests {
             Err(StationFileResourceStoreError::AlreadyExists)
         );
         let reopened = StationFileResourceStore::open(&root).unwrap();
-        assert_eq!(
-            reopened.load("station-1", "file-1", 7).unwrap(),
-            resource
-        );
+        assert_eq!(reopened.load("station-1", "file-1", 7).unwrap(), resource);
         let listed = reopened.list("station-1", 7).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].file_ord, "station:files/file-1");
@@ -426,10 +437,7 @@ mod tests {
             .replace_content("station-1", "file-1", 7, 1, vec![7, 8, 9])
             .unwrap();
         assert_eq!(updated.revision, 2);
-        assert_eq!(
-            reopened.load("station-1", "file-1", 7).unwrap(),
-            updated
-        );
+        assert_eq!(reopened.load("station-1", "file-1", 7).unwrap(), updated);
         let _ = std::fs::remove_dir_all(root);
     }
 
