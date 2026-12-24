@@ -99,7 +99,7 @@ int main(void)
             return 1;
         }
         /* Two independent MS/TP links must retain their own upstream
-         * FSM/queue/configuration while the single worker switches contexts. */
+         * FSM/configuration while the single worker switches contexts. */
         {
             avic_mstp_dlmstp_port second_session;
             avic_mstp_config second_config = config;
@@ -142,11 +142,6 @@ int main(void)
                 return 1;
             }
             {
-                BACNET_ADDRESS peer_address;
-                memset(&peer_address, 0, sizeof(peer_address));
-                peer_address.mac_len = 1u;
-                peer_address.mac[0] = 11u;
-                npdu[0] = 0x01u;
                 if (session.port.This_Station != config.station_mac ||
                     second_session.port.This_Station != second_config.station_mac ||
                     avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
