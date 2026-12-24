@@ -4763,6 +4763,39 @@ fn run_bacnet_point_write_command_once(
             return Err("bacnet_write_station_binding_changed_before_dispatch");
         }
 
+        // Re-run the complete LEASE → ARB → VALID gate against the latest
+        // Station-owned Point contract immediately before physical dispatch.
+        // In particular, quality, freshness and interlock inputs may have
+        // changed after the initial admission. The current durable owner was
+        // matched above to this exact command, so remove only that self-owner
+        // from the arbitration view; do not relax generation or epoch fencing.
+        let final_arbitration_for_admission = crate::command_admission::ArbitrationSnapshot {
+            active_generation: final_arbitration.active_generation,
+            active_fencing_epoch: final_arbitration.active_fencing_epoch,
+            owner: None,
+        };
+        let final_admission = if is_relinquish {
+            crate::command_admission::admit_command(
+                &command_request,
+                Some(&admission.lease),
+                &final_arbitration_for_admission,
+                &final_point.contract,
+                admission.trusted_priority,
+                dispatch_now_ns,
+            )
+        } else {
+            crate::command_admission::admit_bacnet_command(
+                &command_request,
+                Some(&admission.lease),
+                &final_arbitration_for_admission,
+                &final_point.contract,
+                admission.trusted_priority,
+                priority,
+                dispatch_now_ns,
+            )
+        };
+        final_admission.map_err(|_| "bacnet_point_command_final_admission_denied")?;
+
         run_bacnet_point_worker_write_command(
             supervisor,
             &worker_id,
