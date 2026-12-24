@@ -98,6 +98,79 @@ int main(void)
             (void)close(master);
             return 1;
         }
+        /* Two independent MS/TP links must retain their own upstream
+         * FSM/queue/configuration while the single worker switches contexts. */
+        {
+            avic_mstp_dlmstp_port second_session;
+            avic_mstp_config second_config = config;
+            int second_master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+            int second_slave = -1;
+            char *second_path = NULL;
+            if (second_master < 0 || grantpt(second_master) != 0 ||
+                unlockpt(second_master) != 0) {
+                (void)fprintf(stderr, "unable to create second PTY pair\n");
+                if (second_master >= 0) (void)close(second_master);
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+            second_path = ptsname(second_master);
+            if (second_path != NULL)
+                second_slave = open(second_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
+            if (second_slave < 0) {
+                (void)fprintf(stderr, "unable to open second PTY slave\n");
+                (void)close(second_master);
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+            (void)snprintf(second_config.serial_port,
+                sizeof(second_config.serial_port), "%s", second_path);
+            second_config.station_mac = 6u;
+            memset(&second_session, 0, sizeof(second_session));
+            if (avic_mstp_dlmstp_port_start(&second_session,
+                    (intptr_t)second_slave, 51u, &second_config) !=
+                    AVIC_MSTP_SERIAL_OK) {
+                (void)fprintf(stderr, "second independent MS/TP port failed to start\n");
+                (void)close(second_slave);
+                (void)close(second_master);
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+            if (session.port.This_Station != config.station_mac ||
+                second_session.port.This_Station != second_config.station_mac ||
+                avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
+                    (uint16_t)sizeof(npdu)) != 0u ||
+                avic_mstp_dlmstp_port_poll(&second_session, 51u, &source, npdu,
+                    (uint16_t)sizeof(npdu)) != 0u ||
+                session.port.This_Station != config.station_mac ||
+                second_session.port.This_Station != second_config.station_mac) {
+                (void)fprintf(stderr, "MS/TP context switching mixed per-port state\n");
+                avic_mstp_dlmstp_port_stop(&second_session, 51u);
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(second_slave);
+                (void)close(second_master);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+            avic_mstp_dlmstp_port_stop(&second_session, 51u);
+            if (fcntl(second_slave, F_GETFD) < 0) {
+                (void)fprintf(stderr, "second adapter closed Supervisor-owned handle\n");
+                (void)close(second_slave);
+                (void)close(second_master);
+                avic_mstp_dlmstp_port_stop(&session, 41u);
+                (void)close(slave);
+                (void)close(master);
+                return 1;
+            }
+            (void)close(second_slave);
+            (void)close(second_master);
+        }
         if (session.port.Tframe_abort != 2u) {
             (void)fprintf(stderr, "38400 baud must use upstream 60-bit frame-abort timing\\n");
             avic_mstp_dlmstp_port_stop(&session, 41u);
