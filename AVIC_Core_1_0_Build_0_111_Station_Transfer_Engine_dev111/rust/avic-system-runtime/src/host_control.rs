@@ -6961,18 +6961,29 @@ fn run_bacnet_point_worker_command(
                         })
                 },
             );
+            let all_readbacks_verified = payload
+                .get("all_readbacks_verified")
+                .and_then(Value::as_bool);
             let complete = all_acknowledged == Some(true)
-                && payload.as_object().is_some_and(|fields| fields.len() == 2)
+                && all_readbacks_verified == Some(true)
+                && payload.as_object().is_some_and(|fields| {
+                    fields.len() == 3
+                        && fields.contains_key("changed")
+                        && fields.contains_key("all_writes_acknowledged")
+                        && fields.contains_key("all_readbacks_verified")
+                })
                 && changed.is_some_and(|rows| {
                     current.is_some_and(|sources| rows.len() == sources.len())
                 });
             let partial = all_acknowledged == Some(false)
+                && all_readbacks_verified != Some(true)
                 && payload.as_object().is_some_and(|fields| {
                     fields.keys().all(|key| {
                         matches!(
                             key.as_str(),
                             "changed"
                                 | "all_writes_acknowledged"
+                                | "all_readbacks_verified"
                                 | "failed_index"
                                 | "reconciliation_required"
                                 | "failure_code"
