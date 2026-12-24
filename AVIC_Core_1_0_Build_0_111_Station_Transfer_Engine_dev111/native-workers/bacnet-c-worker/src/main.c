@@ -5541,6 +5541,7 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
             return json_pack("{s:o,s:b,s:I,s:b,s:s,s:i,s:i,s:i}",
                 "changed", changed,
                 "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
                 "failed_index", (json_int_t)i,
                 "reconciliation_required", 1,
                 "failure_code", failure_code,
@@ -5600,9 +5601,10 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
     }
 
     *kind = "change_device_ids_result";
-    return json_pack("{s:o,s:b}",
+    return json_pack("{s:o,s:b,s:b}",
         "changed", changed,
-        "all_writes_acknowledged", 1);
+        "all_writes_acknowledged", 1,
+        "all_readbacks_verified", 1);
 }
 
 static json_t *do_time_synchronize(json_t *payload, const char **kind)
