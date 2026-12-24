@@ -157,12 +157,14 @@ impl StationFileResourceStore {
     }
 
     fn decode_hex_component(value: &str) -> Option<String> {
-        if value.is_empty() || value.len() % 2 != 0 {
+        if value.is_empty() || !value.len().is_multiple_of(2) {
             return None;
         }
         let bytes = value
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 let high = (pair[0] as char).to_digit(16)?;
                 let low = (pair[1] as char).to_digit(16)?;
