@@ -10584,6 +10584,7 @@ impl HostControlRequest {
                                     let cov_operation = match operation.as_str() {
                                         "subscribe" => crate::bacnet_client_cov::CovOperation::Subscribe,
                                         "unsubscribe" => crate::bacnet_client_cov::CovOperation::Unsubscribe,
+                                        "renew" => crate::bacnet_client_cov::CovOperation::Renew,
                                         _ => return Err("bacnet_cov_operation_unsupported"),
                                     };
                                     let worker_id = driver.as_ref()
