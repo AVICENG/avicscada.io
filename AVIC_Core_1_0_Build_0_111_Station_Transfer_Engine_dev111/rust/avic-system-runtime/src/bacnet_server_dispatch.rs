@@ -145,7 +145,6 @@ struct PendingPointWriteCommit {
 
 struct HostBacnetServerWriteContinuation {
     pending: HostControlPendingRequest,
-    batch: bool,
     response: BacnetServerRpcResponse,
     failure_response: BacnetServerRpcResponse,
 }
@@ -2020,7 +2019,6 @@ impl BacnetServerRuntimeDispatcher {
         );
         BacnetServerRpcDispatch::Pending(Box::new(HostBacnetServerWriteContinuation {
             pending,
-            batch: true,
             response: success_response,
             failure_response: abort(),
         }))
@@ -3152,73 +3150,165 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         if !matches!(&response.outcome, BacnetServerRpcOutcome::Ack { .. }) {
             return response;
         }
-        let host_result = match &response.outcome {
-            BacnetServerRpcOutcome::Ack { encoded_value } => {
-                encoded_value.get("host_result").cloned()
-            }
+        let encoded_results = match &response.outcome {
+            BacnetServerRpcOutcome::Ack { encoded_value } => encoded_value
+                .get("host_results")
+                .and_then(Value::as_array)
+                .cloned(),
             _ => None,
         };
-        let Some(host_result) = host_result else {
+        let Some(encoded_results) = encoded_results else {
             return abort();
         };
-        if apply_host_bacnet_write_readback(
-            &mut pending.candidate,
-            &mut pending.events,
-            &pending.command_id,
-            pending.host_target,
-            pending.host_priority,
-            &host_result,
-        )
-        .is_err()
+        if encoded_results.is_empty()
+            || encoded_results.len() > pending.events.len()
+            || encoded_results.len() != pending.item_command_ids.len()
+                && encoded_results.len() == pending.events.len()
         {
             return abort();
         }
-        let Some(commit) = self.durable_point_write_commit.as_mut() else {
+
+        let mut successful_count = 0usize;
+        let mut failed = None;
+        for (index, encoded) in encoded_results.iter().enumerate() {
+            let Some(object) = encoded.as_object() else {
+                return abort();
+            };
+            match (object.get("ok"), object.get("error")) {
+                (Some(host_result), None) if !host_result.is_null() => {
+                    if failed.is_some()
+                        || apply_host_bacnet_write_readback(
+                            &mut pending.candidate,
+                            std::slice::from_mut(&mut pending.events[index]),
+                            &pending.item_command_ids[index],
+                            pending.host_targets[index],
+                            pending.host_priorities[index],
+                            host_result,
+                        )
+                        .is_err()
+                    {
+                        return abort();
+                    }
+                    successful_count += 1;
+                }
+                (None, Some(Value::String(reason))) if !reason.is_empty() => {
+                    if failed.is_some() || index + 1 != encoded_results.len() {
+                        return abort();
+                    }
+                    failed = Some((index, reason.clone()));
+                }
+                _ => return abort(),
+            }
+        }
+        let is_wpm = pending.request.service == BacnetServerRpcService::WritePropertyMultiple;
+        if failed.is_some() && !is_wpm {
             return abort();
-        };
-        let committed_device = match commit(
-            &pending.command_id,
-            &pending.request,
-            &pending.principal,
-            &pending.candidate,
-            &pending.events,
-        ) {
-            Ok(device) => device,
-            Err(_) => return abort(),
-        };
-        // Refresh from the committed projection, not the pre-Host candidate:
-        // concurrent object/lifecycle updates are preserved by the store merge.
-        self.device = committed_device;
+        }
+        if failed.is_none() && successful_count != pending.events.len() {
+            return abort();
+        }
+        if successful_count == 0 && failed.is_none() {
+            return abort();
+        }
+
+        // Host stops at the first failed item. Commit every confirmed success
+        // and its audit as one Station projection transaction, then return the
+        // BACnet WPM error for the first uncommitted item. Never ACK the batch.
+        pending.events.truncate(successful_count);
+        if successful_count > 0 {
+            let Some(commit) = self.durable_point_write_commit.as_mut() else {
+                return abort();
+            };
+            let committed_device = match commit(
+                &pending.command_id,
+                &pending.request,
+                &pending.principal,
+                &pending.candidate,
+                &pending.events,
+            ) {
+                Ok(device) => device,
+                Err(_) => return abort(),
+            };
+            self.device = committed_device;
+        }
+
+        if let Some((failed_index, _reason)) = failed {
+            let failed_event = pending
+                .events
+                .get(failed_index)
+                .or_else(|| {
+                    // The failed item follows all successful events, which were
+                    // truncated above; use the original decoded WPM item to
+                    // reconstruct the failed object/property identity below.
+                    None
+                });
+            let writes = pending
+                .request
+                .decoded_request
+                .get("writes")
+                .and_then(Value::as_array);
+            let Some(write) = writes.and_then(|items| items.get(failed_index)) else {
+                return abort();
+            };
+            let Ok(object) = serde_json::from_value::<BacnetObjectId>(
+                write.get("object").cloned().unwrap_or(Value::Null),
+            ) else {
+                return abort();
+            };
+            let property_id = write
+                .get("property_id")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok());
+            let Some(property_id) = property_id else {
+                return abort();
+            };
+            let array_index = write
+                .get("array_index")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok());
+            let _ = failed_event;
+            response.outcome = BacnetServerRpcOutcome::WritePropertyMultipleError {
+                error_class: 2,
+                error_code: 41,
+                object_type: object.object_type,
+                object_instance: object.instance,
+                property_id,
+                array_index,
+            };
+            return response;
+        }
+
         if let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome {
             if let Some(outcome) = encoded_value
                 .get_mut("outcome")
                 .and_then(Value::as_object_mut)
             {
-                if let Ok(present_value) = serde_json::to_value(&pending.events[0].resulting_value)
-                {
-                    outcome.insert("present_value".to_owned(), present_value);
+                if let Some(first_event) = pending.events.first() {
+                    if let Ok(present_value) = serde_json::to_value(&first_event.resulting_value) {
+                        outcome.insert("present_value".to_owned(), present_value);
+                    }
+                    outcome.insert(
+                        "value_revision".to_owned(),
+                        Value::from(first_event.resulting_revision),
+                    );
+                    let active_priority = pending
+                        .candidate
+                        .export_table
+                        .get(first_event.object)
+                        .ok()
+                        .and_then(|object| {
+                            object
+                                .priority_array
+                                .iter()
+                                .position(|slot| !matches!(slot, BacnetServerValue::Null))
+                        })
+                        .map(|index| Value::from((index + 1) as u64))
+                        .unwrap_or(Value::Null);
+                    outcome.insert("active_priority".to_owned(), active_priority);
                 }
-                outcome.insert(
-                    "value_revision".to_owned(),
-                    Value::from(pending.events[0].resulting_revision),
-                );
-                let active_priority = pending
-                    .candidate
-                    .export_table
-                    .get(pending.events[0].object)
-                    .ok()
-                    .and_then(|object| {
-                        object
-                            .priority_array
-                            .iter()
-                            .position(|slot| !matches!(slot, BacnetServerValue::Null))
-                    })
-                    .map(|index| Value::from((index + 1) as u64))
-                    .unwrap_or(Value::Null);
-                outcome.insert("active_priority".to_owned(), active_priority);
             }
             if let Some(encoded_object) = encoded_value.as_object_mut() {
-                encoded_object.remove("host_result");
+                encoded_object.remove("host_results");
             }
         }
         response
