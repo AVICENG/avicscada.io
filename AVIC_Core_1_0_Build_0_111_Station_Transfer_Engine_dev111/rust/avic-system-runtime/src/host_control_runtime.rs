@@ -165,6 +165,42 @@ impl HostControlPendingRequest {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn try_wait_bacnet_point_write(
+        &self,
+    ) -> io::Result<Option<Result<serde_json::Value, String>>> {
+        let Some(bytes) = self.try_wait()? else {
+            return Ok(None);
+        };
+        let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Host BACnet write result",
+            )
+        })?;
+        let Some(object) = envelope.as_object() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Host BACnet write result must be an outcome object",
+            ));
+        };
+        match (object.get("ok"), object.get("error")) {
+            (Some(value), None) if value != &serde_json::Value::Bool(false) && !value.is_null() => {
+                Ok(Some(Ok(value.clone())))
+            }
+            (Some(serde_json::Value::Bool(false)), None) => {
+                Ok(Some(Err("host_rejected_bacnet_point_write".to_owned())))
+            }
+            (None, Some(serde_json::Value::String(reason))) if !reason.is_empty() => {
+                Ok(Some(Err(reason.clone())))
+            }
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Host BACnet write result must contain exactly one valid outcome",
+            )),
+        }
+    }
+
     pub(crate) fn try_wait_bacnet_point_write_batch(
         &self,
     ) -> io::Result<Option<Vec<Result<serde_json::Value, String>>>> {
