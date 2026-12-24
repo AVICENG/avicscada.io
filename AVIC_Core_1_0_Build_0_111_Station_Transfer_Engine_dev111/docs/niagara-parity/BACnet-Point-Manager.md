@@ -98,7 +98,12 @@ Priority behavior:
 - When that check says priority array is used, proposed `enabled=false`; otherwise the writable point is not disabled by this rule.
 - Non-writable point candidates are not priority-array-managed by this check.
 
-This is not equivalent to assuming every writable value object has a Priority_Array. The remote property must be checked.
+The check is Niagara's `ReadProperty(Priority_Array, arrayIndex=0)` operation: a successful read means the array exists. AVIC additionally classifies the BACnet Error response so a failed read is not mistaken for an absent property:
+- `present`: successful index-zero read.
+- `absent`: only BACnet Error class `PROPERTY` (2), code `UNKNOWN_PROPERTY` (32).
+- `unknown`: timeout, access-denied, abort, reject, malformed response, local failure, or any other error.
+
+Only `present` and explicitly confirmed `absent` complete the check. `unknown` remains read-only. This preserves Niagara's decision while preventing transport or authorization failures from being treated as proof that the object is not commandable.
 
 ## 4. Runtime write model
 
@@ -133,7 +138,7 @@ For a relinquish, AVIC encodes BACnet application NULL at the selected priority 
 ## 5. Current AVIC implementation status
 
 The following pieces are implemented in the canonical BACnet line:
-- The HTML Point Manager exposes Write and Relinquish actions only for imported ReadWrite Present_Value points with verified Priority_Array support.
+- The HTML Point Manager exposes Write and Relinquish actions only for imported ReadWrite whole Present_Value points on supported object types. Output objects use their intrinsic Priority_Array; value objects require a live probe classified as either present or explicitly absent. Unknown probe outcomes remain read-only.
 - The Engineering API validates the authenticated principal's point-write scope, project/station access, BACnet object type, priority and typed scalar/NULL value.
 - Host Control verifies that the exact point/object/property tuple belongs to the provisioned signed Station Artifact and that the Worker session, generation and fencing epoch are current.
 - LEASE → ARB → VALID admission is performed before the durable Station command reservation.
@@ -145,6 +150,12 @@ The following pieces are implemented in the canonical BACnet line:
 **Production gate still open:** `DriverAdmissionAuthority::point_command_admission` has a fail-closed default. The current concrete admission provider is test-only; the Linux provisioning composition accepts an authority from its startup caller, but the runtime-host executable does not yet construct a production provider from persisted users/roles/grants, operator leases, live arbitration and canonical Point Contracts. Consequently the protocol path is implemented, but production writes must remain denied until that provider and its durable audit decision are wired. Do not replace it with a permissive fallback or test authority.
 
 The separate incoming BACnet Server WriteProperty dispatcher also remains fail-closed until its point-write gateway is connected without blocking the Station owner thread or re-entering the same Worker command loop.
+
+### Priority_Array probe result classification (2026-12-24)
+
+The active C Worker still performs the Niagara-compatible single-element probe at property 87, array index 0. Its response now includes `state` (`present`, `absent`, or `unknown`) plus the BACnet error class/code. The Station/UI model trusts only the normalized state; the legacy boolean-only `supported=false` response is deliberately treated as unknown. Regression coverage verifies that confirmed absence can be commandable while failed/unknown probes stay read-only.
+
+Exact-head BACnet C Worker and HTML5 CI for this change are pending; no build/test PASS is claimed until those workflows complete.
 
 ## 6. Remaining implementation and test gates
 
