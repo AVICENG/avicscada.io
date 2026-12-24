@@ -76,7 +76,9 @@ impl StationRuntimeNode {
                 ))
             })?;
         if !runtime.has_durable_bacnet_client_cov_journal() {
-            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            let client_cov_journal_path = journal_path
+                .as_ref()
+                .with_file_name("bacnet-client-cov.wal");
             runtime
                 .attach_bacnet_client_cov_journal(&client_cov_journal_path)
                 .map_err(|error| {
@@ -117,7 +119,9 @@ impl StationRuntimeNode {
                 ))
             })?;
         if !runtime.has_durable_bacnet_client_cov_journal() {
-            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            let client_cov_journal_path = journal_path
+                .as_ref()
+                .with_file_name("bacnet-client-cov.wal");
             runtime
                 .attach_bacnet_client_cov_journal(&client_cov_journal_path)
                 .map_err(|error| {
@@ -157,7 +161,9 @@ impl StationRuntimeNode {
                 ))
             })?;
         if !runtime.has_durable_bacnet_client_cov_journal() {
-            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            let client_cov_journal_path = journal_path
+                .as_ref()
+                .with_file_name("bacnet-client-cov.wal");
             runtime
                 .attach_bacnet_client_cov_journal(&client_cov_journal_path)
                 .map_err(|error| {
@@ -196,7 +202,9 @@ impl StationRuntimeNode {
                 ))
             })?;
         if !runtime.has_durable_bacnet_client_cov_journal() {
-            let client_cov_journal_path = journal_path.as_ref().with_file_name("bacnet-client-cov.wal");
+            let client_cov_journal_path = journal_path
+                .as_ref()
+                .with_file_name("bacnet-client-cov.wal");
             runtime
                 .attach_bacnet_client_cov_journal(&client_cov_journal_path)
                 .map_err(|error| {
