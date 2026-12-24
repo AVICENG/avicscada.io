@@ -5239,10 +5239,6 @@ fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'
     None
 }
 
-fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
-    bacnet_poll_batch_failure(result, expected_count).is_none()
-}
-
 #[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
