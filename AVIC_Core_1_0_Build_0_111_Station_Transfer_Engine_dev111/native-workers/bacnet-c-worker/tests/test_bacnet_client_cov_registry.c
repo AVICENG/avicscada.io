@@ -154,15 +154,19 @@ static void test_registry_capacity_and_worker_reset(void)
 int main(void)
 {
     (void)fprintf(stderr, "cov registry: property subscription\n");
+    (void)fflush(stderr);
     test_property_subscription_requires_exact_source_process_object_and_property();
     avic_bacnet_cov_client_reset();
     (void)fprintf(stderr, "cov registry: array subscription\n");
+    (void)fflush(stderr);
     test_property_array_subscription_requires_matching_index();
     avic_bacnet_cov_client_reset();
     (void)fprintf(stderr, "cov registry: object subscription\n");
+    (void)fflush(stderr);
     test_object_subscription_accepts_present_value_and_status_flags_only();
     avic_bacnet_cov_client_reset();
     (void)fprintf(stderr, "cov registry: capacity/reset\n");
+    (void)fflush(stderr);
     test_registry_capacity_and_worker_reset();
     return 0;
 }
