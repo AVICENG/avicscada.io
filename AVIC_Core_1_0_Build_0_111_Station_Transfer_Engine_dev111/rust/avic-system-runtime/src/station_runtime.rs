@@ -6493,6 +6493,38 @@ mod bacnet_priority_station_wal_tests {
         let _ = std::fs::remove_file(priority_path);
     }
     #[test]
+    fn station_client_cov_increment_is_durable_and_immutable_on_renew() {
+        let mut runtime = StationRuntime::new("station-client-cov-increment", 4).unwrap();
+        let key = CovKey {
+            driver_instance_id: "driver-cov".to_owned(),
+            device_instance: 123,
+            object_type: 0,
+            object_instance: 9,
+            process_identifier: 77,
+            property_identifier: Some(85),
+            array_index: None,
+        };
+        let increment = crate::bacnet_client_cov::CovIncrement::new(0.25).unwrap();
+        let subscribe = runtime.begin_bacnet_client_cov_with_increment(
+            key.clone(), CovOperation::Subscribe, true, 300, Some(increment), 10, 7,
+        ).unwrap();
+        assert_eq!(subscribe.cov_increment, Some(increment));
+        runtime.acknowledge_bacnet_client_cov("driver-cov", subscribe.request_id, 20, 7).unwrap();
+        assert_eq!(runtime.bacnet_client_cov_snapshot(&key).unwrap().cov_increment, Some(increment));
+
+        let different = crate::bacnet_client_cov::CovIncrement::new(0.5).unwrap();
+        assert_eq!(
+            runtime.begin_bacnet_client_cov_with_increment(
+                key.clone(), CovOperation::Renew, true, 300, Some(different), 30, 7,
+            ),
+            Err(CovError::ConfigurationMismatch)
+        );
+        let renew = runtime.begin_bacnet_client_cov_with_increment(
+            key, CovOperation::Renew, true, 300, Some(increment), 40, 7,
+        ).unwrap();
+        assert_eq!(renew.cov_increment, Some(increment));
+    }
+    #[test]
     fn station_client_cov_completion_preserves_driver_scope() {
         let mut runtime = StationRuntime::new("station-client-cov", 4).unwrap();
         let key = CovKey {
