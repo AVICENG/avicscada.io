@@ -992,6 +992,63 @@ static void test_unknown_who_is_router_is_forwarded_with_original_snet(void)
         peer.npdu[offset + 1u] == 0x2cu);
 }
 
+static void test_forwarded_i_am_learns_via_original_local_snet(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress, source_network;
+    BACNET_ADDRESS immediate_router, original_router;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    uint8_t packet[24];
+    int header_length, offset;
+
+    memset(&ingress, 0, sizeof(ingress));
+    memset(&source_network, 0, sizeof(source_network));
+    memset(&immediate_router, 0, sizeof(immediate_router));
+    memset(&original_router, 0, sizeof(original_router));
+    immediate_router.mac_len = 1u;
+    immediate_router.mac[0] = 0x08u;
+    original_router.net = 100u;
+    original_router.len = 1u;
+    original_router.adr[0] = 0x0bu;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &source_network) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &ingress) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(
+        packet, NULL, &original_router, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x90u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 200u, &immediate_router, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+
+    assert(layer.route_count == 1u);
+    assert(layer.routes[0].destination_network == 400u);
+    assert(layer.routes[0].egress_network == 100u);
+    assert(layer.routes[0].next_hop.mac_len == 1u);
+    assert(layer.routes[0].next_hop.mac[0] == original_router.adr[0]);
+
+    /* The forwarded I-Am is relayed to peers with the original SNET/SADR. */
+    assert(source_network.sends == 1u);
+    offset = bacnet_npdu_decode(source_network.npdu,
+        source_network.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u &&
+        decoded_source.adr[0] == original_router.adr[0]);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -1942,6 +1999,7 @@ int main(void)
     test_local_apdu_is_delivered_with_ingress_network();
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
+    test_forwarded_i_am_learns_via_original_local_snet();
     test_who_is_router_replies_with_known_network();
     test_unknown_who_is_router_is_forwarded_with_original_snet();
     test_initialize_routing_table_learns_routes_and_acks();
