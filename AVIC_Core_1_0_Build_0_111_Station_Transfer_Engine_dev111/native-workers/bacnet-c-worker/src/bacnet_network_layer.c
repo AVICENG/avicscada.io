@@ -821,12 +821,12 @@ avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
 static avic_bacnet_network_result reply_network_reject(
     avic_bacnet_network_layer *layer, uint16_t ingress_network,
     const BACNET_ADDRESS *link_source,
-    const BACNET_ADDRESS *decoded_source, uint16_t rejected_network)
+    const BACNET_ADDRESS *decoded_source, uint16_t rejected_network,
+    uint8_t reject_reason)
 {
     BACNET_ADDRESS reply_destination;
     BACNET_NPDU_DATA response_data;
     uint8_t reject_payload[3];
-    const uint8_t reason = NETWORK_REJECT_UNKNOWN_ERROR;
     if (layer == NULL || link_source == NULL || decoded_source == NULL ||
         link_source->mac_len == 0u || link_source->mac_len > MAX_MAC_LEN ||
         decoded_source->len > MAX_MAC_LEN)
@@ -847,7 +847,7 @@ static avic_bacnet_network_result reply_network_reject(
     npdu_encode_npdu_network(&response_data,
         NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK, false,
         MESSAGE_PRIORITY_NORMAL);
-    reject_payload[0] = reason;
+    reject_payload[0] = reject_reason;
     reject_payload[1] = (uint8_t)(rejected_network >> 8);
     reject_payload[2] = (uint8_t)rejected_network;
     return avic_bacnet_network_layer_send(
@@ -1195,7 +1195,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 network_number == BACNET_BROADCAST_NETWORK)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
             return reply_network_reject(layer, ingress_network, source,
-                &decoded_source, network_number);
+                &decoded_source, network_number,
+                NETWORK_REJECT_UNKNOWN_ERROR);
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_DISCONNECT_CONNECTION_TO_NETWORK) {
@@ -1306,6 +1307,23 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     } else {
         route = find_route(layer, destination.net);
         if (route == NULL) {
+            avic_bacnet_network_route *known_route = NULL;
+            for (size_t route_index = 0u;
+                 route_index < layer->route_count; ++route_index) {
+                if (layer->routes[route_index].destination_network ==
+                    destination.net) {
+                    known_route = &layer->routes[route_index];
+                    break;
+                }
+            }
+            if (known_route != NULL) {
+                uint8_t reject_reason =
+                    known_route->router_status == AVIC_BACNET_ROUTER_BUSY ?
+                    NETWORK_REJECT_ROUTER_BUSY : NETWORK_REJECT_NO_ROUTE;
+                return reply_network_reject(
+                    layer, ingress_network, source, &routed_source,
+                    destination.net, reject_reason);
+            }
             (void)request_router_for_network(layer, destination.net);
             return AVIC_BACNET_NETWORK_NO_ROUTE;
         }
