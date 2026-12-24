@@ -26,8 +26,8 @@ use avic_engineering_core::{
         BacnetSchedulePrimitiveValue,
     },
     durable_project_store::DurableProjectStoreError,
-    station_file_resource::{StationFileResource, StationFileResourceStore},
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
+    station_file_resource::{StationFileResource, StationFileResourceStore},
     station_model::{
         bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetCalendarOrigin,
         BacnetProxyExt, BacnetSchedule, BacnetScheduleOrigin, BacnetScheduleValueKind,
@@ -1052,7 +1052,11 @@ pub fn router_with_transactional_store_and_supervisor_registry(
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
     router_with_transactional_store_and_supervisor_registry_and_station_files(
-        store, registry, runtimes, supervisors, None,
+        store,
+        registry,
+        runtimes,
+        supervisors,
+        None,
     )
 }
 
@@ -1073,7 +1077,12 @@ pub fn router_with_transactional_store_and_supervisor_registry_and_station_files
         runtimes,
         supervisors,
         Some(Arc::new(command)),
-        station_files.map(|resources| Arc::new(StationFileApiContext { engineering_store: store, resources })),
+        station_files.map(|resources| {
+            Arc::new(StationFileApiContext {
+                engineering_store: store,
+                resources,
+            })
+        }),
     )
 }
 
@@ -1104,7 +1113,13 @@ pub fn router_with_runtime_and_supervisor_registries(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
-    router_with_runtime_and_supervisor_registries_and_discovery(tree, runtimes, supervisors, None, None)
+    router_with_runtime_and_supervisor_registries_and_discovery(
+        tree,
+        runtimes,
+        supervisors,
+        None,
+        None,
+    )
 }
 
 fn router_with_runtime_and_supervisor_registries_and_discovery(
@@ -1255,7 +1270,6 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
         .layer(middleware::from_fn(require_authenticated_principal))
 }
 
-
 #[derive(Serialize)]
 struct StationFileListItem {
     file_id: String,
@@ -1278,9 +1292,7 @@ struct StationFileReadDto {
     content: Vec<u8>,
 }
 
-fn current_station_file_generation(
-    context: &StationFileApiContext,
-) -> Result<u64, ApiError> {
+fn current_station_file_generation(context: &StationFileApiContext) -> Result<u64, ApiError> {
     context
         .engineering_store
         .load_current_station_generation()
@@ -1307,15 +1319,20 @@ async fn list_station_files(
                 avic_engineering_core::station_file_resource::StationFileResourceStoreError::StaleGeneration { .. } => ApiError::Conflict,
                 _ => ApiError::Unavailable,
             })?;
-        Ok::<_, ApiError>(resources.into_iter().map(|resource| StationFileListItem {
-            file_id: resource.file_id,
-            file_ord: resource.file_ord,
-            name: resource.name,
-            mime_type: resource.mime_type,
-            revision: resource.revision,
-            read_only: resource.read_only,
-            size_bytes: resource.content.len(),
-        }).collect())
+        Ok::<_, ApiError>(
+            resources
+                .into_iter()
+                .map(|resource| StationFileListItem {
+                    file_id: resource.file_id,
+                    file_ord: resource.file_ord,
+                    name: resource.name,
+                    mime_type: resource.mime_type,
+                    revision: resource.revision,
+                    read_only: resource.read_only,
+                    size_bytes: resource.content.len(),
+                })
+                .collect(),
+        )
     });
     match time::timeout(READ_TIMEOUT, task).await {
         Ok(Ok(result)) => result.map(Json),
@@ -1327,7 +1344,12 @@ async fn list_station_files(
 async fn read_station_file(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
-    Path((project_id, _application_id, station_id, file_id)): Path<(String, String, String, String)>,
+    Path((project_id, _application_id, station_id, file_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
 ) -> Result<Json<StationFileReadDto>, ApiError> {
     validate_id(&project_id)?;
     validate_id(&station_id)?;
