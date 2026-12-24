@@ -10,14 +10,14 @@
 //! after their authenticated deployment/activation sequence has completed.
 
 use avic_engineering_api::{
-    router_with_transactional_store_and_supervisor_registry_and_station_files, EngineeringPrincipal,
-    RuntimeStationRegistry, SupervisorWorkerRegistry,
+    router_with_transactional_store_and_supervisor_registry_and_station_files,
+    EngineeringPrincipal, RuntimeStationRegistry, SupervisorWorkerRegistry,
 };
 use avic_engineering_core::{
+    station_file_resource::StationFileResourceStore,
     transactional_engineering_store::{
         EngineeringSnapshotStoreError, TransactionalEngineeringStore,
     },
-    station_file_resource::StationFileResourceStore,
     BlockTypeRegistry,
 };
 use avic_security_core::{
@@ -333,7 +333,10 @@ impl fmt::Display for EngineeringHostError {
                 formatter,
                 "Transactional Store initialization failed: {error:?}"
             ),
-            Self::StationFileStore(error) => write!(formatter, "Station File Resource Store initialization failed: {error:?}"),
+            Self::StationFileStore(error) => write!(
+                formatter,
+                "Station File Resource Store initialization failed: {error:?}"
+            ),
             Self::NoCommittedSnapshot => formatter.write_str(
                 "Engineering Host refuses to start without a committed configuration snapshot",
             ),
