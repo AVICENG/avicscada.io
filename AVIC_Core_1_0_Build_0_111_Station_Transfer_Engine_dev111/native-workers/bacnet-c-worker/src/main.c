@@ -155,9 +155,8 @@ static void dispatch_bacnet_network_npdu(
     result = avic_bacnet_network_layer_receive(
         &active_network_worker->network_layer, 0u,
         source, npdu, npdu_length);
-    if (result != AVIC_BACNET_NETWORK_OK &&
-        result != AVIC_BACNET_NETWORK_NO_ROUTE) {
-        fprintf(stderr, "BACnet Network Layer dropped NPDU: %s\\n",
+    if (result != AVIC_BACNET_NETWORK_OK) {
+        fprintf(stderr, "BACnet Network Layer dropped NPDU: %s\n",
             avic_bacnet_network_result_string(result));
     }
 }
