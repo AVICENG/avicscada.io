@@ -350,6 +350,60 @@ pub struct BacnetObjectCreateFailure {
 /// Decode the raw BACnet application values after the Object Identifier and
 /// registered Creator have been resolved. Property allow-list checks remain
 /// in the CreateObject handler after the Creator has staged its export object.
+fn decode_notification_class_priorities(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<[u8; 3], BacnetObjectCreateFailure> {
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let [
+        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(offnormal),
+        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(fault),
+        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(normal),
+    ] = value.values.as_slice()
+    else {
+        return Err(invalid());
+    };
+    Ok([
+        u8::try_from(*offnormal).map_err(|_| invalid())?,
+        u8::try_from(*fault).map_err(|_| invalid())?,
+        u8::try_from(*normal).map_err(|_| invalid())?,
+    ])
+}
+
+fn decode_notification_class_ack_required(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<u8, BacnetObjectCreateFailure> {
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let [
+        avic_engineering_core::bacnet_application_value::BacnetApplicationValue::BitString {
+            unused_bits: 5,
+            bytes,
+        },
+    ] = value.values.as_slice()
+    else {
+        return Err(invalid());
+    };
+    if bytes.len() != 1 {
+        return Err(invalid());
+    }
+    Ok(u8::from(bytes[0] & 0x80 != 0)
+        | (u8::from(bytes[0] & 0x40 != 0) << 1)
+        | (u8::from(bytes[0] & 0x20 != 0) << 2))
+}
+
 fn decode_create_initial_values(
     request: &BacnetCreateObjectApduRequest,
 ) -> Result<Vec<BacnetDecodedCreateObjectInitialValue>, BacnetObjectCreateFailure> {
@@ -1161,54 +1215,12 @@ impl BacnetServerRuntimeDispatcher {
                             }
                         }
                         86 if request.object_type == 15 => {
-                            let [
-                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(offnormal),
-                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(fault),
-                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(normal),
-                            ] = value.values.as_slice()
-                            else {
-                                return Err(BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                });
-                            };
-                            notification_priorities = [
-                                u8::try_from(*offnormal).map_err(|_| BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                })?,
-                                u8::try_from(*fault).map_err(|_| BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                })?,
-                                u8::try_from(*normal).map_err(|_| BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                })?,
-                            ];
+                            notification_priorities =
+                                decode_notification_class_priorities(value, element_number)?;
                         }
                         1 if request.object_type == 15 => {
-                            let [
-                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::BitString {
-                                    unused_bits: 5,
-                                    bytes,
-                                },
-                            ] = value.values.as_slice()
-                            else {
-                                return Err(BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                });
-                            };
-                            if bytes.len() != 1 {
-                                return Err(BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                });
-                            }
-                            ack_required_mask = u8::from(bytes[0] & 0x80 != 0)
-                                | (u8::from(bytes[0] & 0x40 != 0) << 1)
-                                | (u8::from(bytes[0] & 0x20 != 0) << 2);
+                            ack_required_mask =
+                                decode_notification_class_ack_required(value, element_number)?;
                         }
                         _ => {
                             return Err(BacnetObjectCreateFailure {
@@ -3950,6 +3962,82 @@ mod tests {
                     7
                 )
             ]
+        );
+    }
+
+    #[test]
+    fn notification_class_priority_initial_value_decodes_three_unsigned_priorities() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let value = BacnetDecodedCreateObjectInitialValue {
+            property_id: 86,
+            array_index: None,
+            priority: None,
+            values: vec![Value::Unsigned(4), Value::Unsigned(8), Value::Unsigned(12)],
+        };
+        assert_eq!(decode_notification_class_priorities(&value, 1), Ok([4, 8, 12]));
+    }
+
+    #[test]
+    fn notification_class_priority_initial_value_rejects_out_of_range_and_wrong_shape() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let out_of_range = BacnetDecodedCreateObjectInitialValue {
+            property_id: 86,
+            array_index: None,
+            priority: None,
+            values: vec![Value::Unsigned(4), Value::Unsigned(256), Value::Unsigned(12)],
+        };
+        assert_eq!(
+            decode_notification_class_priorities(&out_of_range, 2),
+            Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                first_failed_element_number: 2,
+            })
+        );
+        let wrong_shape = BacnetDecodedCreateObjectInitialValue {
+            values: vec![Value::Unsigned(4)],
+            ..out_of_range
+        };
+        assert!(decode_notification_class_priorities(&wrong_shape, 3).is_err());
+    }
+
+    #[test]
+    fn notification_class_ack_required_bitstring_maps_bacnet_transition_order() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let value = BacnetDecodedCreateObjectInitialValue {
+            property_id: 1,
+            array_index: None,
+            priority: None,
+            // BACnet bit order is ToOffnormal, ToFault, ToNormal.
+            values: vec![Value::BitString {
+                unused_bits: 5,
+                bytes: vec![0b1010_0000],
+            }],
+        };
+        assert_eq!(decode_notification_class_ack_required(&value, 1), Ok(0b101));
+    }
+
+    #[test]
+    fn notification_class_ack_required_rejects_non_three_bit_values() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let value = BacnetDecodedCreateObjectInitialValue {
+            property_id: 1,
+            array_index: None,
+            priority: None,
+            values: vec![Value::BitString {
+                unused_bits: 4,
+                bytes: vec![0b1010_0000],
+            }],
+        };
+        assert_eq!(
+            decode_notification_class_ack_required(&value, 4),
+            Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                first_failed_element_number: 4,
+            })
         );
     }
 
