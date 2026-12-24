@@ -341,8 +341,24 @@ impl BacnetClientCovJournalStore {
             }
             temp.sync_all().map_err(|error| ioerr("sync_compaction_temp", error))?;
             FileExt::unlock(&self.file).map_err(|error| ioerr("unlock_old_journal", error))?;
+            #[cfg(windows)]
+            {
+                // Windows cannot replace a destination while its journal handle
+                // remains open. The stable sidecar lock stays held throughout.
+                let placeholder = self._lock_file.try_clone()
+                    .map_err(|error| ioerr("clone_lock_placeholder", error))?;
+                let old_journal = std::mem::replace(&mut self.file, placeholder);
+                drop(old_journal);
+            }
             drop(temp);
-            atomic_replace(&temp_path, &self.path)?;
+            if let Err(error) = atomic_replace(&temp_path, &self.path) {
+                let restored = open_secure(&self.path)
+                    .map_err(|restore| ioerr("reopen_after_replace_failure", restore))?;
+                FileExt::try_lock_exclusive(&restored)
+                    .map_err(|_| BacnetClientCovStoreError::LockUnavailable)?;
+                self.file = restored;
+                return Err(error);
+            }
             let replacement = open_secure(&self.path)
                 .map_err(|error| ioerr("reopen_replaced_journal", error))?;
             FileExt::try_lock_exclusive(&replacement)
@@ -417,6 +433,32 @@ mod tests {
             .write_all(br#"{"sequence":2"#).unwrap();
         let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
         assert_eq!(recovered, vec![intent(false)]);
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("client-cov.lock"));
+    }
+
+ 
+    #[test]
+    fn client_cov_journal_compacts_to_latest_durable_snapshot_and_reopens() {
+        let path = path("compact");
+        {
+            let (mut store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            assert!(recovered.is_empty());
+            for index in 0..(COMPACT_AT_RECORDS + 8) {
+                let mut desired = intent(index % 2 == 1);
+                desired.lifetime_seconds = 300 + (index % 100) as u32;
+                store.persist(&[desired]).unwrap();
+            }
+            assert!(store.record_count < COMPACT_AT_RECORDS);
+            let compacted_len = fs::metadata(&path).unwrap().len();
+            assert!(compacted_len < 16 * 1024, "unexpected compacted size: {compacted_len}");
+        }
+        let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        let mut expected = intent(true);
+        expected.lifetime_seconds = 300 + ((COMPACT_AT_RECORDS + 7) % 100) as u32;
+        assert_eq!(recovered, vec![expected]);
+        assert_eq!(store.record_count, 1);
         drop(store);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(path.with_extension("client-cov.lock"));
