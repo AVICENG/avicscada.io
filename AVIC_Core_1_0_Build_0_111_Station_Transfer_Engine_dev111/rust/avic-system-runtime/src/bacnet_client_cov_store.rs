@@ -231,3 +231,80 @@ impl BacnetClientCovJournalStore {
         Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_client_cov::CovKey;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn path(label: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("avic-client-cov-{label}-{}-{nonce}.wal", std::process::id()))
+    }
+
+    fn intent(unsubscribe_requested: bool) -> CovDesiredSubscription {
+        CovDesiredSubscription {
+            key: CovKey {
+                driver_instance_id: "driver-1".into(),
+                device_instance: 1200,
+                object_type: 0,
+                object_instance: 7,
+                process_identifier: 9,
+                property_identifier: Some(85),
+                array_index: None,
+            },
+            confirmed: true,
+            lifetime_seconds: 300,
+            unsubscribe_requested,
+        }
+    }
+
+    #[test]
+    fn client_cov_journal_reopens_latest_desired_state_without_runtime_fences() {
+        let path = path("reopen");
+        {
+            let (mut store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            assert!(recovered.is_empty());
+            store.persist(&[intent(false)]).unwrap();
+            store.persist(&[intent(true)]).unwrap();
+        }
+        let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        assert_eq!(recovered, vec![intent(true)]);
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("client-cov.lock"));
+    }
+
+    #[test]
+    fn client_cov_journal_truncates_only_a_torn_final_record() {
+        let path = path("torn");
+        {
+            let (mut store, _) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            store.persist(&[intent(false)]).unwrap();
+        }
+        OpenOptions::new().append(true).open(&path).unwrap()
+            .write_all(br#"{"sequence":2"#).unwrap();
+        let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        assert_eq!(recovered, vec![intent(false)]);
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("client-cov.lock"));
+    }
+
+    #[test]
+    fn client_cov_journal_rejects_a_different_station() {
+        let path = path("station");
+        {
+            let (mut store, _) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            store.persist(&[intent(false)]).unwrap();
+        }
+        assert!(matches!(
+            BacnetClientCovJournalStore::open(&path, "station-b"),
+            Err(BacnetClientCovStoreError::StationMismatch)
+        ));
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("client-cov.lock"));
+    }
+}
