@@ -307,8 +307,6 @@ static void purge_expired_pending(
                 AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS) {
             avic_bacnet_network_route *route =
                 find_route(layer, pending->destination_network);
-            avic_bacnet_network_layer_port *egress = route != NULL ?
-                find_port(layer, route->egress_network) : NULL;
             avic_bacnet_network_result send_status =
                 route != NULL ? send_pending_npdu(layer, pending, route) :
                 AVIC_BACNET_NETWORK_NO_ROUTE;
@@ -1240,6 +1238,45 @@ static avic_bacnet_network_result forward_one(
     return AVIC_BACNET_NETWORK_OK;
 }
 
+static avic_bacnet_network_result send_pending_npdu(
+    avic_bacnet_network_layer *layer,
+    avic_bacnet_pending_npdu *pending,
+    avic_bacnet_network_route *route)
+{
+    if (layer == NULL || pending == NULL || route == NULL ||
+        pending->npdu_length == 0u ||
+        pending->npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU)
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    avic_bacnet_network_layer_port *egress =
+        find_port(layer, route->egress_network);
+    if (egress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    if (pending->transit == 0u) {
+        return egress->send(egress->context, &route->next_hop,
+            pending->npdu, pending->npdu_length) ?
+            AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+    }
+
+    BACNET_ADDRESS destination, decoded_source, routed_source;
+    BACNET_ADDRESS link_destination = route->next_hop;
+    BACNET_NPDU_DATA npdu_data;
+    int apdu_offset = bacnet_npdu_decode(
+        pending->npdu, pending->npdu_length,
+        &destination, &decoded_source, &npdu_data);
+    if (apdu_offset <= 0 ||
+        destination.net != pending->destination_network ||
+        destination.net == 0u ||
+        destination.net == BACNET_BROADCAST_NETWORK ||
+        destination.len > MAX_MAC_LEN)
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    build_source_address(&routed_source, pending->ingress_network,
+        &pending->link_source, &decoded_source);
+    return forward_one(
+        egress, &link_destination, &routed_source, &npdu_data,
+        pending->npdu + apdu_offset,
+        (uint16_t)(pending->npdu_length - (uint16_t)apdu_offset),
+        &destination, 1);
+}
+
 avic_bacnet_network_result avic_bacnet_network_layer_receive(
     avic_bacnet_network_layer *layer,
     uint16_t ingress_network,
@@ -1554,8 +1591,13 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     layer, ingress_network, source, &routed_source,
                     destination.net, reject_reason);
             }
+            if (npdu_data.hop_count == 0u)
+                return AVIC_BACNET_NETWORK_HOP_LIMIT;
+            if (!queue_pending_npdu(layer, destination.net,
+                    npdu, npdu_length, 1, ingress_network, source))
+                return AVIC_BACNET_NETWORK_CAPACITY;
             (void)request_router_for_network(layer, destination.net);
-            return AVIC_BACNET_NETWORK_NO_ROUTE;
+            return AVIC_BACNET_NETWORK_OK;
         }
         egress = find_port(layer, route->egress_network);
         if (egress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
