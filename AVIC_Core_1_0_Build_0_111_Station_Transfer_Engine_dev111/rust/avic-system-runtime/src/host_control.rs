@@ -299,7 +299,7 @@ fn merge_bacnet_port_dispatches_config(
     for dispatch in dispatches {
         if dispatch.network_id != network_id
             || dispatch.port_id.trim().is_empty()
-            || dispatch.port_id.len() > 64
+            || dispatch.port_id.len() > 128
             || dispatch.backend != BacnetPortWorkerBackend::BacnetCWorker
             || port_ids.iter().any(|id| *id == dispatch.port_id)
             || dispatch.network_number == 0
