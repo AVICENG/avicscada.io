@@ -677,8 +677,9 @@ static avic_bacnet_network_result learn_router_table(
     /* Apply all updates on a private snapshot: malformed/capacity errors
      * cannot expose a partially changed router table. */
     avic_bacnet_network_layer candidate = *layer;
-    /* Build the candidate table without performing I/O side effects. Pending
-     * traffic is replayed only after the complete table is committed. */
+    /* Build the candidate table without I/O side effects. Initialize-
+     * Routing-Table entries remain UNKNOWN; pending traffic is released only
+     * by a subsequent I-Am-Router or Router-Available confirmation. */
     candidate.discovery_count = 0u;
     candidate.pending_count = 0u;
     offset = 1u;
