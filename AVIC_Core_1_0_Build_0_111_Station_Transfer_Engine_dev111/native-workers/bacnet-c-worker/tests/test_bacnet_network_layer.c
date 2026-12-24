@@ -1347,6 +1347,7 @@ static void test_station_router_discovery_excludes_source_port(void)
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 2u);
+    assert(layer.discovery_count == 2u);
     assert(source_port.sends == 1u);
     assert(peer_port.sends == 1u);
 }
