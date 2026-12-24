@@ -3063,6 +3063,7 @@ fn reconcile_bacnet_priority_before_write(
             || {
                 deps.runtime_client
                     .confirm_bacnet_priority_previous_relinquished(release.token)
+                    .map(|_| ())
                     .map_err(|_| ())
             },
             || {
@@ -3554,6 +3555,34 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
     )?;
 
     let transition = transition.ok_or("station_runtime_bacnet_priority_transition_missing")?;
+    // Revalidate the exact Host DriverInstance after the physical write and
+    // before relinquish/owner release. A Worker replacement during the command
+    // must not let an old command retire ownership in a newer epoch.
+    let (write_generation, write_epoch, write_worker_id) = {
+        let record = table
+            .get(installation_id, project_id, station_id, driver_instance_id)
+            .ok_or("driver_instance_not_registered")?;
+        if record.state != HostInstanceState::Active {
+            return Err("driver_instance_not_active");
+        }
+        let active = record
+            .active_session
+            .as_ref()
+            .ok_or("driver_instance_active_session_missing")?;
+        let binding = supervisor
+            .runtime_binding(&record.prepared.spec.id)
+            .map_err(|_| "supervisor_runtime_binding_unavailable")?;
+        if binding.generation != active.runtime_generation
+            || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+        {
+            return Err("bacnet_write_worker_generation_mismatch");
+        }
+        (
+            write_generation,
+            write_epoch,
+            write_worker_id.as_str().to_owned(),
+        )
+    };
     if transition.phase == crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
         let previous_priority = transition
             .previous_priority
@@ -3598,6 +3627,7 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
             || {
                 deps.runtime_client
                     .confirm_bacnet_priority_previous_relinquished(transition.token)
+                    .map(|_| ())
                     .map_err(|_| ())
             },
             || {
@@ -4890,6 +4920,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
     if discovery_observation_protocol_for_driver(&driver_id) != Some("bacnet") {
         return Err("bacnet_poll_driver_protocol_mismatch");
     }
+    let items = Value::Array(items);
     // The device capability is Station-owned and survives Worker replacement.
     // The C stack still owns the live I-Am source/APDU negotiation; 1476 here
     // is only the bounded initial ceiling used by the Station capability record.
