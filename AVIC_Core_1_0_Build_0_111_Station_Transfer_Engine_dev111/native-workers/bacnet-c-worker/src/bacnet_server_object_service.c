@@ -325,7 +325,8 @@ static void handler_create_object_rust(
     json_t *payload = NULL;
     json_t *response = NULL;
 
-    if (!service_data || !object_source_endpoint(source, source_ip, &source_port))
+    if (!service_data || !source || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0) {
         response_length = reject_encode_apdu(response_apdu, service_data->invoke_id,
