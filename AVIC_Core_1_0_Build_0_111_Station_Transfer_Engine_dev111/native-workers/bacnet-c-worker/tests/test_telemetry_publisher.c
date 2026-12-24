@@ -131,6 +131,61 @@ static void test_device_scoped_bindings_allow_same_object_tuple(void)
     json_decref(config);
 }
 
+static void test_device_instance_remap_is_atomic_and_collision_safe(void)
+{
+    json_error_t error;
+    json_t *config = json_loads(VALID_CONFIG, JSON_REJECT_DUPLICATES, &error);
+    avic_bacnet_telemetry_publisher *publisher = NULL;
+    assert(config != NULL);
+    assert(avic_bacnet_telemetry_publisher_configure(
+        &publisher, config, "12345678-1234-4234-8234-123456789abc", 9) == 1);
+    assert(publisher != NULL);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 123, 0, 1, 0) == 1);
+    assert(avic_bacnet_telemetry_remap_device_instance(
+        publisher, 123, 456) == 1);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 123, 0, 1, 0) == 0);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 456, 0, 1, 0) == 1);
+    assert(avic_bacnet_telemetry_remap_device_instance(
+        publisher, 456, 456) == -1);
+    assert(avic_bacnet_telemetry_remap_device_instance(
+        publisher, 456, 4_194_303u) == -1);
+    avic_bacnet_telemetry_publisher_destroy(publisher);
+    json_decref(config);
+
+    config = json_loads(VALID_CONFIG, JSON_REJECT_DUPLICATES, &error);
+    assert(config != NULL);
+    json_t *bindings = json_array();
+    assert(bindings != NULL);
+    assert(json_array_append_new(bindings, json_pack(
+        "{s:i,s:i,s:i,s:i,s:s}",
+        "device_instance", 123,
+        "object_type", 0,
+        "object_instance", 1,
+        "property_id", 85,
+        "point_id", "ahu1.supply_temp")) == 0);
+    assert(json_array_append_new(bindings, json_pack(
+        "{s:i,s:i,s:i,s:i,s:s}",
+        "device_instance", 456,
+        "object_type", 0,
+        "object_instance", 1,
+        "property_id", 85,
+        "point_id", "ahu2.supply_temp")) == 0);
+    assert(json_object_set_new(config, "point_bindings", bindings) == 0);
+    assert(avic_bacnet_telemetry_publisher_configure(
+        &publisher, config, "12345678-1234-4234-8234-123456789abc", 9) == 1);
+    assert(avic_bacnet_telemetry_remap_device_instance(
+        publisher, 123, 456) == -1);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 123, 0, 1, 0) == 1);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 456, 0, 1, 0) == 1);
+    avic_bacnet_telemetry_publisher_destroy(publisher);
+    json_decref(config);
+}
+
 static void test_absent_data_plane_is_disabled_not_authority(void)
 {
     json_error_t error;
@@ -153,6 +208,7 @@ int main(void)
     test_configure_and_unmapped_read();
     test_partial_and_duplicate_configuration_fail_closed();
     test_device_scoped_bindings_allow_same_object_tuple();
+    test_device_instance_remap_is_atomic_and_collision_safe();
     test_absent_data_plane_is_disabled_not_authority();
     return 0;
 }
