@@ -3338,7 +3338,7 @@ fn run_owner(
             Command::MarkBacnetPollPointsQuality {
                 worker_id,
                 point_ids,
-                quality: _,
+                quality,
                 response,
             } => {
                 let result = match ingress.worker_point_ownership(&worker_id) {
@@ -3352,9 +3352,10 @@ fn run_owner(
                             .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
                             .unwrap_or(0);
                         runtime
-                            .mark_worker_points_comm_lost(
+                            .mark_worker_points_quality(
                                 &source_id,
                                 &point_ids,
+                                quality,
                                 now_unix_ns,
                                 clock.now_ns(),
                             )
