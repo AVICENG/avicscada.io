@@ -582,7 +582,7 @@ static int valid_rpc_source(const char *source, uint16_t source_port)
         const char *mac_text = end + 1u;
         if (!*mac_text) return 0;
         unsigned long mac = strtoul(mac_text, &end, 10);
-        return end != mac_text && *end == '\\0' && mac <= 127u;
+        return end != mac_text && *end == '\0' && mac <= 127u;
     }
     return 0;
 }
