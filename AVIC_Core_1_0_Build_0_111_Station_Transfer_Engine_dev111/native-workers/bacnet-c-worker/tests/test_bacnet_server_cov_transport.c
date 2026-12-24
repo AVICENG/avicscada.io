@@ -119,6 +119,52 @@ static void test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac(void)
     assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
 }
 
+static void test_direct_peer_ack_matches_network_address_and_link_mac(void)
+{
+    BACNET_ADDRESS mstp_destination = { 0 };
+    BACNET_ADDRESS mstp_source = { 0 };
+    BACNET_ADDRESS ip_destination = { 0 };
+    BACNET_ADDRESS ip_source = { 0 };
+    avic_bacnet_cov_transport_event_t event;
+
+    mstp_destination.net = 2001u;
+    mstp_destination.len = 1u;
+    mstp_destination.adr[0] = 42u;
+    mstp_destination.mac_len = 1u;
+    mstp_destination.mac[0] = 42u;
+    mstp_source.net = 2001u;
+    mstp_source.mac_len = 1u;
+    mstp_source.mac[0] = 42u;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(
+        &mstp_destination, 20u, 7004u));
+    avic_bacnet_cov_transport_simple_ack(&mstp_source, 20u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 7004u);
+
+    ip_destination.net = 3001u;
+    ip_destination.len = 6u;
+    ip_destination.mac_len = 6u;
+    ip_destination.mac[0] = 192u;
+    ip_destination.mac[1] = 0u;
+    ip_destination.mac[2] = 2u;
+    ip_destination.mac[3] = 10u;
+    ip_destination.mac[4] = 0xbau;
+    ip_destination.mac[5] = 0xc0u;
+    memcpy(ip_destination.adr, ip_destination.mac, 6u);
+    ip_source.net = 3001u;
+    ip_source.mac_len = 6u;
+    memcpy(ip_source.mac, ip_destination.mac, 6u);
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(
+        &ip_destination, 21u, 7005u));
+    avic_bacnet_cov_transport_simple_ack(&ip_source, 21u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 7005u);
+}
+
 static void test_failure_requires_exact_source_and_preserves_reason(void)
 {
     BACNET_ADDRESS destination = make_address(0xc6u, 0x33u, 0u);
@@ -268,6 +314,7 @@ int main(void)
     test_ack_requires_exact_source_and_invoke_id();
     test_routed_mstp_ack_matches_original_sadr_not_router_mac();
     test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac();
+    test_direct_peer_ack_matches_network_address_and_link_mac();
     test_failure_requires_exact_source_and_preserves_reason();
     test_error_reject_abort_and_timeout_reasons_are_preserved();
     test_terminal_ack_releases_owned_tsm_invoke_id();
