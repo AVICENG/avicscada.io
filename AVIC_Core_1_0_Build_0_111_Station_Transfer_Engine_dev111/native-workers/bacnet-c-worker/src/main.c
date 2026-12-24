@@ -5349,7 +5349,7 @@ static int change_device_id_write(
     return acknowledged;
 }
 
-static json_t *do_change_device_ids(json_t *payload, const char **kind)
+static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **kind)
 {
     json_t *current = json_object_get(payload, "current_device_instances");
     json_t *targets = json_object_get(payload, "new_device_instances");
@@ -5503,6 +5503,16 @@ static json_t *do_change_device_ids(json_t *payload, const char **kind)
                 "completed_count", (json_int_t)i);
         }
         uint32_t old_instance = entries[i]->device_instance;
+        if (w && w->telemetry &&
+            avic_bacnet_telemetry_remap_device_instance(
+                w->telemetry, old_instance, target_ids[i]) < 0) {
+            json_decref(changed);
+            *kind = "change_device_ids_error";
+            return json_pack("{s:s,s:s,s:I}",
+                "code", "TELEMETRY_BINDING_REMAP_CONFLICT",
+                "message", "Remote Device ID changed but the signed telemetry binding could not be remapped safely",
+                "completed_count", (json_int_t)i);
+        }
         entries[i]->device_instance = target_ids[i];
         address_add(target_ids[i],
             entries[i]->max_apdu ? entries[i]->max_apdu : MAX_APDU,
@@ -5864,7 +5874,7 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_change_device_ids(p,&out_kind);
+        else out=do_change_device_ids(w,p,&out_kind);
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
