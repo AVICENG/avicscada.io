@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity, clippy::needless_lifetimes)]
+
 //! Concrete Station-owner BACnet confirmed-service dispatcher.
 //!
 //! The dispatcher owns a private working copy of the Niagara-derived BACnet
