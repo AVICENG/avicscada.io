@@ -1401,8 +1401,14 @@ impl BacnetServerRuntimeDispatcher {
                 }
             },
             move |principal, candidate, event| {
+                // The RPC ID is stable across retransmission of one APDU,
+                // but differs for a later legitimate create after delete/reuse of
+                // the same Object Identifier. Include the audit reason fingerprint
+                // in the durable idempotency key so instance reuse cannot replay
+                // an earlier lifecycle transaction.
+                let fingerprint = Sha256::digest(event.reason.as_bytes());
                 let transaction_id = format!(
-                    "bacnet-{}-{}-{}-{}-{}",
+                    "bacnet-{}-{}-{}-{}-{}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
                     event.station_generation,
                     event.lease_epoch,
                     event.object.object_type,
@@ -1410,7 +1416,9 @@ impl BacnetServerRuntimeDispatcher {
                     match event.operation {
                         BacnetObjectLifecycleOperation::Create => "create",
                         BacnetObjectLifecycleOperation::Delete => "delete",
-                    }
+                    },
+                    fingerprint[0], fingerprint[1], fingerprint[2], fingerprint[3],
+                    fingerprint[4], fingerprint[5], fingerprint[6], fingerprint[7],
                 );
                 let store = store
                     .lock()
@@ -2383,7 +2391,10 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 operation: BacnetObjectLifecycleOperation::Create,
                 object: created,
                 outcome: "accepted".to_owned(),
-                reason: "BACnet CreateObject committed by Station typed Creator manager".to_owned(),
+                reason: format!(
+                    "BACnet CreateObject committed by Station typed Creator manager; rpc_id={}",
+                    request.rpc_id
+                ),
             };
             let commit_result =
                 if let Some(commit) = self.contextual_object_lifecycle_commit.as_mut() {
@@ -2463,7 +2474,10 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 operation: BacnetObjectLifecycleOperation::Delete,
                 object: apdu_request.object,
                 outcome: "accepted".to_owned(),
-                reason: "BACnet DeleteObject committed by Station lifecycle manager".to_owned(),
+                reason: format!(
+                    "BACnet DeleteObject committed by Station lifecycle manager; rpc_id={}",
+                    request.rpc_id
+                ),
             };
             let commit_result =
                 if let Some(commit) = self.contextual_object_lifecycle_commit.as_mut() {
