@@ -5317,7 +5317,10 @@ fn bacnet_poll_failed_point_ids(
     // Treat the Worker response as a bijection over the Station-owned
     // PollList. A matching row count alone is insufficient: duplicate or
     // substituted Point IDs could otherwise leave a different Point stale.
-    let expected = expected_point_ids.iter().collect::<std::collections::BTreeSet<_>>();
+    let expected = expected_point_ids
+        .iter()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
     if expected.len() != expected_point_ids.len() {
         return Err("bacnet_poll_worker_batch_failed");
     }
@@ -5328,7 +5331,7 @@ fn bacnet_poll_failed_point_ids(
         let point_id = row
             .get("point_id")
             .and_then(Value::as_str)
-            .filter(|id| expected.contains(id))
+            .filter(|id| expected.contains(*id))
             .ok_or("bacnet_poll_worker_batch_failed")?;
         if !seen.insert(point_id) {
             return Err("bacnet_poll_worker_batch_failed");
