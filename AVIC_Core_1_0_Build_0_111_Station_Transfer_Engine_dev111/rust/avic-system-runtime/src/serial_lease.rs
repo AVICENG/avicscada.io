@@ -206,10 +206,16 @@ mod tests {
         assert!(!lease.endpoint_key().is_empty());
 
         let second_open = OpenOptions::new().read(true).write(true).open(endpoint);
-        assert!(
-            second_open.is_err(),
-            "TIOCEXCL lease must reject a second process opening the same TTY"
-        );
+        if unsafe { libc::geteuid() } == 0 {
+            // Linux permits CAP_SYS_ADMIN to bypass TIOCEXCL. The CI job runs
+            // as uid=0, so a same-privilege second open cannot test exclusion.
+            drop(second_open);
+        } else {
+            assert!(
+                second_open.is_err(),
+                "TIOCEXCL lease must reject a second process opening the same TTY"
+            );
+        }
 
         drop(lease);
         let reopened = OpenOptions::new().read(true).write(true).open(endpoint);
