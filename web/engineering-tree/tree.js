@@ -417,6 +417,37 @@ async function resolveBacnetDeviceContext(managerNode) {
     deviceId:deviceNode.node_id.split("/").pop()
   };
 }
+async function withBacnetCommandLease(context,point,priority,writeOperation) {
+  const base="/api/v1/projects/"+encodeURIComponent(context.projectId)
+    +"/applications/"+encodeURIComponent(context.appId)
+    +"/stations/"+encodeURIComponent(context.stationId)
+    +"/drivers/"+encodeURIComponent(context.driverId)+"/points/leases";
+  const grant=await postJson(base,{
+    point_ids:[point.point_id],
+    allowed_priorities:[priority],
+    duration_ms:15000
+  });
+  const leaseId=grant.lease_id;
+  if(typeof leaseId!=="string"||!leaseId) {
+    throw new Error("Station did not return a BACnet command lease");
+  }
+  let operationError=null;
+  try {
+    return await writeOperation();
+  } catch(error) {
+    operationError=error;
+    throw error;
+  } finally {
+    try {
+      await postJson(base+"/revoke",{lease_id:leaseId,point_id:point.point_id});
+    } catch(revokeError) {
+      if(!operationError) {
+        throw new Error("BACnet command completed but Station lease revocation failed: "+revokeError.message);
+      }
+      setStatus("BACnet lease revocation failed; lease remains bounded by its 15-second expiry: "+revokeError.message);
+    }
+  }
+}
 function bacnetResultValue(record) {
   if(!record) return "—";
   if(record.status!=="success") return "— ("+String(record.status||"error")+")";
@@ -1053,7 +1084,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           try {
             const context=entry.context;
             const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
-            const result=await postJson(
+            const result=await withBacnetCommandLease(context,point,priority,()=>postJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
                 +"/applications/"+encodeURIComponent(context.appId)
                 +"/stations/"+encodeURIComponent(context.stationId)
@@ -1066,7 +1097,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
                 priority,
                 value:typed
               }
-            );
+            ));
             const readback=result.result?.readback;
             const prioritySlot=result.result?.priority_slot;
             if(result.result?.acknowledged!==true||!readback||!prioritySlot) {
@@ -1103,7 +1134,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           try {
             const context=entry.context;
             const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
-            const result=await postJson(
+            const result=await withBacnetCommandLease(context,point,priority,()=>postJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
                 +"/applications/"+encodeURIComponent(context.appId)
                 +"/stations/"+encodeURIComponent(context.stationId)
@@ -1116,7 +1147,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
                 priority,
                 value:{kind:"null",value:null}
               }
-            );
+            ));
             const readback=result.result?.readback;
             const prioritySlot=result.result?.priority_slot;
             if(result.result?.acknowledged!==true||!readback
