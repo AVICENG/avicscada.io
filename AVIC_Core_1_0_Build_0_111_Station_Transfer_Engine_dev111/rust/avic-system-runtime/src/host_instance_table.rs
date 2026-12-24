@@ -1608,24 +1608,44 @@ mod tests {
 
         table
             .clear_active_runtime_session(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
         table
             .clear_active_runtime_session(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
 
         table.current.values_mut().next().unwrap().state = HostInstanceState::Quarantined;
         table
             .clear_data_plane_provisioning(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
         table
             .clear_data_plane_provisioning(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
 
