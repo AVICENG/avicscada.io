@@ -2282,6 +2282,24 @@ pub enum HostControlOperation {
         array_index: u64,
         timeout_ms: u64,
     },
+    /// Station-owned outbound BACnet client COV subscription operation.
+    BacnetCovSubscription {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        request_id: u64,
+        operation: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        process_identifier: u64,
+        property_id: Option<u64>,
+        array_index: Option<u64>,
+        confirmed: bool,
+        lifetime_seconds: u64,
+        timeout_ms: u64,
+    },
     GrantBacnetCommandLease {
         installation_id: String,
         project_id: String,
@@ -5607,6 +5625,19 @@ fn run_bacnet_point_worker_command(
     } else {
         None
     };
+    let expected_cov_subscription = if expected_kind == "cov_subscription_ack" {
+        Some((
+            worker_payload.get("request_id").and_then(Value::as_u64)
+                .filter(|request_id| (1..=u64::from(u8::MAX)).contains(request_id))
+                .ok_or("bacnet_cov_request_id_missing")?,
+            worker_payload.get("operation").and_then(Value::as_str)
+                .ok_or("bacnet_cov_operation_missing")?.to_owned(),
+            worker_payload.get("device_instance").and_then(Value::as_u64)
+                .ok_or("bacnet_cov_device_missing")?,
+        ))
+    } else {
+        None
+    };
     let expected_poll = if expected_kind == "poll_batch_result" {
         Some((
             worker_payload
@@ -5641,6 +5672,9 @@ fn run_bacnet_point_worker_command(
     let response = crate::ipc::IpcEnvelope::parse(&frame)
         .map_err(|_| "bacnet_point_worker_response_invalid")?;
     if response.kind != expected_kind {
+        if expected_kind == "cov_subscription_ack" && response.kind == "cov_subscription_error" {
+            return Err("bacnet_cov_subscription_failed");
+        }
         if expected_kind == "poll_batch_result" && response.kind == "poll_batch_error" {
             let code = response.payload.get("code").and_then(Value::as_str);
             if matches!(
@@ -5740,6 +5774,19 @@ fn run_bacnet_point_worker_command(
                 )
             {
                 return Err("bacnet_read_result_invalid");
+            }
+        }
+        "cov_subscription_ack" => {
+            let (request_id, operation, device_instance) =
+                expected_cov_subscription.ok_or("bacnet_cov_expectation_missing")?;
+            if payload.as_object().is_none_or(|fields| fields.len() != 4)
+                || payload.get("request_id").and_then(Value::as_u64) != Some(request_id)
+                || payload.get("operation").and_then(Value::as_str) != Some(operation.as_str())
+                || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || payload.get("bacnet_invoke_id").and_then(Value::as_u64)
+                    .is_none_or(|invoke_id| !(1..=u64::from(u8::MAX)).contains(&invoke_id))
+            {
+                return Err("bacnet_cov_subscription_result_invalid");
             }
         }
         "poll_batch_result" => {
@@ -7169,6 +7216,77 @@ impl HostControlRequest {
                     object_instance,
                     property_id,
                     timeout_ms,
+                }
+            }
+            "bacnet_cov_subscription"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && (13..=15).contains(&payload.len())
+                    && [
+                        "installation_id", "project_id", "station_id",
+                        "driver_instance_id", "request_id", "operation",
+                        "device_instance", "object_type", "object_instance",
+                        "process_identifier", "confirmed", "lifetime_seconds",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key))
+                    && payload.keys().all(|key| matches!(
+                        key.as_str(),
+                        "installation_id" | "project_id" | "station_id"
+                            | "driver_instance_id" | "request_id" | "operation"
+                            | "device_instance" | "object_type" | "object_instance"
+                            | "process_identifier" | "property_id" | "array_index"
+                            | "confirmed" | "lifetime_seconds" | "timeout_ms"
+                    )) =>
+            {
+                let identifier = |key: &str| {
+                    payload.get(key).and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty()
+                            && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| payload.get(key).and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload);
+                let request_id = number("request_id")?;
+                let operation = payload.get("operation").and_then(Value::as_str)
+                    .filter(|value| matches!(*value, "subscribe" | "renew" | "unsubscribe"))
+                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload)?;
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let process_identifier = number("process_identifier")?;
+                let confirmed = payload.get("confirmed").and_then(Value::as_bool)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let lifetime_seconds = number("lifetime_seconds")?;
+                let timeout_ms = number("timeout_ms")?;
+                let property_id = payload.get("property_id").map(|_| number("property_id"))
+                    .transpose()?;
+                let array_index = payload.get("array_index").map(|_| number("array_index"))
+                    .transpose()?;
+                validate_bacnet_point_probe(device_instance, timeout_ms, Some(object_type), Some(object_instance))?;
+                if request_id == 0 || request_id > u64::from(u8::MAX)
+                    || device_instance > 4_194_302
+                    || object_instance > 4_194_302
+                    || process_identifier > u64::from(u32::MAX)
+                    || lifetime_seconds > 86_400
+                    || (operation == "unsubscribe" && lifetime_seconds != 0)
+                    || (operation == "renew" && lifetime_seconds == 0)
+                    || property_id.is_some_and(|value| value > 4_194_303)
+                    || array_index.is_some_and(|value| value > u64::from(u32::MAX))
+                    || (array_index.is_some() && property_id.is_none())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::BacnetCovSubscription {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    request_id, operation, device_instance, object_type,
+                    object_instance, process_identifier, property_id, array_index,
+                    confirmed, lifetime_seconds, timeout_ms,
                 }
             }
             "read_bacnet_point"
