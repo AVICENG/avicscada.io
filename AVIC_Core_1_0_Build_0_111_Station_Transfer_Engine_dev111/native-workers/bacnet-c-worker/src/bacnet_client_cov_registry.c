@@ -50,6 +50,27 @@ static int same_key(
         subscription->array_index == array_index;
 }
 
+int avic_bacnet_cov_client_settle(
+    int simple_ack_received,
+    const BACNET_ADDRESS *target,
+    uint32_t device_instance,
+    uint32_t process_identifier,
+    uint32_t object_type,
+    uint32_t object_instance,
+    int property_subscription,
+    uint32_t property_identifier,
+    uint32_t array_index,
+    int unsubscribe)
+{
+    /* A transport result other than a correlated SimpleACK must never
+     * activate or remove the notification admission record. */
+    if (!simple_ack_received) return 0;
+    return avic_bacnet_cov_client_apply(
+        target, device_instance, process_identifier, object_type,
+        object_instance, property_subscription, property_identifier,
+        array_index, unsubscribe);
+}
+
 void avic_bacnet_cov_client_reset(void)
 {
     memset(subscriptions, 0, sizeof(subscriptions));
