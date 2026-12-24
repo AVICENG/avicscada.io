@@ -2852,6 +2852,11 @@ where
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
 fn bacnet_worker_command_timeout(command_kind: &str, worker_payload: &Value) -> Duration {
+    // Status is a read-only lookup in the Worker's in-memory COV transaction
+    // table; it must not inherit the 17-second floor used by BACnet APDUs.
+    if command_kind == "cov_subscription_status" {
+        return Duration::from_millis(500);
+    }
     const MINIMUM_COMMAND_TIMEOUT_MS: u64 = 17_000;
     const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
     let worker_timeout_ms = worker_payload
@@ -5931,6 +5936,10 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
     while !pending.is_empty() && std::time::Instant::now() < deadline {
         let mut still_pending = Vec::new();
         for request_id in pending.drain(..) {
+            if std::time::Instant::now() >= deadline {
+                still_pending.push(request_id);
+                continue;
+            }
             let status = run_bacnet_point_worker_command(
                 supervisor,
                 table,
