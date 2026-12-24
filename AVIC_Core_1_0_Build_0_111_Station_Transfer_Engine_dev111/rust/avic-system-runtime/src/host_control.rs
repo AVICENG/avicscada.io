@@ -5739,11 +5739,21 @@ fn run_bacnet_point_worker_command(
         "point_priority_array_result" => {
             let (object_type, object_instance) =
                 expected_object.ok_or("bacnet_priority_array_target_missing")?;
+            let supported = payload.get("supported").and_then(Value::as_bool);
+            let state = payload.get("state").and_then(Value::as_str);
+            let error_class = payload.get("error_class").and_then(Value::as_u64);
+            let error_code = payload.get("error_code").and_then(Value::as_u64);
+            let state_consistent = match state {
+                Some("present") => supported == Some(true),
+                Some("absent" | "unknown") => supported == Some(false),
+                _ => false,
+            };
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
                 || payload.get("property_id").and_then(Value::as_u64) != Some(87)
-                || payload.get("supported").and_then(Value::as_bool).is_none()
-                || payload.get("strategy").and_then(Value::as_str) != Some("read_property_probe")
+                || !state_consistent
+                || error_class.is_none_or(|value| value > u8::MAX as u64)
+                || error_code.is_none_or(|value| value > u8::MAX as u64)
             {
                 return Err("bacnet_priority_array_result_invalid");
             }
