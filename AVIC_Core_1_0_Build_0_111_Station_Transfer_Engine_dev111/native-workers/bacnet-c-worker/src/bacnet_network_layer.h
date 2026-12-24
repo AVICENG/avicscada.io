@@ -159,6 +159,14 @@ int avic_bacnet_network_layer_send(
     BACNET_NPDU_DATA *npdu_data,
     const uint8_t *apdu,
     unsigned apdu_length);
+/* Explicit management operation: emit a DNET-0 broadcast on every
+ * enabled local BACnet port. Ordinary Station local broadcasts still use
+ * only the Station source network. */
+int avic_bacnet_network_layer_send_local_broadcast_all_ports(
+    avic_bacnet_network_layer *layer,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length);
 
 /* source is the link-layer sender address returned by the ingress driver.
  * The router preserves SNET/SADR, decrements hop count, and sends through the
