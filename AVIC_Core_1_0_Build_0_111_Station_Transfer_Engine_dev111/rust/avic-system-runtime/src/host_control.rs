@@ -10526,10 +10526,22 @@ impl HostControlRequest {
                 }
             }
             HostControlOperation::BacnetCovSubscription {
-                installation_id, project_id, station_id, driver_instance_id,
-                session_token, request_id, operation, device_instance, object_type, object_instance,
-                process_identifier, property_id, array_index, confirmed,
-                lifetime_seconds, timeout_ms,
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                session_token,
+                request_id,
+                operation,
+                device_instance,
+                object_type,
+                object_instance,
+                process_identifier,
+                property_id,
+                array_index,
+                confirmed,
+                lifetime_seconds,
+                timeout_ms,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
@@ -10541,47 +10553,64 @@ impl HostControlRequest {
                             .duration_since(UNIX_EPOCH)
                             .map_err(|_| "operator_session_clock_unavailable")?
                             .as_secs();
-                        let principal_id = deps.operator_identity_store
+                        let principal_id = deps
+                            .operator_identity_store
                             .validate_session_read_only(&session_token, now_unix)
                             .map_err(|_| "operator_session_validation_failed")?
                             .ok_or("operator_session_invalid_or_expired")?;
-                        let principal = deps.operator_identity_store
+                        let principal = deps
+                            .operator_identity_store
                             .principal_for_user(&principal_id)
                             .map_err(|_| "operator_identity_unavailable")?;
-                        principal.require(
-                            "bacnet.cov.manage",
-                            Scope::Station,
-                            Some(&installation_id),
-                            Some(&project_id),
-                            Some(&station_id),
-                        ).map_err(|_| "operator_bacnet_cov_scope_denied")?;
+                        principal
+                            .require(
+                                "bacnet.cov.manage",
+                                Scope::Station,
+                                Some(&installation_id),
+                                Some(&project_id),
+                                Some(&station_id),
+                            )
+                            .map_err(|_| "operator_bacnet_cov_scope_denied")?;
                         Ok(principal_id)
                     })();
                     match auth_result {
                         Err(error) => Err(error),
                         Ok(principal_id) => (|| -> Result<Value, &'static str> {
-                            let driver = table.get(
-                                &installation_id, &project_id, &station_id, &driver_instance_id,
-                            );
-                            if driver.is_none_or(|record| {
-                                record.prepared.spec.expected_identity.driver_id != "bacnet-ip"
-                            }) {
-                                Err("bacnet_cov_requires_bacnet_ip")
-                            } else {
-                                let audit = |phase: &str, outcome: &str| -> Result<(), &'static str> {
-                                    let now = SystemTime::now()
-                                        .duration_since(UNIX_EPOCH)
-                                        .map_err(|_| "audit_clock_unavailable")?;
-                                    let seed = format!(
-                                        "{request_id}:bacnet-cov:{phase}:{principal_id}:{}",
-                                        now.as_nanos()
-                                    );
-                                    let digest = Sha256::digest(seed.as_bytes());
-                                    let event_id = format!(
-                                        "bacnet-cov-{}",
-                                        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-                                    );
-                                    deps.audit_chain.append(AuditEvent {
+                            let driver = table
+                                .get(
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                )
+                                .ok_or("driver_instance_not_registered")?;
+                            if driver.prepared.spec.expected_identity.driver_id != "bacnet-ip" {
+                                return Err("bacnet_cov_requires_bacnet_ip");
+                            }
+                            let cov_operation = match operation.as_str() {
+                                "subscribe" => crate::bacnet_client_cov::CovOperation::Subscribe,
+                                "unsubscribe" => crate::bacnet_client_cov::CovOperation::Unsubscribe,
+                                "renew" => crate::bacnet_client_cov::CovOperation::Renew,
+                                _ => return Err("bacnet_cov_operation_unsupported"),
+                            };
+                            let audit = |phase: &str, outcome: &str| -> Result<(), &'static str> {
+                                let now = SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .map_err(|_| "audit_clock_unavailable")?;
+                                let seed = format!(
+                                    "{request_id}:bacnet-cov:{phase}:{principal_id}:{}",
+                                    now.as_nanos()
+                                );
+                                let digest = Sha256::digest(seed.as_bytes());
+                                let event_id = format!(
+                                    "bacnet-cov-{}",
+                                    digest
+                                        .iter()
+                                        .map(|byte| format!("{byte:02x}"))
+                                        .collect::<String>()
+                                );
+                                deps.audit_chain
+                                    .append(AuditEvent {
                                         event_id,
                                         occurred_at: format!("unix-seconds:{}", now.as_secs()),
                                         actor_id: principal_id.clone(),
@@ -10601,97 +10630,92 @@ impl HostControlRequest {
                                             "request_id": request_id,
                                             "phase": phase
                                         }),
-                                    }).map(|_| ()).map_err(|_| "audit_append_failed")
-                                };
-                                if let Err(error) = audit("requested", "requested") {
-                                    Err(error)
-                                } else {
-                                    if !matches!(operation.as_str(), "subscribe" | "unsubscribe" | "renew") {
-                                        Err("bacnet_cov_operation_unsupported")
-                                    } else {
-                                        let cov_operation = if operation == "subscribe" {
-                                            crate::bacnet_client_cov::CovOperation::Subscribe
-                                        } else if operation == "unsubscribe" {
-                                            crate::bacnet_client_cov::CovOperation::Unsubscribe
-                                        } else {
-                                            crate::bacnet_client_cov::CovOperation::Renew
-                                        };
-                                    let worker_id = driver.as_ref()
-                                        .ok_or("driver_instance_not_registered")?
-                                        .prepared.spec.id.clone();
-                                    let binding = supervisor.runtime_binding(&worker_id)
-                                        .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
-                                    let station_request = deps.runtime_client.begin_bacnet_client_cov(
-                                        crate::bacnet_client_cov::CovKey {
-                                            device_instance: u32::try_from(device_instance)
-                                                .map_err(|_| "bacnet_cov_device_invalid")?,
-                                            object_type: u16::try_from(object_type)
-                                                .map_err(|_| "bacnet_cov_object_type_invalid")?,
-                                            object_instance: u32::try_from(object_instance)
-                                                .map_err(|_| "bacnet_cov_object_instance_invalid")?,
-                                            process_identifier: u32::try_from(process_identifier)
-                                                .map_err(|_| "bacnet_cov_process_invalid")?,
-                                            property_identifier: property_id.map(u32::try_from)
-                                                .transpose().map_err(|_| "bacnet_cov_property_invalid")?,
-                                            array_index: array_index.map(u32::try_from)
-                                                .transpose().map_err(|_| "bacnet_cov_array_index_invalid")?,
-                                        },
-                                        cov_operation,
-                                        confirmed,
-                                        u32::try_from(lifetime_seconds)
-                                            .map_err(|_| "bacnet_cov_lifetime_invalid")?,
-                                        deps.runtime_client.monotonic_now_ms()?,
+                                    })
+                                    .map(|_| ())
+                                    .map_err(|_| "audit_append_failed")
+                            };
+                            audit("requested", "requested")?;
+                            let worker_id = driver.prepared.spec.id.clone();
+                            let binding = supervisor
+                                .runtime_binding(&worker_id)
+                                .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                            let station_request = deps.runtime_client.begin_bacnet_client_cov(
+                                crate::bacnet_client_cov::CovKey {
+                                    device_instance: u32::try_from(device_instance)
+                                        .map_err(|_| "bacnet_cov_device_invalid")?,
+                                    object_type: u16::try_from(object_type)
+                                        .map_err(|_| "bacnet_cov_object_type_invalid")?,
+                                    object_instance: u32::try_from(object_instance)
+                                        .map_err(|_| "bacnet_cov_object_instance_invalid")?,
+                                    process_identifier: u32::try_from(process_identifier)
+                                        .map_err(|_| "bacnet_cov_process_invalid")?,
+                                    property_identifier: property_id
+                                        .map(u32::try_from)
+                                        .transpose()
+                                        .map_err(|_| "bacnet_cov_property_invalid")?,
+                                    array_index: array_index
+                                        .map(u32::try_from)
+                                        .transpose()
+                                        .map_err(|_| "bacnet_cov_array_index_invalid")?,
+                                },
+                                cov_operation,
+                                confirmed,
+                                u32::try_from(lifetime_seconds)
+                                    .map_err(|_| "bacnet_cov_lifetime_invalid")?,
+                                deps.runtime_client.monotonic_now_ms()?,
+                                binding.generation,
+                            )?;
+                            let station_request_id = u64::from(station_request.request_id);
+                            let mut worker_payload = serde_json::json!({
+                                "request_id": station_request_id,
+                                "operation": operation,
+                                "device_instance": device_instance,
+                                "object_type": object_type,
+                                "object_instance": object_instance,
+                                "process_identifier": process_identifier,
+                                "confirmed": confirmed,
+                                "lifetime_seconds": lifetime_seconds,
+                                "timeout_ms": timeout_ms
+                            });
+                            if let Some(property_id) = property_id {
+                                worker_payload["property_id"] = Value::from(property_id);
+                            }
+                            if let Some(array_index) = array_index {
+                                worker_payload["array_index"] = Value::from(array_index);
+                            }
+                            let result = run_bacnet_point_worker_command(
+                                supervisor,
+                                table,
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                "cov_subscription",
+                                "cov_subscription_pending",
+                                worker_payload,
+                                Some((object_type, object_instance)),
+                            );
+                            match result {
+                                Ok(value) => {
+                                    let state = value
+                                        .get("result")
+                                        .and_then(|payload| payload.get("state"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("pending");
+                                    audit("submitted", state)?;
+                                    Ok(value)
+                                }
+                                Err(error) => {
+                                    let station_failure = deps.runtime_client.fail_bacnet_client_cov(
+                                        station_request.request_id,
+                                        error,
                                         binding.generation,
-                                    )?;
-                                    let station_request_id = u64::from(station_request.request_id);
-                                    let mut worker_payload = serde_json::json!({
-                            "request_id": station_request_id,
-                            "operation": operation,
-                            "device_instance": device_instance,
-                            "object_type": object_type,
-                            "object_instance": object_instance,
-                            "process_identifier": process_identifier,
-                            "confirmed": confirmed,
-                            "lifetime_seconds": lifetime_seconds,
-                            "timeout_ms": timeout_ms
-                        });
-                        if let Some(property_id) = property_id {
-                            worker_payload["property_id"] = Value::from(property_id);
-                        }
-                        if let Some(array_index) = array_index {
-                            worker_payload["array_index"] = Value::from(array_index);
-                        }
-                                    let result = run_bacnet_point_worker_command(
-                                        supervisor, table, &installation_id, &project_id,
-                                        &station_id, &driver_instance_id, "cov_subscription",
-                                        "cov_subscription_pending", worker_payload,
-                                        Some((object_type, object_instance)),
                                     );
-                                    match result {
-                                        Ok(value) => {
-                                            let state = value
-                                                .get("result")
-                                                .and_then(|payload| payload.get("state"))
-                                                .and_then(Value::as_str)
-                                                .unwrap_or("pending");
-                                            match audit("submitted", state) {
-                                                Ok(()) => Ok(value),
-                                                Err(audit_error) => Err(audit_error),
-                                            }
-                                        }
-                                        Err(error) => {
-                                            let station_failure = deps.runtime_client.fail_bacnet_client_cov(
-                                                station_request.request_id,
-                                                error,
-                                                binding.generation,
-                                            );
-                                            match (station_failure, audit("failed", "failed")) {
-                                                (Err(station_error), _) => Err(station_error),
-                                                (_, Err(audit_error)) => Err(audit_error),
-                                                _ => Err(error),
-                                            }
-                                        }
-                                    }
+                                    let audit_failure = audit("failed", "failed");
+                                    match (station_failure, audit_failure) {
+                                        (Err(station_error), _) => Err(station_error),
+                                        (_, Err(audit_error)) => Err(audit_error),
+                                        _ => Err(error),
                                     }
                                 }
                             }
@@ -10702,8 +10726,12 @@ impl HostControlRequest {
                 }
             }
             HostControlOperation::BacnetCovSubscriptionStatus {
-                installation_id, project_id, station_id, driver_instance_id,
-                session_token, request_id,
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                session_token,
+                request_id,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
@@ -10715,112 +10743,119 @@ impl HostControlRequest {
                             .duration_since(UNIX_EPOCH)
                             .map_err(|_| "operator_session_clock_unavailable")?
                             .as_secs();
-                        let principal_id = deps.operator_identity_store
+                        let principal_id = deps
+                            .operator_identity_store
                             .validate_session_read_only(&session_token, now_unix)
                             .map_err(|_| "operator_session_validation_failed")?
                             .ok_or("operator_session_invalid_or_expired")?;
-                        let principal = deps.operator_identity_store
+                        let principal = deps
+                            .operator_identity_store
                             .principal_for_user(&principal_id)
                             .map_err(|_| "operator_identity_unavailable")?;
-                        principal.require(
-                            "bacnet.cov.manage",
-                            Scope::Station,
-                            Some(&installation_id),
-                            Some(&project_id),
-                            Some(&station_id),
-                        ).map_err(|_| "operator_bacnet_cov_scope_denied")?;
+                        principal
+                            .require(
+                                "bacnet.cov.manage",
+                                Scope::Station,
+                                Some(&installation_id),
+                                Some(&project_id),
+                                Some(&station_id),
+                            )
+                            .map_err(|_| "operator_bacnet_cov_scope_denied")?;
                         Ok(principal_id)
                     })();
                     match auth_result {
                         Err(error) => Err(error),
-                        Ok(principal_id) => {
-                            let driver = table.get(
-                                &installation_id, &project_id, &station_id, &driver_instance_id,
-                            );
-                            if driver.is_none_or(|record| {
-                                record.prepared.spec.expected_identity.driver_id != "bacnet-ip"
-                            }) {
-                                Err("bacnet_cov_requires_bacnet_ip")
-                            } else {
-                                let result = run_bacnet_point_worker_command(
-                                    supervisor, table, &installation_id, &project_id,
-                                    &station_id, &driver_instance_id, "cov_subscription_status",
-                                    "cov_subscription_status_result",
-                                    serde_json::json!({ "request_id": request_id }),
-                                    None,
-                                );
-                                match result {
-                                    Ok(value) => {
-                                        let state = value.get("result")
-                                            .and_then(|payload| payload.get("state"))
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("failed");
-                                        if state == "pending" {
-                                            Ok(value)
-                                        } else {
-                                            let worker_id = driver.as_ref()
-                                                .ok_or("driver_instance_not_registered")?
-                                                .prepared.spec.id.clone();
-                                            let binding = supervisor.runtime_binding(&worker_id)
-                                                .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
-                                            let station_request_id = u8::try_from(request_id)
-                                                .map_err(|_| "bacnet_cov_request_id_invalid")?;
-                                            let station_transition = if state == "acknowledged" {
-                                                deps.runtime_client.acknowledge_bacnet_client_cov(
-                                                    station_request_id,
-                                                    deps.runtime_client.monotonic_now_ms()?,
-                                                    binding.generation,
-                                                )
-                                            } else {
-                                                let reason = value.get("result")
-                                                    .and_then(|payload| payload.get("code"))
-                                                    .and_then(Value::as_str)
-                                                    .unwrap_or("worker_cov_failed");
-                                                deps.runtime_client.fail_bacnet_client_cov(
-                                                    station_request_id, reason, binding.generation,
-                                                )
-                                            };
-                                            if let Err(error) = station_transition {
-                                                return Err(error);
-                                            }
-                                            match SystemTime::now().duration_since(UNIX_EPOCH) {
-                                                Err(_) => Err("audit_clock_unavailable"),
-                                                Ok(now) => {
-                                                    let seed = format!(
-                                                        "{request_id}:bacnet-cov:status:{principal_id}:{state}:{}",
-                                                        now.as_nanos()
-                                                    );
-                                                    let digest = Sha256::digest(seed.as_bytes());
-                                                    let event_id = format!(
-                                                        "bacnet-cov-{}",
-                                                        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-                                                    );
-                                                    match deps.audit_chain.append(AuditEvent {
-                                                        event_id,
-                                                        occurred_at: format!("unix-seconds:{}", now.as_secs()),
-                                                        actor_id: principal_id,
-                                                        action: "bacnet.client_cov.subscription.status".to_owned(),
-                                                        resource_type: "bacnet_device_manager".to_owned(),
-                                                        resource_id: driver_instance_id.clone(),
-                                                        outcome: state.to_owned(),
-                                                        details: serde_json::json!({
-                                                            "installation_id": installation_id,
-                                                            "project_id": project_id,
-                                                            "station_id": station_id,
-                                                            "request_id": request_id
-                                                        }),
-                                                    }) {
-                                                        Ok(_) => Ok(value),
-                                                        Err(_) => Err("audit_append_failed"),
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(error) => Err(error),
-                                }
+                        Ok(principal_id) => (|| -> Result<Value, &'static str> {
+                            let driver = table
+                                .get(
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                )
+                                .ok_or("driver_instance_not_registered")?;
+                            if driver.prepared.spec.expected_identity.driver_id != "bacnet-ip" {
+                                return Err("bacnet_cov_requires_bacnet_ip");
                             }
-                        }
+                            let result = run_bacnet_point_worker_command(
+                                supervisor,
+                                table,
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                "cov_subscription_status",
+                                "cov_subscription_status_result",
+                                serde_json::json!({ "request_id": request_id }),
+                                None,
+                            )?;
+                            let state = result
+                                .get("result")
+                                .and_then(|payload| payload.get("state"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("failed");
+                            if state == "pending" {
+                                return Ok(result);
+                            }
+                            let worker_id = driver.prepared.spec.id.clone();
+                            let binding = supervisor
+                                .runtime_binding(&worker_id)
+                                .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                            let station_request_id = u8::try_from(request_id)
+                                .map_err(|_| "bacnet_cov_request_id_invalid")?;
+                            let station_transition = if state == "acknowledged" {
+                                deps.runtime_client.acknowledge_bacnet_client_cov(
+                                    station_request_id,
+                                    deps.runtime_client.monotonic_now_ms()?,
+                                    binding.generation,
+                                )
+                            } else {
+                                let reason = result
+                                    .get("result")
+                                    .and_then(|payload| payload.get("code"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("worker_cov_failed");
+                                deps.runtime_client.fail_bacnet_client_cov(
+                                    station_request_id,
+                                    reason,
+                                    binding.generation,
+                                )
+                            };
+                            station_transition?;
+                            let now = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .map_err(|_| "audit_clock_unavailable")?;
+                            let seed = format!(
+                                "{request_id}:bacnet-cov:status:{principal_id}:{state}:{}",
+                                now.as_nanos()
+                            );
+                            let digest = Sha256::digest(seed.as_bytes());
+                            let event_id = format!(
+                                "bacnet-cov-{}",
+                                digest
+                                    .iter()
+                                    .map(|byte| format!("{byte:02x}"))
+                                    .collect::<String>()
+                            );
+                            deps.audit_chain
+                                .append(AuditEvent {
+                                    event_id,
+                                    occurred_at: format!("unix-seconds:{}", now.as_secs()),
+                                    actor_id: principal_id,
+                                    action: "bacnet.client_cov.subscription.status".to_owned(),
+                                    resource_type: "bacnet_device_manager".to_owned(),
+                                    resource_id: driver_instance_id.clone(),
+                                    outcome: state.to_owned(),
+                                    details: serde_json::json!({
+                                        "installation_id": installation_id,
+                                        "project_id": project_id,
+                                        "station_id": station_id,
+                                        "request_id": request_id
+                                    }),
+                                })
+                                .map_err(|_| "audit_append_failed")?;
+                            Ok(result)
+                        })(),
                     }
                 } else {
                     Err("durable_instance_state_unavailable")
