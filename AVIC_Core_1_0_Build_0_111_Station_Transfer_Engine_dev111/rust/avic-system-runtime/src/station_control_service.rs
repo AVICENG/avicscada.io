@@ -1,3 +1,9 @@
+#![allow(
+    clippy::enum_variant_names,
+    clippy::type_complexity,
+    clippy::too_many_arguments
+)]
+
 //! Bounded in-process owner queue for the Station Runtime Control Plane.
 //!
 //! This service is intentionally separate from HostControlRuntime. It is the
@@ -917,7 +923,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
 /// an ACK outcome. A Worker packet never supplies the principal or lease.
 /// A continuation is polled only by the Station owner. It must not block;
 /// None means the Host-side operation is still in flight, not success.
-pub(crate) trait BacnetServerRpcContinuation: Send {
+pub trait BacnetServerRpcContinuation: Send {
     fn poll(
         &mut self,
         runtime: &mut StationRuntime,
