@@ -2009,10 +2009,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             // remain Unsupported_Object_Type even while dynamic creation is
             // disabled; known types without a registered Creator are mapped
             // to Dynamic_Creation_Not_Supported only after the policy gate.
-            if let Err(error) = validate_create_object_type(
-                self.object_lifecycle_policy,
-                apdu_request.object_type,
-            ) {
+            if let Err(error) =
+                validate_create_object_type(self.object_lifecycle_policy, apdu_request.object_type)
+            {
                 return response(map_object_lifecycle_error(error));
             }
             if resolve_creator_kind(apdu_request.object_type).is_err() {
