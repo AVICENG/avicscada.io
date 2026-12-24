@@ -186,8 +186,15 @@ type PointWriteDispatcher = Box<
         ) -> Result<(), String>
         + Send,
 >;
-type FileWriteAuthorizer =
-    Box<dyn FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send>;
+type FileWriteAuthorizer = Box<
+    dyn FnMut(
+            &BacnetWritePrincipal,
+            &BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+            BacnetObjectId,
+        ) -> Result<(), String>
+        + Send,
+>;
 type FileSnapshotResolver =
     Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
 type FileModificationClock =
@@ -1447,8 +1454,14 @@ impl BacnetServerRuntimeDispatcher {
         clock: Clock,
     ) -> Self
     where
-        Authorize:
-            FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send + 'static,
+        Authorize: FnMut(
+                &BacnetWritePrincipal,
+                &BacnetServerRpcRequest,
+                &TrustedWorkerIngressBinding,
+                BacnetObjectId,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
         Clock: FnMut() -> (BacnetCalendarDate, BacnetTime) + Send + 'static,
     {
         self.authorize_file_write = Some(Box::new(authorize));
@@ -2570,7 +2583,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 let Some(authorize_file_write) = self.authorize_file_write.as_mut() else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
-                if authorize_file_write(&principal, object).is_err() {
+                if authorize_file_write(&principal, request, binding, object).is_err() {
                     return response(BacnetServerRpcOutcome::Error {
                         error_class: 2,
                         error_code: 40,
@@ -2709,7 +2722,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                         value,
                     },
                     modification,
-                    |authorization| authorize_file_write(&principal, authorization.object),
+                    |authorization| {
+                        authorize_file_write(&principal, request, binding, authorization.object)
+                    },
                     |event| {
                         audit_event = Some(event.clone());
                         Ok(())
