@@ -476,8 +476,26 @@ static avic_bacnet_network_result learn_router_table(
         uint8_t remote_port_id = payload[offset + 2u];
         uint8_t info_length = payload[offset + 3u];
         forget_route_discovery(layer, network_number);
-        if (remote_port_id != 0u)
+        if (remote_port_id != 0u) {
             flush_pending_for_route(layer, network_number);
+        } else {
+            /* A zero Port ID withdraws this route. Keep any already queued
+             * application NPDUs and immediately restart discovery; otherwise
+             * the queue can sit until its retry timer despite the router
+             * explicitly telling us that the route is gone. */
+            int has_pending = 0;
+            for (size_t pending_index = 0u;
+                 pending_index < layer->pending_count; ++pending_index) {
+                if (layer->pending[pending_index].used != 0u &&
+                    layer->pending[pending_index].destination_network ==
+                        network_number) {
+                    has_pending = 1;
+                    break;
+                }
+            }
+            if (has_pending)
+                (void)request_router_for_network(layer, network_number);
+        }
         offset = (uint16_t)(offset + 4u + info_length);
     }
     return AVIC_BACNET_NETWORK_OK;
