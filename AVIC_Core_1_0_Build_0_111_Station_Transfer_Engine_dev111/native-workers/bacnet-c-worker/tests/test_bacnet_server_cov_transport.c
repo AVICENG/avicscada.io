@@ -137,6 +137,39 @@ static void test_terminal_failure_releases_owned_tsm_invoke_id(void)
     assert(event.reason == 0x05u);
 }
 
+static void test_owned_invoke_id_released_when_event_queue_is_full(void)
+{
+    BACNET_ADDRESS destination = make_address(0xacU, 0x11U, 0u);
+    avic_bacnet_cov_transport_event_t event;
+    uint8_t invoke_id = 0u;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track_owned(
+        &destination, 12346u, &invoke_id));
+    assert(invoke_id != 0u);
+    assert(!tsm_invoke_id_free(invoke_id));
+    for (uint64_t i = 0; i < 128u; ++i) {
+        assert(avic_bacnet_cov_transport_test_push_event(21000u + i));
+    }
+
+    avic_bacnet_cov_transport_simple_ack(&destination, invoke_id);
+    /* The event remains pending, but the network transaction must be freed. */
+    assert(tsm_invoke_id_free(invoke_id));
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
+
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    avic_bacnet_cov_transport_tick();
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+    for (size_t i = 0; i < 127u; ++i) {
+        assert(avic_bacnet_cov_transport_take_event(&event));
+    }
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 12346u);
+    assert(event.invoke_id == invoke_id);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+}
+
 static void test_full_event_queue_does_not_drop_pending_completion(void)
 {
     BACNET_ADDRESS destination = make_address(0xacU, 0x10u, 0u);
@@ -174,6 +207,7 @@ int main(void)
     test_terminal_ack_releases_owned_tsm_invoke_id();
     test_terminal_failure_releases_owned_tsm_invoke_id();
     test_full_event_queue_does_not_drop_pending_completion();
+    test_owned_invoke_id_released_when_event_queue_is_full();
     puts("BACnet COV transport correlation tests: PASS");
     return 0;
 }
