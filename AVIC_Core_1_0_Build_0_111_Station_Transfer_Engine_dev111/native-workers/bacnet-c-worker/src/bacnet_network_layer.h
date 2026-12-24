@@ -15,6 +15,7 @@ extern "C" {
 #define AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES 128u
 #define AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES 128u
 #define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS 1000u
+#define AVIC_BACNET_NETWORK_LAYER_DISCOVERY_LIFETIME_MS 60000u
 
 typedef int (*avic_bacnet_network_send_fn)(
     void *context, const BACNET_ADDRESS *link_destination,
