@@ -1045,7 +1045,8 @@ int avic_bacnet_network_layer_send(
     }
     if (egress == NULL || egress->enabled == 0u) {
         if (destination->net == 0u ||
-            destination->net == BACNET_BROADCAST_NETWORK)
+            destination->net == BACNET_BROADCAST_NETWORK ||
+            find_port_any(layer, destination->net) != NULL)
             return 0;
         header_length = npdu_encode_pdu(
             packet, &local_destination, NULL, npdu_data);
