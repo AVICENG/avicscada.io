@@ -921,6 +921,30 @@ static void test_station_send_routes_remote_network_via_learned_router(void)
     assert(memcmp(mstp.npdu + offset, apdu, sizeof(apdu)) == 0);
 }
 
+static void test_station_network_broadcast_uses_only_target_port(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, mstp;
+    BACNET_ADDRESS destination;
+    BACNET_NPDU_DATA data;
+    const uint8_t apdu[] = { 0x10u };
+    memset(&ip, 0, sizeof(ip));
+    memset(&mstp, 0, sizeof(mstp));
+    memset(&destination, 0, sizeof(destination));
+    destination.net = 200u;
+    npdu_encode_npdu_data(&data, true, MESSAGE_PRIORITY_NORMAL);
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 0u);
+    assert(mstp.sends == 1u);
+    assert(mstp.destination.mac_len == 0u);
+}
+
 static void test_station_broadcast_sends_on_every_enabled_port(void)
 {
     avic_bacnet_network_layer layer;
@@ -967,6 +991,7 @@ int main(void)
     test_routed_local_delivery_keeps_previous_hop_mac();
     test_station_send_selects_direct_network_port();
     test_station_send_routes_remote_network_via_learned_router();
+    test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
     puts("BACnet shared Network Layer tests passed");
     return 0;
