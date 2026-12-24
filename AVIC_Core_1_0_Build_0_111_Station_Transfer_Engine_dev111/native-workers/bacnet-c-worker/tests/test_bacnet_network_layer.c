@@ -333,6 +333,61 @@ static void test_who_is_router_replies_with_known_network(void)
     assert(egress_capture.sends == 0u);
 }
 
+
+static void test_initialize_routing_table_learns_routes_and_acks(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress_capture;
+    BACNET_ADDRESS router;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    uint8_t initialize[24];
+    int header_length, offset;
+
+    memset(&ingress_capture, 0, sizeof(ingress_capture));
+    memset(&router, 0, sizeof(router));
+    router.mac_len = 1u;
+    router.mac[0] = 8u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ingress_capture) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(initialize, NULL, NULL, &network_data)
+        == header_length);
+    initialize[header_length] = 1u; /* one route */
+    initialize[header_length + 1u] = 0x01u;
+    initialize[header_length + 2u] = 0x90u; /* DNET 400 */
+    initialize[header_length + 3u] = 3u; /* upstream port id */
+    initialize[header_length + 4u] = 1u; /* one info octet */
+    initialize[header_length + 5u] = 0x55u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, initialize,
+        (uint16_t)(header_length + 6)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 1u);
+    assert(layer.routes[0].destination_network == 400u);
+    assert(ingress_capture.sends == 1u);
+    offset = bacnet_npdu_decode(ingress_capture.npdu,
+        ingress_capture.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_INIT_RT_TABLE_ACK);
+    assert(ingress_capture.npdu[offset] == 0u);
+
+    /* Truncated table entries are rejected without changing the route table. */
+    initialize[header_length + 5u] = 2u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, initialize,
+        (uint16_t)(header_length + 6)) ==
+        AVIC_BACNET_NETWORK_MALFORMED_NPDU);
+    assert(layer.route_count == 1u);
+}
+
 int main(void)
 {
     test_direct_network_forwarding_preserves_snet_sadr();
@@ -341,6 +396,7 @@ int main(void)
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
     test_who_is_router_replies_with_known_network();
+    test_initialize_routing_table_learns_routes_and_acks();
     puts("BACnet shared Network Layer tests passed");
     return 0;
 }
