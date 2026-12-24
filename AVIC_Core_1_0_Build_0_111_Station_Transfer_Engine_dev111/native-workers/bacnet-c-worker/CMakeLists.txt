@@ -16,7 +16,7 @@ set(BACNET_STACK_BUILD_APPS OFF CACHE BOOL "Disable upstream demo applications" 
 set(BAC_ROUTING OFF CACHE BOOL "Disable router-only address provider" FORCE)
 set(BACDL_BIP ON CACHE BOOL "Enable BACnet/IP" FORCE)
 set(BACDL_BIP6 OFF CACHE BOOL "Disable BACnet/IPv6 in first worker" FORCE)
-set(BACDL_MSTP OFF CACHE BOOL "Disable MS/TP in BACnet/IP worker" FORCE)
+set(BACDL_MSTP ON CACHE BOOL "Enable MS/TP link layer in the shared BACnet worker" FORCE)
 set(BACDL_BSC OFF CACHE BOOL "Disable BACnet/SC until TLS design" FORCE)
 set(BACDL_ZIGBEE OFF CACHE BOOL "Disable Zigbee datalink" FORCE)
 set(BACDL_ETHERNET OFF CACHE BOOL "Disable raw Ethernet datalink" FORCE)
@@ -29,6 +29,13 @@ FetchContent_Declare(
   GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(bacnet_stack)
+
+# Niagara's BacnetNetwork selects its active link layer per NetworkPort.
+# Compile IP and MS/TP into this one stack and let dlenv_init() select the
+# configured link via BACNET_DATALINK; do not build a second BACnet worker.
+if(TARGET bacnet-stack)
+  target_compile_definitions(bacnet-stack PUBLIC BACDL_MULTIPLE=1)
+endif()
 
 # Patch the pinned stack's client-side segmented ComplexACK receive path.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
