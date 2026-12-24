@@ -81,6 +81,42 @@ static void test_routed_mstp_ack_matches_original_sadr_not_router_mac(void)
     assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
 }
 
+static void test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac(void)
+{
+    BACNET_ADDRESS destination = { 0 };
+    BACNET_ADDRESS routed_source = { 0 };
+    avic_bacnet_cov_transport_event_t event;
+
+    destination.net = 3001u;
+    destination.mac_len = 6u;
+    destination.mac[0] = 192u;
+    destination.mac[1] = 0u;
+    destination.mac[2] = 2u;
+    destination.mac[3] = 42u;
+    destination.mac[4] = 0xbau;
+    destination.mac[5] = 0xc0u;
+
+    routed_source.net = 3001u;
+    routed_source.len = 6u;
+    memcpy(routed_source.adr, destination.mac, 6u);
+    routed_source.mac_len = 6u;
+    routed_source.mac[0] = 10u; /* Previous-hop router, not subscriber. */
+    routed_source.mac[1] = 0u;
+    routed_source.mac[2] = 0u;
+    routed_source.mac[3] = 1u;
+    routed_source.mac[4] = 0xbau;
+    routed_source.mac[5] = 0xc0u;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(
+        &destination, 19u, 7003u));
+    avic_bacnet_cov_transport_simple_ack(&routed_source, 19u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 7003u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+}
+
 static void test_failure_requires_exact_source_and_preserves_reason(void)
 {
     BACNET_ADDRESS destination = make_address(0xc6u, 0x33u, 0u);
@@ -229,6 +265,7 @@ int main(void)
 {
     test_ack_requires_exact_source_and_invoke_id();
     test_routed_mstp_ack_matches_original_sadr_not_router_mac();
+    test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac();
     test_failure_requires_exact_source_and_preserves_reason();
     test_error_reject_abort_and_timeout_reasons_are_preserved();
     test_terminal_ack_releases_owned_tsm_invoke_id();
