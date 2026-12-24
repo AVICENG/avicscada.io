@@ -17,7 +17,8 @@ use avic_engineering_core::{
         niagara_point_manager_parity::{
             html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
         },
-        BacnetScheduleValueKind as InferredBacnetScheduleValueKind, BacnetWhoHasRequest,
+        BacnetScheduleValueKind as InferredBacnetScheduleValueKind, BacnetTimeSyncRequest,
+        BacnetWhoHasRequest,
     },
     bacnet_schedule_import::{
         normalize_schedule_primitive_value, schedule_value_matches_component,
@@ -85,6 +86,7 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
+const BACNET_TIME_SYNC_SCOPE: &str = "bacnet.time_sync";
 const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
 const STATION_FILE_READ_SCOPE: &str = "station.file.read";
 const POINT_WRITE_SCOPE: &str = "point.write";
@@ -223,6 +225,29 @@ impl EngineeringPrincipal {
             && self.can_read_station(project_id, station_id)
     }
 
+    fn can_time_synchronize_bacnet_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    BACNET_TIME_SYNC_SCOPE,
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(BACNET_TIME_SYNC_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
     fn can_configure_driver_at(
         &self,
         installation_id: &str,
@@ -278,6 +303,11 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("driver.configure") || principal.permissions.contains("*")
         {
             scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
+        }
+        if principal.permissions.contains(BACNET_TIME_SYNC_SCOPE)
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(BACNET_TIME_SYNC_SCOPE.to_owned());
         }
         if principal.permissions.contains("history.configure")
             || principal.permissions.contains("*")
@@ -1250,6 +1280,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/who-has",
                 post(who_has_bacnet_objects),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/time-synchronize",
+                post(time_synchronize_bacnet_device),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/discover",
@@ -2938,6 +2972,84 @@ async fn who_has_bacnet_objects(
         }))
     });
     match time::timeout(Duration::from_secs(45), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn time_synchronize_bacnet_device(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetTimeSyncRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_time_synchronize_bacnet_at(
+        &supervisor_entry.installation_id,
+        &project_id,
+        &station_id,
+    ) {
+        return Err(ApiError::Forbidden);
+    }
+    let session_token = principal.session_token.clone().ok_or(ApiError::Unauthorized)?;
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Time Synchronization is available only for BACnet drivers",
+            ));
+        }
+        let probe = serde_json::to_value(&request).map_err(|_| ApiError::Internal)?;
+        let result = request_supervisor_bacnet_point_command_with_timeout(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "time_synchronize_bacnet_device",
+            serde_json::json!({ "session_token": session_token, "probe": probe }),
+            Duration::from_secs(25),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "worker_id": result.get("worker_id"),
+            "runtime_generation": result.get("runtime_generation"),
+            "time_synchronization": result.get("result")
+        }))
+    });
+    match time::timeout(Duration::from_secs(30), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
