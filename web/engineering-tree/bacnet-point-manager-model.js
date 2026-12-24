@@ -47,9 +47,10 @@ export function bacnetPointManagerRow(point, sample) {
   const writeStatus = !writablePresentValue ? "readonly"
     : priorityArrayManagedOutput ? "Writable · Priority Array managed"
     : [2, 5, 19].includes(objectType)
-      ? !priorityArrayCheckedValue ? "Writable · Priority Array check required"
+      ? !priorityArrayCheckedValue ? "readonly"
         : point?.priority_array_used === true ? "Disabled · Priority Array in use"
-          : "Writable · Priority Array absent"
+          : point?.priority_array_used === false ? "Writable · Priority Array absent"
+            : "readonly"
       : "readonly";
 
   return {

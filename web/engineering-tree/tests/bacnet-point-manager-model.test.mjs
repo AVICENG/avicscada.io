@@ -63,7 +63,7 @@ test("unmodeled Niagara fields remain explicit and are never fabricated", () => 
   assert.equal(row.write_value, "Not modeled");
   assert.equal(row.read_value, "—");
   assert.equal(row.read_status, "no-runtime-sample");
-  assert.equal(row.write_status, "Writable · priority behavior not modeled");
+  assert.equal(row.write_status, "readonly");
   assert.equal(row.fault_cause, "Not modeled");
 });
 
@@ -117,7 +117,7 @@ test("Niagara output objects use Priority_Array directly while value objects req
   );
   assert.equal(
     bacnetPointManagerRow({ ...base, object_type: 2 }, null).write_status,
-    "Writable · Priority Array check required",
+    "readonly",
   );
   assert.equal(
     bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: true }, null).write_status,
