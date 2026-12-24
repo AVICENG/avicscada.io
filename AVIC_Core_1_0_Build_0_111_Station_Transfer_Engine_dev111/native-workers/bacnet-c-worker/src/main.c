@@ -1319,6 +1319,13 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
             if (json_object_get(payload, legacy_keys[key_index]) != NULL)
                 return 0;
         }
+        size_t retained = 0u;
+        for (size_t i = 0u; i < next_network_ports.count; ++i) {
+            if (next_network_ports.items[i].transport != AVIC_BACNET_PORT_MSTP)
+                next_network_ports.items[retained++] = next_network_ports.items[i];
+        }
+        next_network_ports.count = retained;
+        w->network_ports = next_network_ports;
         free(w->mstp_ports);
         w->mstp_ports = NULL;
         w->mstp_port_count = 0u;
