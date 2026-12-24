@@ -75,7 +75,7 @@ Deployment должен иметь транзакционные стадии Pre
 
 ## 6. Текущее подтверждённое ограничение
 
-На момент добавления этой спецификации C Worker всё ещё использует `dlenv_init()` для BACnet/IP; конфигурация принимает один IP endpoint. CMake включает `BACDL_MULTIPLE=1`, но сам флаг не реализует общий Niagara Network Layer. Реестр `bacnet_network_ports` хранит записи, но не запускает полноценные link contexts, poll services и NPDU router. Поэтому multi-port BACnet и JACE parity остаются **не реализованными** до прохождения gates раздела 5.
+На момент добавления этой спецификации C Worker всё ещё использует `dlenv_init()` для BACnet/IP; конфигурация принимает один IP endpoint с обязательным положительным `network_number`. CMake включает `BACDL_MULTIPLE=1`, но сам флаг не реализует общий Niagara Network Layer. Реестр `bacnet_network_ports` хранит записи, но не запускает полноценные link contexts, poll services и NPDU router. Поэтому multi-port BACnet и JACE parity остаются **не реализованными** до прохождения gates раздела 5.
 
 IPC поле `registered_port_count` означает только число записей в конфигурационном реестре. Оно не означает число запущенных/работающих Niagara Network ports.
 
@@ -104,5 +104,10 @@ IPC поле `registered_port_count` означает только число з
 3. Rust Host Control по-прежнему трактует bacnet-ip и bacnet-mstp как разные DriverProtocol/Worker identities. merge_signed_mstp_ports_config() готовит несколько serial endpoints для отдельного BACnet-MSTP Worker; это не доказывает один общий BACnet Network с IP и несколькими MS/TP ports.
 4. Конфигурация ports[] пока не несёт канонический BACnet network number и стабильный port identity в том контракте, который реально потребляет C Worker.
 5. Нет полного Niagara-equivalent Initialize-Routing-Table/ACK, router status/lifetime и независимого per-port enable/disable lifecycle на реально запущенных IP/MS/TP link contexts. Исправления wire parsing и hop count — только часть соответствия, не закрытие маршрутизатора целиком.
+
+
+- Повторная проверка `BNetworkPort.changed()` подтвердила: `networkNumber == 0` переводит порт в fault (`Invalid network number`); при `networkNumber > 0` проверяется уникальность и обновляется router table. AVIC больше не должен регистрировать `ip/default` с номером 0.
+- В BACnet `Initialize-Routing-Table` количество записей передаётся одним октетом; AVIC registry/Network Layer и Rust normalizer расширены с прежнего лимита 32 до 255. Добавлены проверки на 45 портов. Это capacity/configuration coverage, а не утверждение, что 45 физических link уже запускаются в C Worker.
+- C Worker configure теперь требует положительный `network_number` (1..65534) и передаёт его в ingress dispatch и shared Network Layer. Для полноценной интеграции Station Tree/Artifact ещё требуется канонически доставлять этот номер из Station-модели, а не задавать его отдельной локальной настройкой.
 
 Следовательно, текущий runtime не имеет Niagara multi-port parity. Fail-closed ограничение на один BACnet/IP port сохраняется до появления одного общего Worker/Network, реального receive/send/poll на каждом порту, port identity в каждом NPDU и межпортовых integration tests.
