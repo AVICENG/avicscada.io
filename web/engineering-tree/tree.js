@@ -675,7 +675,10 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
     if(isAbortError(error)) throw error;
     facetsError=error;
   }
-  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  if(state.selected?.node_id===managerNode.node_id) {
+    renderNodeDetails(managerNode);
+    startRuntimeAutoRefresh();
+  }
   const propertyCount=String(result.worker?.result?.properties?.length||0);
   if(facetsError) {
     setStatus("BACnet Point Discover: свойства получены ("+propertyCount
