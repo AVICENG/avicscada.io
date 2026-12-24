@@ -15,8 +15,9 @@ Station
 └── Drivers
     └── BacnetNetwork
         ├── Ports
-        │   ├── BACnet/IP Port  ── C BACnet/IP transport worker
-        │   └── MS/TP Port      ── C MS/TP RS-485 transport worker
+        │   ├── BACnet/IP Port  ── IP link context ┐
+        │   └── MS/TP Port      ── MS/TP link context ├─ one C BACnet worker
+        │                                            ┘
         ├── Device Manager       (shared)
         ├── Point Manager        (shared)
         ├── Configuration Manager
@@ -27,22 +28,23 @@ Station
 - Один BacnetNetwork владеет network number и коллекцией портов.
 - Каждый порт имеет отдельный port_id, transport kind, enabled state и Worker binding.
 - MS/TP port имеет serial path, baud, station role/MAC, Max Master, Max Info Frames и RS-485 direction control.
-- Оба transport worker возвращают BACnet APDU/network observations в общий Rust BACnet runtime. Device/Point/History/Schedule objects не дублируются по транспорту.
-- Rust Supervisor owns worker lifecycle, process identity, port lease, generation/epoch fencing and ingress admission.
-- C workers own link/protocol I/O and codec only. MS/TP C worker does not own Device Manager, Point Manager, station objects, history, schedule or RBAC.
+- Все порты должны обслуживаться одним процессом `bacnet-c-worker`: независимые IP/MS/TP link contexts, общий BACnet Network Layer/router table и общий APDU/application state. Второй worker process для MS/TP запрещён.
+- Каждый ingress PDU сохраняет `port_id` и `network_number`; маршрутизация и ответы выбирают исходный port context. PollService остаётся per-port; MS/TP использует MultiPoll-поведение.
+- Rust Supervisor owns one worker lifecycle, exclusive serial leases, inherited handles, generation/epoch fencing and ingress admission. C не открывает serial path самостоятельно.
+- C worker owns link/protocol I/O and codec only. Device Manager, Point Manager, station objects, history, schedule and RBAC остаются общими в Rust Station.
 - HTML tree displays BacnetNetwork → Ports → IP/MS/TP port; shared managers remain attached to the BACnet Network/device/folder nodes.
 
 ## Что не переносим и что не удаляем
 
 Не создавать отдельные BacnetMstpDeviceManager, BacnetMstpPointManager, отдельное MS/TP station tree или копии BACnet object model.
 
-Не удалять native-workers/bacnet-mstp-c-worker/src/mstp_*.c: это transport implementation assets (frame parser, MAC/FSM, RX bridge, TX actions, config validation), необходимые для MS/TP port. Их отдельный CMake target/worker binary — изоляция transport backend, а не отдельный Niagara driver/manager.
+MS/TP transport implementation находится внутри `native-workers/bacnet-c-worker/src/mstp/`. Не создавать `native-workers/bacnet-mstp-c-worker/`, отдельный executable или отдельный CI workflow: это неверный параллельный путь.
 
 Не выдавать текущий worker за работающий: main.c пока fail-closed. Реальный RS-485 HAL, exclusive Rust serial lease, RX→FSM→TX event loop, BACnet datalink/APDU integration, Supervisor lifecycle, common Data Plane, simulator и hardware acceptance остаются release gates. До их выполнения порт должен показываться как NOT_OPERATIONAL и fail closed.
 
 ## Контракт в коде
 
-rust/avic-engineering-core/src/bacnet_port_contract.rs — единая модель IP/MS/TP port под BacnetNetwork, с валидацией network number, transport/config consistency, MS/TP serial path, baud, station MAC, Max Master, Max Info Frames и 8N1 framing assumption. Это инженерная валидация, не подтверждение доступа к физическому UART.
+`rust/avic-engineering-core/src/bacnet_port_contract.rs` — единая модель IP/MS/TP port под BacnetNetwork. `BacnetPortDispatch` передаёт `transport` и полный MS/TP profile; одного `backend=BacnetCWorker` недостаточно, иначе link type теряется при dispatch. Это инженерная валидация, не подтверждение доступа к физическому UART.
 
 BACnetManagerId намеренно не получает отдельный MS/TP manager: менеджеры остаются транспортно-независимыми.
 
@@ -54,16 +56,16 @@ BACnetManagerId намеренно не получает отдельный MS/T
 
 ## Текущий integration gap (обновлено по HEAD PR #285)
 
-Canonical Station model хранит `DriverInstance.bacnet_ports`; Device и DiscoveryObservation сохраняют `port_id`. Валидация требует точную привязку к порту, если port set задан. В HTML Engineering Tree добавлены узлы `BacnetNetwork → Ports → BacnetPort`; каждый узел публикует `bacnet_port_id`, transport и enabled state. Device Manager / Point Manager остаются общими для сети. Добавлен regression test дерева для BACnet/IP port.
+Canonical Station model хранит `DriverInstance.bacnet_ports`; Device и DiscoveryObservation сохраняют `port_id`. HTML Engineering Tree показывает `BacnetNetwork → Ports → BacnetPort`; Device Manager / Point Manager общие.
 
-**Ключевой runtime-разрыв подтверждён по Host-коду:** `host_control.rs` при старте разрешает один `DriverProtocol` из `expected_identity.driver_id` (`bacnet-ip` или `bacnet-mstp`) и запускает один worker по этому профилю. В staged-start участке нет чтения `DriverInstance.bacnet_ports`, выбора backend по `port_id` или передачи port identity в Supervisor admission. Значит multi-port Station пока не запускает набор link ports как один Niagara BacnetNetwork. Не маскировать это созданием второго BACnet driver: это вернёт запрещённую дублирующую manager/device line.
+**Runtime-разрыв:** Host пока выбирает `bacnet-ip` по одному `protocol` и C `main.c` вызывает глобальный `dlenv_init()`. `mstp_dlmstp_port.c` держит `static active_session`, поэтому второй MS/TP port не может быть поднят; более того, MSTP adapter не включён в runtime ingress/egress loop. Нельзя считать MS/TP или multi-port parity реализованными. Не маскировать это вторым BACnet driver.
 
 Следующий обязательный кодовый переход:
-1. Ввести доверенный Supervisor-owned BACnet Network runtime binding: один canonical driver/network identity, коллекция port bindings, отдельные worker leases/epochs на каждый enabled transport port.
-2. На staged start проверить signed Station model, что каждый worker связан с существующим enabled `port_id`; backend выводить из signed port transport, не из пользовательского payload или worker ответа.
+1. Ввести доверенный Supervisor-owned BACnet Network runtime binding: один canonical driver/network identity, коллекция enabled port bindings и отдельные port leases/epochs внутри одного worker process.
+2. На staged start проверить signed Station model; `BacnetPortDispatch` передаёт transport и полный профиль порта, а backend выводится из signed port transport, не из пользовательского payload или worker ответа.
 3. Провести `port_id` через ingress, discovery, poll, write/readback и COV correlation; отклонять неизвестный, disabled, stale generation/epoch или чужой port.
 4. Сохранить общие Device Manager, Point Manager, object identity и Station tree; IP/MS/TP — только link backends.
 5. Реализовать BACnet Router Table / DNET forwarding / pending DNET queue, затем BBMD BDT и Foreign Device Table. Наличие BDT/FDT manager node не означает реализацию сетевых сервисов.
 6. MS/TP остаётся NOT_OPERATIONAL и fail-closed до RS-485 HAL, exclusive serial lease, RX→FSM→TX, BACnet datalink/APDU integration, simulator и hardware acceptance.
 
-Статус: **Station model + Tree projection implemented; Supervisor multi-port dispatch NOT IMPLEMENTED; Router/BBMD NOT IMPLEMENTED; MS/TP runtime NOT_OPERATIONAL.** CI для последнего HEAD ещё выполняется/ожидает запуска и не является доказательством зелёной сборки.
+Статус: **Station model + Tree projection implemented; port profile survives Rust dispatch; Supervisor/C multi-port runtime NOT IMPLEMENTED; Router/BBMD NOT IMPLEMENTED; MS/TP runtime NOT_OPERATIONAL.** CI для последнего HEAD ещё выполняется/ожидает запуска и не является доказательством зелёной сборки.
