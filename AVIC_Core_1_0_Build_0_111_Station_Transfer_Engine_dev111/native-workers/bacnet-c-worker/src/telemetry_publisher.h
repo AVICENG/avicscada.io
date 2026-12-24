@@ -61,6 +61,9 @@ int avic_bacnet_telemetry_publish_read(
 int avic_bacnet_server_peer_endpoint(
     const uint8_t *mac,
     uint8_t mac_length,
+    uint16_t source_network,
+    const uint8_t *source_adr,
+    uint8_t source_adr_length,
     uint16_t ingress_network,
     char endpoint[97],
     uint16_t *port);
