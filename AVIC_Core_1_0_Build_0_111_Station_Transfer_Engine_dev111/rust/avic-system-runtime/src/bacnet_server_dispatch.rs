@@ -4495,6 +4495,63 @@ mod tests {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
+    fn notification_class_recipient_list_decodes_niagara_device_destination() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 102,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::BitString { unused_bits: 1, bytes: vec![0x80] },
+                Value::Time([8, 0, 0, 0]),
+                Value::Time([17, 0, 0, 0]),
+                Value::ObjectIdentifier { object_type: 8, instance: 123 },
+                Value::Unsigned(9),
+                Value::Boolean(true),
+                Value::BitString { unused_bits: 5, bytes: vec![0xe0] },
+            ],
+        };
+        let recipients = decode_notification_class_recipients(&initial, 4).unwrap();
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].device_instance, 123);
+        assert_eq!(recipients[0].process_identifier, 9);
+        assert_eq!(recipients[0].valid_days_mask, 0b0000001);
+        assert_eq!(recipients[0].from_minutes, 480);
+        assert_eq!(recipients[0].to_minutes, 1020);
+        assert_eq!(recipients[0].transitions_mask, 0b111);
+        assert!(recipients[0].issue_confirmed_notifications);
+    }
+
+    #[test]
+    fn notification_class_recipient_list_rejects_lossy_or_ambiguous_destinations() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let mut initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 102,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::BitString { unused_bits: 1, bytes: vec![0x80] },
+                Value::Time([8, 0, 1, 0]),
+                Value::Time([17, 0, 0, 0]),
+                Value::ObjectIdentifier { object_type: 8, instance: 123 },
+                Value::Unsigned(9),
+                Value::Boolean(true),
+                Value::BitString { unused_bits: 5, bytes: vec![0xe0] },
+            ],
+        };
+        assert!(decode_notification_class_recipients(&initial, 4).is_err());
+
+        initial.values[1] = Value::Time([8, 0, 0, 0]);
+        initial.values[3] = Value::ObjectIdentifier { object_type: 0, instance: 123 };
+        assert!(decode_notification_class_recipients(&initial, 4).is_err());
+
+        initial.values.truncate(6);
+        assert!(decode_notification_class_recipients(&initial, 4).is_err());
+    }
+
+    #[test]
     fn lifecycle_transaction_id_is_retry_stable_but_distinguishes_object_reuse() {
         let event = BacnetObjectLifecycleAuditEvent {
             principal_id: "operator".into(),
