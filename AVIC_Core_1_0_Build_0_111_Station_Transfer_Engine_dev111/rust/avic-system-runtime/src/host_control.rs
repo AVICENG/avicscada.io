@@ -15105,6 +15105,59 @@ mod bacnet_mstp_serial_manifest_tests {
     }
 
     #[test]
+    fn signed_niagara_mstp_port_array_is_normalized_and_keeps_port_order() {
+        let serial = serde_json::json!({
+            "ports": [
+                {
+                    "endpoint": "/dev/ttyS4", "baud_rate": 38400,
+                    "node_role": "master", "station_mac": 5,
+                    "max_master": 127, "max_info_frames": 1,
+                    "data_bits": 8, "stop_bits": 1, "parity": "N",
+                    "direction_control": "kernel_rs485"
+                },
+                {
+                    "endpoint": "/dev/ttyS5", "baud_rate": 76800,
+                    "node_role": "master", "station_mac": 6,
+                    "max_master": 127, "max_info_frames": 2,
+                    "data_bits": 8, "stop_bits": 1, "parity": "E",
+                    "direction_control": "none"
+                }
+            ]
+        });
+        let mut config = serde_json::Map::new();
+        let endpoints = merge_signed_mstp_ports_config(&mut config, &serial).unwrap();
+        assert_eq!(endpoints, ["/dev/ttyS4", "/dev/ttyS5"]);
+        assert_eq!(config["ports"][0]["port_id"], "port-0");
+        assert_eq!(config["ports"][1]["port_id"], "port-1");
+        assert_eq!(config["ports"][0]["serial_port"], "/dev/ttyS4");
+        assert_eq!(config["ports"][1]["serial_port"], "/dev/ttyS5");
+        assert_eq!(config["serial_port"], "/dev/ttyS4");
+        assert_eq!(config["baud_rate"], 38400);
+    }
+
+    #[test]
+    fn signed_niagara_mstp_port_array_rejects_duplicate_or_excessive_endpoints() {
+        let port = serde_json::json!({
+            "endpoint": "/dev/ttyS4", "baud_rate": 38400,
+            "node_role": "master", "station_mac": 5,
+            "max_master": 127, "max_info_frames": 1,
+            "data_bits": 8, "stop_bits": 1, "parity": "N",
+            "direction_control": "none"
+        });
+        let duplicate = serde_json::json!({"ports": [port.clone(), port.clone()]});
+        let mut config = serde_json::Map::new();
+        assert_eq!(
+            merge_signed_mstp_ports_config(&mut config, &duplicate),
+            Err("driver_instance_serial_endpoint_duplicate")
+        );
+        let excessive = serde_json::json!({"ports": vec![port; 33]});
+        assert_eq!(
+            merge_signed_mstp_ports_config(&mut config, &excessive),
+            Err("driver_instance_serial_config_invalid")
+        );
+    }
+
+    #[test]
     fn signed_mstp_settings_cannot_override_a_conflicting_worker_config() {
         let serial = serde_json::json!({
             "endpoint": "/dev/ttyS4",
