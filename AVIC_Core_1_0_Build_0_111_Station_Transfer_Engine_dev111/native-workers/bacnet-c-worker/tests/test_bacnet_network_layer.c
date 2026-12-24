@@ -671,6 +671,28 @@ static void test_router_route_lifetime_refresh_and_expiry(void)
     assert(avic_bacnet_network_layer_purge_expired(
         &layer, 19999u, 1000u) == 0u);
     assert(layer.route_count == 1u);
+
+    /* If an aged route was Busy, keep its queued NPDU and restart discovery. */
+    avic_bacnet_network_layer_set_time(&layer, 30000u);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 302u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    layer.routes[1].router_status = AVIC_BACNET_ROUTER_BUSY;
+    layer.routes[1].busy_until_ms = 60000u;
+    layer.pending[0].destination_network = 302u;
+    layer.pending[0].npdu_length = 1u;
+    layer.pending[0].npdu[0] = 0x01u;
+    layer.pending[0].queued_at_ms = 40000u;
+    layer.pending[0].used = 1u;
+    layer.pending_count = 1u;
+    assert(avic_bacnet_network_layer_purge_expired(
+        &layer, 40000u, 10000u) == 1u);
+    assert(layer.pending_count == 1u);
+    assert(layer.discovery_count == 1u);
+    assert(capture.sends == 1u);
+    assert(capture.last_npdu_length >= 4u);
+    assert(capture.last_npdu[1] == NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(capture.last_npdu[2] == 0x01u &&
+        capture.last_npdu[3] == 0x2eu); /* DNET 302 */
 }
 
 static void test_disabled_local_network_cannot_be_shadowed_by_route(void)
