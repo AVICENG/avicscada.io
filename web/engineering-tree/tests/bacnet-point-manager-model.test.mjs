@@ -42,7 +42,7 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   assert.equal(row.out, "21.75");
   assert.equal(row.read_value, "21.75");
   assert.equal(row.read_status, "good");
-  assert.match(row.write_status, /Priority Array check required/);
+  assert.equal(row.write_status, "Writable · priority behavior not modeled");
   assert.equal(row.facets, "Not modeled");
   assert.equal(row.fault_cause, "Not modeled");
 });
@@ -75,7 +75,7 @@ test("only whole Present_Value proxies with verified write access are commandabl
     point_scalar: "f32",
     access: "read_write",
   };
-  assert.match(bacnetPointManagerRow({ ...base, property_id: 85 }, null).write_status, /Priority Array check required/);
+  assert.equal(bacnetPointManagerRow({ ...base, property_id: 85 }, null).write_status, "Writable · priority behavior not modeled");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 77 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, array_index: 1 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, access: "read_only" }, null).write_status, "readonly");
