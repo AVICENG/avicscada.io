@@ -270,9 +270,7 @@ Typed request contracts and validation were added:
 - Who-Has requires exactly one selector (Object Identifier or Object Name), validates an optional inclusive device-instance range, rejects control/blank/oversized names, and bounds the response collection window.
 - Time Synchronization requires an explicit mode (Local or Utc) and explicit recipient scope (LocalNetworkPorts or GlobalBroadcast). There is no implicit global broadcast default.
 
-**Important boundary:** these jobs are now represented and validated in Rust, and are listed in the Niagara Device Manager catalog. They deliberately return no Worker IPC kind yet. The C Worker does not currently expose the three complete job handlers with response correlation, listener lifecycle, collision checks and cleanup. The Engineering UI must not present them as executable until that transport path exists. This is a contract/validation increment, not a claim that the Niagara Device Manager commands are operational.
-
-The next implementation step is the C BACnet/IP Worker job lifecycle and versioned IPC for Who-Has first (read-only), followed by explicit-scope Time Synchronization, then the batch Change Device ID job with collision checks and remote-write/local-commit ordering.
+**Historical note (2026-12-23):** at this point these operations were contract-only. The implementation has since advanced; see Sections 14–15 below for the traced live command paths and remaining acceptance gates.
 ## 13. Who-Has / I-Have execution path — 2026-12-23
 
 Niagara Device Manager Who-Has is now wired through one BACnet/IP path:
@@ -287,3 +285,21 @@ Niagara Device Manager Who-Has is now wired through one BACnet/IP path:
 Who-Has HTTP acceptance extension:
 - The existing ignored Linux real-worker HTTP E2E now exercises the Device Manager `device-manager/who-has` route after Point Learn, using the same supervised real C Worker and pinned BACnet simulator.
 - The test asserts the API response includes the correlated Device Instance, Object Identifier and source endpoint. It is an executable test gate; it remains unverified until the ignored E2E job is actually run in CI.
+
+## 14. Device Manager command implementation — 2026-12-24
+
+The current PR #285 line now exposes the three Niagara Device Manager operations through the existing Station/Host/Supervisor/C Worker path:
+
+- **Who-Has:** read-only Object Identifier or Object Name query, bounded response window, I-Have correlation and source provenance. Simulator and ignored HTTP E2E coverage exist; acceptance remains gated on the exact-head CI/E2E result.
+- **Time Synchronization:** HTML5 Device Manager form requires explicit Local/UTC mode and Local Network Ports/Global Broadcast scope. Global Broadcast requires a second UI confirmation. Rust API checks the dedicated `bacnet.time_sync` authorization scope and BACnet/IP transport; Host/Supervisor dispatches to the C Worker. The C Worker encodes TimeSynchronization or UTCTimeSynchronization and sends to the selected BACnet broadcast recipient. It is a one-way BACnet service: successful datalink send is not proof that remote device clocks were updated. No remote acknowledgement is claimed.
+- **Change Device ID:** HTML5 Device Manager accepts equal-length current/new Device Instance batches and confirms the remote operation. Rust performs batch validation, local Station collision checks, authorization and active Supervisor dispatch. C Worker resolves each source from the discovered network, rejects ambiguous/missing sources and target IDs already discovered, then performs a five-second ranged Who-Is collision probe for every target before sending any write. It writes Device Object `Object_Identifier`, waits for the BACnet WriteProperty result, reads the property back, and only then includes the mapping in its confirmed result.
+- **Station commit boundary:** Rust verifies the complete set of old/new mappings, all WriteProperty ACKs and the explicit `all_readbacks_verified` result before updating Device protocol addresses, ProxyExt device identities, schedules, calendars, notification classes, event enrollments and trend-log references. The update is persisted under the Station generation CAS. Partial remote success is returned as reconciliation-required and does not partially mutate the canonical Station model. A lost Station CAS triggers a reverse Worker operation for the confirmed prefix; rollback success is separately checked.
+- **UI truthfulness:** the Tree reports success only when both ACK and readback verification are true and the Station transaction is committed. On partial remote failure it reports that the Station model was not changed and requires Discovery/reconciliation; it does not claim a partial Station save.
+
+## 15. Remaining acceptance gates (not claimed complete)
+
+1. Add simulator E2E coverage for Time Synchronization packet mode/scope, including a local-network broadcast and global broadcast recipient assertion.
+2. Add Change Device ID simulator E2E for a full successful batch, collision rejection before any write, WriteProperty error/timeout, readback mismatch, and partial remote failure with Station unchanged.
+3. Exercise Station CAS loss and reverse-operation recovery under a concurrent engineering edit.
+4. Verify authorization/audit behavior for both commands on the real HTTP route, including denied users and global broadcast confirmation.
+5. Run BACnet C Worker, Rust Supervisor, HTML5 Tree, Architecture Gate and Rust-only Release Guard on the exact final PR head. Simulator coverage is not physical-device acceptance.
