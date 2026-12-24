@@ -320,7 +320,14 @@ impl CovRegistry {
         generation: u64,
         epoch: u64,
     ) -> Result<CovCommand, CovError> {
-        if self.pending.values().any(|pending| &pending.key == key) {
+        // A cancellation must be admissible while Subscribe/Renew is still
+        // awaiting its ACK. BACnet does not provide a local "withdraw APDU"
+        // primitive: issue Unsubscribe with a fresh request ID and let the
+        // state machine retire any older response without resurrecting intent.
+        // Only a second in-flight Unsubscribe is a duplicate operation.
+        if self.pending.values().any(|pending| {
+            &pending.key == key && pending.operation == CovOperation::Unsubscribe
+        }) {
             return Err(CovError::OperationPending);
         }
         let s = self
