@@ -261,7 +261,7 @@ static void dispatch_bacnet_network_npdu_on_port(
     if (worker == NULL || source == NULL || npdu == NULL ||
         npdu_length == 0u) return;
     if (!worker_age_router_table(worker)) {
-        fprintf(stderr, "BACnet Network Layer cannot age router entries: monotonic clock unavailable\\n");
+        fprintf(stderr, "BACnet Network Layer cannot age router entries: monotonic clock unavailable\n");
         return;
     }
     result = avic_bacnet_network_layer_receive(
