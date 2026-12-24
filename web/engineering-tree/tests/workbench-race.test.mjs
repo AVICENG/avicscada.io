@@ -13,7 +13,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("Workbench header exposes each control ID exactly once", async () => {
   const html = await readFile(path.join(webRoot, "index.html"), "utf8");
-  const ids = [...html.matchAll(/\\bid="([^"]+)"/g)].map(match => match[1]);
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(ids.length, new Set(ids).size, "HTML IDs must be unique for Niagara Workbench controls");
   assert.equal(ids.filter(id => id === "logout-button").length, 1);
 });
