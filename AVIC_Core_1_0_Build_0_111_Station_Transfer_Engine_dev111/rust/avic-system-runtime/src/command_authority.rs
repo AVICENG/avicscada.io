@@ -357,17 +357,18 @@ impl CommandAuthorityStore {
             }
             s.file.seek(SeekFrom::End(0)).map_err(ioerr)?;
         }
-        s.epoch = s
+        let next_epoch = s
             .epoch
             .checked_add(1)
             .ok_or(AuthorityError::CorruptJournal)?;
-        s.generation = generation;
-        s.leases.clear();
-        // Preserve replayed owners across Station restart. They are stale/fenced,
-        // but remain blockers until independent BACnet readback proves relinquish.
+        // Fence is applied by append() before the record is written. Do not
+        // pre-advance the in-memory epoch here: doing so makes the Fence event
+        // appear stale and rejects every freshly opened Station journal.
+        // Replayed owners remain as blockers until independent BACnet readback
+        // proves that their physical Priority_Array slots were relinquished.
         s.append(Event::Fence {
             generation,
-            epoch: s.epoch,
+            epoch: next_epoch,
         })?;
         Ok(s)
     }
