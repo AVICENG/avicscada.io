@@ -260,11 +260,24 @@ impl BacnetPeerRegistry {
         #[serde(deny_unknown_fields)]
         struct SingleObject {
             object: BacnetObjectId,
+            property_id: u32,
+            array_index: Option<u32>,
+            #[serde(default)]
+            value: serde_json::Value,
+            priority: Option<u8>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct MonitoredObject {
             monitored_object: BacnetObjectId,
+            #[serde(default)]
+            monitored_property: Option<serde_json::Value>,
+            #[serde(default)]
+            confirmed_notifications: Option<bool>,
+            #[serde(default)]
+            lifetime_seconds: Option<u32>,
+            #[serde(default)]
+            cov_increment: Option<f32>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -287,6 +300,7 @@ impl BacnetPeerRegistry {
         #[serde(deny_unknown_fields)]
         struct ReadSpecification {
             object: BacnetObjectId,
+            properties: Vec<serde_json::Value>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -297,6 +311,10 @@ impl BacnetPeerRegistry {
         #[serde(deny_unknown_fields)]
         struct WriteItem {
             object: BacnetObjectId,
+            property_id: u32,
+            array_index: Option<u32>,
+            value: serde_json::Value,
+            priority: Option<u8>,
         }
         #[derive(Deserialize)]
         #[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
