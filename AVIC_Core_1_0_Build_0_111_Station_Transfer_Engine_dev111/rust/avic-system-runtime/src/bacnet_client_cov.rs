@@ -1,6 +1,8 @@
 //! Bounded Station-owned lifecycle for outbound BACnet client COV subscriptions.
 //! BACnet APDU encoding/TSM remains in the pinned C Worker stack.
 use serde::{Deserialize, Serialize};
+
+const COV_RETRY_BACKOFF_MS: u64 = 5_000;
 use std::collections::BTreeMap;
 
 // BACnet Stack's Send_COV_Subscribe_Address returns invoke ID 0 when it
@@ -103,6 +105,9 @@ struct Pending {
 pub struct CovRegistry {
     subscriptions: BTreeMap<CovKey, CovSnapshot>,
     pending: BTreeMap<u8, Pending>,
+    // Retry deadlines are process-local scheduling state; durable desired intent
+    // remains in the separate Station WAL and is replayed under a fresh fence.
+    retry_after_ms: BTreeMap<CovKey, u64>,
     next_request_id: u8,
 }
 impl Default for CovRegistry {
@@ -110,6 +115,7 @@ impl Default for CovRegistry {
         Self {
             subscriptions: BTreeMap::new(),
             pending: BTreeMap::new(),
+            retry_after_ms: BTreeMap::new(),
             next_request_id: 1,
         }
     }
@@ -247,6 +253,7 @@ impl CovRegistry {
         entry.worker_epoch = epoch;
         entry.last_error = None;
         entry.failed_operation = None;
+        self.retry_after_ms.remove(key);
         Ok(CovCommand {
             request_id: id,
             operation: CovOperation::Renew,
@@ -393,6 +400,10 @@ impl CovRegistry {
         s.state = CovState::Failed;
         s.last_error = Some(reason.to_owned());
         s.failed_operation = Some(p.operation);
+        self.retry_after_ms.insert(
+            p.key,
+            p.deadline_ms.saturating_add(COV_RETRY_BACKOFF_MS),
+        );
         Ok(())
     }
     /// Retry the exact failed operation. In particular, a failed Unsubscribe is
@@ -415,6 +426,9 @@ impl CovRegistry {
             .ok_or(CovError::NotFound)?;
         if s.state != CovState::Failed {
             return Err(CovError::AlreadyExists);
+        }
+        if self.retry_after_ms.get(key).is_some_and(|retry_at| *retry_at > now) {
+            return Err(CovError::OperationPending);
         }
         let operation = s.failed_operation.ok_or(CovError::NotFound)?;
         let id = self.begin(key, operation, now, generation, epoch)?;
@@ -506,6 +520,23 @@ impl CovRegistry {
                 worker_epoch: epoch,
             });
         }
+        let retry_keys: Vec<CovKey> = self
+            .subscriptions
+            .values()
+            .filter(|snapshot| {
+                snapshot.key.driver_instance_id == driver_instance_id
+                    && snapshot.state == CovState::Failed
+                    && self.retry_after_ms
+                        .get(&snapshot.key)
+                        .is_some_and(|retry_at| *retry_at <= now)
+            })
+            .map(|snapshot| snapshot.key.clone())
+            .collect();
+        for key in retry_keys {
+            if let Ok(command) = self.retry_failed(&key, now, generation, epoch) {
+                out.push(command);
+            }
+        }
         out
     }
     /// Re-subscribe desired entries after restart; old pending invoke IDs are discarded.
@@ -537,6 +568,9 @@ impl CovRegistry {
             return Ok(Vec::new());
         }
         self.pending.retain(|_, pending| pending.key.driver_instance_id != driver_instance_id);
+        for key in &keys {
+            self.retry_after_ms.remove(key);
+        }
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
             let s = self
