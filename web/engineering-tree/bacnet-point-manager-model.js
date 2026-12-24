@@ -71,7 +71,12 @@ export function bacnetPointManagerRow(point, sample) {
   const objectInstanceValue = proxy.object_instance ?? point?.object_instance;
   const propertyIdValue = proxy.property_id ?? point?.property_id;
   const arrayIndexValue = proxy.array_index ?? point?.array_index;
-  const value = sample?.value ?? sample ?? null;
+  // A BACnet application value of NULL is a real value, not a missing
+  // Runtime sample. Nullish coalescing here would incorrectly fall back to
+  // the entire sample object and render "[object Object]" in the table.
+  const hasSampleValue = sample !== null && typeof sample === "object"
+    && Object.prototype.hasOwnProperty.call(sample, "value");
+  const value = hasSampleValue ? sample.value : sample ?? null;
   const quality = sample?.quality || (sample ? "unknown" : "no-runtime-sample");
   const writablePresentValue = point?.access === "read_write"
     && Number(propertyIdValue) === 85
