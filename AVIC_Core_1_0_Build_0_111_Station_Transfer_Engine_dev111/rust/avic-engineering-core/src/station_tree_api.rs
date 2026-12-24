@@ -1320,6 +1320,7 @@ mod tests {
             Some(crate::bacnet_port_contract::BacnetPortTransport::Ip)
         );
         assert_eq!(port.bacnet_port_enabled, Some(true));
+        assert_eq!(port.bacnet_port_network_number, Some(100));
         assert!(port.display_name.contains("BACnet/IP"));
 
         let manager = network_children
