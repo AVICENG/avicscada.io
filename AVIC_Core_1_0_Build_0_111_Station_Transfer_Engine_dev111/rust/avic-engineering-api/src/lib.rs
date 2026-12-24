@@ -10852,8 +10852,7 @@ mod real_http_e2e {
             .expect("direct BACnet Who-Has after HTTP Learn");
         let direct_who_has = IpcEnvelope::parse(&direct_who_has_frame).unwrap();
         assert_eq!(
-            direct_who_has.kind,
-            "who_has_result",
+            direct_who_has.kind, "who_has_result",
             "C Worker Who-Has after Learn: {:?}",
             direct_who_has.payload
         );
