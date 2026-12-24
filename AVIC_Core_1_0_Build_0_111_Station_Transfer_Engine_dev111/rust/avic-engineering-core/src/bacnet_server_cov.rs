@@ -19,6 +19,25 @@ use std::collections::BTreeMap;
 pub const BACNET_COV_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_PRESENT_VALUE_PROPERTY_ID: u32 = 85;
 
+fn valid_mstp_peer(address: &str) -> bool {
+    let Some(endpoint) = address.strip_prefix("mstp://") else {
+        return false;
+    };
+    let Some((network, mac)) = endpoint.split_once('/') else {
+        return false;
+    };
+    if network.is_empty() || mac.is_empty() || mac.contains('/') {
+        return false;
+    }
+    let Ok(network) = network.parse::<u16>() else {
+        return false;
+    };
+    let Ok(mac) = mac.parse::<u8>() else {
+        return false;
+    };
+    (1..=65_534).contains(&network) && mac <= 127
+}
+
 fn subscription_key(
     subscriber_address: &str,
     subscriber_port: u16,
@@ -44,8 +63,9 @@ fn subscription_key(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetCovSubscriber {
-    /// BACnet/IP source endpoint captured from the request's datalink address.
+    /// Canonical BACnet peer identity: IP address or `mstp://<network>/<mac>`.
     pub address: String,
+    /// UDP port for BACnet/IP; zero for MS/TP, which has no UDP port.
     pub port: u16,
     pub process_id: u32,
 }
@@ -55,9 +75,13 @@ impl BacnetCovSubscriber {
         if self.address.trim().is_empty()
             || self.address.len() > 96
             || self.address.bytes().any(|byte| byte.is_ascii_control())
-            || self.address.parse::<std::net::IpAddr>().is_err()
-            || self.port == 0
         {
+            return Err(BacnetCovError::InvalidSubscriberAddress);
+        }
+        let valid_ip = self.address.parse::<std::net::IpAddr>().is_ok()
+            && self.port != 0;
+        let valid_mstp = self.port == 0 && valid_mstp_peer(&self.address);
+        if !valid_ip && !valid_mstp {
             return Err(BacnetCovError::InvalidSubscriberAddress);
         }
         Ok(())
@@ -402,6 +426,44 @@ mod tests {
         );
         subscriber.address = "192.0.2.42".into();
         subscriber.port = 0;
+        assert_eq!(
+            subscriber.validate(),
+            Err(BacnetCovError::InvalidSubscriberAddress)
+        );
+    }
+
+    #[test]
+    fn subscriber_accepts_canonical_mstp_peer_without_udp_port() {
+        let subscriber = BacnetCovSubscriber {
+            address: "mstp://2001/42".into(),
+            port: 0,
+            process_id: 7,
+        };
+        subscriber.validate().unwrap();
+    }
+
+    #[test]
+    fn subscriber_rejects_invalid_mstp_network_mac_or_udp_port() {
+        let mut subscriber = BacnetCovSubscriber {
+            address: "mstp://0/42".into(),
+            port: 0,
+            process_id: 7,
+        };
+        for address in [
+            "mstp://0/42",
+            "mstp://65535/42",
+            "mstp://2001/128",
+            "mstp://2001/-1",
+            "mstp://2001/42/extra",
+        ] {
+            subscriber.address = address.into();
+            assert_eq!(
+                subscriber.validate(),
+                Err(BacnetCovError::InvalidSubscriberAddress)
+            );
+        }
+        subscriber.address = "mstp://2001/42".into();
+        subscriber.port = 47808;
         assert_eq!(
             subscriber.validate(),
             Err(BacnetCovError::InvalidSubscriberAddress)
