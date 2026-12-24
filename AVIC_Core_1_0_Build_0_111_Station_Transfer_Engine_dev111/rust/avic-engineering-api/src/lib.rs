@@ -1034,6 +1034,7 @@ pub fn router_with_transactional_store_and_runtime_registry(
         runtimes,
         SupervisorWorkerRegistry::new(),
         Some(Arc::new(command)),
+        None,
     )
 }
 
