@@ -266,6 +266,52 @@ static void test_local_apdu_is_delivered_with_ingress_network(void)
         delivered.source.mac[0] == 11u);
 }
 
+static void test_router_route_lifetime_refresh_and_expiry(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS router, other_router;
+    memset(&capture, 0, sizeof(capture));
+    memset(&router, 0, sizeof(router));
+    memset(&other_router, 0, sizeof(other_router));
+    router.mac_len = 1u;
+    router.mac[0] = 7u;
+    other_router.mac_len = 1u;
+    other_router.mac[0] = 8u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 300u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.routes[0].last_update_ms == 1000u);
+
+    /* A fresh router advertisement refreshes the existing DNET entry. */
+    avic_bacnet_network_layer_set_time(&layer, 5000u);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 300u, 100u, &other_router) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 1u);
+    assert(layer.routes[0].last_update_ms == 5000u);
+    assert(layer.routes[0].next_hop.mac[0] == 8u);
+
+    /* Niagara-style age-out uses monotonic time and does not expire early. */
+    assert(avic_bacnet_network_layer_purge_expired(
+        &layer, 14999u, 10000u) == 0u);
+    assert(layer.route_count == 1u);
+    assert(avic_bacnet_network_layer_purge_expired(
+        &layer, 15000u, 10000u) == 1u);
+    assert(layer.route_count == 0u);
+
+    /* A backwards clock observation cannot accidentally age a route. */
+    avic_bacnet_network_layer_set_time(&layer, 20000u);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 301u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_purge_expired(
+        &layer, 19999u, 1000u) == 0u);
+    assert(layer.route_count == 1u);
+}
+
 static void test_disabled_local_network_cannot_be_shadowed_by_route(void)
 {
     avic_bacnet_network_layer layer;
@@ -1062,6 +1108,7 @@ int main(void)
     test_station_send_routes_remote_network_via_learned_router();
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
+    test_router_route_lifetime_refresh_and_expiry();
     test_disabled_local_network_cannot_be_shadowed_by_route();
     test_global_broadcast_routes_without_local_apdu_consumer();
     puts("BACnet shared Network Layer tests passed");
