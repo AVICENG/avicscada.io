@@ -662,10 +662,8 @@ impl IdentityStore {
         self.commit_unlocked(database)
     }
 
-
     /// Build effective permissions exclusively from persisted assignments.
     /// No role IDs, scopes or object ancestry are accepted from the client.
-    /// Build effective permissions exclusively from persisted assignments.
     /// Permission IDs remain attached to their assignment scope at all times.
     pub fn principal_for_user(&self, user_id: &str) -> Result<ScopedPrincipal, IdentityStoreError> {
         validate_identifier("user_id", user_id)?;
