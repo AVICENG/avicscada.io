@@ -6036,6 +6036,12 @@ static int process(worker_t *w,json_t *r) {
         else{out_kind="heartbeat_ack";out=json_pack("{s:i,s:s}","heartbeat_version",1,"nonce",nonce_value);}
     }
     else if(!strcmp(kind,"configure")){
+        /* A failed reconfiguration must never leave a previous Station
+         * topology startable. Invalidate the old config before validating
+         * the replacement; only the complete success path sets configured. */
+        w->configured = 0;
+        avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+        w->telemetry = NULL;
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
         else {const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,dev,to;
             if(!valid_bacnet_ip_config_keys(p)||
