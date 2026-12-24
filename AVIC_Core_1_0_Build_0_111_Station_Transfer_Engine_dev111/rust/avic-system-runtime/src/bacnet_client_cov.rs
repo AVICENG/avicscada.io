@@ -530,6 +530,7 @@ impl CovRegistry {
                 self.subscriptions.get(key).is_some_and(|subscription| {
                     subscription.station_generation == generation
                         && subscription.worker_epoch == epoch
+                        && subscription.state != CovState::Failed
                 })
             })
         {
@@ -846,6 +847,24 @@ mod tests {
         // Station request correlation token.
         registry.acknowledge("driver-1", first.request_id, 2, 7, 3).unwrap();
         assert_eq!(registry.snapshot(&key()).unwrap().state, CovState::Active);
+    }
+
+    #[test]
+    fn repeated_restart_notification_retries_failed_command_on_same_worker_epoch() {
+        let mut registry = CovRegistry::default();
+        let first = registry.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        registry.fail("driver-1", first.request_id, "worker_dispatch_failed", 7, 3).unwrap();
+
+        let retry = registry.worker_restarted("driver-1", 2, 7, 3).unwrap();
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].operation, CovOperation::Subscribe);
+        assert_ne!(retry[0].request_id, first.request_id);
+        assert_eq!(retry[0].station_generation, 7);
+        assert_eq!(retry[0].worker_epoch, 3);
+        assert_eq!(
+            registry.snapshot(&key()).unwrap().state,
+            CovState::PendingSubscribe
+        );
     }
 
     #[test]
