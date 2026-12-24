@@ -5879,16 +5879,35 @@ fn bacnet_cov_command_matches_session(
         && command.key.driver_instance_id == driver_instance_id
 }
 
-#[cfg(test)]
 fn bacnet_cov_ack_identity_matches(
     result: Option<&Value>,
     expected_operation: &str,
-    expected_device: u64,
+    expected_key: &crate::bacnet_client_cov::CovKey,
 ) -> bool {
     result.is_some_and(|result| {
+        let property_subscription = expected_key.property_identifier.is_some();
         result.get("state").and_then(Value::as_str) == Some("acknowledged")
             && result.get("operation").and_then(Value::as_str) == Some(expected_operation)
-            && result.get("device_instance").and_then(Value::as_u64) == Some(expected_device)
+            && result.get("device_instance").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.device_instance))
+            && result.get("object_type").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.object_type))
+            && result.get("object_instance").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.object_instance))
+            && result.get("process_identifier").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.process_identifier))
+            && result.get("property_subscription").and_then(Value::as_bool)
+                == Some(property_subscription)
+            && match expected_key.property_identifier {
+                Some(property_id) => result.get("property_identifier").and_then(Value::as_u64)
+                    == Some(u64::from(property_id)),
+                None => result.get("property_identifier").is_none(),
+            }
+            && match expected_key.array_index {
+                Some(array_index) => result.get("array_index").and_then(Value::as_u64)
+                    == Some(u64::from(array_index)),
+                None => result.get("array_index").is_none(),
+            }
     })
 }
 
@@ -5907,7 +5926,7 @@ const MAX_BACNET_COV_STATUS_POLLS_PER_CYCLE: usize = 16;
 pub(crate) struct PendingBacnetClientCovStatus {
     request_id: u8,
     operation: String,
-    device_instance: u64,
+    key: crate::bacnet_client_cov::CovKey,
     deadline: std::time::Instant,
 }
 
@@ -6000,7 +6019,7 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
                 pending.push(PendingBacnetClientCovStatus {
                     request_id: command.request_id,
                     operation: operation.to_owned(),
-                    device_instance: u64::from(command.key.device_instance),
+                    key: command.key.clone(),
                     deadline,
                 });
             }
@@ -6054,13 +6073,9 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
                 match result.and_then(|value| value.get("state")).and_then(Value::as_str) {
                     Some("pending") => remaining.push(transaction),
                     Some("acknowledged") => {
-                        let operation_matches = result
-                            .and_then(|value| value.get("operation"))
-                            .and_then(Value::as_str) == Some(transaction.operation.as_str());
-                        let device_matches = result
-                            .and_then(|value| value.get("device_instance"))
-                            .and_then(Value::as_u64) == Some(transaction.device_instance);
-                        if operation_matches && device_matches {
+                        if bacnet_cov_ack_identity_matches(
+                            result, &transaction.operation, &transaction.key,
+                        ) {
                             if runtime_client.monotonic_now_ms().and_then(|now| {
                                 runtime_client.acknowledge_bacnet_client_cov(
                                     &driver_instance_id, transaction.request_id, now, session.epoch,
