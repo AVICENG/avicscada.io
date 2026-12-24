@@ -1398,12 +1398,14 @@ impl StationRuntime {
     /// Apply a verified C Worker SimpleACK to the Station-owned COV registry.
     pub fn acknowledge_bacnet_client_cov(
         &mut self,
+        driver_instance_id: &str,
         request_id: u8,
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<(), CovError> {
         self.bacnet_client_cov.acknowledge(
             request_id,
+            driver_instance_id,
             now_monotonic_ms,
             self.generation,
             worker_epoch,
@@ -1413,12 +1415,13 @@ impl StationRuntime {
     /// Apply a verified C Worker Error/Reject/Abort/timeout to the registry.
     pub fn fail_bacnet_client_cov(
         &mut self,
+        driver_instance_id: &str,
         request_id: u8,
         reason: &str,
         worker_epoch: u64,
     ) -> Result<(), CovError> {
         self.bacnet_client_cov
-            .fail(request_id, reason, self.generation, worker_epoch)
+            .fail(request_id, driver_instance_id, reason, self.generation, worker_epoch)
     }
 
     /// Reconcile desired subscriptions after a Worker epoch changes.
