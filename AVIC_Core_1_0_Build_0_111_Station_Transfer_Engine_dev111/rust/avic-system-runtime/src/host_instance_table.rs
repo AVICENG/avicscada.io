@@ -188,13 +188,18 @@ impl HostInstanceTable {
         self.current.iter().find_map(|(key, record)| {
             (record.state == HostInstanceState::Active
                 && record.prepared.spec.id == worker_id
-                && record.active_session.as_ref().is_some_and(|session| session.worker_id == worker_id))
-            .then(|| (
-                key.installation_id.clone(),
-                key.project_id.clone(),
-                key.station_id.clone(),
-                key.driver_instance_id.clone(),
-            ))
+                && record
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|session| session.worker_id == worker_id))
+            .then(|| {
+                (
+                    key.installation_id.clone(),
+                    key.project_id.clone(),
+                    key.station_id.clone(),
+                    key.driver_instance_id.clone(),
+                )
+            })
         })
     }
 
