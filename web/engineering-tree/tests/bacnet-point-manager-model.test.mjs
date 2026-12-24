@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   BACNET_POINT_MANAGER_COLUMNS,
   bacnetPointManagerColumnIds,
+  bacnetPointManagerCanWrite,
   bacnetPointManagerRow,
 } from "../bacnet-point-manager-model.js";
 
@@ -161,6 +162,16 @@ test("Niagara output objects use Priority_Array directly while value objects req
     bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: false }, null).write_status,
     "Writable · Priority Array absent",
   );
+});
+
+
+test("Point Manager write affordance follows the fail-closed Priority_Array status", () => {
+  assert.equal(bacnetPointManagerCanWrite({ write_status: "readonly" }), false);
+  assert.equal(bacnetPointManagerCanWrite({ write_status: "Disabled · Priority Array in use" }), false);
+  assert.equal(bacnetPointManagerCanWrite({ write_status: "Not modeled" }), false);
+  assert.equal(bacnetPointManagerCanWrite({ write_status: "Writable · Priority Array managed" }), true);
+  assert.equal(bacnetPointManagerCanWrite({ write_status: "Writable · Priority Array absent" }), true);
+  assert.equal(bacnetPointManagerCanWrite(null), false);
 });
 
 test("unsupported BACnet object types never appear writable in the Point Manager", () => {
