@@ -14,9 +14,7 @@ static BACNET_ADDRESS make_address(uint8_t mac0, uint8_t mac1, uint16_t network)
     BACNET_ADDRESS address;
     memset(&address, 0, sizeof(address));
     address.net = network;
-    address.len = 2u;
-    address.adr[0] = 0x11u;
-    address.adr[1] = 0x22u;
+    address.len = 0u;
     address.mac_len = 6u;
     address.mac[0] = mac0;
     address.mac[1] = mac1;
