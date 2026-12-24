@@ -240,9 +240,9 @@ static cov_client_transaction_t cov_client_transactions[MAX_COV_CLIENT_TRANSACTI
 
 static cov_client_transaction_t *cov_client_find_request(uint8_t request_id)
 {
-    /* A Station request ID may be reused as soon as Rust settles the prior
-     * operation. Prefer the new pending transaction over an older terminal
-     * record that is retained only to quarantine its BACnet invoke ID. */
+    /* Request IDs remain unique while a transaction result is retained.
+     * Prefer a pending transaction defensively if corrupted/stale state ever
+     * creates a duplicate; normal submission rejects every retained ID. */
     for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
         cov_client_transaction_t *transaction = &cov_client_transactions[i];
         if (transaction->active && transaction->request_id == request_id &&
@@ -5833,7 +5833,12 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
             "code", "COV_TRANSACTION_FAILED");
     }
 
-    cov_client_release(transaction);
+    /*
+     * Do not consume terminal results on read. The IPC response can be lost
+     * after this function returns; keeping the result until the bounded
+     * retention deadline lets Supervisor retry the status lookup safely.
+     * cov_client_tick() releases the record and its TSM invoke ID later.
+     */
     return result;
 }
 
