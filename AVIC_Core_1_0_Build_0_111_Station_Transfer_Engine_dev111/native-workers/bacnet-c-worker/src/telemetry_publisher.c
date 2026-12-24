@@ -565,13 +565,26 @@ int avic_bacnet_server_rpc_exchange(
         response_out);
 }
 
-static int valid_rpc_source(const char *source)
+static int valid_rpc_source(const char *source, uint16_t source_port)
 {
     if (!source || !*source || strlen(source) > 96u) return 0;
     for (const unsigned char *p = (const unsigned char *)source; *p; ++p) {
         if (*p < 0x20u || *p == 0x7fu) return 0;
     }
-    return 1;
+    if (source_port != 0u) return 1; /* BACnet/IP: canonical IPv4/IPv6 text + UDP port. */
+
+    /* BACnet MS/TP has no UDP port. Use a canonical, unambiguous peer key. */
+    if (strncmp(source, "mstp://", 7u) == 0) {
+        char *end = NULL;
+        unsigned long network = strtoul(source + 7u, &end, 10);
+        if (end == source + 7u || *end != '/' || network == 0u || network > 65534u)
+            return 0;
+        const char *mac_text = end + 1u;
+        if (!*mac_text) return 0;
+        unsigned long mac = strtoul(mac_text, &end, 10);
+        return end != mac_text && *end == '\\0' && mac <= 127u;
+    }
+    return 0;
 }
 
 static int valid_rpc_service(const char *service)
@@ -619,8 +632,8 @@ int avic_bacnet_server_rpc_call(
     const json_t *decoded_request,
     json_t **response_out)
 {
-    if (!publisher || !response_out || !valid_rpc_source(source)
-        || source_port == 0 || !valid_rpc_service(service)
+    if (!publisher || !response_out || !valid_rpc_source(source, source_port)
+        || !valid_rpc_service(service)
         || !json_is_object((json_t *)decoded_request)
         || publisher->worker_epoch == 0
         || publisher->next_sequence == 0
@@ -639,7 +652,7 @@ int avic_bacnet_server_rpc_call(
         "schema_version", 1,
         "rpc_id", rpc_id,
         "invoke_id", (int)invoke_id,
-        "transport", "bacnet_ip",
+        "transport", source_port == 0u ? "bacnet_mstp" : "bacnet_ip",
         "source", source,
         "source_port", (int)source_port,
         "station_generation", (json_int_t)publisher->generation,
