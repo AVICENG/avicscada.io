@@ -308,7 +308,7 @@ int avic_bacnet_server_read_range_dispatch(
     json_t *payload = NULL;
     json_t *outcome;
 
-    if (!publisher || !source || source_port == 0 || !service_request ||
+    if (!publisher || !source || !service_request ||
         service_length == 0 || !ack_apdu || !ack_length || !rpc_response) {
         return 0;
     }
