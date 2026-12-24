@@ -126,6 +126,9 @@ type ContextualDurableWriteReplayLookup = Box<
 
 struct PendingPointWriteCommit {
     command_id: String,
+    /// Exact physical BACnet target from the signed Station ProxyExt.
+    /// The exported Server object ID is a separate identity.
+    host_target: (u64, u64, u64, u64),
     /// Priority used against the physical controller ProxyExt. This can differ
     /// from the inbound Server Priority_Array slot when the APDU omits priority.
     host_priority: u8,
@@ -1548,6 +1551,12 @@ impl BacnetServerRuntimeDispatcher {
         let Ok(host_priority) = u8::try_from(host_request.priority) else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
+        let host_target = (
+            host_request.device_instance,
+            host_request.object_type,
+            host_request.object_instance,
+            host_request.property_id,
+        );
         let replay_result = match self.durable_point_write_replay_lookup.as_mut() {
             Some(lookup) => lookup(&command_id, request, &principal, event),
             None => return BacnetServerRpcDispatch::Complete(abort()),
@@ -1596,6 +1605,7 @@ impl BacnetServerRuntimeDispatcher {
             request.rpc_id.clone(),
             PendingPointWriteCommit {
                 command_id,
+                host_target,
                 host_priority,
                 request: request.clone(),
                 principal,
@@ -2733,6 +2743,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             &mut pending.candidate,
             &mut pending.events,
             &pending.command_id,
+            pending.host_target,
             pending.host_priority,
             &host_result,
         )
@@ -2913,15 +2924,14 @@ fn host_write_payload<'a>(wrapper: &'a Value) -> Result<&'a Value, String> {
 
 fn validate_host_write_payload(
     payload: &Value,
-    event: &BacnetWriteAuditEvent,
+    expected_target: (u64, u64, u64, u64),
     expected_priority: u8,
 ) -> Result<(), String> {
     if payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
-        || payload.get("object_type").and_then(Value::as_u64)
-            != Some(u64::from(event.object.object_type))
-        || payload.get("object_instance").and_then(Value::as_u64)
-            != Some(u64::from(event.object.instance))
-        || payload.get("property_id").and_then(Value::as_u64) != Some(u64::from(event.property_id))
+        || payload.get("device_instance").and_then(Value::as_u64) != Some(expected_target.0)
+        || payload.get("object_type").and_then(Value::as_u64) != Some(expected_target.1)
+        || payload.get("object_instance").and_then(Value::as_u64) != Some(expected_target.2)
+        || payload.get("property_id").and_then(Value::as_u64) != Some(expected_target.3)
         || payload.get("priority").and_then(Value::as_u64) != Some(u64::from(expected_priority))
         || payload
             .get("readback_sequence")
@@ -2941,6 +2951,7 @@ fn apply_host_bacnet_write_readback(
     candidate: &mut BacnetServerDevice,
     events: &mut [BacnetWriteAuditEvent],
     command_id: &str,
+    host_target: (u64, u64, u64, u64),
     host_priority: u8,
     host_result: &Value,
 ) -> Result<(), String> {
@@ -2951,7 +2962,7 @@ fn apply_host_bacnet_write_readback(
     if write_payload.get("command_id").and_then(Value::as_str) != Some(command_id) {
         return Err("host_bacnet_write_command_id_mismatch".to_owned());
     }
-    validate_host_write_payload(write_payload, event, host_priority)?;
+    validate_host_write_payload(write_payload, host_target, host_priority)?;
     let priority_slot = parse_host_bacnet_server_value(
         write_payload
             .get("priority_slot")
@@ -2974,7 +2985,7 @@ fn apply_host_bacnet_write_readback(
             .get("relinquish_result")
             .ok_or_else(|| "host_bacnet_relinquish_result_missing".to_owned())?;
         let relinquish_payload = host_write_payload(relinquish_wrapper)?;
-        validate_host_write_payload(relinquish_payload, event, previous_priority)?;
+        validate_host_write_payload(relinquish_payload, host_target, previous_priority)?;
         let relinquished_slot = parse_host_bacnet_server_value(
             relinquish_payload
                 .get("priority_slot")
@@ -4738,6 +4749,7 @@ mod host_write_readback_tests {
             &mut candidate,
             &mut events,
             "bwp-0123456789abcdef0123456789abcdef",
+            (1234, 1, 17, 85),
             8,
             &host_result,
         )
@@ -4764,6 +4776,23 @@ mod host_write_readback_tests {
     fn omitted_priority_keeps_server_slot_16_separate_from_proxy_priority() {
         let mut candidate = test_device();
         let mut event = test_event();
+        event.object = BacnetObjectId {
+            object_type: 2,
+            instance: 18,
+        };
+        let exported = BacnetExportObject::new(
+            event.object,
+            BacnetExportObjectType::AnalogOutput,
+            "Exported-Point".to_owned(),
+            BacnetPointBinding {
+                station_id: "station-1".to_owned(),
+                point_id: "ahu.supply.temp".to_owned(),
+                generation: 9,
+            },
+            BacnetServerValue::Real(18.0),
+        )
+        .unwrap();
+        candidate.export_table.insert(exported).unwrap();
         event.priority = BacnetPriority(16);
         let mut events = vec![event];
         let mut host_result = worker_result(
@@ -4784,6 +4813,7 @@ mod host_write_readback_tests {
             &mut candidate,
             &mut events,
             "bwp-0123456789abcdef0123456789abcdef",
+            (1234, 1, 17, 85),
             8,
             &host_result,
         )
@@ -4792,8 +4822,8 @@ mod host_write_readback_tests {
         let object = candidate
             .export_table
             .get(BacnetObjectId {
-                object_type: 1,
-                instance: 17,
+                object_type: 2,
+                instance: 18,
             })
             .unwrap();
         assert_eq!(object.priority_array[3], BacnetServerValue::Real(10.0));
