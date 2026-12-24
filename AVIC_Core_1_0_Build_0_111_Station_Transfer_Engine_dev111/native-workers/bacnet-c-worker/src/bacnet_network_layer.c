@@ -7,6 +7,8 @@
 
 static void purge_expired_pending(
     avic_bacnet_network_layer *layer);
+static int request_router_for_network(
+    avic_bacnet_network_layer *layer, uint16_t destination_network);
 
 static avic_bacnet_network_layer_port *find_port(
     avic_bacnet_network_layer *layer, uint16_t network_number)
@@ -223,10 +225,20 @@ static void purge_expired_pending(
         if (layer->now_ms >= pending->queued_at_ms &&
             layer->now_ms - pending->queued_at_ms >=
                 AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS) {
-            layer->pending[index] = layer->pending[layer->pending_count - 1u];
-            memset(&layer->pending[layer->pending_count - 1u], 0,
-                sizeof(layer->pending[layer->pending_count - 1u]));
-            --layer->pending_count;
+            if (pending->retry_count <
+                AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_RETRIES) {
+                ++pending->retry_count;
+                pending->queued_at_ms = layer->now_ms;
+                (void)request_router_for_network(
+                    layer, pending->destination_network);
+                ++index;
+            } else {
+                layer->pending[index] =
+                    layer->pending[layer->pending_count - 1u];
+                memset(&layer->pending[layer->pending_count - 1u], 0,
+                    sizeof(layer->pending[layer->pending_count - 1u]));
+                --layer->pending_count;
+            }
         } else {
             ++index;
         }
