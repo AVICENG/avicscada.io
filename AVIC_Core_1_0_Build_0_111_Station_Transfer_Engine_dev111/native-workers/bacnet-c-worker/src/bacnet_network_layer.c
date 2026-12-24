@@ -288,6 +288,35 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
 
+static avic_bacnet_network_result reply_network_number_is(
+    avic_bacnet_network_layer *layer,
+    uint16_t ingress_network,
+    const BACNET_ADDRESS *link_source)
+{
+    uint8_t response[16];
+    BACNET_NPDU_DATA response_data;
+    int header_length;
+    avic_bacnet_network_layer_port *ingress;
+    if (link_source == NULL || link_source->mac_len == 0u)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    ingress = find_port(layer, ingress_network);
+    if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    npdu_encode_npdu_network(&response_data,
+        NETWORK_MESSAGE_NETWORK_NUMBER_IS, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(
+        response, NULL, NULL, &response_data);
+    if (header_length <= 0 ||
+        (size_t)header_length + 3u > sizeof(response))
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    response[header_length] = (uint8_t)(ingress_network >> 8);
+    response[header_length + 1] = (uint8_t)ingress_network;
+    response[header_length + 2] = 1u; /* configured network number */
+    return ingress->send(ingress->context, link_source, response,
+        (uint16_t)(header_length + 3u))
+        ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+}
+
 static avic_bacnet_network_result reply_who_is_router(
     avic_bacnet_network_layer *layer,
     uint16_t ingress_network,
@@ -528,13 +557,28 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             return reply_who_is_router(layer, ingress_network, source,
                 npdu + apdu_offset, payload_length);
         }
-        if (layer->deliver == NULL)
-            return AVIC_BACNET_NETWORK_NO_ROUTE;
-        BACNET_ADDRESS network_source = *source;
-        network_source.net = ingress_network;
-        return layer->deliver(layer->deliver_context, &network_source,
-            npdu, npdu_length)
-            ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_WHAT_IS_NETWORK_NUMBER) {
+            if (payload_length != 0u)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            return reply_network_number_is(layer, ingress_network, source);
+        }
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_NETWORK_NUMBER_IS) {
+            if (payload_length != 3u ||
+                (((uint16_t)npdu[apdu_offset] << 8) |
+                    npdu[apdu_offset + 1u]) == 0u ||
+                (((uint16_t)npdu[apdu_offset] << 8) |
+                    npdu[apdu_offset + 1u]) == BACNET_BROADCAST_NETWORK ||
+                npdu[apdu_offset + 2u] > 1u)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            /* Niagara records a warning when the advertised network number
+             * differs from the ingress port; it does not learn from this msg. */
+            return AVIC_BACNET_NETWORK_OK;
+        }
+        /* Other network-layer messages are not APDUs. Consume unsupported
+         * router-control messages rather than misdelivering them to Station. */
+        return AVIC_BACNET_NETWORK_OK;
     }
 
     if (destination.net == 0u) {
