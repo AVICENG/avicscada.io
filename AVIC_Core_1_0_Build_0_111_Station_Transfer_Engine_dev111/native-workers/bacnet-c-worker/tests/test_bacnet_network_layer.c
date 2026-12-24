@@ -1062,6 +1062,8 @@ int main(void)
     test_station_send_routes_remote_network_via_learned_router();
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
+    test_disabled_local_network_cannot_be_shadowed_by_route();
+    test_global_broadcast_routes_without_local_apdu_consumer();
     puts("BACnet shared Network Layer tests passed");
     return 0;
 }
