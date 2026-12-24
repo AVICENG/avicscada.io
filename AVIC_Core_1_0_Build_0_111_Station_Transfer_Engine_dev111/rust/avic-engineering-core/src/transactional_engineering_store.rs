@@ -5771,6 +5771,39 @@ mod tests {
             partial_two_replay.transaction_id,
             partial_two_commit.transaction_id
         );
+        let partial_two_suffix_replay = store
+            .lookup_bacnet_server_write_replay(
+                "rpc-wpm-partial-2",
+                "s",
+                2,
+                "engineer",
+                "192.0.2.1:47808",
+                &partial_two_event.point_id,
+                partial_two_event.object,
+                partial_two_event.property_id,
+                partial_two_event.priority.0,
+                &partial_two_event.requested_value,
+            )
+            .unwrap()
+            .expect("partial-2 key must resolve its suffix event");
+        assert_eq!(
+            partial_two_suffix_replay.1.requested_value,
+            partial_two_event.requested_value
+        );
+        assert!(store
+            .lookup_bacnet_server_write_replay(
+                "rpc-wpm-partial-2",
+                "s",
+                2,
+                "engineer",
+                "192.0.2.1:47808",
+                &partial_one_event.point_id,
+                partial_one_event.object,
+                partial_one_event.property_id,
+                partial_one_event.priority.0,
+                &partial_one_event.requested_value,
+            )
+            .is_err());
         assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 5);
         assert_eq!(
             store
