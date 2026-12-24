@@ -99,6 +99,21 @@ const avic_bacnet_network_port *avic_bacnet_network_ports_at(
     return &ports->items[index];
 }
 
+avic_bacnet_ports_status avic_bacnet_network_ports_set_enabled(
+    avic_bacnet_network_ports *ports, uint16_t network_number, unsigned enabled)
+{
+    if (ports == NULL || network_number == 0u || enabled > 1u)
+        return AVIC_BACNET_PORTS_INVALID_ARGUMENT;
+    for (size_t i = 0u; i < ports->count; ++i) {
+        avic_bacnet_network_port *port = &ports->items[i];
+        if (port->network_number == network_number) {
+            port->enabled = enabled;
+            return AVIC_BACNET_PORTS_OK;
+        }
+    }
+    return AVIC_BACNET_PORTS_NOT_FOUND;
+}
+
 size_t avic_bacnet_network_ports_enabled_count(
     const avic_bacnet_network_ports *ports)
 {
