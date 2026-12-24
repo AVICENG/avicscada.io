@@ -369,10 +369,8 @@ impl From<CommandLedgerError> for RuntimeCommandLedgerError {
 /// Immutable, generation-scoped lookup from the canonical Station BACnet Network
 /// and port identity to the selected C transport backend. Device/Point managers
 /// remain shared by the Network; this index is transport routing only.
-type BacnetNetworkPortDispatchIndex = BTreeMap<
-    (String, String),
-    avic_engineering_core::bacnet_port_contract::BacnetPortDispatch,
->;
+type BacnetNetworkPortDispatchIndex =
+    BTreeMap<(String, String), avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>;
 
 fn build_bacnet_network_port_dispatch_index(
     networks: impl IntoIterator<
@@ -399,8 +397,8 @@ fn build_bacnet_network_port_dispatch_index(
             return Err(RuntimeTransitionError::StationModelMismatch);
         }
         for port in &ports {
-            if let Some(dispatch) = dispatch_for_port(port)
-                .map_err(|_| RuntimeTransitionError::StationModelMismatch)?
+            if let Some(dispatch) =
+                dispatch_for_port(port).map_err(|_| RuntimeTransitionError::StationModelMismatch)?
             {
                 let key = (dispatch.network_id.clone(), dispatch.port_id.clone());
                 if index.insert(key, dispatch).is_some() {
@@ -411,7 +409,6 @@ fn build_bacnet_network_port_dispatch_index(
     }
     Ok(index)
 }
-
 
 /// Remove only points whose canonical Station BACnet ProxyExt has one unique,
 /// ACK-confirmed client COV binding. This operates on the scheduler's returned
@@ -425,10 +422,9 @@ fn filter_acknowledged_cov_points(
     if list.entries.is_empty() {
         return None;
     }
-    list.estimated_data_size = list
-        .entries
-        .iter()
-        .fold(0_u32, |size, entry| size.saturating_add(entry.estimated_data_size));
+    list.estimated_data_size = list.entries.iter().fold(0_u32, |size, entry| {
+        size.saturating_add(entry.estimated_data_size)
+    });
     Some(list)
 }
 
@@ -669,12 +665,17 @@ impl StationRuntime {
         {
             return Err(RuntimeTransitionError::StationModelMismatch);
         }
-        let bacnet_port_dispatches = build_bacnet_network_port_dispatch_index(
-            station.networks.iter().map(|network| (
-                network.id.clone(),
-                network.drivers.iter().flat_map(|driver| driver.bacnet_ports.iter().cloned()).collect(),
-            )),
-        )?;
+        let bacnet_port_dispatches =
+            build_bacnet_network_port_dispatch_index(station.networks.iter().map(|network| {
+                (
+                    network.id.clone(),
+                    network
+                        .drivers
+                        .iter()
+                        .flat_map(|driver| driver.bacnet_ports.iter().cloned())
+                        .collect(),
+                )
+            }))?;
         self.station_model = Some(station);
         self.driver_catalog = Some(driver_catalog);
         self.bacnet_port_dispatches = bacnet_port_dispatches;
@@ -889,7 +890,8 @@ impl StationRuntime {
             });
             if let Some(point) = matches.next() {
                 if matches.next().is_none() {
-                    self.bacnet_cov_poll_suppressed_points.insert(point.id.clone());
+                    self.bacnet_cov_poll_suppressed_points
+                        .insert(point.id.clone());
                 }
             }
         }
@@ -1582,8 +1584,10 @@ impl StationRuntime {
         &mut self,
         path: impl AsRef<std::path::Path>,
     ) -> Result<usize, CovError> {
-        if self.state != StationRuntimeState::Prepared || self.bacnet_client_cov_store.is_some()
-            || !self.bacnet_client_cov.is_empty() {
+        if self.state != StationRuntimeState::Prepared
+            || self.bacnet_client_cov_store.is_some()
+            || !self.bacnet_client_cov.is_empty()
+        {
             return Err(CovError::AlreadyExists);
         }
         let (store, desired) = BacnetClientCovJournalStore::open(path, &self.station_id)
@@ -1628,7 +1632,13 @@ impl StationRuntime {
         worker_epoch: u64,
     ) -> Result<CovCommand, CovError> {
         self.begin_bacnet_client_cov_with_increment(
-            key, operation, confirmed, lifetime_seconds, None, now_monotonic_ms, worker_epoch,
+            key,
+            operation,
+            confirmed,
+            lifetime_seconds,
+            None,
+            now_monotonic_ms,
+            worker_epoch,
         )
     }
 
@@ -1645,27 +1655,41 @@ impl StationRuntime {
         let previous = self.bacnet_client_cov.clone();
         let command = match operation {
             CovOperation::Subscribe => self.bacnet_client_cov.subscribe_with_increment(
-                key.clone(), confirmed, lifetime_seconds, cov_increment, now_monotonic_ms,
-                self.generation, worker_epoch,
+                key.clone(),
+                confirmed,
+                lifetime_seconds,
+                cov_increment,
+                now_monotonic_ms,
+                self.generation,
+                worker_epoch,
             ),
             CovOperation::Unsubscribe => {
                 if cov_increment.is_some() {
                     return Err(CovError::InvalidCovIncrement);
                 }
                 self.bacnet_client_cov.unsubscribe(
-                    &key, now_monotonic_ms, self.generation, worker_epoch,
+                    &key,
+                    now_monotonic_ms,
+                    self.generation,
+                    worker_epoch,
                 )
             }
             CovOperation::Renew => {
                 if cov_increment.is_some()
-                    && self.bacnet_client_cov.snapshot(&key)
+                    && self
+                        .bacnet_client_cov
+                        .snapshot(&key)
                         .is_none_or(|snapshot| snapshot.cov_increment != cov_increment)
                 {
                     return Err(CovError::ConfigurationMismatch);
                 }
                 self.bacnet_client_cov.renew(
-                    &key, confirmed, lifetime_seconds, now_monotonic_ms,
-                    self.generation, worker_epoch,
+                    &key,
+                    confirmed,
+                    lifetime_seconds,
+                    now_monotonic_ms,
+                    self.generation,
+                    worker_epoch,
                 )
             }
         }?;
@@ -1686,7 +1710,11 @@ impl StationRuntime {
     ) -> Result<(), CovError> {
         let previous = self.bacnet_client_cov.clone();
         self.bacnet_client_cov.acknowledge(
-            driver_instance_id, request_id, now_monotonic_ms, self.generation, worker_epoch,
+            driver_instance_id,
+            request_id,
+            now_monotonic_ms,
+            self.generation,
+            worker_epoch,
         )?;
         if let Err(error) = self.persist_bacnet_client_cov_intent() {
             self.bacnet_client_cov = previous;
@@ -1706,7 +1734,11 @@ impl StationRuntime {
     ) -> Result<(), CovError> {
         let previous = self.bacnet_client_cov.clone();
         self.bacnet_client_cov.fail(
-            driver_instance_id, request_id, reason, self.generation, worker_epoch,
+            driver_instance_id,
+            request_id,
+            reason,
+            self.generation,
+            worker_epoch,
         )?;
         if let Err(error) = self.persist_bacnet_client_cov_intent() {
             self.bacnet_client_cov = previous;
@@ -1726,7 +1758,10 @@ impl StationRuntime {
     ) -> Result<Vec<CovCommand>, CovError> {
         let previous = self.bacnet_client_cov.clone();
         let commands = self.bacnet_client_cov.worker_restarted(
-            driver_instance_id, now_monotonic_ms, self.generation, worker_epoch,
+            driver_instance_id,
+            now_monotonic_ms,
+            self.generation,
+            worker_epoch,
         )?;
         if let Err(error) = self.persist_bacnet_client_cov_intent() {
             self.bacnet_client_cov = previous;
@@ -1745,14 +1780,15 @@ impl StationRuntime {
         let previous = self.bacnet_client_cov.clone();
         let previous_snapshots = self.bacnet_client_cov.snapshots();
         let commands = self.bacnet_client_cov.tick(
-            driver_instance_id, now_monotonic_ms, self.generation, worker_epoch,
+            driver_instance_id,
+            now_monotonic_ms,
+            self.generation,
+            worker_epoch,
         );
         // The Host calls this pump frequently. Avoid appending identical WAL
         // snapshots on every idle cycle; persist only an actual state transition
         // (including timeout-to-Failed) or a newly issued Worker command.
-        if commands.is_empty()
-            && self.bacnet_client_cov.snapshots() == previous_snapshots
-        {
+        if commands.is_empty() && self.bacnet_client_cov.snapshots() == previous_snapshots {
             return commands;
         }
         if self.persist_bacnet_client_cov_intent().is_err() {
@@ -6720,23 +6756,53 @@ mod bacnet_priority_station_wal_tests {
             array_index: None,
         };
         let increment = crate::bacnet_client_cov::CovIncrement::new(0.25).unwrap();
-        let subscribe = runtime.begin_bacnet_client_cov_with_increment(
-            key.clone(), CovOperation::Subscribe, true, 300, Some(increment), 10, 7,
-        ).unwrap();
+        let subscribe = runtime
+            .begin_bacnet_client_cov_with_increment(
+                key.clone(),
+                CovOperation::Subscribe,
+                true,
+                300,
+                Some(increment),
+                10,
+                7,
+            )
+            .unwrap();
         assert_eq!(subscribe.cov_increment, Some(increment));
-        runtime.acknowledge_bacnet_client_cov("driver-cov", subscribe.request_id, 20, 7).unwrap();
-        assert_eq!(runtime.bacnet_client_cov_snapshot(&key).unwrap().cov_increment, Some(increment));
+        runtime
+            .acknowledge_bacnet_client_cov("driver-cov", subscribe.request_id, 20, 7)
+            .unwrap();
+        assert_eq!(
+            runtime
+                .bacnet_client_cov_snapshot(&key)
+                .unwrap()
+                .cov_increment,
+            Some(increment)
+        );
 
         let different = crate::bacnet_client_cov::CovIncrement::new(0.5).unwrap();
         assert_eq!(
             runtime.begin_bacnet_client_cov_with_increment(
-                key.clone(), CovOperation::Renew, true, 300, Some(different), 30, 7,
+                key.clone(),
+                CovOperation::Renew,
+                true,
+                300,
+                Some(different),
+                30,
+                7,
             ),
             Err(CovError::ConfigurationMismatch)
         );
-        let renew = runtime.begin_bacnet_client_cov_with_increment(
-            key, CovOperation::Renew, true, 300, Some(increment), 40, 7,
-        ).unwrap();
+        let renew = runtime
+            .begin_bacnet_client_cov_with_increment(
+                key,
+                CovOperation::Renew,
+                true,
+                300,
+                Some(increment),
+                40,
+                7,
+            )
+            .unwrap();
         assert_eq!(renew.cov_increment, Some(increment));
     }
     #[test]
@@ -6752,14 +6818,7 @@ mod bacnet_priority_station_wal_tests {
             array_index: None,
         };
         let subscribe = runtime
-            .begin_bacnet_client_cov(
-                key.clone(),
-                CovOperation::Subscribe,
-                true,
-                300,
-                10,
-                7,
-            )
+            .begin_bacnet_client_cov(key.clone(), CovOperation::Subscribe, true, 300, 10, 7)
             .unwrap();
 
         assert_eq!(
@@ -6790,12 +6849,13 @@ mod bacnet_priority_station_wal_tests {
             .fail_bacnet_client_cov("driver-b", failed.request_id, "remote_reject", 7)
             .unwrap();
         let failed_snapshot = runtime.bacnet_client_cov_snapshot(&failed_key).unwrap();
-        assert_eq!(failed_snapshot.state, crate::bacnet_client_cov::CovState::Failed);
+        assert_eq!(
+            failed_snapshot.state,
+            crate::bacnet_client_cov::CovState::Failed
+        );
         assert_eq!(failed_snapshot.last_error.as_deref(), Some("remote_reject"));
     }
-
 }
-
 
 #[cfg(test)]
 mod bacnet_client_cov_station_wal_tests {
@@ -6803,8 +6863,14 @@ mod bacnet_client_cov_station_wal_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn wal_path() -> std::path::PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("avic-station-client-cov-{}-{nonce}.wal", std::process::id()))
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "avic-station-client-cov-{}-{nonce}.wal",
+            std::process::id()
+        ))
     }
 
     fn key() -> CovKey {
@@ -6830,15 +6896,20 @@ mod bacnet_client_cov_station_wal_tests {
         {
             let mut runtime = StationRuntime::new("station-client-cov-wal", 3).unwrap();
             assert_eq!(runtime.attach_bacnet_client_cov_journal(&path).unwrap(), 0);
-            runtime.begin_bacnet_client_cov(
-                key(), CovOperation::Subscribe, true, 300, 10, 4,
-            ).unwrap();
+            runtime
+                .begin_bacnet_client_cov(key(), CovOperation::Subscribe, true, 300, 10, 4)
+                .unwrap();
         }
         let mut recovered = StationRuntime::new("station-client-cov-wal", 8).unwrap();
-        assert_eq!(recovered.attach_bacnet_client_cov_journal(&path).unwrap(), 1);
+        assert_eq!(
+            recovered.attach_bacnet_client_cov_journal(&path).unwrap(),
+            1
+        );
         let snapshot = recovered.bacnet_client_cov_snapshot(&key()).unwrap();
         assert_eq!(snapshot.state, crate::bacnet_client_cov::CovState::Failed);
-        let commands = recovered.restart_bacnet_client_cov("driver-1", 20, 11).unwrap();
+        let commands = recovered
+            .restart_bacnet_client_cov("driver-1", 20, 11)
+            .unwrap();
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].operation, CovOperation::Subscribe);
         assert_eq!(commands[0].station_generation, 8);
@@ -6853,17 +6924,29 @@ mod bacnet_client_cov_station_wal_tests {
             let mut runtime = StationRuntime::new("station-client-cov-cancel", 3).unwrap();
             runtime.attach_bacnet_client_cov_journal(&path).unwrap();
             let increment = crate::bacnet_client_cov::CovIncrement::new(0.25).unwrap();
-            let subscribe = runtime.begin_bacnet_client_cov_with_increment(
-                key(), CovOperation::Subscribe, true, 300, Some(increment), 10, 4,
-            ).unwrap();
-            runtime.acknowledge_bacnet_client_cov("driver-1", subscribe.request_id, 20, 4).unwrap();
-            runtime.begin_bacnet_client_cov(
-                key(), CovOperation::Unsubscribe, true, 0, 30, 4,
-            ).unwrap();
+            let subscribe = runtime
+                .begin_bacnet_client_cov_with_increment(
+                    key(),
+                    CovOperation::Subscribe,
+                    true,
+                    300,
+                    Some(increment),
+                    10,
+                    4,
+                )
+                .unwrap();
+            runtime
+                .acknowledge_bacnet_client_cov("driver-1", subscribe.request_id, 20, 4)
+                .unwrap();
+            runtime
+                .begin_bacnet_client_cov(key(), CovOperation::Unsubscribe, true, 0, 30, 4)
+                .unwrap();
         }
         let mut recovered = StationRuntime::new("station-client-cov-cancel", 8).unwrap();
         recovered.attach_bacnet_client_cov_journal(&path).unwrap();
-        let commands = recovered.restart_bacnet_client_cov("driver-1", 40, 11).unwrap();
+        let commands = recovered
+            .restart_bacnet_client_cov("driver-1", 40, 11)
+            .unwrap();
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].operation, CovOperation::Unsubscribe);
         assert_eq!(commands[0].cov_increment, None);
@@ -6872,7 +6955,6 @@ mod bacnet_client_cov_station_wal_tests {
         cleanup(&path);
     }
 }
-
 
 #[cfg(test)]
 mod bacnet_network_port_runtime_tests {
@@ -6923,8 +7005,7 @@ mod bacnet_network_port_runtime_tests {
             ip_port(id, "ip/uplink", 100),
             mstp_port(id, "mstp/floor-1", 200),
         ];
-        let index =
-            build_bacnet_network_port_dispatch_index([(id.into(), ports)]).unwrap();
+        let index = build_bacnet_network_port_dispatch_index([(id.into(), ports)]).unwrap();
 
         assert_eq!(index.len(), 2);
         assert_eq!(
@@ -7140,14 +7221,7 @@ mod bacnet_cov_poll_transition_tests {
         runtime.station_model = Some(station_with_cov_point(false));
         let key = cov_key();
         let subscribe = runtime
-            .begin_bacnet_client_cov(
-                key.clone(),
-                CovOperation::Subscribe,
-                true,
-                300,
-                10,
-                4,
-            )
+            .begin_bacnet_client_cov(key.clone(), CovOperation::Subscribe, true, 300, 10, 4)
             .unwrap();
         assert!(runtime.bacnet_cov_poll_suppressed_points.is_empty());
 
@@ -7164,14 +7238,7 @@ mod bacnet_cov_poll_transition_tests {
         );
 
         let renew = runtime
-            .begin_bacnet_client_cov(
-                key,
-                CovOperation::Renew,
-                true,
-                300,
-                30,
-                4,
-            )
+            .begin_bacnet_client_cov(key, CovOperation::Renew, true, 300, 30, 4)
             .unwrap();
         runtime
             .fail_bacnet_client_cov("bacnet-driver", renew.request_id, "timeout", 4)
@@ -7184,14 +7251,7 @@ mod bacnet_cov_poll_transition_tests {
         let mut runtime = StationRuntime::new("station-cov-poll", 3).unwrap();
         runtime.station_model = Some(station_with_cov_point(true));
         let subscribe = runtime
-            .begin_bacnet_client_cov(
-                cov_key(),
-                CovOperation::Subscribe,
-                true,
-                300,
-                10,
-                4,
-            )
+            .begin_bacnet_client_cov(cov_key(), CovOperation::Subscribe, true, 300, 10, 4)
             .unwrap();
         runtime
             .acknowledge_bacnet_client_cov("bacnet-driver", subscribe.request_id, 20, 4)
