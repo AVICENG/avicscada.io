@@ -1619,6 +1619,7 @@ impl BacnetServerRuntimeDispatcher {
         }));
 
         let snapshot_store = store.clone();
+        let snapshot_resources = resources.clone();
         let snapshot_device = self.device.clone();
         self.file_snapshot = Some(Box::new(move |object| {
             let descriptor = snapshot_device
@@ -1627,10 +1628,31 @@ impl BacnetServerRuntimeDispatcher {
                 .values()
                 .find(|descriptor| descriptor.id == object)
                 .ok_or_else(|| "BACnet File descriptor not found".to_owned())?;
-            snapshot_store
-                .load(&descriptor.file)
-                .map(|committed| committed.snapshot)
-                .map_err(|error| format!("Station FileStore load failed: {:?}", error))
+            let resource = snapshot_resources
+                .load(
+                    &descriptor.file.station_id,
+                    &descriptor.file.file_id,
+                    descriptor.file.generation,
+                )
+                .map_err(|error| format!("canonical Station file load failed: {error:?}"))?;
+            let projected = match snapshot_store.load(&descriptor.file) {
+                Ok(projected) => projected,
+                Err(StationBacnetFileStoreError::NotFound) => {
+                    snapshot_store
+                        .provision_from_station_resource(&snapshot_resources, descriptor.clone())
+                        .map_err(|error| format!("Station File projection provision failed: {error:?}"))?;
+                    snapshot_store
+                        .load(&descriptor.file)
+                        .map_err(|error| format!("Station File projection load failed: {error:?}"))?
+                }
+                Err(error) => return Err(format!("Station FileStore load failed: {error:?}")),
+            };
+            if projected.snapshot.content_revision != resource.revision
+                || projected.snapshot.stream_data.as_ref() != Some(&resource.content)
+            {
+                return Err("Station File projection is stale relative to canonical Station resource".to_owned());
+            }
+            Ok(projected.snapshot)
         }));
 
         let commit_registry = std::sync::Arc::clone(&registry);
