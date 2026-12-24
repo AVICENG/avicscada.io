@@ -416,6 +416,28 @@ mod tests {
         assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
         assert_eq!(replay[0].lifetime_seconds, 0);
     }
+    #[test]
+    fn invoke_id_pool_uses_all_values_without_reusing_pending_ids() {
+        let mut registry = CovRegistry::default();
+        let mut ids = std::collections::BTreeSet::new();
+        let mut commands = Vec::with_capacity(MAX_SUBSCRIPTIONS);
+
+        for process_identifier in 0..MAX_SUBSCRIPTIONS as u32 {
+            let mut subscription_key = key();
+            subscription_key.process_identifier = process_identifier;
+            let command = registry
+                .subscribe(subscription_key, true, 300, 0, 7, 3)
+                .unwrap();
+            assert!(ids.insert(command.invoke_id), "invoke ID reused while pending");
+            commands.push(command);
+        }
+
+        assert_eq!(ids.len(), 256);
+        assert_eq!(commands.first().unwrap().invoke_id, 1);
+        assert_eq!(commands.last().unwrap().invoke_id, 0);
+        assert_eq!(registry.pending.len(), MAX_SUBSCRIPTIONS);
+    }
+
     #[test] fn timeout_becomes_failed_and_property_reference_is_validated() {
         let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
         r.tick(REQUEST_TIMEOUT_MS, 7, 3);
