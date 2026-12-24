@@ -10,10 +10,18 @@ use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetServerDevice, BacnetServerFileAccessMethod, BacnetServerFileBinding,
     BacnetServerFileDescriptor,
 };
+use crate::station_file_resource::MAX_STATION_FILE_CONTENT_BYTES;
 use serde::{Deserialize, Serialize};
 
-/// Niagara FileHandler rejects stream counts above Java's signed int range.
-pub const BACNET_FILE_MAX_TRANSFER_OCTETS: usize = i32::MAX as usize;
+/// A single BACnet stream transfer is bounded by both Niagara's signed-int
+/// limit and the canonical Station FileStore resource limit. This keeps a
+/// valid protocol request from producing a value the Station cannot commit.
+pub const BACNET_FILE_MAX_TRANSFER_OCTETS: usize =
+    if (i32::MAX as usize) < MAX_STATION_FILE_CONTENT_BYTES {
+        i32::MAX as usize
+    } else {
+        MAX_STATION_FILE_CONTENT_BYTES
+    };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -288,6 +296,9 @@ pub fn commit_write_file(
                 .checked_add(file_data.len())
                 .ok_or(BacnetFileTransferError::TransferTooLarge)?;
             let next_len = current.len().max(end);
+            if next_len > MAX_STATION_FILE_CONTENT_BYTES {
+                return Err(BacnetFileTransferError::TransferTooLarge);
+            }
             let mut next_bytes = current.clone();
             if end > next_bytes.len() {
                 next_bytes.resize(end, 0);
@@ -364,6 +375,12 @@ pub fn prepare_write_file(
                 .ok_or(BacnetFileTransferError::InvalidSnapshot)?;
             if start > current.len() {
                 return Err(BacnetFileTransferError::InvalidRange);
+            }
+            let end = start
+                .checked_add(file_data.len())
+                .ok_or(BacnetFileTransferError::TransferTooLarge)?;
+            if end.max(current.len()) > MAX_STATION_FILE_CONTENT_BYTES {
+                return Err(BacnetFileTransferError::TransferTooLarge);
             }
             if file.read_only {
                 return Err(BacnetFileTransferError::ReadOnly);
