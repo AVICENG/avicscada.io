@@ -41,7 +41,8 @@ if(TARGET bacnet-stack)
     "ports/linux/termios2\\.h")
   set_property(TARGET bacnet-stack PROPERTY SOURCES "${_bacnet_stack_sources}")
   target_sources(bacnet-stack PRIVATE
-    "${bacnet_stack_SOURCE_DIR}/src/bacnet/datalink/dlmstp.c")
+    "${bacnet_stack_SOURCE_DIR}/src/bacnet/datalink/dlmstp.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mstp/dlmstp_cleanup_compat.c")
 endif()
 
 # Build the IP and MS/TP protocol components into the single BACnet worker.
@@ -107,8 +108,7 @@ add_library(avic_bacnet_mstp_serial_hal STATIC src/mstp/mstp_serial_hal.c)
 target_include_directories(avic_bacnet_mstp_serial_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp)
 target_link_libraries(avic_bacnet_mstp_serial_hal PUBLIC avic_bacnet_mstp_config)
 add_library(avic_bacnet_mstp_dlmstp_port STATIC
-  src/mstp/mstp_dlmstp_port.c
-  src/mstp/dlmstp_cleanup_compat.c)
+  src/mstp/mstp_dlmstp_port.c)
 target_include_directories(avic_bacnet_mstp_dlmstp_port PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp
   ${bacnet_stack_SOURCE_DIR}/src)
@@ -264,8 +264,7 @@ if(BUILD_TESTING)
     COMMAND avic-bacnet-object-type-metadata-tests)
 
   add_executable(avic-bacnet-segmented-ack-tests
-    tests/test_bacnet_segmented_ack.c
-    src/mstp/dlmstp_cleanup_compat.c)
+    tests/test_bacnet_segmented_ack.c)
   target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE
     ${bacnet_stack_SOURCE_DIR}/src)
   target_link_libraries(avic-bacnet-segmented-ack-tests PRIVATE
