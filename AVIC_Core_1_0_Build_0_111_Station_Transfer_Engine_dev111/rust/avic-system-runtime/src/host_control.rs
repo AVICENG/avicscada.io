@@ -3973,6 +3973,34 @@ fn bacnet_priority_write_value(
         value,
     })
 }
+/// Revalidate the complete command contract against the latest Station
+/// snapshot immediately before the C Worker write. The caller must first prove
+/// that any current owner is the exact durable owner for this command.
+#[allow(clippy::too_many_arguments)]
+fn admit_final_bacnet_point_command(
+    request: &CommandRequest,
+    lease: &AccessLease,
+    arbitration: &ArbitrationSnapshot,
+    point: &crate::command_admission::PointContract,
+    trusted_priority: CommandPriority,
+    bacnet_priority: u64,
+    now_ns: u64,
+    is_relinquish: bool,
+) -> Result<crate::command_admission::AdmittedCommand, crate::command_admission::AdmissionFailure> {
+    let arbitration_without_verified_self_owner = ArbitrationSnapshot {
+        active_generation: arbitration.active_generation,
+        active_fencing_epoch: arbitration.active_fencing_epoch,
+        owner: None,
+    };
+    if is_relinquish {
+        admit_command(request, Some(lease), &arbitration_without_verified_self_owner,
+            point, trusted_priority, now_ns)
+    } else {
+        admit_bacnet_command(request, Some(lease), &arbitration_without_verified_self_owner,
+            point, trusted_priority, bacnet_priority, now_ns)
+    }
+}
+
 // This low-level step deliberately receives each validated scope and transition explicitly.
 #[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_write_command_once(
@@ -4763,38 +4791,20 @@ fn run_bacnet_point_write_command_once(
             return Err("bacnet_write_station_binding_changed_before_dispatch");
         }
 
-        // Re-run the complete LEASE → ARB → VALID gate against the latest
-        // Station-owned Point contract immediately before physical dispatch.
-        // In particular, quality, freshness and interlock inputs may have
-        // changed after the initial admission. The current durable owner was
-        // matched above to this exact command, so remove only that self-owner
-        // from the arbitration view; do not relax generation or epoch fencing.
-        let final_arbitration_for_admission = crate::command_admission::ArbitrationSnapshot {
-            active_generation: final_arbitration.active_generation,
-            active_fencing_epoch: final_arbitration.active_fencing_epoch,
-            owner: None,
-        };
-        let final_admission = if is_relinquish {
-            crate::command_admission::admit_command(
-                &command_request,
-                Some(&admission.lease),
-                &final_arbitration_for_admission,
-                &final_point.contract,
-                admission.trusted_priority,
-                dispatch_now_ns,
-            )
-        } else {
-            crate::command_admission::admit_bacnet_command(
-                &command_request,
-                Some(&admission.lease),
-                &final_arbitration_for_admission,
-                &final_point.contract,
-                admission.trusted_priority,
-                priority,
-                dispatch_now_ns,
-            )
-        };
-        final_admission.map_err(|_| "bacnet_point_command_final_admission_denied")?;
+        // The durable owner was matched above to this exact command. Re-run
+        // LEASE → ARB → VALID using the latest Station Point snapshot; the
+        // helper removes only that verified self-owner from arbitration.
+        admit_final_bacnet_point_command(
+            &command_request,
+            &admission.lease,
+            &final_arbitration,
+            &final_point.contract,
+            admission.trusted_priority,
+            priority,
+            dispatch_now_ns,
+            is_relinquish,
+        )
+        .map_err(|_| "bacnet_point_command_final_admission_denied")?;
 
         run_bacnet_point_worker_write_command(
             supervisor,
@@ -7700,6 +7710,59 @@ impl HostControlRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_bacnet_admission_rejects_latest_station_contract_changes_before_dispatch() {
+        let request = CommandRequest {
+            command_id: "cmd-final".into(), principal_id: "operator-1".into(),
+            station_id: "station-1".into(), point_id: "ahu.fan.enable".into(),
+            operation: CommandOperation::Write, generation: 7, fencing_epoch: 3,
+            value: CommandValue::Boolean(true), deadline_ns: 900,
+        };
+        let lease = AccessLease {
+            lease_id: "lease-final".into(), principal_id: "operator-1".into(),
+            station_id: "station-1".into(),
+            point_scope: ["ahu.fan.enable".into()].into_iter().collect(),
+            operations: [CommandOperation::Write].into_iter().collect(),
+            allowed_bacnet_priorities: (1..=16).collect(), expires_at_ns: 1_000,
+            revoked: false,
+        };
+        let arbitration = ArbitrationSnapshot {
+            active_generation: 7, active_fencing_epoch: 3,
+            owner: Some(crate::command_admission::CommandOwner {
+                command_id: "cmd-final".into(), principal_id: "operator-1".into(),
+                priority: CommandPriority::Operator,
+            }),
+        };
+        let good = PointContract {
+            data_type: crate::command_admission::PointDataType::Boolean,
+            writable: true, quality_good: true, fresh: true,
+            interlocks_permissive: true, minimum: None, maximum: None,
+        };
+        assert!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
+            &good, CommandPriority::Operator, 16, 100, false).is_ok());
+
+        let mut changed = good;
+        changed.quality_good = false;
+        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
+            &changed, CommandPriority::Operator, 16, 100, false).unwrap_err().reason,
+            crate::command_admission::AdmissionDenial::PointQualityNotGood);
+
+        changed = good;
+        changed.fresh = false;
+        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
+            &changed, CommandPriority::Operator, 16, 100, false).unwrap_err().reason,
+            crate::command_admission::AdmissionDenial::PointStale);
+
+        changed = good;
+        changed.interlocks_permissive = false;
+        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
+            &changed, CommandPriority::Operator, 16, 100, false).unwrap_err().reason,
+            crate::command_admission::AdmissionDenial::InterlockNotPermissive);
+        assert_eq!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
+            &changed, CommandPriority::Operator, 16, 100, true).unwrap_err().reason,
+            crate::command_admission::AdmissionDenial::InterlockNotPermissive);
+    }
 
     #[test]
     fn driver_instance_stop_is_restricted_to_bacnet_protocols() {
