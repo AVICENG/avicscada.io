@@ -183,19 +183,29 @@ impl HostControlPendingRequest {
             return Ok(None);
         };
         let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "invalid Host BACnet batch result")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Host BACnet batch result",
+            )
         })?;
         let results = envelope
             .get("results")
             .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "BACnet batch results missing"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "BACnet batch results missing")
+            })?;
         let mut decoded = Vec::with_capacity(results.len());
         for result in results {
             let object = result.as_object().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "BACnet batch item must be an object")
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "BACnet batch item must be an object",
+                )
             })?;
             match (object.get("ok"), object.get("error")) {
-                (Some(value), None) if value != &serde_json::Value::Bool(false) && !value.is_null() => {
+                (Some(value), None)
+                    if value != &serde_json::Value::Bool(false) && !value.is_null() =>
+                {
                     decoded.push(Ok(value.clone()));
                 }
                 (Some(serde_json::Value::Bool(false)), None) => {
@@ -206,11 +216,19 @@ impl HostControlPendingRequest {
                     decoded.push(Err(reason.clone()));
                     break;
                 }
-                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid BACnet batch item outcome")),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid BACnet batch item outcome",
+                    ))
+                }
             }
         }
         if decoded.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "empty BACnet batch result"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "empty BACnet batch result",
+            ));
         }
         Ok(Some(decoded))
     }
@@ -363,7 +381,10 @@ impl HostControlClient {
             return Err(HostControlSubmitError::InvalidPayload);
         }
         let mut ids = std::collections::BTreeSet::new();
-        if requests.iter().any(|request| !ids.insert(request.request_id.clone())) {
+        if requests
+            .iter()
+            .any(|request| !ids.insert(request.request_id.clone()))
+        {
             return Err(HostControlSubmitError::InvalidPayload);
         }
         self.submit_internal(move |supervisor, table, deps| {
@@ -1615,7 +1636,10 @@ mod tests {
                     .to_vec(),
             ))
             .unwrap();
-        let results = pending.try_wait_bacnet_point_write_batch().unwrap().unwrap();
+        let results = pending
+            .try_wait_bacnet_point_write_batch()
+            .unwrap()
+            .unwrap();
         assert_eq!(
             results,
             vec![
@@ -1697,9 +1721,10 @@ mod tests {
             Err(HostControlSubmitError::InvalidPayload)
         ));
         assert!(matches!(
-            client.submit_bacnet_point_write_batch_for_principal(vec![
-                make_request("array-target", 0),
-            ]),
+            client.submit_bacnet_point_write_batch_for_principal(vec![make_request(
+                "array-target",
+                0
+            )]),
             Err(HostControlSubmitError::InvalidPayload)
         ));
         assert!(client
