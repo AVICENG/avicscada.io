@@ -676,6 +676,7 @@ static void test_router_route_lifetime_refresh_and_expiry(void)
     avic_bacnet_network_layer_set_time(&layer, 30000u);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 302u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    layer.routes[0].last_update_ms = 39000u; /* Keep DNET 301 alive. */
     layer.routes[1].router_status = AVIC_BACNET_ROUTER_BUSY;
     layer.routes[1].busy_until_ms = 60000u;
     layer.pending[0].destination_network = 302u;
@@ -689,10 +690,20 @@ static void test_router_route_lifetime_refresh_and_expiry(void)
     assert(layer.pending_count == 1u);
     assert(layer.discovery_count == 1u);
     assert(capture.sends == 1u);
-    assert(capture.last_npdu_length >= 4u);
-    assert(capture.last_npdu[1] == NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
-    assert(capture.last_npdu[2] == 0x01u &&
-        capture.last_npdu[3] == 0x2eu); /* DNET 302 */
+    BACNET_NPDU_DATA decoded;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    memset(&decoded, 0, sizeof(decoded));
+    memset(&decoded_destination, 0, sizeof(decoded_destination));
+    memset(&decoded_source, 0, sizeof(decoded_source));
+    int decoded_length = bacnet_npdu_decode(capture.last_npdu,
+        capture.last_npdu_length, &decoded_destination, &decoded_source,
+        &decoded);
+    assert(decoded_length > 0);
+    assert(decoded.network_layer_message != 0u);
+    assert(decoded.network_message_type ==
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(capture.last_npdu[decoded_length] == 0x01u &&
+        capture.last_npdu[decoded_length + 1] == 0x2eu); /* DNET 302 */
 }
 
 static void test_disabled_local_network_cannot_be_shadowed_by_route(void)
