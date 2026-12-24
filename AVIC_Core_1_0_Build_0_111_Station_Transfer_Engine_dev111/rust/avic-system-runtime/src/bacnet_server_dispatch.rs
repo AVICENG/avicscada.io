@@ -1510,7 +1510,10 @@ impl BacnetServerRuntimeDispatcher {
             if projected.snapshot.content_revision != resource.revision
                 || projected.snapshot.stream_data.as_ref() != Some(&resource.content)
             {
-                return Err("Station File projection is stale relative to canonical Station resource".to_owned());
+                return Err(
+                    "Station File projection is stale relative to canonical Station resource"
+                        .to_owned(),
+                );
             }
             Ok(projected.snapshot)
         }));
@@ -1592,7 +1595,9 @@ impl BacnetServerRuntimeDispatcher {
         mut self,
         store: StationBacnetFileStore,
         resources: avic_engineering_core::station_file_resource::StationFileResourceStore,
-        registry: std::sync::Arc<std::sync::RwLock<crate::bacnet_peer_registry::BacnetPeerRegistry>>,
+        registry: std::sync::Arc<
+            std::sync::RwLock<crate::bacnet_peer_registry::BacnetPeerRegistry>,
+        >,
         now_ms: Now,
         clock: Clock,
     ) -> Self
@@ -1697,7 +1702,9 @@ impl BacnetServerRuntimeDispatcher {
                     clock()
                 };
                 let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
-                    .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
+                    .map_err(|error| {
+                        format!("Station BACnet File transition rejected: {:?}", error)
+                    })?;
                 let committed = atomic_store
                     .commit_atomic_write_with_station_resource(
                         &atomic_resources,
@@ -1707,7 +1714,9 @@ impl BacnetServerRuntimeDispatcher {
                         &plan,
                         candidate,
                     )
-                    .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))?;
+                    .map_err(|error| {
+                        format!("Station BACnet File transaction failed: {:?}", error)
+                    })?;
                 drop(registry_guard);
                 Ok(committed)
             },
