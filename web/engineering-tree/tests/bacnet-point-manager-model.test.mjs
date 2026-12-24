@@ -5,6 +5,7 @@ import {
   BACNET_POINT_MANAGER_COLUMNS,
   bacnetPointManagerColumnIds,
   bacnetPointManagerCanWrite,
+  bacnetPointManagerWithPriorityArrayProbe,
   bacnetPointManagerRow,
 } from "../bacnet-point-manager-model.js";
 
@@ -172,6 +173,30 @@ test("Point Manager write affordance follows the fail-closed Priority_Array stat
   assert.equal(bacnetPointManagerCanWrite({ write_status: "Writable · Priority Array managed" }), true);
   assert.equal(bacnetPointManagerCanWrite({ write_status: "Writable · Priority Array absent" }), true);
   assert.equal(bacnetPointManagerCanWrite(null), false);
+});
+
+
+test("Priority_Array probe never treats an unreadable array as absent", () => {
+  const point = { object_type: 2, object_instance: 7, access: "read_write", property_id: 85 };
+  const failed = bacnetPointManagerWithPriorityArrayProbe(point, {
+    object_type: 2, object_instance: 7, supported: false,
+  });
+  assert.equal(bacnetPointManagerRow(failed, null).write_status, "readonly");
+
+  const present = bacnetPointManagerWithPriorityArrayProbe(point, {
+    object_type: 2, object_instance: 7, supported: true,
+  });
+  assert.equal(
+    bacnetPointManagerRow(present, null).write_status,
+    "Disabled · Priority Array in use",
+  );
+  assert.equal(
+    bacnetPointManagerWithPriorityArrayProbe(point, {
+      object_type: 2, object_instance: 8, supported: true,
+    }),
+    point,
+    "a probe for another object must not be applied",
+  );
 });
 
 test("unsupported BACnet object types never appear writable in the Point Manager", () => {
