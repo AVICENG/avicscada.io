@@ -1517,6 +1517,63 @@ mod tests {
                 next_session,
             )
             .unwrap();
+        // A staged restart can fail after attaching the new Runtime session
+        // but before ACTIVE is durably committed. Its exact-session rollback
+        // must be able to clear the descriptor while the table is still STOPPED.
+        table
+            .clear_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .clear_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            table
+                .get("install-a", "project-a", "station-a", "instance-a")
+                .unwrap()
+                .state,
+            HostInstanceState::Stopped
+        );
+
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &manifest_sha256,
+                test_data_plane_descriptor("worker-7", 7, 3, "session-third"),
+                point_bindings.clone(),
+            )
+            .unwrap();
+        let mut final_session =
+            test_active_runtime_session("worker-7", 7, "session-third");
+        final_session.runtime_generation = 3;
+        final_session.epoch = 3;
+        final_session.data_plane_descriptor =
+            test_data_plane_descriptor("worker-7", 7, 3, "session-third");
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                final_session,
+            )
+            .unwrap();
         table
             .transition(
                 "install-a",
