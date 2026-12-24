@@ -451,6 +451,42 @@ impl HostStationRuntimeControlAdapter {
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
+    fn begin_bacnet_client_cov(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        self.client.with_station_runtime(self.timeout, move |runtime| {
+            runtime.begin_bacnet_client_cov(
+                key, operation, confirmed, lifetime_seconds, now_monotonic_ms, worker_epoch,
+            )
+        }).map_err(|_| "station_runtime_bacnet_client_cov_begin_failed")?
+            .map_err(|_| "station_runtime_bacnet_client_cov_begin_rejected")
+    }
+
+    fn acknowledge_bacnet_client_cov(
+        &self, request_id: u8, now_monotonic_ms: u64, worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        self.client.with_station_runtime(self.timeout, move |runtime| {
+            runtime.acknowledge_bacnet_client_cov(request_id, now_monotonic_ms, worker_epoch)
+        }).map_err(|_| "station_runtime_bacnet_client_cov_ack_failed")?
+            .map_err(|_| "station_runtime_bacnet_client_cov_ack_rejected")
+    }
+
+    fn fail_bacnet_client_cov(
+        &self, request_id: u8, reason: &str, worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        let reason = reason.to_owned();
+        self.client.with_station_runtime(self.timeout, move |runtime| {
+            runtime.fail_bacnet_client_cov(request_id, &reason, worker_epoch)
+        }).map_err(|_| "station_runtime_bacnet_client_cov_failure_failed")?
+            .map_err(|_| "station_runtime_bacnet_client_cov_failure_rejected")
+    }
+
     fn point_snapshot_page(
         &self,
         point_ids: Vec<String>,
