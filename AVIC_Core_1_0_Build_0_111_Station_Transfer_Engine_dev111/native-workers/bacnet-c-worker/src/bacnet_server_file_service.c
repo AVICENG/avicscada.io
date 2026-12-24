@@ -83,6 +83,7 @@ static void handle_file_request(
     int dispatch_status;
     int encoded_length;
     if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            source->net, source->adr, source->len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port)) {
         return;
     }
@@ -182,6 +183,7 @@ static void handler_read_range_rust(
     size_t max_response_length;
 
     if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            source->net, source->adr, source->len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port)) return;
     max_response_length = service_data->max_resp > 0
         ? (size_t)service_data->max_resp : (size_t)MAX_APDU;
@@ -317,6 +319,7 @@ static void handler_read_property_rust(
     int apdu_length = 0, value_length = -1, status;
     size_t apdu_capacity;
     if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            source->net, source->adr, source->len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port)) return;
     if (!active_publisher || !service_request || !service_length ||
         service_data->segmented_message) {
@@ -431,6 +434,7 @@ static void handler_read_property_multiple_rust(
     int status;
 
     if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            source->net, source->adr, source->len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     max_response = service_data->max_resp > 0
@@ -837,6 +841,7 @@ static void handler_write_property_rust(
     int cache_status = 0;
     int decoded_length, response_length = 0;
     if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            source->net, source->adr, source->len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0 ||
@@ -1077,6 +1082,7 @@ static void handler_write_property_multiple_rust(
     uint8_t response_apdu[32];
     int response_length = 0;
     if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            source->net, source->adr, source->len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0 ||
