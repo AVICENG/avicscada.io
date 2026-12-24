@@ -197,7 +197,6 @@ impl StationBacnetFileStore {
         if resource.read_only != descriptor.read_only
             || resource.revision != descriptor.content_revision
             || resource.content.len() as u64 != descriptor.file_size
-            || resource.name != descriptor.object_name
         {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
@@ -243,10 +242,7 @@ impl StationBacnetFileStore {
                     "canonical Station file load failed: {error:?}"
                 ))
             })?;
-        if canonical.revision == expected_content_revision {
-            // Normal path: FileStore commits bytes + descriptor + audit, then
-            // the canonical resource is advanced using its own revision CAS.
-        } else if canonical.revision == candidate.snapshot.content_revision
+        if canonical.revision == candidate.snapshot.content_revision
             && candidate.snapshot.stream_data.as_ref() == Some(&canonical.content)
         {
             // Recovery after a crash following the Station resource commit.
@@ -261,20 +257,42 @@ impl StationBacnetFileStore {
                 expected: expected_content_revision,
                 actual: projected.snapshot.content_revision,
             });
-        } else {
+        }
+        if canonical.revision != expected_content_revision {
             return Err(StationBacnetFileStoreError::StaleContentRevision {
                 expected: expected_content_revision,
                 actual: canonical.revision,
             });
         }
 
-        let committed = self.commit_atomic_write(
-            principal,
-            object,
-            expected_content_revision,
-            plan,
-            candidate,
-        )?;
+        // If the process stopped after the audited FileStore commit but before
+        // the canonical Station update, detect that exact candidate and finish
+        // the second half instead of attempting a second CAS.
+        let committed = match self.load(binding) {
+            Ok(projected)
+                if projected.snapshot.content_revision == candidate.snapshot.content_revision
+                    && projected.snapshot.stream_data == candidate.snapshot.stream_data
+                    && projected.descriptor == candidate.descriptor =>
+            {
+                projected
+            }
+            Ok(projected) if projected.snapshot.content_revision == expected_content_revision => {
+                self.commit_atomic_write(
+                    principal,
+                    object,
+                    expected_content_revision,
+                    plan,
+                    candidate,
+                )?
+            }
+            Ok(projected) => {
+                return Err(StationBacnetFileStoreError::StaleContentRevision {
+                    expected: expected_content_revision,
+                    actual: projected.snapshot.content_revision,
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let bytes = committed
             .snapshot
             .stream_data
