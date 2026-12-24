@@ -7232,10 +7232,8 @@ mod tests {
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             if request.get("operation").and_then(serde_json::Value::as_str)
                 != Some("stop_driver_instance")
-                || request
-                    .pointer("/payload/driver_instance_id")
-                    .and_then(serde_json::Value::as_str)
-                    != Some("driver-bacnet")
+                || request.pointer("/payload/driver_instance_id")
+                    .and_then(serde_json::Value::as_str) != Some("driver-bacnet")
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -7272,10 +7270,7 @@ mod tests {
         )
         .expect("Supervisor must confirm BACnet Worker Stop");
 
-        assert_eq!(
-            result.get("state").and_then(serde_json::Value::as_str),
-            Some("stopped")
-        );
+        assert_eq!(result.get("state").and_then(serde_json::Value::as_str), Some("stopped"));
         assert_eq!(
             result.get("worker_id").and_then(serde_json::Value::as_str),
             Some("worker-bacnet")
