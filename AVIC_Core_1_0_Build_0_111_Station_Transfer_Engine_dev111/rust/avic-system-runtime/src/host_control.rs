@@ -10672,9 +10672,22 @@ impl HostControlRequest {
                             };
                             audit("requested", "requested")?;
                             let worker_id = driver.prepared.spec.id.clone();
+                            let active = driver
+                                .active_session
+                                .as_ref()
+                                .ok_or("driver_instance_active_session_missing")?;
                             let binding = supervisor
                                 .runtime_binding(&worker_id)
                                 .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                            if binding.generation != active.runtime_generation
+                                || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+                                || active.worker_id() != worker_id
+                                || active.station_id() != station_id
+                                || active.driver_instance_id() != driver_instance_id
+                            {
+                                return Err("bacnet_cov_worker_binding_mismatch");
+                            }
+                            let worker_epoch = active.epoch;
                             let station_request = deps.runtime_client.begin_bacnet_client_cov(
                                 crate::bacnet_client_cov::CovKey {
                                     driver_instance_id: driver_instance_id.clone(),
@@ -10700,7 +10713,7 @@ impl HostControlRequest {
                                 u32::try_from(lifetime_seconds)
                                     .map_err(|_| "bacnet_cov_lifetime_invalid")?,
                                 deps.runtime_client.monotonic_now_ms()?,
-                                binding.generation,
+                                worker_epoch,
                             )?;
                             let station_request_id = u64::from(station_request.request_id);
                             let mut worker_payload = serde_json::json!({
@@ -10747,7 +10760,7 @@ impl HostControlRequest {
                                         &driver_instance_id,
                                         station_request.request_id,
                                         error,
-                                        binding.generation,
+                                        worker_epoch,
                                     );
                                     let audit_failure = audit("failed", "failed");
                                     match (station_failure, audit_failure) {
@@ -10836,9 +10849,22 @@ impl HostControlRequest {
                                 return Ok(result);
                             }
                             let worker_id = driver.prepared.spec.id.clone();
+                            let active = driver
+                                .active_session
+                                .as_ref()
+                                .ok_or("driver_instance_active_session_missing")?;
                             let binding = supervisor
                                 .runtime_binding(&worker_id)
                                 .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                            if binding.generation != active.runtime_generation
+                                || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+                                || active.worker_id() != worker_id
+                                || active.station_id() != station_id
+                                || active.driver_instance_id() != driver_instance_id
+                            {
+                                return Err("bacnet_cov_worker_binding_mismatch");
+                            }
+                            let worker_epoch = active.epoch;
                             let station_request_id = u8::try_from(request_id)
                                 .map_err(|_| "bacnet_cov_request_id_invalid")?;
                             let station_transition = if state == "acknowledged" {
@@ -10846,7 +10872,7 @@ impl HostControlRequest {
                                     &driver_instance_id,
                                     station_request_id,
                                     deps.runtime_client.monotonic_now_ms()?,
-                                    binding.generation,
+                                    worker_epoch,
                                 )
                             } else {
                                 let reason = result
@@ -10858,7 +10884,7 @@ impl HostControlRequest {
                                     &driver_instance_id,
                                     station_request_id,
                                     reason,
-                                    binding.generation,
+                                    worker_epoch,
                                 )
                             };
                             station_transition?;
