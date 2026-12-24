@@ -24,6 +24,8 @@ pub struct BacnetFileExportMetadata {
     pub file_name: String,
     /// FileType is supplied by the Station file service; never guessed by extension.
     pub file_type: String,
+    /// FileSize is the canonical Station resource byte length.
+    pub file_size: u64,
     /// LastModified is Unix time in milliseconds from the Station file service.
     pub last_modified_unix_ms: Option<i64>,
 }
@@ -46,6 +48,8 @@ impl BacnetFileExportMetadata {
             file_ord: resource.file_ord.clone(),
             file_name: resource.name.clone(),
             file_type: resource.mime_type.clone(),
+            file_size: u64::try_from(resource.content.len())
+                .map_err(|_| BacnetFileManagerError::InvalidMetadata)?,
             last_modified_unix_ms: None,
         };
         metadata.validate()?;
@@ -80,6 +84,22 @@ pub struct BacnetFileExportRow {
     pub file_size: u64,
     pub last_modified_unix_ms: Option<i64>,
     pub read_only: bool,
+}
+
+
+/// A Niagara File Export Manager discovery row. Unlike an exported row, a
+/// candidate may not yet have a BACnet File object assigned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetFileExportCandidate {
+    pub binding: BacnetServerFileBinding,
+    pub file_ord: String,
+    pub file_name: String,
+    pub file_type: String,
+    pub file_size: u64,
+    pub last_modified_unix_ms: Option<i64>,
+    pub read_only: bool,
+    pub exported_object: Option<BacnetObjectId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +140,68 @@ pub fn next_file_object_instance(
     } else {
         Err(BacnetFileManagerError::InstanceSpaceExhausted)
     }
+}
+
+
+/// Discover Station files in stable File Ord order and annotate existing BACnet
+/// File descriptors. This is the File Export Manager's Learn source: unexported
+/// resources remain visible and can be assigned without duplicating Station data.
+pub fn discover_file_export_candidates(
+    device: &BacnetServerDevice,
+    metadata: &[BacnetFileExportMetadata],
+) -> Result<Vec<BacnetFileExportCandidate>, BacnetFileManagerError> {
+    let mut by_binding = std::collections::BTreeMap::new();
+    for item in metadata {
+        item.validate()?;
+        let key = (
+            item.binding.station_id.as_str(),
+            item.binding.file_id.as_str(),
+        );
+        if by_binding.insert(key, item).is_some() {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+    }
+
+    let mut descriptor_by_binding = std::collections::BTreeMap::new();
+    for descriptor in device.file_descriptors.objects.values() {
+        descriptor
+            .validate()
+            .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+        let key = (
+            descriptor.file.station_id.as_str(),
+            descriptor.file.file_id.as_str(),
+        );
+        if descriptor_by_binding.insert(key, descriptor).is_some() {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+        let item = by_binding
+            .get(&key)
+            .ok_or(BacnetFileManagerError::MissingMetadata)?;
+        if item.binding.generation != descriptor.file.generation {
+            return Err(BacnetFileManagerError::StaleMetadata);
+        }
+    }
+
+    let mut candidates = Vec::with_capacity(metadata.len());
+    for item in metadata {
+        let key = (
+            item.binding.station_id.as_str(),
+            item.binding.file_id.as_str(),
+        );
+        let descriptor = descriptor_by_binding.get(&key);
+        candidates.push(BacnetFileExportCandidate {
+            binding: item.binding.clone(),
+            file_ord: item.file_ord.clone(),
+            file_name: item.file_name.clone(),
+            file_type: item.file_type.clone(),
+            file_size: item.file_size,
+            last_modified_unix_ms: item.last_modified_unix_ms,
+            read_only: descriptor.map_or(item.read_only, |value| value.read_only),
+            exported_object: descriptor.map(|value| value.id),
+        });
+    }
+    candidates.sort_by(|left, right| left.file_ord.cmp(&right.file_ord));
+    Ok(candidates)
 }
 
 /// Build File Export Manager rows from descriptors and Station metadata.
@@ -248,6 +330,7 @@ mod tests {
             file_ord: format!("file:^/{file_id}"),
             file_name: name.into(),
             file_type: "application/octet-stream".into(),
+            file_size: if file_id == "backup-a" { 100 } else { 200 },
             last_modified_unix_ms: Some(1_800_000_000_000),
         }
     }
@@ -272,7 +355,30 @@ mod tests {
         assert_eq!(metadata.file_ord, "station:files/backup-a");
         assert_eq!(metadata.file_name, "backup-2025.bin");
         assert_eq!(metadata.file_type, "application/octet-stream");
+        assert_eq!(metadata.file_size, 6);
         assert_eq!(metadata.last_modified_unix_ms, None);
+    }
+
+ 
+    #[test]
+    fn discovers_unexported_station_files_and_marks_existing_exports() {
+        let device = device();
+        let candidates = discover_file_export_candidates(
+            &device,
+            &[
+                metadata("backup-b", "backup-2026.bin"),
+                metadata("new-file", "new-file.txt"),
+                metadata("backup-a", "backup-2025.bin"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(candidates.len(), 3);
+        assert_eq!(candidates[0].file_ord, "file:^/backup-a");
+        assert_eq!(candidates[0].exported_object.unwrap().instance, 2);
+        assert_eq!(candidates[1].file_ord, "file:^/backup-b");
+        assert_eq!(candidates[1].exported_object.unwrap().instance, 12);
+        assert_eq!(candidates[2].file_ord, "file:^/new-file");
+        assert_eq!(candidates[2].exported_object, None);
     }
 
     #[test]
