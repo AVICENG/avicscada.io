@@ -109,14 +109,14 @@ avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle_at(
     if (written < 0 || (size_t)written >= sizeof(variable))
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     value = getenv(variable);
-    if ((value == NULL || value[0] == '\\0') && port_index == 0u) {
+    if ((value == NULL || value[0] == '\0') && port_index == 0u) {
 #ifdef _WIN32
         value = getenv("AVIC_WORKER_SERIAL_HANDLE");
 #else
         value = getenv("AVIC_WORKER_SERIAL_FD");
 #endif
     }
-    if (value == NULL || value[0] == '\\0')
+    if (value == NULL || value[0] == '\0')
         return AVIC_MSTP_SERIAL_INVALID_HANDLE;
     return avic_mstp_serial_parse_inherited_handle(value, native_handle);
 }
