@@ -265,9 +265,20 @@ static void dispatch_bacnet_network_npdu(
     uint16_t ingress_network = active_receive_network != 0u
         ? active_receive_network
         : (uint16_t)active_network_worker->network_number;
-    active_receive_network = 0u;
+    int mstp_ingress = 0;
+    for (size_t i = 0u; i < active_network_worker->mstp_port_count; ++i) {
+        if (active_network_worker->mstp_ports[i].network_number == ingress_network) {
+            mstp_ingress = 1;
+            break;
+        }
+    }
+    /* Keep ingress identity live while Network Layer delivers the APDU to
+     * service callbacks. They use it to form canonical MS/TP peer identities. */
+    active_receive_network = ingress_network;
+    if (mstp_ingress) source->net = ingress_network;
     dispatch_bacnet_network_npdu_on_port(
         active_network_worker, ingress_network, source, npdu, npdu_length);
+    active_receive_network = 0u;
 }
 static BACNET_ADDRESS active_cov_source;
 static int active_cov_source_valid;
