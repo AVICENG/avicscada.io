@@ -568,12 +568,29 @@ int avic_bacnet_server_rpc_exchange(
 int avic_bacnet_server_peer_endpoint(
     const uint8_t *mac,
     uint8_t mac_length,
+    uint16_t source_network,
+    const uint8_t *source_adr,
+    uint8_t source_adr_length,
     uint16_t ingress_network,
     char endpoint[97],
     uint16_t *port)
 {
-    if (!mac || !endpoint || !port)
+    if (!mac || !endpoint || !port
+        || (source_adr_length != 0u && source_adr == NULL))
         return 0;
+
+    /* A routed NPDU carries the original peer in SNET/SADR. Preserve that
+     * address rather than recording the router's link-layer MAC. */
+    if (source_network != 0u && source_adr_length == 1u) {
+        if (source_adr[0] > 127u || source_network == 0xffffu)
+            return 0;
+        if (snprintf(endpoint, 97, "mstp://%u/%u",
+                (unsigned)source_network, (unsigned)source_adr[0]) <= 0)
+            return 0;
+        *port = 0u;
+        return 1;
+    }
+
     if (mac_length == 6u) {
         if (snprintf(endpoint, 97, "%u.%u.%u.%u",
                 (unsigned)mac[0], (unsigned)mac[1],
@@ -582,10 +599,13 @@ int avic_bacnet_server_peer_endpoint(
         *port = (uint16_t)(((uint16_t)mac[4] << 8) | mac[5]);
         return *port != 0u;
     }
-    if (mac_length == 1u && mac[0] <= 127u
-        && ingress_network != 0u && ingress_network != 0xffffu) {
+    if (mac_length == 1u && mac[0] <= 127u) {
+        uint16_t network = source_network != 0u
+            ? source_network : ingress_network;
+        if (network == 0u || network == 0xffffu)
+            return 0;
         if (snprintf(endpoint, 97, "mstp://%u/%u",
-                (unsigned)ingress_network, (unsigned)mac[0]) <= 0)
+                (unsigned)network, (unsigned)mac[0]) <= 0)
             return 0;
         *port = 0u;
         return 1;
