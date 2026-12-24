@@ -3055,13 +3055,15 @@ async fn change_bacnet_device_ids(
         .session_token
         .clone()
         .ok_or(ApiError::Unauthorized)?;
+    let actor = principal.subject.clone();
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
+    let transaction_id = format!("bacnet-change-device-id-{request_id}");
     let store = command.store.clone();
     let registry = command.registry.clone();
     let batch_timeout_secs = (request.current_device_instances.len() as u64)
-        .saturating_mul(5)
+        .saturating_mul(15)
         .saturating_add(30);
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
@@ -3077,6 +3079,55 @@ async fn change_bacnet_device_ids(
                 "Change Device ID is available only for BACnet drivers",
             ));
         }
+
+        let (_, mut snapshot, _) = store
+            .load_current(&registry)
+            .map_err(|_| ApiError::Unavailable)?
+            .ok_or(ApiError::NotFound)?;
+        let expected_station_generation = store
+            .load_current_station_generation()
+            .map_err(|_| ApiError::Unavailable)?
+            .ok_or(ApiError::NotFound)?;
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|document| {
+                document.project_id == project_id
+                    && document.application_id == application_id
+            })
+            .ok_or(ApiError::NotFound)?;
+        let station = document
+            .stations
+            .iter_mut()
+            .find(|station| station.id == station_id)
+            .ok_or(ApiError::NotFound)?;
+        let driver = station
+            .networks
+            .iter_mut()
+            .flat_map(|network| network.drivers.iter_mut())
+            .find(|driver| driver.id == driver_id)
+            .ok_or(ApiError::NotFound)?;
+        let mut configured_instances = std::collections::BTreeSet::new();
+        for device in &driver.devices {
+            let instance = bacnet_device_instance_from_protocol_address(
+                &device.protocol_address,
+            )
+            .ok_or(ApiError::Conflict)?;
+            if !configured_instances.insert(instance) {
+                return Err(ApiError::Conflict);
+            }
+        }
+        if request
+            .current_device_instances
+            .iter()
+            .any(|instance| !configured_instances.contains(instance))
+        {
+            return Err(ApiError::Conflict);
+        }
+        request
+            .validate_against_station_devices(&configured_instances)
+            .map_err(|_| ApiError::Conflict)?;
+
         let mut probe = serde_json::to_value(&request).map_err(|_| ApiError::Internal)?;
         let object = probe.as_object_mut().ok_or(ApiError::Internal)?;
         object.insert("timeout_ms".to_owned(), serde_json::json!(5_000));
@@ -3091,13 +3142,137 @@ async fn change_bacnet_device_ids(
             serde_json::json!({ "session_token": session_token, "probe": probe }),
             Duration::from_secs(batch_timeout_secs),
         )?;
+        let changed = result
+            .get("result")
+            .and_then(|value| value.get("changed"))
+            .and_then(serde_json::Value::as_array)
+            .ok_or(ApiError::Unavailable)?;
+        if changed.len() != request.current_device_instances.len() {
+            return Err(ApiError::Unavailable);
+        }
+
+        for change in changed {
+            let old_instance = change
+                .get("old_device_instance")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ApiError::Unavailable)?;
+            let new_instance = change
+                .get("new_device_instance")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ApiError::Unavailable)?;
+            let mut matching_device = None;
+            for device in &mut driver.devices {
+                if bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                    == Some(old_instance)
+                {
+                    if matching_device.is_some() {
+                        return Err(ApiError::Conflict);
+                    }
+                    matching_device = Some(device);
+                }
+            }
+            let device = matching_device.ok_or(ApiError::Conflict)?;
+            let next_address = if device.protocol_address.starts_with("device:") {
+                format!("device:{new_instance}")
+            } else if let Some((prefix, _)) =
+                device.protocol_address.rsplit_once("/device-instance/")
+            {
+                format!("{prefix}/device-instance/{new_instance}")
+            } else {
+                return Err(ApiError::Conflict);
+            };
+            device.protocol_address = next_address;
+            device.revision = device.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+
+            for point in &mut station.points {
+                let belongs_to_device = matches!(
+                    &point.owner,
+                    avic_engineering_core::station_model::PointOwner::Physical {
+                        driver_id: point_driver_id,
+                        device_id,
+                        ..
+                    } if point_driver_id == &driver_id && device_id == &device.id
+                );
+                if belongs_to_device {
+                    if let Some(proxy) = point.bacnet_proxy.as_mut() {
+                        if proxy.device_instance == old_instance {
+                            proxy.device_instance = new_instance;
+                            point.revision =
+                                point.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+                        }
+                    }
+                }
+            }
+            for schedule in station
+                .bacnet_schedules
+                .iter_mut()
+                .filter(|item| item.driver_id == driver_id && item.device_instance == old_instance)
+            {
+                schedule.device_instance = new_instance;
+                schedule.revision = schedule.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+            }
+            for calendar in station
+                .bacnet_calendars
+                .iter_mut()
+                .filter(|item| item.driver_id == driver_id && item.device_instance == old_instance)
+            {
+                calendar.device_instance = new_instance;
+                calendar.revision = calendar.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+            }
+            for notification_class in station
+                .bacnet_notification_classes
+                .iter_mut()
+                .filter(|item| item.driver_id == driver_id && item.device_instance == old_instance)
+            {
+                notification_class.device_instance = new_instance;
+                notification_class.revision = notification_class
+                    .revision
+                    .checked_add(1)
+                    .ok_or(ApiError::Conflict)?;
+            }
+            for enrollment in station
+                .bacnet_event_enrollments
+                .iter_mut()
+                .filter(|item| item.driver_id == driver_id && item.device_instance == old_instance)
+            {
+                enrollment.device_instance = new_instance;
+                enrollment.revision = enrollment
+                    .revision
+                    .checked_add(1)
+                    .ok_or(ApiError::Conflict)?;
+            }
+            for trend_log in station
+                .bacnet_trend_logs
+                .iter_mut()
+                .filter(|item| item.driver_id == driver_id && item.device_instance == old_instance)
+            {
+                trend_log.device_instance = new_instance;
+                trend_log.revision = trend_log.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+            }
+        }
+        driver.revision = driver.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+        station.revision = station.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+        document.revision = document.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+        store
+            .commit_with_expected_station_generation(
+                &transaction_id,
+                expected_station_generation,
+                &snapshot,
+                &actor,
+                &registry,
+            )
+            .map_err(|_| ApiError::Conflict)?;
+
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "station_id": station_id,
             "driver_id": driver_id,
             "worker_id": result.get("worker_id"),
             "runtime_generation": result.get("runtime_generation"),
-            "change": result.get("result")
+            "change": result.get("result"),
+            "station_configuration_committed": true
         }))
     });
     match time::timeout(
