@@ -758,6 +758,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_command_owner_transfer_not_configured")
     }
 
+    /// Publish a point-scoped communication loss for a BACnet poll failure.
+    /// Station verifies that every requested Point belongs to this live Worker lane.
+    fn mark_bacnet_poll_points_comm_lost(
+        &self,
+        _worker_id: &str,
+        _point_ids: Vec<String>,
+    ) -> Result<usize, &'static str> {
+        Err("station_runtime_bacnet_poll_quality_transition_not_configured")
+    }
+
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
@@ -4920,6 +4930,11 @@ pub(crate) fn dispatch_bacnet_poll_list(
     if discovery_observation_protocol_for_driver(&driver_id) != Some("bacnet") {
         return Err("bacnet_poll_driver_protocol_mismatch");
     }
+    let worker_id = table
+        .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+        .map(|record| record.prepared.spec.id.clone())
+        .filter(|worker_id| !worker_id.trim().is_empty())
+        .ok_or("bacnet_poll_target_not_active")?;
     let items = Value::Array(items);
     // The device capability is Station-owned and survives Worker replacement.
     // The C stack still owns the live I-Am source/APDU negotiation; 1476 here
@@ -5045,14 +5060,53 @@ pub(crate) fn dispatch_bacnet_poll_list(
         first
     };
 
+    // A BACnet property/read/decode failure is a point-level state transition,
+    // not a reason to forceRead the whole PollList. Station checks Worker lane
+    // ownership and journals CommLost while preserving the last good value.
+    let failed_points = bacnet_poll_failed_point_ids(&result, &point_ids)?;
+    if !failed_points.is_empty() {
+        runtime
+            .mark_bacnet_poll_points_comm_lost(&worker_id, failed_points)
+            .map_err(|_| "bacnet_poll_quality_transition_failed")?;
+    }
+
     // Preserve transport/protocol batch failures for the retry path, but do
-    // not turn a per-point read error or a telemetry mapping/configuration
-    // failure into an immediate DIBS loop. The normal Niagara bucket will
-    // revisit those points on its next scheduled cycle.
+    // not turn a telemetry mapping/configuration failure into a DIBS loop.
+    // The normal Niagara bucket revisits those points on its next scheduled cycle.
     if let Some(reason) = bacnet_poll_batch_failure(&result, list.entries.len()) {
         return Err(reason);
     }
     Ok(result)
+}
+
+fn bacnet_poll_failed_point_ids(
+    result: &Value,
+    expected_point_ids: &[String],
+) -> Result<Vec<String>, &'static str> {
+    if result.get("batch_error").is_some() {
+        return Ok(Vec::new());
+    }
+    let rows = result
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or("bacnet_poll_worker_batch_failed")?;
+    if rows.len() != expected_point_ids.len() {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+    let mut failed = Vec::new();
+    for row in rows {
+        let status = row.get("status").and_then(Value::as_str)
+            .ok_or("bacnet_poll_worker_batch_failed")?;
+        if matches!(status, "read_error" | "property_error" | "decode_error") {
+            let point_id = row.get("point_id").and_then(Value::as_str)
+                .filter(|id| expected_point_ids.iter().any(|expected| expected == id))
+                .ok_or("bacnet_poll_worker_batch_failed")?;
+            if !failed.iter().any(|existing| existing == point_id) {
+                failed.push(point_id.to_owned());
+            }
+        }
+    }
+    Ok(failed)
 }
 
 fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'static str> {
@@ -5065,14 +5119,18 @@ fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'
     if rows.len() != expected_count {
         return Some("bacnet_poll_worker_batch_failed");
     }
-    if rows
-        .iter()
-        .any(|row| row.get("status").and_then(Value::as_str) != Some("success"))
-    {
+    if rows.iter().any(|row| {
+        matches!(
+            row.get("status").and_then(Value::as_str),
+            Some("read_error" | "property_error" | "decode_error")
+        )
+    }) {
         return Some("bacnet_poll_point_read_failed");
     }
     if rows.iter().any(|row| {
-        row.get("telemetry_delivery").and_then(Value::as_str) != Some("ingress_admitted")
+        row.get("status").and_then(Value::as_str) != Some("success")
+            || row.get("telemetry_delivery").and_then(Value::as_str)
+                != Some("ingress_admitted")
     }) {
         return Some("bacnet_poll_telemetry_ingress_not_admitted");
     }
@@ -7512,6 +7570,35 @@ mod tests {
             Some("bacnet_poll_worker_batch_failed")
         );
         assert_eq!(bacnet_poll_batch_failure(&admitted, 2), None);
+
+        let point_failures = serde_json::json!({
+            "items": [
+                {"point_id":"ahu.sat","status":"read_error","telemetry_delivery":"unmapped"},
+                {"point_id":"ahu.rat","status":"success","telemetry_delivery":"ingress_admitted"},
+                {"point_id":"ahu.dat","status":"decode_error","telemetry_delivery":"unmapped"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_failed_point_ids(
+                &point_failures,
+                &["ahu.sat".into(), "ahu.rat".into(), "ahu.dat".into()]
+            ).unwrap(),
+            vec!["ahu.sat".to_owned(), "ahu.dat".to_owned()]
+        );
+        let telemetry_failure = serde_json::json!({
+            "items": [
+                {"point_id":"ahu.sat","status":"telemetry_error","telemetry_delivery":"disabled"}
+            ]
+        });
+        assert!(bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()])
+            .unwrap().is_empty());
+        assert_eq!(
+            bacnet_poll_failed_point_ids(
+                &serde_json::json!({"items":[{"point_id":"foreign","status":"read_error"}]}),
+                &["ahu.sat".into()]
+            ),
+            Err("bacnet_poll_worker_batch_failed")
+        );
     }
 
     fn envelope(operation: &str, payload: Value) -> Vec<u8> {
