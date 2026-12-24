@@ -311,6 +311,7 @@ impl HostInstanceTable {
             (HostInstanceState::Prepared, HostInstanceState::Active)
                 | (HostInstanceState::Prepared, HostInstanceState::Stopped)
                 | (HostInstanceState::Active, HostInstanceState::Stopped)
+                | (HostInstanceState::Stopped, HostInstanceState::Active)
                 | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
                 | (HostInstanceState::Active, HostInstanceState::Quarantined)
                 | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
@@ -585,7 +586,10 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state == HostInstanceState::Quarantined {
+        if !matches!(
+            record.state,
+            HostInstanceState::Active | HostInstanceState::Quarantined
+        ) {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if record.active_session.is_none() {
@@ -595,9 +599,9 @@ impl HostInstanceTable {
         Ok(())
     }
 
-    /// Clear the staged endpoint descriptor after the exact Runtime session
-    /// has been revoked and Supervisor has confirmed OS process reap. This
-    /// returns a compensated start attempt to Prepared without recording Stopped.
+    /// Clear the endpoint descriptor only after the exact Runtime session
+    /// has been revoked and Supervisor has confirmed OS process reap. This is
+    /// used for staged-start rollback and confirmed Stop before durable Stopped.
     pub fn clear_data_plane_provisioning(
         &mut self,
         installation_id: &str,
@@ -620,7 +624,11 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared || record.active_session.is_some() {
+        if !matches!(
+            record.state,
+            HostInstanceState::Prepared | HostInstanceState::Active | HostInstanceState::Quarantined
+        ) || record.active_session.is_some()
+        {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if let Some(config) = record
