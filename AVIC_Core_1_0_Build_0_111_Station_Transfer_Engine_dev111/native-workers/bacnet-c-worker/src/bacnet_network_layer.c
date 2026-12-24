@@ -725,6 +725,11 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     memset(&link_destination, 0, sizeof(link_destination));
     if (egress != NULL) {
+        /* Never reflect a directly-connected DNET back onto its ingress
+         * link. A router must not loop a packet onto the network it arrived
+         * from; a remote DNET uses the learned-route path below instead. */
+        if (egress->network_number == ingress_network)
+            return AVIC_BACNET_NETWORK_NO_ROUTE;
         link_destination.mac_len = destination.len;
         if (destination.len != 0u)
             memcpy(link_destination.mac, destination.adr, destination.len);
