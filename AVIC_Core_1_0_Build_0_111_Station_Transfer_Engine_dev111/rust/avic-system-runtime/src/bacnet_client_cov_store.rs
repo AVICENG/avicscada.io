@@ -333,7 +333,7 @@ impl BacnetClientCovJournalStore {
             temp.write_all(&self.header_record)
                 .map_err(|error| ioerr("write_compaction_header", error))?;
             let compacted_record = if let Some(last_record) = self.last_record.as_ref() {
-                let record_bytes = last_record.strip_suffix(b"\\n")
+                let record_bytes = last_record.strip_suffix(b"\n")
                     .ok_or(BacnetClientCovStoreError::Corrupt)?;
                 let mut record: Record = serde_json::from_slice(record_bytes)
                     .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
