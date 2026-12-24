@@ -121,6 +121,7 @@ static void test_global_broadcast_fans_out_and_decrements_hop_count(void)
 {
     avic_bacnet_network_layer layer;
     capture_t first, second;
+    delivery_capture_t delivered;
     BACNET_ADDRESS ingress_source;
     uint8_t packet[32];
     const uint8_t apdu[] = { 0x10u, 0x20u };
@@ -130,10 +131,11 @@ static void test_global_broadcast_fans_out_and_decrements_hop_count(void)
 
     memset(&first, 0, sizeof(first));
     memset(&second, 0, sizeof(second));
+    memset(&delivered, 0, sizeof(delivered));
     memset(&ingress_source, 0, sizeof(ingress_source));
     ingress_source.mac_len = 1u;
     ingress_source.mac[0] = 7u;
-    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 100u, capture_send, &first) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_port(
@@ -146,6 +148,7 @@ static void test_global_broadcast_fans_out_and_decrements_hop_count(void)
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, packet, length)
         == AVIC_BACNET_NETWORK_OK);
+    assert(delivered.deliveries == 1u);
     assert(first.sends == 1u);
     assert(second.sends == 1u);
     offset = bacnet_npdu_decode(first.npdu, first.npdu_length,
