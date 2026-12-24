@@ -2352,7 +2352,7 @@ function selectNode(node,row) {
   $("detail-title").textContent=node.display_name;
   $("detail-subtitle").textContent=labelFor(node.kind);
   $("current-path").textContent=nodePath(node);
-  $("refresh-runtime").disabled=node.kind!=="station";
+  $("refresh-runtime").disabled=!selectedRuntimeIdentity(node);
   renderNodeDetails(node);
   renderInspector(node);
   if (selectedRuntimeIdentity(node)) startRuntimeAutoRefresh();
