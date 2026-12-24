@@ -8,13 +8,13 @@
 #include <stdint.h>
 #include <string.h>
 
-static void test_successful_read_becomes_good_batch(void)
+static void test_status_flags_determine_source_quality(void)
 {
     json_t *typed = json_pack("{s:s,s:f,s:s}",
         "value_type", "real", "value", 21.5, "raw_hex", "41ac0000");
     assert(typed != NULL);
     json_t *batch = avic_bacnet_build_telemetry_batch(
-        "ahu.supply_temp", typed, 7, UINT64_C(1700000000000000000), 3);
+        "ahu.supply_temp", typed, 7, UINT64_C(1700000000000000000), 1);
     assert(batch != NULL);
     assert(json_integer_value(json_object_get(batch, "schema_version")) == 1);
     json_t *items = json_object_get(batch, "items");
@@ -24,7 +24,7 @@ static void test_successful_read_becomes_good_batch(void)
         "ahu.supply_temp") == 0);
     assert(strcmp(json_string_value(json_object_get(item, "quality")), "GOOD") == 0);
     assert(json_integer_value(json_object_get(item, "sequence")) == 7);
-    assert(json_integer_value(json_object_get(item, "status_flags")) == 3);
+    assert(json_integer_value(json_object_get(item, "status_flags")) == 1);
     assert(json_integer_value(json_object_get(item, "source_timestamp_ns"))
         == INT64_C(1700000000000000000));
     assert(json_number_value(json_object_get(item, "value")) == 21.5);
@@ -38,6 +38,7 @@ static void test_invalid_or_missing_inputs_fail_closed(void)
     assert(typed != NULL);
     assert(avic_bacnet_build_telemetry_batch("", typed, 1, 1, 0) == NULL);
     assert(avic_bacnet_build_telemetry_batch("p", typed, 0, 1, 0) == NULL);
+    assert(avic_bacnet_build_telemetry_batch("p", typed, 1, 1, 16) == NULL);
     json_t *without_source_time = avic_bacnet_build_telemetry_batch("p", typed, 1, 0, 0);
     assert(without_source_time != NULL);
     json_t *items = json_object_get(without_source_time, "items");
@@ -49,9 +50,37 @@ static void test_invalid_or_missing_inputs_fail_closed(void)
     json_decref(typed);
 }
 
+static void expect_quality(uint32_t flags, const char *expected)
+{
+    json_t *typed = json_pack("{s:s,s:i}", "value_type", "unsigned", "value", 42);
+    assert(typed != NULL);
+    json_t *batch = avic_bacnet_build_telemetry_batch("p", typed, 1, 0, flags);
+    assert(batch != NULL);
+    json_t *item = json_array_get(json_object_get(batch, "items"), 0);
+    assert(strcmp(json_string_value(json_object_get(item, "quality")), expected) == 0);
+    assert(json_integer_value(json_object_get(item, "status_flags")) == flags);
+    json_decref(batch);
+    json_decref(typed);
+}
+
+static void test_bacnet_status_flag_quality_policy(void)
+{
+    /* In_Alarm and Overridden do not invalidate the measured value. */
+    expect_quality(0u, "GOOD");
+    expect_quality(1u, "GOOD");
+    expect_quality(4u, "GOOD");
+    expect_quality(5u, "GOOD");
+    /* Fault is BAD; Out_Of_Service is UNCERTAIN unless Fault is also set. */
+    expect_quality(2u, "BAD");
+    expect_quality(8u, "UNCERTAIN");
+    expect_quality(9u, "UNCERTAIN");
+    expect_quality(10u, "BAD");
+}
+
 int main(void)
 {
-    test_successful_read_becomes_good_batch();
+    test_status_flags_determine_source_quality();
     test_invalid_or_missing_inputs_fail_closed();
+    test_bacnet_status_flag_quality_policy();
     return 0;
 }
