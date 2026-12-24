@@ -943,7 +943,26 @@ static void cov_client_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
 {
     cov_client_transaction_t *transaction =
         cov_client_find_invoke(source, invoke_id);
-    if (transaction) transaction->state = 1;
+    if (!transaction) return;
+
+    /* Apply the subscription synchronously in the correlated ACK callback.
+     * Otherwise a notification arriving between SimpleACK and the next Host
+     * status poll would be incorrectly dropped as an unknown subscription. */
+    if (!avic_bacnet_cov_client_settle(
+            1,
+            &transaction->target,
+            transaction->device_instance,
+            transaction->process_identifier,
+            transaction->object_type,
+            transaction->object_instance,
+            transaction->property_subscription,
+            transaction->property_identifier,
+            transaction->array_index,
+            strcmp(transaction->operation, "unsubscribe") == 0)) {
+        transaction->state = -6;
+        return;
+    }
+    transaction->state = 1;
 }
 
 static void write_property_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
@@ -5840,24 +5859,6 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
             "state", "pending");
     }
     if (state == 1) {
-        if (!avic_bacnet_cov_client_settle(
-                state == 1,
-                &transaction->target,
-                transaction->device_instance,
-                transaction->process_identifier,
-                transaction->object_type,
-                transaction->object_instance,
-                transaction->property_subscription,
-                transaction->property_identifier,
-                transaction->array_index,
-                strcmp(transaction->operation, "unsubscribe") == 0)) {
-            result = json_pack("{s:i,s:i,s:s,s:s}",
-                "request_id", (int)transaction->request_id,
-                "bacnet_invoke_id", (int)transaction->invoke_id,
-                "state", "failed",
-                "code", "COV_ACTIVE_SUBSCRIPTION_CAPACITY");
-            return result;
-        }
         result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
             "request_id", (int)transaction->request_id,
             "bacnet_invoke_id", (int)transaction->invoke_id,
@@ -5892,6 +5893,12 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
             "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "failed",
             "code", "BACNET_TIMEOUT");
+    } else if (state == -6) {
+        result = json_pack("{s:i,s:i,s:s,s:s}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "failed",
+            "code", "COV_ACTIVE_SUBSCRIPTION_CAPACITY");
     } else {
         result = json_pack("{s:i,s:i,s:s,s:s}",
             "request_id", (int)transaction->request_id,
