@@ -5675,8 +5675,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value != w->timeout_ms ||
         (is_unsubscribe && lifetime_value != 0) ||
-        (!is_unsubscribe && lifetime_value == 0 &&
-            strcmp(operation, "subscribe") != 0)) {
+        (!is_unsubscribe && lifetime_value < 300)) {
         *kind = "cov_subscription_error";
         return error_payload("INVALID_COV_SUBSCRIPTION",
             "Invalid COV request, operation, identity, lifetime or correlation token");
