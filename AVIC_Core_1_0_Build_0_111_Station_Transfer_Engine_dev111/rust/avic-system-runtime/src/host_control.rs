@@ -118,7 +118,7 @@ pub struct ResolvedPointManifest {
     pub point_bindings: Value,
     /// Signed Station Artifact mapping from protocol Points to FBD external inputs.
     pub fbd_input_bindings: Vec<FbdInputBinding>,
-    /// Signed physical serial transport parameters for Modbus RTU or BACnet MS/TP.
+    /// Signed serial settings; BACnet/IP may attach multiple leased MS/TP ports to its shared Network.
     pub serial_config: Option<Value>,
 }
 
@@ -15304,6 +15304,23 @@ mod bacnet_mstp_serial_manifest_tests {
         assert_eq!(
             merge_signed_mstp_ports_config(&mut config, &duplicate),
             Err("driver_instance_serial_endpoint_duplicate")
+        );
+        let first = serde_json::json!({
+            "endpoint": "/dev/ttyS4", "network_number": 100, "baud_rate": 38400,
+            "node_role": "master", "station_mac": 5, "max_master": 127,
+            "max_info_frames": 1, "data_bits": 8, "stop_bits": 1,
+            "parity": "N", "direction_control": "none"
+        });
+        let second = serde_json::json!({
+            "endpoint": "/dev/ttyS5", "network_number": 100, "baud_rate": 38400,
+            "node_role": "master", "station_mac": 6, "max_master": 127,
+            "max_info_frames": 1, "data_bits": 8, "stop_bits": 1,
+            "parity": "N", "direction_control": "none"
+        });
+        let duplicate_network = serde_json::json!({"ports": [first, second]});
+        assert_eq!(
+            merge_signed_mstp_ports_config(&mut config, &duplicate_network),
+            Err("driver_instance_serial_network_number_duplicate")
         );
         let excessive = serde_json::json!({"ports": vec![port; 256]});
         assert_eq!(
