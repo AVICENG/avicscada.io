@@ -9721,12 +9721,7 @@ impl HostControlRequest {
                             ) {
                                 if record.state != HostInstanceState::Prepared {
                                     Err("driver_instance_not_prepared")
-                                } else if table.data_plane_provisioned(
-                                    &installation_id,
-                                    &project_id,
-                                    &station_id,
-                                    &driver_instance_id,
-                                ) {
+                                } else {
                                     match table.provisioning_manifest_matches(
                                         &installation_id,
                                         &project_id,
@@ -9741,24 +9736,22 @@ impl HostControlRequest {
                                             "manifest_sha256": manifest_sha256
                                         })),
                                         Some(false) => Err("driver_instance_manifest_conflict"),
-                                        None => Err("driver_instance_manifest_digest_unavailable"),
-                                    }
-                                } else {
-                                    match provisioning_deps {
-                                        Some(deps) => provision_driver_instance_transaction(
-                                            table,
-                                            ledger,
-                                            deps,
-                                            &installation_id,
-                                            &project_id,
-                                            &station_id,
-                                            &driver_instance_id,
-                                            &manifest_id,
-                                            &manifest_sha256,
-                                        ),
-                                        None => Err(
-                                            "driver_instance_provisioning_dependencies_unavailable",
-                                        ),
+                                        None => match provisioning_deps {
+                                            Some(deps) => provision_driver_instance_transaction(
+                                                table,
+                                                ledger,
+                                                deps,
+                                                &installation_id,
+                                                &project_id,
+                                                &station_id,
+                                                &driver_instance_id,
+                                                &manifest_id,
+                                                &manifest_sha256,
+                                            ),
+                                            None => Err(
+                                                "driver_instance_provisioning_dependencies_unavailable",
+                                            ),
+                                        },
                                     }
                                 }
                             } else {
