@@ -930,17 +930,11 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number: 0,
                     }
                 })?;
-                let decoded = decode_create_initial_values(request)?;
-                let plan = resolve_plan(principal, request, &decoded, object_id)?;
-                if plan.object_type() != request.object_type {
-                    return Err(BacnetObjectCreateFailure {
-                        error: BacnetObjectLifecycleError::UnsupportedCreator,
-                        first_failed_element_number: 0,
-                    });
-                }
-                // Niagara checks the complete Initial Values list before invoking
-                // the registered Creator. Keep the candidate untouched when an
-                // unsupported property or unsupported initial write is supplied.
+                // Niagara calls checkProperties() and
+                // isInitialValueSupported() for the ordered list before it
+                // decodes/writes any property value. Keep this gate ahead of
+                // the Station resolver so rejected properties cannot trigger
+                // manager work or be misreported as malformed application data.
                 let property_ids: Vec<u32> = request
                     .initial_values
                     .iter()
@@ -952,6 +946,14 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number,
                     },
                 )?;
+                let decoded = decode_create_initial_values(request)?;
+                let plan = resolve_plan(principal, request, &decoded, object_id)?;
+                if plan.object_type() != request.object_type {
+                    return Err(BacnetObjectCreateFailure {
+                        error: BacnetObjectLifecycleError::UnsupportedCreator,
+                        first_failed_element_number: 0,
+                    });
+                }
                 let created_id = plan
                     .apply(candidate, creator_policy, Some(object_id.instance))
                     .map_err(|error| BacnetObjectCreateFailure {
