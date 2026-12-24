@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_arguments)]
+
 //! Station-owned command lease and point-owner journal. Restart advances fencing and drops active grants.
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -143,7 +145,6 @@ struct Record {
     checksum: String,
 }
 pub struct CommandAuthorityStore {
-    path: PathBuf,
     station: String,
     file: File,
     seq: u64,
@@ -299,7 +300,6 @@ impl CommandAuthorityStore {
                 .map_err(ioerr)?
         }
         let mut s = Self {
-            path,
             station: station.clone(),
             file,
             seq: 0,
@@ -659,6 +659,11 @@ impl CommandAuthorityStore {
     where
         F: FnOnce(&PointCommandOwner) -> Result<(), ()>,
     {
+        // A durable physical owner remains a blocker after its lease expires,
+        // is revoked, or is lost during restart. Never let lease lookup mask it.
+        if self.owners.contains_key(&o.point_id) {
+            return Err(AuthorityError::OwnerConflict);
+        }
         let l = self
             .leases
             .get(&o.lease_id)
@@ -678,9 +683,6 @@ impl CommandAuthorityStore {
             || !Self::valid(&o.command_id)
         {
             return Err(AuthorityError::Fenced);
-        }
-        if self.owners.contains_key(&o.point_id) {
-            return Err(AuthorityError::OwnerConflict);
         }
         audit(&o).map_err(|_| AuthorityError::AuditRejected)?;
         self.append(Event::Acquire { owner: o })
@@ -1095,7 +1097,9 @@ mod tests {
 
         let mut second = first;
         second.lease_id = "l2".into();
-        s.grant(second, 2, |_| Ok(())).unwrap();
+        // Legacy WAL replay can contain overlapping grants; public grant
+        // validation still rejects creating this state.
+        s.append(Event::Grant { lease: second }).unwrap();
         let ambiguous = s.admission_snapshot_for_principal("p1", "pt1", "write", 50);
         assert!(ambiguous.lease.is_none());
         assert_eq!(ambiguous.generation, 2);
