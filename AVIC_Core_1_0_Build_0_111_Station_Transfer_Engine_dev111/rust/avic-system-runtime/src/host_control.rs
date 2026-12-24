@@ -5832,6 +5832,20 @@ fn bacnet_priority_array_state_is_valid(
 /// Replay durable Station-owned client COV intent only after the Host has
 /// installed a new ACTIVE session and Supervisor binding. Every command is
 /// revalidated against that exact session before entering the mutating Worker RPC.
+fn bacnet_cov_status_request_matches(result: &Value, request_id: u8) -> bool {
+    result.get("request_id").and_then(Value::as_u64) == Some(u64::from(request_id))
+}
+
+fn bacnet_cov_ack_identity_matches(
+    result: &Value,
+    expected_operation: &str,
+    expected_device: u64,
+) -> bool {
+    result.get("state").and_then(Value::as_str) == Some("acknowledged")
+        && result.get("operation").and_then(Value::as_str) == Some(expected_operation)
+        && result.get("device_instance").and_then(Value::as_u64) == Some(expected_device)
+}
+
 pub(crate) fn replay_bacnet_client_cov_for_session(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -5964,9 +5978,7 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
                 Ok(response) => {
                     let result = response.get("result");
                     let correlated = result
-                        .and_then(|value| value.get("request_id"))
-                        .and_then(Value::as_u64)
-                        == Some(u64::from(request_id));
+                        .is_some_and(|value| bacnet_cov_status_request_matches(value, request_id));
                     if !correlated {
                         failed += 1;
                         let _ = runtime_client.fail_bacnet_client_cov(
@@ -5985,15 +5997,11 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
                             still_pending.push((request_id, expected_operation, expected_device));
                         }
                         Some("acknowledged") => {
-                            let operation_matches = result
-                                .and_then(|value| value.get("operation"))
-                                .and_then(Value::as_str)
-                                == Some(expected_operation.as_str());
-                            let device_matches = result
-                                .and_then(|value| value.get("device_instance"))
-                                .and_then(Value::as_u64)
-                                == Some(expected_device);
-                            if !operation_matches || !device_matches {
+                            if !bacnet_cov_ack_identity_matches(
+                                result.expect("acknowledged COV status has a result"),
+                                &expected_operation,
+                                expected_device,
+                            ) {
                                 failed += 1;
                                 let _ = runtime_client.fail_bacnet_client_cov(
                                     &driver_instance_id,
@@ -8913,6 +8921,40 @@ impl HostControlRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cov_status_requires_matching_station_request_id() {
+        let result = serde_json::json!({"request_id": 17, "state": "pending"});
+        assert!(bacnet_cov_status_request_matches(&result, 17));
+        assert!(!bacnet_cov_status_request_matches(&result, 18));
+        assert!(!bacnet_cov_status_request_matches(
+            &serde_json::json!({"request_id": "17", "state": "pending"}),
+            17,
+        ));
+    }
+
+    #[test]
+    fn cov_ack_requires_matching_operation_and_device_identity() {
+        let result = serde_json::json!({
+            "request_id": 17,
+            "state": "acknowledged",
+            "operation": "subscribe",
+            "device_instance": 4001
+        });
+        assert!(bacnet_cov_ack_identity_matches(&result, "subscribe", 4001));
+        assert!(!bacnet_cov_ack_identity_matches(&result, "renew", 4001));
+        assert!(!bacnet_cov_ack_identity_matches(&result, "subscribe", 4002));
+        assert!(!bacnet_cov_ack_identity_matches(
+            &serde_json::json!({
+                "request_id": 17,
+                "state": "pending",
+                "operation": "subscribe",
+                "device_instance": 4001
+            }),
+            "subscribe",
+            4001,
+        ));
+    }
 
     #[test]
     fn bacnet_priority_array_absence_requires_exact_unknown_property_error() {
