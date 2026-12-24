@@ -5847,6 +5847,17 @@ fn bacnet_cov_status_request_matches(result: &Value, request_id: u8) -> bool {
     result.get("request_id").and_then(Value::as_u64) == Some(u64::from(request_id))
 }
 
+fn bacnet_cov_command_matches_session(
+    command: &crate::bacnet_client_cov::CovCommand,
+    driver_instance_id: &str,
+    station_generation: u64,
+    worker_epoch: u64,
+) -> bool {
+    command.station_generation == station_generation
+        && command.worker_epoch == worker_epoch
+        && command.key.driver_instance_id == driver_instance_id
+}
+
 fn bacnet_cov_ack_identity_matches(
     result: Option<&Value>,
     expected_operation: &str,
@@ -5908,10 +5919,9 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
     let mut dispatched = 0usize;
     let mut failed = 0usize;
     for command in commands {
-        if command.station_generation != session.runtime_generation
-            || command.worker_epoch != session.epoch
-            || command.key.driver_instance_id != driver_instance_id
-        {
+        if !bacnet_cov_command_matches_session(
+            &command, &driver_instance_id, session.runtime_generation, session.epoch,
+        ) {
             let _ = runtime_client.fail_bacnet_client_cov(
                 &driver_instance_id, command.request_id,
                 "bacnet_cov_pump_command_fence_mismatch", session.epoch,
@@ -6084,10 +6094,9 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
     let mut failed = 0usize;
     let mut pending: Vec<(u8, String, u64)> = Vec::new();
     for command in commands {
-        if command.station_generation != session.runtime_generation
-            || command.worker_epoch != session.epoch
-            || command.key.driver_instance_id != driver_instance_id
-        {
+        if !bacnet_cov_command_matches_session(
+            &command, &driver_instance_id, session.runtime_generation, session.epoch,
+        ) {
             let _ = runtime_client.fail_bacnet_client_cov(
                 &driver_instance_id,
                 command.request_id,
@@ -15592,6 +15601,27 @@ mod bacnet_cov_host_control_tests {
             "lifetime_seconds": 300,
             "timeout_ms": 5000
         })
+    }
+
+    #[test]
+    fn cov_status_correlation_rejects_wrong_or_missing_request_ids() {
+        let status = serde_json::json!({"request_id": 17, "state": "acknowledged"});
+        assert!(bacnet_cov_status_request_matches(&status, 17));
+        assert!(!bacnet_cov_status_request_matches(&status, 18));
+        assert!(!bacnet_cov_status_request_matches(&serde_json::json!({"state":"acknowledged"}), 17));
+    }
+
+    #[test]
+    fn cov_ack_requires_matching_operation_and_device() {
+        let status = Some(&serde_json::json!({
+            "state": "acknowledged",
+            "operation": "subscribe",
+            "device_instance": 123
+        }));
+        assert!(bacnet_cov_ack_identity_matches(status, "subscribe", 123));
+        assert!(!bacnet_cov_ack_identity_matches(status, "renew", 123));
+        assert!(!bacnet_cov_ack_identity_matches(status, "subscribe", 124));
+        assert!(!bacnet_cov_ack_identity_matches(None, "subscribe", 123));
     }
 
     #[test]
