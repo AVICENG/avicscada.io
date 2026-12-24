@@ -92,8 +92,10 @@ fn build_cached_app_response(
     kind: WorkerFrameKind,
     payload: &[u8],
 ) -> io::Result<Vec<u8>> {
-    if !matches!(kind, WorkerFrameKind::AppResponse1 | WorkerFrameKind::AppResponse2)
-        || payload.len() > WORKER_MAX_PAYLOAD_BYTES
+    if !matches!(
+        kind,
+        WorkerFrameKind::AppResponse1 | WorkerFrameKind::AppResponse2
+    ) || payload.len() > WORKER_MAX_PAYLOAD_BYTES
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -2431,7 +2433,10 @@ mod tests {
             fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
                 self.writes += 1;
                 if self.writes == 1 {
-                    Err(io::Error::new(io::ErrorKind::BrokenPipe, "injected lost response"))
+                    Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "injected lost response",
+                    ))
                 } else {
                     Ok(0)
                 }
@@ -2469,12 +2474,7 @@ mod tests {
 
         let mut lost = DropFirstResponse { writes: 0 };
         assert_eq!(
-            write_cached_app_response(
-                &cache,
-                &request,
-                WorkerFrameKind::AppResponse2,
-                &mut lost,
-            )
+            write_cached_app_response(&cache, &request, WorkerFrameKind::AppResponse2, &mut lost,)
             .unwrap_err()
             .kind(),
             io::ErrorKind::BrokenPipe
@@ -2496,7 +2496,10 @@ mod tests {
         assert_eq!(parsed.sequence, request.sequence);
         assert_eq!(parsed.correlation_id, request.correlation_id);
         assert_eq!(&retry_response[WORKER_HEADER_SIZE..], response_payload);
-        assert_eq!(station_commits, 1, "retry must not redispatch Station mutation");
+        assert_eq!(
+            station_commits, 1,
+            "retry must not redispatch Station mutation"
+        );
     }
 
     #[test]
@@ -2512,10 +2515,7 @@ mod tests {
         };
         let payload = br#"{"schema_version":1}"#;
 
-        for response_kind in [
-            WorkerFrameKind::AppResponse1,
-            WorkerFrameKind::AppResponse2,
-        ] {
+        for response_kind in [WorkerFrameKind::AppResponse1, WorkerFrameKind::AppResponse2] {
             let frame = build_cached_app_response(&request, response_kind, payload).unwrap();
             let parsed = validate_worker_frame(&frame).unwrap();
             assert_eq!(parsed.kind, response_kind);
