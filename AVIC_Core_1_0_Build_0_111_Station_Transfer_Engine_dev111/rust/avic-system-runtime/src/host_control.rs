@@ -828,6 +828,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_client_cov_failure_not_configured")
     }
 
+    /// Reconcile durable COV intent after the Supervisor has attached a new
+    /// Ready Worker session. Returned commands are still Station-correlated.
+    fn restart_bacnet_client_cov(
+        &self,
+        _driver_instance_id: &str,
+        _now_monotonic_ms: u64,
+        _worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_runtime_bacnet_client_cov_restart_not_configured")
+    }
+
     /// Publish a point-scoped communication loss for a BACnet poll failure.
     /// Station verifies that every requested Point belongs to this live Worker lane.
     fn mark_bacnet_poll_points_quality(
