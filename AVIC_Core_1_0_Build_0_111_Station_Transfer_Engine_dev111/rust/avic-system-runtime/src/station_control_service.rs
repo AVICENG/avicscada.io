@@ -568,7 +568,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
                     worker_epoch,
                 )
             })
-            .map_err(|_| "station_runtime_bacnet_client_cov_tick_failed")?
+            .map_err(|_| "station_runtime_bacnet_client_cov_tick_failed")
     }
 
     fn point_snapshot_page(
