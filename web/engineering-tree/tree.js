@@ -2888,7 +2888,7 @@ $("logout-button").addEventListener("click",async()=>{
 });
 $("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
 $("reload-tree").addEventListener("click",()=>openProject(state.projectId));
-$("refresh-runtime").addEventListener("click",refreshRuntime);
+$("refresh-runtime").addEventListener("click",()=>refreshRuntime());
 $("toggle-nav-dock").addEventListener("click",()=>{
   const collapsed=document.querySelector(".workbench").classList.toggle("nav-collapsed");
   $("toggle-nav-dock").textContent=collapsed?"›":"‹";
