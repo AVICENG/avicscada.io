@@ -1385,8 +1385,12 @@ impl StationRuntime {
                 worker_epoch,
             ),
             CovOperation::Renew => self.bacnet_client_cov.renew(
-                &key, confirmed, lifetime_seconds, now_monotonic_ms,
-                self.generation, worker_epoch,
+                &key,
+                confirmed,
+                lifetime_seconds,
+                now_monotonic_ms,
+                self.generation,
+                worker_epoch,
             ),
         }
     }
