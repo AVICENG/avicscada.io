@@ -15443,6 +15443,70 @@ mod bacnet_mstp_serial_manifest_tests {
     }
 
     #[test]
+    fn canonical_bacnet_port_dispatches_build_one_ip_plus_mstp_worker_config() {
+        use avic_engineering_core::bacnet_port_contract::{
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend,
+            MstpNodeRole, MstpPortConfig, Rs485DirectionControl,
+        };
+        let dispatches = vec![
+            BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: "ip-main".to_owned(),
+                network_number: 100,
+                transport: BacnetPortTransport::Ip,
+                mstp: None,
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            },
+            BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: "mstp-east".to_owned(),
+                network_number: 200,
+                transport: BacnetPortTransport::Mstp,
+                mstp: Some(MstpPortConfig {
+                    serial_port: "/dev/ttyS4".to_owned(),
+                    baud_rate: 38400,
+                    node_role: MstpNodeRole::Master,
+                    station_mac: 5,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control: Rs485DirectionControl::KernelManaged,
+                }),
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            },
+            BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: "mstp-west".to_owned(),
+                network_number: 201,
+                transport: BacnetPortTransport::Mstp,
+                mstp: Some(MstpPortConfig {
+                    serial_port: "/dev/ttyS5".to_owned(),
+                    baud_rate: 76800,
+                    node_role: MstpNodeRole::Master,
+                    station_mac: 6,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control: Rs485DirectionControl::None,
+                }),
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            },
+        ];
+        let mut config = serde_json::Map::new();
+        config.insert("network_number".to_owned(), Value::from(100));
+        let endpoints =
+            merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
+        assert_eq!(
+            endpoints,
+            vec!["/dev/ttyS4".to_owned(), "/dev/ttyS5".to_owned()]
+        );
+        assert_eq!(config["ip_port_id"], "ip-main");
+        assert_eq!(config["ports"][0]["port_id"], "mstp-east");
+        assert_eq!(config["ports"][0]["network_number"], 200);
+        assert_eq!(config["ports"][1]["network_number"], 201);
+        assert_eq!(config["ports"][0]["data_bits"], 8);
+        assert_eq!(config["ports"][0]["parity"], "N");
+    }
+
+    #[test]
     fn signed_niagara_mstp_port_array_is_normalized_and_keeps_port_order() {
         let serial = serde_json::json!({
             "ports": [
