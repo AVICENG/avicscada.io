@@ -67,6 +67,73 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
     return AVIC_BACNET_NETWORK_NO_ROUTE;
 }
 
+avic_bacnet_network_result avic_bacnet_network_layer_add_route(
+    avic_bacnet_network_layer *layer,
+    uint16_t destination_network,
+    uint16_t egress_network,
+    const BACNET_ADDRESS *next_hop)
+{
+    if (layer == NULL || next_hop == NULL ||
+        destination_network == 0u ||
+        destination_network == BACNET_BROADCAST_NETWORK ||
+        next_hop->mac_len == 0u || next_hop->mac_len > MAX_MAC_LEN ||
+        find_port(layer, egress_network) == NULL)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    if (find_port(layer, destination_network) != NULL)
+        return AVIC_BACNET_NETWORK_DUPLICATE_NETWORK;
+    for (size_t i = 0u; i < layer->route_count; ++i) {
+        avic_bacnet_network_route *route = &layer->routes[i];
+        if (route->destination_network == destination_network) {
+            route->egress_network = egress_network;
+            route->next_hop = *next_hop;
+            route->enabled = 1u;
+            return AVIC_BACNET_NETWORK_OK;
+        }
+    }
+    if (layer->route_count >= AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES)
+        return AVIC_BACNET_NETWORK_CAPACITY;
+    avic_bacnet_network_route *route = &layer->routes[layer->route_count++];
+    memset(route, 0, sizeof(*route));
+    route->destination_network = destination_network;
+    route->egress_network = egress_network;
+    route->next_hop = *next_hop;
+    route->enabled = 1u;
+    return AVIC_BACNET_NETWORK_OK;
+}
+
+avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
+    avic_bacnet_network_layer *layer,
+    uint16_t destination_network)
+{
+    if (layer == NULL || destination_network == 0u ||
+        destination_network == BACNET_BROADCAST_NETWORK)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    for (size_t i = 0u; i < layer->route_count; ++i) {
+        if (layer->routes[i].destination_network == destination_network) {
+            layer->routes[i] = layer->routes[layer->route_count - 1u];
+            memset(&layer->routes[layer->route_count - 1u], 0,
+                sizeof(layer->routes[layer->route_count - 1u]));
+            --layer->route_count;
+            return AVIC_BACNET_NETWORK_OK;
+        }
+    }
+    return AVIC_BACNET_NETWORK_NO_ROUTE;
+}
+
+static avic_bacnet_network_route *find_route(
+    avic_bacnet_network_layer *layer, uint16_t destination_network)
+{
+    if (layer == NULL) return NULL;
+    for (size_t i = 0u; i < layer->route_count; ++i) {
+        avic_bacnet_network_route *route = &layer->routes[i];
+        if (route->enabled != 0u &&
+            route->destination_network == destination_network &&
+            find_port(layer, route->egress_network) != NULL)
+            return route;
+    }
+    return NULL;
+}
+
 static void build_source_address(
     BACNET_ADDRESS *routed_source,
     uint16_t ingress_network,
@@ -91,7 +158,7 @@ static avic_bacnet_network_result forward_one(
     const BACNET_NPDU_DATA *received_npdu_data,
     const uint8_t *apdu,
     uint16_t apdu_length,
-    int preserve_global_broadcast)
+    const BACNET_ADDRESS *routed_destination)
 {
     uint8_t outgoing[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
     BACNET_NPDU_DATA outgoing_data = *received_npdu_data;
@@ -104,10 +171,8 @@ static avic_bacnet_network_result forward_one(
         return AVIC_BACNET_NETWORK_HOP_LIMIT;
     outgoing_data.hop_count = (uint8_t)(received_npdu_data->hop_count - 1u);
     source = *routed_source;
-    if (preserve_global_broadcast) {
-        destination.net = BACNET_BROADCAST_NETWORK;
-        destination.len = 0u;
-        memset(destination.adr, 0, sizeof(destination.adr));
+    if (routed_destination != NULL) {
+        destination = *routed_destination;
         header_length = npdu_encode_pdu(
             NULL, &destination, &source, &outgoing_data);
     } else {
@@ -117,7 +182,7 @@ static avic_bacnet_network_result forward_one(
     if (header_length <= 0 ||
         (size_t)header_length + apdu_length > sizeof(outgoing))
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
-    if (preserve_global_broadcast) {
+    if (routed_destination != NULL) {
         header_length = npdu_encode_pdu(
             outgoing, &destination, &source, &outgoing_data);
     } else {
@@ -167,6 +232,27 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     /* Network-layer messages are consumed by the Station/router control
      * path. Never misdeliver them to an APDU service handler. */
     if (npdu_data.network_layer_message) {
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK) {
+            uint16_t payload_length =
+                (uint16_t)(npdu_length - (uint16_t)apdu_offset);
+            if ((payload_length & 1u) != 0u || source->mac_len == 0u)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
+                uint16_t advertised_network = (uint16_t)(
+                    ((uint16_t)npdu[apdu_offset + offset] << 8) |
+                    npdu[apdu_offset + offset + 1u]);
+                if (advertised_network == 0u ||
+                    advertised_network == BACNET_BROADCAST_NETWORK)
+                    continue;
+                avic_bacnet_network_result route_status =
+                    avic_bacnet_network_layer_add_route(
+                        layer, advertised_network, ingress_network, source);
+                if (route_status != AVIC_BACNET_NETWORK_OK &&
+                    route_status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
+                    return route_status;
+            }
+        }
         if (layer->deliver == NULL)
             return AVIC_BACNET_NETWORK_NO_ROUTE;
         BACNET_ADDRESS network_source = *source;
@@ -208,8 +294,12 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 egress->network_number == ingress_network)
                 continue;
             memset(&broadcast, 0, sizeof(broadcast));
+            BACNET_ADDRESS global_destination;
+            memset(&global_destination, 0, sizeof(global_destination));
+            global_destination.net = BACNET_BROADCAST_NETWORK;
             last = forward_one(egress, &broadcast, &routed_source,
-                &npdu_data, npdu + apdu_offset, apdu_length, 1);
+                &npdu_data, npdu + apdu_offset, apdu_length,
+                &global_destination);
             if (last == AVIC_BACNET_NETWORK_OK) ++forwarded;
         }
         return forwarded != 0u ? AVIC_BACNET_NETWORK_OK : last;
@@ -217,16 +307,26 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
 
     avic_bacnet_network_port *egress =
         find_port(layer, destination.net);
-    if (egress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    avic_bacnet_network_route *route = NULL;
     BACNET_ADDRESS link_destination;
-    memset(&link_destination, 0, sizeof(link_destination));
-    link_destination.mac_len = destination.len;
+    const BACNET_ADDRESS *routed_destination = NULL;
     if (destination.len > MAX_MAC_LEN)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
-    if (destination.len != 0u)
-        memcpy(link_destination.mac, destination.adr, destination.len);
+    memset(&link_destination, 0, sizeof(link_destination));
+    if (egress != NULL) {
+        link_destination.mac_len = destination.len;
+        if (destination.len != 0u)
+            memcpy(link_destination.mac, destination.adr, destination.len);
+    } else {
+        route = find_route(layer, destination.net);
+        if (route == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+        egress = find_port(layer, route->egress_network);
+        if (egress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+        link_destination = route->next_hop;
+        routed_destination = &destination;
+    }
     return forward_one(egress, &link_destination, &routed_source,
-        &npdu_data, npdu + apdu_offset, apdu_length, 0);
+        &npdu_data, npdu + apdu_offset, apdu_length, routed_destination);
 }
 
 const char *avic_bacnet_network_result_string(
