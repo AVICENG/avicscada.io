@@ -2110,11 +2110,7 @@ async fn stop_bacnet_driver(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
-    if !principal.can_configure_driver_at(
-        &entry.installation_id,
-        &project_id,
-        &station_id,
-    ) {
+    if !principal.can_configure_driver_at(&entry.installation_id, &project_id, &station_id) {
         return Err(ApiError::Forbidden);
     }
 
@@ -2164,11 +2160,12 @@ fn request_supervisor_stop_driver_instance(
         .map_err(|_| ApiError::Unavailable)?;
     let response: serde_json::Value =
         serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
-    if response.get("contract").and_then(serde_json::Value::as_str)
-        != Some(HOST_CONTROL_CONTRACT)
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
         || response.get("version").and_then(serde_json::Value::as_u64)
             != Some(HOST_CONTROL_MUTATION_VERSION)
-        || response.get("request_id").and_then(serde_json::Value::as_str)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
             != Some(request_id)
         || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
     {
@@ -4045,7 +4042,10 @@ impl StationHistorySampleWriter {
             options.custom_flags(0x0020_0000);
         }
         let mut file = options.open(path).map_err(|error| {
-            io::Error::new(error.kind(), format!("Station History archive open failed: {error}"))
+            io::Error::new(
+                error.kind(),
+                format!("Station History archive open failed: {error}"),
+            )
         })?;
         let opened_metadata = file.metadata()?;
         if !opened_metadata.is_file() || opened_metadata.file_type().is_symlink() {
@@ -4069,7 +4069,10 @@ impl StationHistorySampleWriter {
             }
         }
         file.lock_exclusive().map_err(|error| {
-            io::Error::new(error.kind(), format!("Station History archive lock failed: {error}"))
+            io::Error::new(
+                error.kind(),
+                format!("Station History archive lock failed: {error}"),
+            )
         })?;
         let mut file_bytes = file.metadata()?.len();
         if file_bytes > STATION_HISTORY_MAX_FILE_BYTES {
