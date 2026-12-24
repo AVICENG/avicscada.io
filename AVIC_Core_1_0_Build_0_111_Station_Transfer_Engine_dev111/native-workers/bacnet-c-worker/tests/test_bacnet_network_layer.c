@@ -2402,8 +2402,49 @@ static void test_station_broadcast_sends_on_every_enabled_port(void)
     assert(mstp.destination.mac_len == 0u);
 }
 
+static void test_rejects_oversized_npdu_address_fields(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress;
+    delivery_capture_t delivered;
+    BACNET_ADDRESS source;
+    /* SNET/SADR with a seven-byte address exceeds BACnet's link-address bound. */
+    uint8_t oversized_source[] = {
+        0x01u, 0x08u, 0x00u, 0x64u, 0x07u,
+        0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
+        0x10u
+    };
+    /* DNET/DADR with a seven-byte address must be rejected as well. */
+    uint8_t oversized_destination[] = {
+        0x01u, 0x20u, 0x00u, 0xc8u, 0x07u,
+        0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
+        0xffu, 0x10u
+    };
+
+    memset(&ingress, 0, sizeof(ingress));
+    memset(&delivered, 0, sizeof(delivered));
+    memset(&source, 0, sizeof(source));
+    source.mac_len = 1u;
+    source.mac[0] = 0x11u;
+    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ingress) == AVIC_BACNET_NETWORK_OK);
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, oversized_source,
+        (uint16_t)sizeof(oversized_source)) ==
+        AVIC_BACNET_NETWORK_MALFORMED_NPDU);
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, oversized_destination,
+        (uint16_t)sizeof(oversized_destination)) ==
+        AVIC_BACNET_NETWORK_MALFORMED_NPDU);
+    assert(delivered.deliveries == 0u);
+    assert(ingress.sends == 0u);
+}
+
 int main(void)
 {
+    test_rejects_oversized_npdu_address_fields();
     test_direct_network_forwarding_preserves_snet_sadr();
     test_direct_network_packet_is_not_reflected_to_ingress();
     test_global_broadcast_fans_out_and_decrements_hop_count();
