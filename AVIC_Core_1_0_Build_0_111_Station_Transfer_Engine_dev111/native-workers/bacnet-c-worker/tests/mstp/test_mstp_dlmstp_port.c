@@ -130,8 +130,11 @@ int main(void)
                 sizeof(second_config.serial_port), "%s", second_path);
             second_config.station_mac = 6u;
             memset(&second_session, 0, sizeof(second_session));
+            /* Exercise the production Worker call shape: parsed configuration
+             * lives in the session and start receives an aliased pointer. */
+            second_session.config = second_config;
             if (avic_mstp_dlmstp_port_start(&second_session,
-                    (intptr_t)second_slave, 51u, &second_config) !=
+                    (intptr_t)second_slave, 51u, &second_session.config) !=
                     AVIC_MSTP_SERIAL_OK) {
                 (void)fprintf(stderr, "second independent MS/TP port failed to start\n");
                 (void)close(second_slave);
