@@ -464,7 +464,7 @@ static void test_transit_unknown_dnet_requests_router_discovery(void)
         &layer, 100u, &source, packet, length) ==
         AVIC_BACNET_NETWORK_OK);
     assert(layer.pending_count == 1u);
-    assert(ingress.sends == 1u && egress.sends == 1u);
+    assert(ingress.sends == 0u && egress.sends == 1u);
     memset(&decoded_destination, 0, sizeof(decoded_destination));
     memset(&decoded_source, 0, sizeof(decoded_source));
     memset(&decoded_data, 0, sizeof(decoded_data));
@@ -1183,7 +1183,7 @@ static void test_transit_pending_npdu_replays_with_hop_decrement(void)
         &layer, 100u, &device_source, packet, npdu_length) ==
         AVIC_BACNET_NETWORK_OK);
     assert(layer.pending_count == 1u);
-    assert(ingress.sends == 1u && egress.sends == 1u); /* Who-Is */
+    assert(ingress.sends == 0u && egress.sends == 1u); /* Who-Is excludes source */
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
@@ -1197,6 +1197,7 @@ static void test_transit_pending_npdu_replays_with_hop_decrement(void)
         (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
 
     assert(layer.pending_count == 0u);
+    assert(ingress.sends == 1u); /* forwarded I-Am-Router */
     assert(egress.sends == 2u);
     assert(egress.destination.mac_len == 1u);
     assert(egress.destination.mac[0] == router_source.mac[0]);
