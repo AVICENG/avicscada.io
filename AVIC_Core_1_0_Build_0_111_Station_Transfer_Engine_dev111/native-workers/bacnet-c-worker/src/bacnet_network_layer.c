@@ -702,14 +702,28 @@ static avic_bacnet_network_result learn_router_table(
             if (status != AVIC_BACNET_NETWORK_OK &&
                 status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                 return status;
+            for (size_t route_index = 0u;
+                 route_index < candidate.route_count; ++route_index) {
+                avic_bacnet_network_route *route =
+                    &candidate.routes[route_index];
+                if (route->destination_network == network_number) {
+                    route->port_info_length = info_length;
+                    memset(route->port_info, 0, sizeof(route->port_info));
+                    if (info_length != 0u)
+                        memcpy(route->port_info, payload + offset + 4u,
+                            info_length);
+                    break;
+                }
+            }
         }
         offset = (uint16_t)(offset + 4u + info_length);
     }
     memcpy(layer->routes, candidate.routes, sizeof(layer->routes));
     layer->route_count = candidate.route_count;
 
-    /* Now that the entire Initialize-Routing-Table was accepted, clear
-     * outstanding lookups and replay queued NPDUs for newly learned DNETs. */
+    /* Commit route status only after the complete Initialize-Routing-Table
+     * was accepted. These entries remain UNKNOWN until a router availability
+     * message confirms that the advertised path can carry traffic. */
     offset = 1u;
     for (uint16_t i = 0u; i < count; ++i) {
         uint16_t network_number = (uint16_t)(
