@@ -131,7 +131,6 @@ size_t avic_bacnet_network_layer_purge_expired(
             --layer->route_count;
             ++removed;
         } else {
-            avic_bacnet_network_route *route = &layer->routes[index];
             if (route->router_status == AVIC_BACNET_ROUTER_BUSY &&
                 now_ms >= route->busy_until_ms) {
                 route->router_status = AVIC_BACNET_ROUTER_AVAILABLE;
