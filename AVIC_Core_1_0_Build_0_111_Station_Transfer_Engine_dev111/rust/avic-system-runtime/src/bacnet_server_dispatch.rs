@@ -4412,7 +4412,10 @@ mod tests {
             lease_epoch: 3,
             peer_id: "192.0.2.10:47808".into(),
             operation: BacnetObjectLifecycleOperation::Create,
-            object: BacnetObjectId { object_type: 6, instance: 12 },
+            object: BacnetObjectId {
+                object_type: 6,
+                instance: 12,
+            },
             outcome: "accepted".into(),
             reason: "CreateObject rpc_id=11111111-1111-4111-8111-111111111111".into(),
         };
