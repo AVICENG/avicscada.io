@@ -443,7 +443,8 @@ static void forget_route_discovery(
     avic_bacnet_network_layer *layer, uint16_t destination_network)
 {
     if (layer == NULL) return;
-    for (size_t index = 0u; index < layer->discovery_count; ++index) {
+    size_t index = 0u;
+    while (index < layer->discovery_count) {
         avic_bacnet_network_discovery *entry = &layer->discoveries[index];
         if (entry->used != 0u &&
             entry->destination_network == destination_network) {
@@ -451,8 +452,9 @@ static void forget_route_discovery(
             memset(&layer->discoveries[layer->discovery_count - 1u], 0,
                 sizeof(layer->discoveries[layer->discovery_count - 1u]));
             --layer->discovery_count;
-            return;
+            continue;
         }
+        ++index;
     }
 }
 
@@ -483,14 +485,13 @@ static int request_router_for_network(
             continue;
         }
         if (entry->used != 0u &&
-            entry->destination_network == destination_network) {
-            if (entry->exclude_network == exclude_network &&
-                layer->now_ms >= entry->last_request_ms &&
+            entry->destination_network == destination_network &&
+            entry->exclude_network == exclude_network) {
+            if (layer->now_ms >= entry->last_request_ms &&
                 layer->now_ms - entry->last_request_ms <
                     AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS)
                 return 0;
             entry->last_request_ms = layer->now_ms;
-            entry->exclude_network = exclude_network;
             slot = index;
             break;
         }
