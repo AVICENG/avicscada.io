@@ -3638,8 +3638,9 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
             "object_instance", (json_int_t)instance,
             "property_id", (int)property,
             "array_index", (json_int_t)array_index,
-            "telemetry_delivery", delivery == 1 ? "ingress_admitted" :
-                (delivery == 2 ? "disabled" : "unmapped"),
+            "telemetry_delivery", !status_flags_valid && typed ? "not_attempted" :
+                (delivery == 1 ? "ingress_admitted" :
+                (delivery == 2 ? "disabled" : "unmapped")),
             "application_data_length", (int)raw_length);
         if (row && json_object_set_new(row, "status_flags_status",
                 json_string(status_flags_status)) != 0) {
