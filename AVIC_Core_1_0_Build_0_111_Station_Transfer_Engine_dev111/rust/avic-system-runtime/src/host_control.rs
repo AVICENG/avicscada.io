@@ -281,7 +281,7 @@ fn merge_bacnet_port_dispatches_config(
         let normalized_ports = normalized
             .as_array()
             .ok_or("driver_instance_serial_config_mismatch")?;
-        if existing_ports.len() != normalized_ports.len() {
+        if !existing_ports.is_empty() && existing_ports.len() != normalized_ports.len() {
             return Err("driver_instance_serial_config_mismatch");
         }
         for (existing_port, expected_port) in existing_ports.iter().zip(normalized_ports) {
@@ -299,10 +299,11 @@ fn merge_bacnet_port_dispatches_config(
         }
     }
     let ip_port_id = ip_port_id.ok_or("driver_instance_bacnet_ip_port_missing")?;
-    if worker_config
-        .get("ip_port_id")
-        .is_some_and(|existing| existing.as_str() != Some(ip_port_id.as_str()))
-    {
+    if worker_config.get("ip_port_id").is_some_and(|existing| {
+        existing.as_str().is_some_and(|value| {
+            value != "ip/default" && value != ip_port_id.as_str()
+        })
+    }) {
         return Err("driver_instance_bacnet_ip_port_mismatch");
     }
     worker_config.insert("ip_port_id".to_owned(), Value::String(ip_port_id));
