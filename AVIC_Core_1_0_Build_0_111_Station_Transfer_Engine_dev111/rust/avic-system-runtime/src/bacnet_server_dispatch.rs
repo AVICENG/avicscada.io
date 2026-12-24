@@ -1100,63 +1100,123 @@ impl BacnetServerRuntimeDispatcher {
                 };
                 let mut object_name = default_name;
                 let mut description = String::new();
+                let mut notification_priorities = [1, 2, 3];
+                let mut ack_required_mask = 0u8;
                 for (index, value) in decoded.iter().enumerate() {
-                    let target = match value.property_id {
-                        77 => &mut object_name,
-                        28 => &mut description,
+                    let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+                    if value.array_index.is_some() || value.priority.is_some() {
+                        return Err(BacnetObjectCreateFailure {
+                            error: descriptor_error,
+                            first_failed_element_number: element_number,
+                        });
+                    }
+                    match value.property_id {
+                        77 | 28 => {
+                            if value.values.len() != 1 {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                            let avic_engineering_core::bacnet_application_value::BacnetApplicationValue::CharacterString {
+                                encoding,
+                                bytes,
+                            } = &value.values[0]
+                            else {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            };
+                            let decoded_text = match *encoding {
+                                0 if bytes.is_ascii() => std::str::from_utf8(bytes)
+                                    .map(str::to_owned)
+                                    .map_err(|_| BacnetObjectCreateFailure {
+                                        error: descriptor_error,
+                                        first_failed_element_number: element_number,
+                                    })?,
+                                5 => String::from_utf8(bytes.clone()).map_err(|_| {
+                                    BacnetObjectCreateFailure {
+                                        error: descriptor_error,
+                                        first_failed_element_number: element_number,
+                                    }
+                                })?,
+                                _ => {
+                                    return Err(BacnetObjectCreateFailure {
+                                        error: descriptor_error,
+                                        first_failed_element_number: element_number,
+                                    });
+                                }
+                            };
+                            if decoded_text.trim().is_empty() && value.property_id == 77 {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                            if value.property_id == 77 {
+                                object_name = decoded_text;
+                            } else {
+                                description = decoded_text;
+                            }
+                        }
+                        86 if request.object_type == 15 => {
+                            let [
+                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(offnormal),
+                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(fault),
+                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(normal),
+                            ] = value.values.as_slice()
+                            else {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            };
+                            notification_priorities = [
+                                u8::try_from(*offnormal).map_err(|_| BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                })?,
+                                u8::try_from(*fault).map_err(|_| BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                })?,
+                                u8::try_from(*normal).map_err(|_| BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                })?,
+                            ];
+                        }
+                        1 if request.object_type == 15 => {
+                            let [
+                                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::BitString {
+                                    unused_bits: 5,
+                                    bytes,
+                                },
+                            ] = value.values.as_slice()
+                            else {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            };
+                            if bytes.len() != 1 {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                            ack_required_mask = u8::from(bytes[0] & 0x80 != 0)
+                                | (u8::from(bytes[0] & 0x40 != 0) << 1)
+                                | (u8::from(bytes[0] & 0x20 != 0) << 2);
+                        }
                         _ => {
                             return Err(BacnetObjectCreateFailure {
                                 error: BacnetObjectLifecycleError::InitialValueNotSupported,
-                                first_failed_element_number: (index + 1) as u32,
+                                first_failed_element_number: element_number,
                             });
                         }
-                    };
-                    if value.array_index.is_some()
-                        || value.priority.is_some()
-                        || value.values.len() != 1
-                    {
-                        return Err(BacnetObjectCreateFailure {
-                            error: descriptor_error,
-                            first_failed_element_number: (index + 1) as u32,
-                        });
                     }
-                    let avic_engineering_core::bacnet_application_value::BacnetApplicationValue::CharacterString {
-                        encoding,
-                        bytes,
-                    } = &value.values[0]
-                    else {
-                        return Err(BacnetObjectCreateFailure {
-                            error: descriptor_error,
-                            first_failed_element_number: (index + 1) as u32,
-                        });
-                    };
-                    let decoded_text = match *encoding {
-                        0 if bytes.is_ascii() => std::str::from_utf8(bytes)
-                            .map(str::to_owned)
-                            .map_err(|_| BacnetObjectCreateFailure {
-                                error: descriptor_error,
-                                first_failed_element_number: (index + 1) as u32,
-                            })?,
-                        5 => String::from_utf8(bytes.clone()).map_err(|_| {
-                            BacnetObjectCreateFailure {
-                                error: descriptor_error,
-                                first_failed_element_number: (index + 1) as u32,
-                            }
-                        })?,
-                        _ => {
-                            return Err(BacnetObjectCreateFailure {
-                                error: descriptor_error,
-                                first_failed_element_number: (index + 1) as u32,
-                            });
-                        }
-                    };
-                    if decoded_text.trim().is_empty() && value.property_id == 77 {
-                        return Err(BacnetObjectCreateFailure {
-                            error: descriptor_error,
-                            first_failed_element_number: (index + 1) as u32,
-                        });
-                    }
-                    *target = decoded_text;
                 }
                 let component =
                     avic_engineering_core::bacnet_server_contract::BacnetServerComponentBinding {
@@ -1186,8 +1246,8 @@ impl BacnetServerRuntimeDispatcher {
                             object_name,
                             description,
                             component,
-                            priorities: [1, 2, 3],
-                            ack_required_mask: 0,
+                            priorities: notification_priorities,
+                            ack_required_mask,
                             recipients: Vec::new(),
                             folder_id: None,
                             revision: 1,
