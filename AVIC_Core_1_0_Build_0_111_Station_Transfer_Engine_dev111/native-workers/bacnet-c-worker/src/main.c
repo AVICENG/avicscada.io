@@ -5191,7 +5191,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "object_type", &object_type_value) ||
-        object_type_value < 0 || object_type_value > MAX_BACNET_OBJECT ||
+        object_type_value < 0 || object_type_value >= 64 ||
         !intval(payload, "object_instance", &object_value) ||
         object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "process_identifier", &process_value) ||
