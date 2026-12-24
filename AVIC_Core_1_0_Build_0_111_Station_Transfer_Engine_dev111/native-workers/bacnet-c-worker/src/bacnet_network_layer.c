@@ -128,6 +128,9 @@ size_t avic_bacnet_network_layer_purge_expired(
     return removed;
 }
 
+static void forget_route_discovery(
+    avic_bacnet_network_layer *layer, uint16_t destination_network);
+
 avic_bacnet_network_result avic_bacnet_network_layer_add_route(
     avic_bacnet_network_layer *layer,
     uint16_t destination_network,
