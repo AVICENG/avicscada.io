@@ -6,11 +6,11 @@
 //! durable transaction callback. The live model is swapped only after that
 //! callback confirms the combined model + audit commit.
 
-#[cfg(test)]
-use crate::bacnet_server_rpc::BacnetServerRpcTransport;
 use crate::bacnet_device_handler_store::{
     BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
 };
+#[cfg(test)]
+use crate::bacnet_server_rpc::BacnetServerRpcTransport;
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
 use avic_engineering_core::bacnet_server_calendar::{
