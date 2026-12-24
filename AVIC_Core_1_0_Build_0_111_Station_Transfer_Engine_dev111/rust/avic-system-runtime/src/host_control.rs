@@ -4671,7 +4671,9 @@ fn run_bacnet_point_write_command_once(
             || !final_lease.point_scope.contains(point_id)
             || !final_lease.operations.contains(operation)
             || (operation == "write"
-                && !final_lease.allowed_bacnet_priorities.contains(&priority_slot))
+                && !final_lease
+                    .allowed_bacnet_priorities
+                    .contains(&priority_slot))
         {
             return Err("station_command_authority_changed_before_dispatch");
         }
@@ -4723,20 +4725,20 @@ fn run_bacnet_point_write_command_once(
             &trusted_binding,
             reservation_sequence,
             dispatch_now_ns,
-            serde_json::json!({
-            "command_id": request_id,
-            "reservation_sequence": reservation_sequence,
-            "device_instance": device_instance,
-            "object_type": object_type,
-            "object_instance": object_instance,
-            "property_id": property_id,
-            "array_index": array_index,
-            "priority": priority,
-            "value": value,
-            "timeout_ms": timeout_ms
-        }),
-        (object_type, object_instance),
-    )
+                serde_json::json!({
+                "command_id": request_id,
+                "reservation_sequence": reservation_sequence,
+                "device_instance": device_instance,
+                "object_type": object_type,
+                "object_instance": object_instance,
+                "property_id": property_id,
+                "array_index": array_index,
+                "priority": priority,
+                "value": value,
+                "timeout_ms": timeout_ms
+            }),
+            (object_type, object_instance),
+        )
     })();
 
     let command_result = match (priority_transition, worker_result) {
