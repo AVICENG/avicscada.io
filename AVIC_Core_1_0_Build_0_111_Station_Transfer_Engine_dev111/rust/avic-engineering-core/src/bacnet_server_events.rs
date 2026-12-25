@@ -463,7 +463,6 @@ impl BacnetEventParameters {
                     && *high_diff_limit >= 0.0
                     && *deadband >= 0.0
             }
-            (BacnetEventType::AccessEvent, Self::None) => true,
             _ => false,
         };
         if valid {
@@ -863,6 +862,14 @@ mod tests {
         }
         assert_eq!(
             invalid.validate_for(BacnetEventType::FloatingLimit),
+            Err(BacnetEventError::EventParameterMismatch)
+        );
+    }
+
+    #[test]
+    fn unsupported_access_event_cannot_pass_with_empty_parameters() {
+        assert_eq!(
+            BacnetEventParameters::None.validate_for(BacnetEventType::AccessEvent),
             Err(BacnetEventError::EventParameterMismatch)
         );
     }
