@@ -1535,17 +1535,25 @@ static void test_explicit_local_broadcast_all_ports_for_management(void)
     avic_bacnet_network_layer layer;
     capture_t ip, mstp;
     BACNET_NPDU_DATA data, decoded_data;
-    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_ADDRESS decoded_destination, decoded_source, station_source;
     const uint8_t apdu[] = { 0x10u, 0x20u };
     int offset;
 
     memset(&ip, 0, sizeof(ip));
     memset(&mstp, 0, sizeof(mstp));
+    memset(&station_source, 0, sizeof(station_source));
     avic_bacnet_network_layer_init(&layer, NULL, NULL);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    station_source.net = 100u;
+    station_source.len = 1u;
+    station_source.mac_len = 1u;
+    station_source.adr[0] = 7u;
+    station_source.mac[0] = 7u;
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &station_source) == AVIC_BACNET_NETWORK_OK);
     npdu_encode_npdu_data(&data, false, MESSAGE_PRIORITY_NORMAL);
     assert(avic_bacnet_network_layer_send_local_broadcast_all_ports(
         &layer, &data, apdu, sizeof(apdu)) > 0);
@@ -1554,9 +1562,16 @@ static void test_explicit_local_broadcast_all_ports_for_management(void)
         &decoded_destination, &decoded_source, &decoded_data);
     assert(offset > 0);
     assert(decoded_destination.net == 0u);
+    assert(decoded_source.net == 0u);
+    assert(decoded_source.len == 0u);
     assert(decoded_data.network_layer_message == 0u);
     assert(mstp.npdu_length - (uint16_t)offset == sizeof(apdu));
     assert(memcmp(mstp.npdu + offset, apdu, sizeof(apdu)) == 0);
+    offset = bacnet_npdu_decode(ip.npdu, ip.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_source.net == 0u);
+    assert(decoded_source.len == 0u);
 }
 
 static void run_route_recovery_for_all_pending_ingress(unsigned mode)
