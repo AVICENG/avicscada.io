@@ -812,7 +812,7 @@ mod tests {
             object_type: 0,
             object_instance: 9,
             process_identifier: 1,
-            property_identifier: None,
+            property_identifier: Some(85),
             array_index: None,
         }
     }
@@ -944,8 +944,8 @@ mod tests {
             .acknowledge("driver-2", second.request_id, 1, 7, 9)
             .unwrap();
 
-        assert_eq!(registry.tick("driver-1", 48_001, 7, 3).len(), 1);
-        assert_eq!(registry.tick("driver-2", 48_001, 7, 9).len(), 1);
+        assert_eq!(registry.tick("driver-1", 240_001, 7, 3).len(), 1);
+        assert_eq!(registry.tick("driver-2", 240_001, 7, 9).len(), 1);
 
         let replay = registry.worker_restarted("driver-1", 48_002, 7, 4).unwrap();
         assert_eq!(replay.len(), 1);
@@ -1219,10 +1219,10 @@ mod tests {
         let first = r.subscribe(key(), true, 100, 0, 7, 3).unwrap();
         r.acknowledge("driver-1", first.request_id, 1, 7, 3)
             .unwrap();
-        let renew = r.tick("driver-1", 80_001, 7, 3).pop().unwrap();
+        let renew = r.tick("driver-1", 240_001, 7, 3).pop().unwrap();
         r.fail("driver-1", renew.request_id, "remote_error", 7, 3)
             .unwrap();
-        let retry = r.retry_failed(&key(), 80_010, 7, 3).unwrap();
+        let retry = r.retry_failed(&key(), 240_010, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Renew);
     }
     #[test]
