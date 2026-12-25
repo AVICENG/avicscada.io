@@ -91,6 +91,28 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_source_address(
     return AVIC_BACNET_NETWORK_OK;
 }
 
+avic_bacnet_network_result avic_bacnet_network_layer_set_port_source_address(
+    avic_bacnet_network_layer *layer,
+    uint16_t network_number,
+    const BACNET_ADDRESS *source_address)
+{
+    avic_bacnet_network_layer_port *port;
+    if (layer == NULL || source_address == NULL ||
+        network_number == 0u ||
+        network_number == BACNET_BROADCAST_NETWORK ||
+        source_address->net != network_number ||
+        source_address->len == 0u ||
+        source_address->len > MAX_MAC_LEN ||
+        source_address->mac_len == 0u ||
+        source_address->mac_len > MAX_MAC_LEN)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    port = find_port(layer, network_number);
+    if (port == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    port->source_address = *source_address;
+    port->source_address_set = 1u;
+    return AVIC_BACNET_NETWORK_OK;
+}
+
 avic_bacnet_network_result avic_bacnet_network_layer_add_port(
     avic_bacnet_network_layer *layer,
     uint16_t network_number,
@@ -1833,6 +1855,38 @@ int avic_bacnet_network_layer_send(
     encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
     return egress->send(egress->context, &link_destination,
         packet, encoded_length) ? (int)encoded_length : 0;
+}
+
+int avic_bacnet_network_layer_send_from_network(
+    avic_bacnet_network_layer *layer,
+    uint16_t source_network,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length)
+{
+    avic_bacnet_network_layer_port *port;
+    BACNET_ADDRESS previous_source;
+    unsigned previous_source_set;
+    int result;
+    if (layer == NULL || source_network == 0u ||
+        source_network == BACNET_BROADCAST_NETWORK)
+        return 0;
+    port = find_port(layer, source_network);
+    if (port == NULL || port->source_address_set == 0u)
+        return 0;
+    /* The Worker is single-threaded and APDU response dispatch is
+     * synchronous. Scope the ingress identity to this send and restore the
+     * Station-originated identity before the next independent command. */
+    previous_source = layer->local_source_address;
+    previous_source_set = layer->local_source_address_set;
+    layer->local_source_address = port->source_address;
+    layer->local_source_address_set = 1u;
+    result = avic_bacnet_network_layer_send(
+        layer, destination, npdu_data, apdu, apdu_length);
+    layer->local_source_address = previous_source;
+    layer->local_source_address_set = previous_source_set;
+    return result;
 }
 
 int avic_bacnet_network_layer_send_local_broadcast_all_ports(
