@@ -129,7 +129,6 @@ static void test_station_lease_to_mstp_cov_notification(void)
 static void test_station_lease_to_mstp_slave_cov_notification(void)
 {
     json_t *lease = parse(
-        "{\\"delivery_id\\":46,\\"candidate\\":{"
         "{\"delivery_id\":46,\"candidate\":{"
         "\"subscriber\":{\"address\":\"mstp://2001/200\",\"port\":0,\"process_id\":80},"
         "\"monitored_object\":{\"object_type\":0,\"instance\":15},"
