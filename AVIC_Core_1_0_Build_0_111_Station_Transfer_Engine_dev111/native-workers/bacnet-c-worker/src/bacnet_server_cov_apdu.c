@@ -124,6 +124,9 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     avic_bacnet_cov_subscribe_request_t *request)
 {
     BACNET_SUBSCRIBE_COV_DATA decoded;
+    uint8_t *normalized_request = NULL;
+    const uint8_t *decode_request = service_request;
+    size_t decode_length = service_length;
     int consumed;
     int has_confirmed_notifications = 0;
     int has_lifetime = 0;
@@ -147,17 +150,57 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
         if (width_status != AVIC_BACNET_COV_APDU_OK) return width_status;
     }
 
-    /* The pinned bacnet-stack decoder already skips an omitted optional
-     * Issue_Confirmed_Notifications tag. Its legacy cancellation flag is
-     * corrected below from the presence of the optional wire fields. */
+    /* The pinned bacnet-stack Property decoder expects the optional
+     * Issue_Confirmed_Notifications [2] field to be present even though
+     * BACnet permits it to be omitted. When lifetime [3] is present, insert
+     * the canonical FALSE encoding (context tag 2, LVT=0) for that decoder.
+     * The original wire request was already fully validated above. */
+    if (kind == AVIC_BACNET_COV_SUBSCRIBE_PROPERTY
+        && !has_confirmed_notifications && has_lifetime) {
+        size_t insertion_offset = 0u;
+        int prefix_length;
+        BACNET_UNSIGNED_INTEGER subscriber_process_id = 0u;
+        BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
+        uint32_t object_instance = 0u;
+
+        prefix_length = bacnet_unsigned_context_decode(
+            service_request, (uint32_t)service_length, 0,
+            &subscriber_process_id);
+        if (prefix_length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+        insertion_offset += (size_t)prefix_length;
+        prefix_length = bacnet_object_id_context_decode(
+            service_request + insertion_offset,
+            (uint32_t)(service_length - insertion_offset), 1,
+            &object_type, &object_instance);
+        if (prefix_length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+        insertion_offset += (size_t)prefix_length;
+        if (service_length >= UINT_MAX - 1u) {
+            return AVIC_BACNET_COV_APDU_INVALID_ARGUMENT;
+        }
+        normalized_request = (uint8_t *)malloc(service_length + 1u);
+        if (normalized_request == NULL) {
+            return AVIC_BACNET_COV_APDU_INVALID_ARGUMENT;
+        }
+        memcpy(normalized_request, service_request, insertion_offset);
+        normalized_request[insertion_offset] = 0x28u;
+        memcpy(normalized_request + insertion_offset + 1u,
+            service_request + insertion_offset,
+            service_length - insertion_offset);
+        decode_request = normalized_request;
+        decode_length = service_length + 1u;
+        (void)subscriber_process_id;
+        (void)object_type;
+        (void)object_instance;
+    }
 
     if (kind == AVIC_BACNET_COV_SUBSCRIBE_OBJECT) {
         consumed = cov_subscribe_decode_service_request(
-            service_request, (unsigned)service_length, &decoded);
+            decode_request, (unsigned)decode_length, &decoded);
     } else {
         consumed = cov_subscribe_property_decode_service_request(
-            service_request, (unsigned)service_length, &decoded);
+            decode_request, (unsigned)decode_length, &decoded);
     }
+    free(normalized_request);
     if (consumed <= 0) {
         return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
     }
@@ -168,7 +211,7 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
         decoded.cancellationRequest =
             !has_confirmed_notifications && !has_lifetime;
     }
-    if ((size_t)consumed != service_length) {
+    if ((size_t)consumed != decode_length) {
         return AVIC_BACNET_COV_APDU_TRAILING_DATA;
     }
     /* BACNET_SUBSCRIBE_COV_DATA stores Subscriber_Process_Identifier in
