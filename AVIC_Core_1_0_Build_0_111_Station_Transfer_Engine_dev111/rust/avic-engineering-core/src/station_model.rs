@@ -1239,6 +1239,17 @@ pub fn validate_station_document(
                     != serde_json::to_value(enrollment.event_type).ok().as_ref()
                 || enrollment.descriptor.get("event_parameters")
                     != Some(&enrollment.event_parameters)
+                || enrollment.descriptor.get("event_enable_mask")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(enrollment.event_enable_mask))
+                || enrollment.descriptor.get("notification_class")
+                    .and_then(|class| class.get("instance"))
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(enrollment.notification_class_instance))
+                || enrollment.descriptor.get("notification_class")
+                    .and_then(|class| class.get("object_type"))
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(15)
                 || enrollment.descriptor.get("notify_type")
                     != serde_json::to_value(enrollment.notify_type).ok().as_ref()
                 || !event_parameters_valid
@@ -2249,6 +2260,24 @@ mod tests {
             .monitored_property.property_identifier = 111;
         assert!(matches!(
             validate_station_document(&unresolved_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
+        let mut mismatched_descriptor_event_enable = document.clone();
+        mismatched_descriptor_event_enable.stations[0].bacnet_event_enrollments[0]
+            .descriptor["event_enable_mask"] = serde_json::json!(0);
+        assert!(matches!(
+            validate_station_document(&mismatched_descriptor_event_enable),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
+        let mut mismatched_descriptor_notification_class = document.clone();
+        mismatched_descriptor_notification_class.stations[0].bacnet_event_enrollments[0]
+            .descriptor["notification_class"]["instance"] = serde_json::json!(8);
+        assert!(matches!(
+            validate_station_document(&mismatched_descriptor_notification_class),
             Err(StationModelError::InvalidBacnetServerObject(id))
                 if id == "event_enrollment_3"
         ));
