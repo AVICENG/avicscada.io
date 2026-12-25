@@ -2347,6 +2347,44 @@ mod tests {
 
         validate_station_document(&document).unwrap();
 
+        // FloatingLimit's setpoint reference is a second Point Manager
+        // dependency and must resolve to the same physical BACnet device.
+        let mut floating_limit = document.clone();
+        let floating_parameters = serde_json::json!({
+            "kind": "floating_limit_setpoint",
+            "time_delay_seconds": 5,
+            "setpoint_reference": {
+                "object": { "object_type": 0, "instance": 1 },
+                "property_identifier": 85,
+                "array_index": null,
+                "device_instance": 1001
+            },
+            "low_diff_limit": 1.0,
+            "high_diff_limit": 2.0,
+            "deadband": 0.25
+        });
+        floating_limit.stations[0].bacnet_event_enrollments[0].event_type =
+            crate::bacnet_server_events::BacnetEventType::FloatingLimit;
+        floating_limit.stations[0].bacnet_event_enrollments[0].event_parameters =
+            floating_parameters.clone();
+        floating_limit.stations[0].bacnet_event_enrollments[0].descriptor["event_type"] =
+            serde_json::json!("floating_limit");
+        floating_limit.stations[0].bacnet_event_enrollments[0].descriptor["event_parameters"] =
+            floating_parameters;
+        validate_station_document(&floating_limit).unwrap();
+
+        let mut unresolved_floating_setpoint = floating_limit.clone();
+        unresolved_floating_setpoint.stations[0].bacnet_event_enrollments[0].event_parameters
+            ["setpoint_reference"]["object"]["instance"] = serde_json::json!(999);
+        unresolved_floating_setpoint.stations[0].bacnet_event_enrollments[0].descriptor
+            ["event_parameters"]["setpoint_reference"]["object"]["instance"] =
+            serde_json::json!(999);
+        assert!(matches!(
+            validate_station_document(&unresolved_floating_setpoint),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
         let mut invalid_property_reference = document.clone();
         invalid_property_reference.stations[0].bacnet_event_enrollments[0]
             .monitored_property
