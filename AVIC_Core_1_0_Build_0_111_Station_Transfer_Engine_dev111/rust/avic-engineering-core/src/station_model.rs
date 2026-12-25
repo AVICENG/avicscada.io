@@ -1178,6 +1178,8 @@ pub fn validate_station_document(
             if enrollment.device_instance > 4_194_302
                 || enrollment.object_instance > 4_194_302
                 || enrollment.monitored_object.instance > 4_194_302
+                || enrollment.monitored_property.property_identifier
+                    > crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER
                 || enrollment.event_enable_mask & !0x07 != 0
                 || enrollment.descriptor.get("event_detection_enable").and_then(serde_json::Value::as_bool).unwrap_or(false) != enrollment.event_detection_enable
                 || !event_parameters_valid
@@ -2100,6 +2102,16 @@ mod tests {
         });
 
         validate_station_document(&document).unwrap();
+
+        let mut invalid_property_reference = document.clone();
+        invalid_property_reference.stations[0].bacnet_event_enrollments[0]
+            .monitored_property.property_identifier =
+            crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER + 1;
+        assert!(matches!(
+            validate_station_document(&invalid_property_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
 
         // Object_Property_Reference (78) must resolve to the actual
         // Station Point's BACnet ProxyExt binding.
