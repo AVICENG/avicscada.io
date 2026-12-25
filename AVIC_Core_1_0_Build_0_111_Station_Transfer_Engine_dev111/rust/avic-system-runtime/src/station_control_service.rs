@@ -3676,7 +3676,6 @@ fn run_owner(
                                 && snapshot.contract.fresh
                                 && snapshot.contract.interlocks_permissive
                         }),
-                    ProtocolWrite::Modbus { .. } => true,
                 };
                 let result = if runtime.state() != StationRuntimeState::Running
                     || frame.station_id != runtime.station_id()
