@@ -2421,7 +2421,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             if apdu_request.duplicate_initial_value_target().is_some()
                 || apdu_request.initial_values.iter().any(|value| {
                     value.application_data_hex.is_empty()
-                        || value.application_data_hex.len() > 8192
+                        || value.application_data_hex.len()
+                            > avic_engineering_core::bacnet_application_value::MAX_APPLICATION_VALUE_BYTES * 2
                         || value.application_data_hex.len() % 2 != 0
                         || !value
                             .application_data_hex
