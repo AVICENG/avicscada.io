@@ -1734,7 +1734,7 @@ static int read_object_property_raw(
     if (raw_length) *raw_length = 0u;
     if (!entry || !raw_output || !raw_length ||
         entry->device_instance > BACNET_MAX_INSTANCE ||
-        !valid_bacnet_unicast_source(&entry->source) ||
+        !avic_bacnet_source_address_is_unicast(&entry->source) ||
         timeout_ms < 100u || timeout_ms > 30000u) {
         return 0;
     }
@@ -3054,7 +3054,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
         for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
-        json_t *properties = valid_bacnet_unicast_source(&entry->source)
+        json_t *properties = avic_bacnet_source_address_is_unicast(&entry->source)
             ? discover_device_properties(entry, (unsigned)timeout) : NULL;
         json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
             "device_instance", (int)entry->device_instance,
@@ -4230,7 +4230,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         }
     }
     if (!entry || entry->address_conflict ||
-        !valid_bacnet_unicast_source(&entry->source)) {
+        !avic_bacnet_source_address_is_unicast(&entry->source)) {
         *kind = "write_error";
         return error_payload("DEVICE_NOT_UNIQUE",
             "WriteProperty requires a previously discovered, unambiguous BACnet device");
@@ -6156,7 +6156,7 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         for (unsigned j = 0; j < discovery_count; ++j) {
             if (discovery_entries[j].device_instance == old_id &&
                 !discovery_entries[j].address_conflict &&
-                valid_bacnet_unicast_source(&discovery_entries[j].source)) {
+                avic_bacnet_source_address_is_unicast(&discovery_entries[j].source)) {
                 if (entries[i]) {
                     *kind = "change_device_ids_error";
                     return error_payload("AMBIGUOUS_SOURCE_DEVICE",
