@@ -152,6 +152,9 @@ pub enum BacnetEventType {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+/// Highest value representable by the 10-bit BACnet Object_Identifier type field.
+pub const BACNET_MAX_OBJECT_TYPE: u16 = 1_023;
+
 pub enum BacnetNotifyType {
     Alarm,
     Event,
@@ -283,8 +286,13 @@ impl BacnetEventEnrollmentDescriptor {
     }
 
     pub fn validate(&self) -> Result<(), BacnetEventError> {
+        // BACnet Object_Identifier packs a 10-bit object type and a
+        // 22-bit instance. The monitored object is remote and may use any
+        // standard or proprietary object type, but values outside that wire
+        // domain must never enter the Station model.
         if self.id.object_type != 9
             || self.id.instance > BACNET_MAX_OBJECT_INSTANCE
+            || self.monitored_object.object_type > BACNET_MAX_OBJECT_TYPE
             || self.monitored_object.instance > BACNET_MAX_OBJECT_INSTANCE
             || self.monitored_property.property_identifier > BACNET_MAX_PROPERTY_IDENTIFIER
             || self.notification_class.object_type != 15
@@ -599,6 +607,19 @@ mod tests {
 
         descriptor.monitored_property.property_identifier =
             BACNET_MAX_PROPERTY_IDENTIFIER + 1;
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetEventError::InvalidObjectIdentifier)
+        );
+    }
+
+    #[test]
+    fn event_enrollment_rejects_object_types_outside_bacnet_identifier_width() {
+        let mut descriptor = enrollment(1, 5);
+        descriptor.monitored_object.object_type = BACNET_MAX_OBJECT_TYPE;
+        assert_eq!(descriptor.validate(), Ok(()));
+
+        descriptor.monitored_object.object_type = BACNET_MAX_OBJECT_TYPE + 1;
         assert_eq!(
             descriptor.validate(),
             Err(BacnetEventError::InvalidObjectIdentifier)
