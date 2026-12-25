@@ -1672,7 +1672,9 @@ mod tests {
     #[test]
     fn event_runtime_applies_niagara_time_delay_and_separates_detection_from_notification() {
         let mut classes = BacnetNotificationClassTable::default();
-        classes.insert(notification_class(5)).unwrap();
+        let mut class = notification_class(5);
+        class.priorities = [4, 9, 15];
+        classes.insert(class).unwrap();
 
         let mut enrollment = enrollment(1, 5);
         enrollment.event_type = BacnetEventType::OutOfRange;
