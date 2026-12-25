@@ -15472,8 +15472,10 @@ mod bacnet_mstp_serial_manifest_tests {
         ];
         let mut config = serde_json::Map::new();
         config.insert("network_number".to_owned(), Value::from(100));
+        config.insert("router_entry_lifetime_ms".to_owned(), Value::from(1));
         let endpoints =
             merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
+        assert_eq!(config["router_entry_lifetime_ms"], 300_000);
         assert_eq!(
             endpoints,
             vec!["/dev/ttyS4".to_owned(), "/dev/ttyS5".to_owned()]
