@@ -132,6 +132,36 @@ impl BacnetNotificationClassDescriptor {
         format!("notificationClass_{}", self.id.instance)
     }
 
+    /// Returns the configured BACnet priority for the selected transition.
+    /// NotificationClass.Priority is ordered Offnormal, Fault, Normal.
+    pub fn priority_for(&self, transition: BacnetEventTransition) -> u8 {
+        self.priorities[match transition {
+            BacnetEventTransition::ToOffnormal => 0,
+            BacnetEventTransition::ToFault => 1,
+            BacnetEventTransition::ToNormal => 2,
+        }]
+    }
+
+    /// Whether this transition requires an explicit BACnet alarm acknowledgement.
+    pub fn acknowledgement_required_for(&self, transition: BacnetEventTransition) -> bool {
+        self.ack_required_mask & transition.mask() != 0
+    }
+
+    /// Selects recipients using Niagara's valid-day, time-range and transition
+    /// filtering. Confirmed/unconfirmed delivery remains a per-recipient
+    /// transport decision through issue_confirmed_notifications.
+    pub fn recipients_for_transition_at(
+        &self,
+        weekday_index: u8,
+        minute_of_day: u16,
+        transition: BacnetEventTransition,
+    ) -> Vec<&BacnetNotificationRecipient> {
+        self.recipients
+            .iter()
+            .filter(|recipient| recipient.accepts_at(weekday_index, minute_of_day, transition))
+            .collect()
+    }
+
     pub fn validate(&self) -> Result<(), BacnetEventError> {
         if self.id.object_type != 15 || self.id.instance > BACNET_MAX_OBJECT_INSTANCE {
             return Err(BacnetEventError::InvalidObjectIdentifier);
@@ -1199,6 +1229,41 @@ mod tests {
         assert_eq!(descriptor.validate(), Ok(()));
         assert_eq!(descriptor.priorities, [1, 2, 3]);
         assert!(descriptor.recipients[0].issue_confirmed_notifications);
+    }
+
+    #[test]
+    fn notification_class_resolves_transition_priority_ack_and_recipient_policy() {
+        let mut descriptor = notification_class(3);
+        descriptor.priorities = [4, 9, 15];
+        descriptor.ack_required_mask =
+            BacnetEventTransition::ToOffnormal.mask() | BacnetEventTransition::ToNormal.mask();
+        let mut normal_only = descriptor.recipients[0].clone();
+        normal_only.process_identifier = 8;
+        normal_only.transitions_mask = BacnetEventTransition::ToNormal.mask();
+        descriptor.recipients.push(normal_only);
+
+        assert_eq!(descriptor.priority_for(BacnetEventTransition::ToOffnormal), 4);
+        assert_eq!(descriptor.priority_for(BacnetEventTransition::ToFault), 9);
+        assert_eq!(descriptor.priority_for(BacnetEventTransition::ToNormal), 15);
+        assert!(descriptor.acknowledgement_required_for(BacnetEventTransition::ToOffnormal));
+        assert!(!descriptor.acknowledgement_required_for(BacnetEventTransition::ToFault));
+        assert!(descriptor.acknowledgement_required_for(BacnetEventTransition::ToNormal));
+
+        let recipients = descriptor.recipients_for_transition_at(
+            0,
+            12 * 60,
+            BacnetEventTransition::ToOffnormal,
+        );
+        assert_eq!(recipients.len(), 1);
+        assert_eq!(recipients[0].process_identifier, 7);
+        assert!(recipients[0].issue_confirmed_notifications);
+
+        let normal_recipients = descriptor.recipients_for_transition_at(
+            0,
+            12 * 60,
+            BacnetEventTransition::ToNormal,
+        );
+        assert_eq!(normal_recipients.len(), 2);
     }
 
     #[test]
