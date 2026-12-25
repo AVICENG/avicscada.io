@@ -2732,6 +2732,21 @@ static void test_rejects_oversized_npdu_address_fields(void)
         AVIC_BACNET_NETWORK_MALFORMED_NPDU);
     assert(delivered.deliveries == 0u);
     assert(ingress.sends == 0u);
+
+    /* The ingress argument is a link-layer peer address, not an optional
+     * remote SNET/SADR identity. Reject missing/oversized link addresses. */
+    BACNET_ADDRESS invalid_source = source;
+    invalid_source.mac_len = 0u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &invalid_source, oversized_destination,
+        (uint16_t)sizeof(oversized_destination)) ==
+        AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    invalid_source = source;
+    invalid_source.len = 7u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &invalid_source, oversized_destination,
+        (uint16_t)sizeof(oversized_destination)) ==
+        AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
 }
 
 static void test_faulted_mstp_port_isolated_from_ip_and_peer_mstp(void)
