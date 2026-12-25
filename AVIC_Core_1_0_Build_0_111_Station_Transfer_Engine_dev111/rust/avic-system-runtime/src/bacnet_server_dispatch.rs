@@ -2606,9 +2606,6 @@ impl BacnetServerRuntimeDispatcher {
                 let mut notification_class = None;
                 let mut notify_type = None;
                 let mut event_enable_mask = None;
-                // Niagara EventEnrollment property 353 is Event_Detection_Enable.
-                // Preserve the supplied Boolean; omission retains the protocol default false.
-                let mut event_detection_enable = false;
                 for (index, value) in decoded.iter().enumerate() {
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     if value.array_index.is_some() || value.priority.is_some() {

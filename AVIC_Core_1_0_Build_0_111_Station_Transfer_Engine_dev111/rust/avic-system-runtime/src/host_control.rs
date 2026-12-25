@@ -6172,14 +6172,12 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
                     !crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(reason);
                 if permanent {
                     rejected += 1;
+                } else if runtime.requeue_bacnet_poll_list(list).is_err() {
+                    // Continue settling the remainder of this already-drained
+                    // batch. The Host owner will fail closed after this turn.
+                    requeue_failed = true;
                 } else {
-                    if runtime.requeue_bacnet_poll_list(list).is_err() {
-                        // Continue settling the remainder of this already-drained
-                        // batch. The Host owner will fail closed after this turn.
-                        requeue_failed = true;
-                    } else {
-                        requeued += 1;
-                    }
+                    requeued += 1;
                 }
                 failures.push(serde_json::json!({ "reason": reason }));
             }

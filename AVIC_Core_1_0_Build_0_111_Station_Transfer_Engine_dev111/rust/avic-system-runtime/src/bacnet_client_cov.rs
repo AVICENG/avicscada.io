@@ -558,17 +558,18 @@ impl CovRegistry {
                 self.pending.remove(&id);
                 continue;
             }
-            if self.fail(
-                driver_instance_id,
-                id,
-                "request_timeout",
-                request_generation,
-                request_epoch,
-            ).is_ok() {
-                self.retry_after_ms.insert(
-                    expired_key,
-                    now.saturating_add(COV_RETRY_BACKOFF_MS),
-                );
+            if self
+                .fail(
+                    driver_instance_id,
+                    id,
+                    "request_timeout",
+                    request_generation,
+                    request_epoch,
+                )
+                .is_ok()
+            {
+                self.retry_after_ms
+                    .insert(expired_key, now.saturating_add(COV_RETRY_BACKOFF_MS));
             }
         }
         let due: Vec<CovKey> = self
