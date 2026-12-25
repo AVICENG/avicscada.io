@@ -129,14 +129,51 @@ static void test_subscribe_cov_property_cancellation_round_trip(void)
     assert(output.lifetime_seconds == 0u);
 }
 
+static void remove_confirmed_notifications_field(uint8_t *apdu, int *length)
+{
+    size_t flag_offset = SIZE_MAX;
+    assert(apdu != NULL && length != NULL && *length > 1);
+    /* Context BOOLEAN [2] is a tag header plus one contents octet. */
+    for (size_t i = 0u; i + 1u < (size_t)*length; ++i) {
+        if (apdu[i] == 0x29u && apdu[i + 1u] == 0x01u) {
+            flag_offset = i;
+            break;
+        }
+    }
+    assert(flag_offset != SIZE_MAX);
+    memmove(apdu + flag_offset, apdu + flag_offset + 2u,
+        (size_t)*length - flag_offset - 2u);
+    *length -= 2;
+}
+
+static void test_object_subscription_lifetime_without_confirmed_flag_is_rejected(void)
+{
+    BACNET_SUBSCRIBE_COV_DATA input;
+    avic_bacnet_cov_subscribe_request_t output;
+    uint8_t apdu[128];
+    int length;
+
+    memset(&input, 0, sizeof(input));
+    input.subscriberProcessIdentifier = 32u;
+    input.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    input.monitoredObjectIdentifier.instance = 10u;
+    input.issueConfirmedNotifications = true;
+    input.lifetime = 120u;
+
+    length = cov_subscribe_service_request_encode(apdu, sizeof(apdu), &input);
+    assert(length > 0);
+    remove_confirmed_notifications_field(apdu, &length);
+    assert(avic_bacnet_cov_decode_subscribe(
+        AVIC_BACNET_COV_SUBSCRIBE_OBJECT, apdu, (size_t)length, &output)
+        == AVIC_BACNET_COV_APDU_INVALID_ENCODING);
+}
+
 static void test_property_subscription_lifetime_without_confirmed_flag_is_rejected(void)
 {
     BACNET_SUBSCRIBE_COV_DATA input;
     avic_bacnet_cov_subscribe_request_t output;
     uint8_t apdu[128];
     int length;
-    size_t flag_offset = SIZE_MAX;
-
     memset(&input, 0, sizeof(input));
     input.subscriberProcessIdentifier = 31u;
     input.monitoredObjectIdentifier.type = OBJECT_ANALOG_VALUE;
@@ -151,18 +188,8 @@ static void test_property_subscription_lifetime_without_confirmed_flag_is_reject
         apdu, sizeof(apdu), &input);
     assert(length > 0);
 
-    /* Context BOOLEAN [2] uses a tag header plus one contents octet.
-     * Remove both bytes while preserving lifetime [3]. */
-    for (size_t i = 0u; i + 1u < (size_t)length; ++i) {
-        if (apdu[i] == 0x29u && apdu[i + 1u] == 0x01u) {
-            flag_offset = i;
-            break;
-        }
-    }
-    assert(flag_offset != SIZE_MAX);
-    memmove(apdu + flag_offset, apdu + flag_offset + 2u,
-        (size_t)length - flag_offset - 2u);
-    length -= 2;
+    /* Remove both BOOLEAN [2] bytes while preserving lifetime [3]. */
+    remove_confirmed_notifications_field(apdu, &length);
 
     /* Niagara requires [2] for a non-cancellation request that supplies
      * lifetime [3]; do not silently reinterpret this wire form. */
@@ -281,7 +308,8 @@ int main(void)
     test_subscribe_cov_cancellation_round_trip();
     test_subscribe_cov_property_round_trip();
     test_subscribe_cov_property_cancellation_round_trip();
-    test_property_subscription_lifetime_without_confirmed_flag_is_not_cancel();
+    test_property_subscription_lifetime_without_confirmed_flag_is_rejected();
+    test_object_subscription_lifetime_without_confirmed_flag_is_rejected();
     test_cov_notification_apdu_encode_round_trip();
     test_rejects_trailing_data_and_invalid_arguments();
     puts("BACnet COV APDU tests: PASS");
