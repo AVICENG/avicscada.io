@@ -1275,6 +1275,12 @@ pub fn validate_station_document(
                         ..
                     },
                 ) => referenced_point_is_valid(feedback_property_reference),
+                Some(
+                    crate::bacnet_server_events::BacnetEventParameters::ChangeOfLifeSafety {
+                        mode_property_reference,
+                        ..
+                    },
+                ) => referenced_point_is_valid(mode_property_reference),
                 _ => true,
             };
             validate_identity(
