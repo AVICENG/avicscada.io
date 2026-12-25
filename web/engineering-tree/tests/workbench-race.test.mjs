@@ -757,6 +757,12 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     page.on("pageerror", error => pageErrors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=site-a`);
     await loginAndOpenProject(page, "site-a");
+    const revealManager = async () => {
+      for (const label of ["Applications", "Application", "Station", "Networks", "BACnet Network"]) {
+        await page.locator(".tree-row").filter({ hasText: label }).first().click();
+      }
+    };
+    await revealManager();
     const row = page.locator(".tree-row").filter({ hasText: "Device Manager" });
     await row.waitFor();
     await row.click({ button: "right" });
@@ -766,6 +772,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
 
     await page.reload();
     await loginAndOpenProject(page, "site-a");
+    await revealManager();
     const refreshedRow = page.locator(".tree-row").filter({ hasText: "Device Manager" });
     await refreshedRow.waitFor();
     await refreshedRow.click();
