@@ -1746,6 +1746,16 @@ mod tests {
         let project = project_fixture();
         let mut station = station_fixture();
         let owner = &mut station.stations[0];
+        // EventEnrollment's Object_Property_Reference must resolve through
+        // the Niagara Point Manager ProxyExt binding, not a free-form ID.
+        owner.points[0].bacnet_proxy = Some(crate::station_model::BacnetProxyExt {
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            array_index: None,
+            write_priority: 16,
+        });
         owner
             .bacnet_notification_classes
             .push(crate::station_model::BacnetNotificationClass {

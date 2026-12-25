@@ -142,6 +142,23 @@ pub(crate) struct WorkerProcess {
 }
 
 impl WorkerProcess {
+    #[cfg(test)]
+    pub(crate) fn spawn(
+        path: &Path,
+        args: &[std::ffi::OsString],
+    ) -> io::Result<(Self, ProcessContainment)> {
+        Self::spawn_with_serial_handles(path, args, &[])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spawn_with_serial_handle(
+        path: &Path,
+        args: &[std::ffi::OsString],
+        serial_handle: &File,
+    ) -> io::Result<(Self, ProcessContainment)> {
+        Self::spawn_with_serial_handles(path, args, &[serial_handle])
+    }
+
     /// Spawn with multiple Supervisor-owned serial leases using a strict
     /// descriptor/handle allowlist. Parent lease handles remain owned by Supervisor.
     pub(crate) fn spawn_with_serial_handles(

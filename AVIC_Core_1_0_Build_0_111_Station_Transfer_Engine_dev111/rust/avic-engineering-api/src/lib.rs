@@ -3059,7 +3059,7 @@ async fn who_has_bacnet_objects(
                 "Who-Has is available only for BACnet/IP drivers",
             ));
         }
-        let probe = serde_json::to_value(&request).map_err(|_| ApiError::Internal)?;
+        let probe = serde_json::to_value(request).map_err(|_| ApiError::Internal)?;
         let result = request_supervisor_bacnet_point_command_with_timeout(
             client,
             installation_id,
@@ -6639,16 +6639,26 @@ fn bacnet_lease_session(
         .ok_or(ApiError::Unauthorized)
 }
 
-fn request_supervisor_bacnet_lease_operation(
-    client: Arc<dyn HostControlRequestClient>,
+struct SupervisorBacnetLeaseScope {
     installation_id: String,
     project_id: String,
     station_id: String,
     driver_instance_id: Option<String>,
+}
+
+fn request_supervisor_bacnet_lease_operation(
+    client: Arc<dyn HostControlRequestClient>,
+    scope: SupervisorBacnetLeaseScope,
     request_id: String,
     operation: &'static str,
     mut command_payload: serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
+    let SupervisorBacnetLeaseScope {
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+    } = scope;
     let payload = command_payload.as_object_mut().ok_or(ApiError::Internal)?;
     payload.insert("installation_id".into(), installation_id.into());
     payload.insert("project_id".into(), project_id.into());
@@ -6754,10 +6764,12 @@ async fn grant_bacnet_command_lease(
         }
         request_supervisor_bacnet_lease_operation(
             client,
-            installation_id,
-            project_id,
-            station_id,
-            Some(driver_id),
+            SupervisorBacnetLeaseScope {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: Some(driver_id),
+            },
             request_id,
             "grant_bacnet_command_lease",
             serde_json::json!({"session_token":session_token,"point_ids":request.point_ids,
@@ -6831,10 +6843,12 @@ async fn renew_bacnet_command_lease(
         }
         request_supervisor_bacnet_lease_operation(
             client,
-            installation_id,
-            project_id,
-            station_id,
-            Some(driver_id),
+            SupervisorBacnetLeaseScope {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: Some(driver_id),
+            },
             request_id,
             "renew_bacnet_command_lease",
             serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,
@@ -6889,10 +6903,12 @@ async fn revoke_bacnet_command_lease(
     let value = task::spawn_blocking(move || {
         request_supervisor_bacnet_lease_operation(
             client,
-            installation_id,
-            project_id,
-            station_id,
-            None,
+            SupervisorBacnetLeaseScope {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: None,
+            },
             request_id,
             "revoke_bacnet_command_lease",
             serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,"point_id":request.point_id}),
