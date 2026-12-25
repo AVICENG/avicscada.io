@@ -431,20 +431,27 @@ fn decode_event_enrollment_object_property_reference(
         return Err(invalid());
     }
 
-    let context_bytes = |node: &BacnetCreatorNode, tag: u32| -> Result<&[u8], BacnetObjectCreateFailure> {
+    fn context_bytes<'a>(
+        node: &'a BacnetCreatorNode,
+        tag: u32,
+        element_number: u32,
+    ) -> Result<&'a [u8], BacnetObjectCreateFailure> {
         match node {
             BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
                 if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
             {
                 Ok(bytes)
             }
-            _ => Err(invalid()),
+            _ => Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                first_failed_element_number: element_number,
+            }),
         }
-    };
+    }
     let decode_unsigned = |bytes: &[u8]| -> u32 {
         bytes.iter().fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
     };
-    let object_bytes = context_bytes(&fields[0], 0)?;
+    let object_bytes = context_bytes(&fields[0], 0, element_number)?;
     if object_bytes.len() != 4 {
         return Err(invalid());
     }
@@ -457,7 +464,7 @@ fn decode_event_enrollment_object_property_reference(
         return Err(invalid());
     }
 
-    let property_bytes = context_bytes(&fields[1], 1)?;
+    let property_bytes = context_bytes(&fields[1], 1, element_number)?;
     let property_identifier = decode_unsigned(property_bytes);
     if property_identifier > BACNET_MAX_PROPERTY_IDENTIFIER {
         return Err(invalid());
@@ -467,7 +474,7 @@ fn decode_event_enrollment_object_property_reference(
     let array_index = if fields.get(cursor).is_some_and(|node| {
         matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
     }) {
-        let bytes = context_bytes(&fields[cursor], 2)?;
+        let bytes = context_bytes(&fields[cursor], 2, element_number)?;
         cursor += 1;
         Some(decode_unsigned(bytes))
     } else {
@@ -476,7 +483,7 @@ fn decode_event_enrollment_object_property_reference(
     if fields.get(cursor).is_some_and(|node| {
         matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
     }) {
-        let bytes = context_bytes(&fields[cursor], 3)?;
+        let bytes = context_bytes(&fields[cursor], 3, element_number)?;
         if bytes.len() != 4 {
             return Err(invalid());
         }
