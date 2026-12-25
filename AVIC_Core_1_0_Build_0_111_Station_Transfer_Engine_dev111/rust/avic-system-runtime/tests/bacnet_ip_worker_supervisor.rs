@@ -499,6 +499,12 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         );
         assert_eq!(response[4], 0x01);
         let apdu_offset = confirmed_apdu_offset(&response, length);
+        eprintln!(
+            "BACnet confirmed response: control={:02x} apdu_offset={} raw={:02x?}",
+            response[5],
+            apdu_offset,
+            &response[..length]
+        );
         response[apdu_offset..length].to_vec()
     }
 
