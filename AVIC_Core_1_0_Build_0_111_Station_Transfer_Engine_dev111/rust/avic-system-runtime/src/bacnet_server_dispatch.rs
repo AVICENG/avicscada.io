@@ -513,7 +513,7 @@ fn decode_event_enrollment_event_parameters(
         let decode_states = |node: &BacnetCreatorNode, tag: u32| -> Option<Vec<u32>> {
             let children = match node {
                 BacnetCreatorNode::Constructed { tag_number, children }
-                    if *tag_number == tag && !children.is_empty() && children.len() <= 256 =>
+                    if *tag_number == tag && children.len() <= 256 =>
                 {
                     children
                 }
@@ -784,7 +784,7 @@ fn decode_event_enrollment_event_parameters(
         };
         let alarm_nodes = match &fields[1] {
             BacnetCreatorNode::Constructed { tag_number: 1, children }
-                if !children.is_empty() && children.len() <= 256 => children,
+                if children.len() <= 256 => children,
             _ => return Err(invalid()),
         };
         let mut alarm_values = Vec::with_capacity(alarm_nodes.len());
@@ -859,7 +859,7 @@ fn decode_event_enrollment_event_parameters(
         let decode_bitstring = |node: &BacnetCreatorNode| {
             match node {
                 BacnetCreatorNode::Value(Value::BitString { unused_bits, bytes })
-                    if *unused_bits <= 7 && !bytes.is_empty() =>
+                    if *unused_bits <= 7 && (bytes.is_empty() == (*unused_bits == 0) || !bytes.is_empty()) =>
                 {
                     Some((*unused_bits, bytes.clone()))
                 }
