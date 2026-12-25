@@ -171,6 +171,24 @@ endif()
 
 
 if(BUILD_TESTING)
+  add_executable(avic-bacnet-source-address-tests
+    tests/test_bacnet_source_address.c)
+  target_link_libraries(avic-bacnet-source-address-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-source-address-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-source-address-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-source-address-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-source-address-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-source-address
+    COMMAND avic-bacnet-source-address-tests)
+
   add_executable(avic-bacnet-network-ports-tests
     tests/test_bacnet_network_ports.c)
   target_link_libraries(avic-bacnet-network-ports-tests PRIVATE
