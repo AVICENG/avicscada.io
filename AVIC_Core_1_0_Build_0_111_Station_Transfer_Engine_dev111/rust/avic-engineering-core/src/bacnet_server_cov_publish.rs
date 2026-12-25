@@ -512,6 +512,47 @@ impl BacnetCovDeliveryQueue {
         }
         Ok(())
     }
+
+    /// Validate every pending/in-flight candidate against the live durable
+    /// subscription table. A checksummed journal must not resurrect deliveries
+    /// for a canceled or renewed subscription revision.
+    pub fn validate_against(
+        &self,
+        subscriptions: &BacnetCovSubscriptionTable,
+    ) -> Result<(), BacnetCovQueueError> {
+        self.validate()?;
+        let candidate_is_valid = |candidate: &BacnetCovDeliveryCandidate| {
+            subscriptions
+                .subscriptions
+                .get(&candidate.subscription_key)
+                .is_some_and(|subscription| {
+                    candidate.source_revision != 0
+                        && candidate.subscription_revision == subscription.revision
+                        && candidate.station_generation == subscription.station_generation
+                        && candidate.subscriber == subscription.subscriber
+                        && candidate.monitored_object == subscription.monitored_object
+                        && candidate.monitored_property == subscription.monitored_property
+                        && candidate.confirmed_notifications == subscription.confirmed_notifications
+                        && !matches!(
+                            &candidate.value,
+                            BacnetServerValue::Real(value) if !value.is_finite()
+                        )
+                })
+        };
+        if self.queues.iter().any(|(endpoint, queue)| {
+            queue.iter().any(|candidate| {
+                endpoint != &Self::endpoint_key(&candidate.subscriber)
+                    || !candidate_is_valid(candidate)
+            })
+        }) || self
+            .in_flight
+            .values()
+            .any(|lease| !candidate_is_valid(&lease.candidate))
+        {
+            return Err(BacnetCovQueueError::StaleCandidate);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
