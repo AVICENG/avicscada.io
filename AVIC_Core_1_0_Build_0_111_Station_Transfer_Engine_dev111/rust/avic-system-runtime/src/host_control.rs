@@ -1113,84 +1113,66 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Ready Worker session. Returned commands are still Station-correlated.
     fn restart_bacnet_client_cov(
         &self,
-        _driver_instance_id: &str,
-        _now_monotonic_ms: u64,
-        _worker_epoch: u64,
-    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
-        Err("station_runtime_bacnet_client_cov_restart_not_configured")
-    }
+        driver_instance_id: &str,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str>;
 
     /// Advance Station-owned client COV renewals, timeouts, and retry backoff.
     /// The Host dispatcher is the only layer allowed to dispatch returned I/O.
     fn tick_bacnet_client_cov(
         &self,
-        _driver_instance_id: &str,
-        _now_monotonic_ms: u64,
-        _worker_epoch: u64,
-    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
-        Err("station_runtime_bacnet_client_cov_tick_not_configured")
-    }
+        driver_instance_id: &str,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str>;
 
     /// Publish a point-scoped communication loss for a BACnet poll failure.
     /// Station verifies that every requested Point belongs to this live Worker lane.
     fn mark_bacnet_poll_points_quality(
         &self,
-        _worker_id: &str,
-        _point_ids: Vec<String>,
-        _quality: PointQuality,
-    ) -> Result<usize, &'static str> {
-        Err("station_runtime_bacnet_poll_quality_transition_not_configured")
-    }
+        worker_id: &str,
+        point_ids: Vec<String>,
+        quality: PointQuality,
+    ) -> Result<usize, &'static str>;
 
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
     fn take_due_bacnet_poll_lists(
         &self,
-        _max_items: usize,
-    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str> {
-        Err("station_runtime_bacnet_poll_drain_not_implemented")
-    }
+        max_items: usize,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str>;
 
     /// Return a temporarily undispatchable PollList to the Station DIBS queue.
-    fn requeue_bacnet_poll_list(&self, _list: NiagaraPollList) -> Result<(), &'static str> {
-        Err("station_runtime_bacnet_poll_requeue_not_implemented")
-    }
+    fn requeue_bacnet_poll_list(&self, list: NiagaraPollList) -> Result<(), &'static str>;
 
     fn record_bacnet_poll_duration(
         &self,
-        _frequency: NiagaraPollFrequency,
-        _duration_ms: u64,
-    ) -> Result<(), &'static str> {
-        Err("station_runtime_bacnet_poll_timing_not_implemented")
-    }
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+    ) -> Result<(), &'static str>;
 
     fn bacnet_rpm_capability(
         &self,
-        _network_number: u16,
-        _device_instance: u32,
-        _advertised_max_apdu: u32,
-    ) -> Result<NiagaraRpmCapability, &'static str> {
-        Err("station_runtime_bacnet_rpm_capability_not_implemented")
-    }
+        network_number: u16,
+        device_instance: u32,
+        advertised_max_apdu: u32,
+    ) -> Result<NiagaraRpmCapability, &'static str>;
 
     fn update_bacnet_rpm_remote_max_apdu(
         &self,
-        _network_number: u16,
-        _device_instance: u32,
-        _remote_max_apdu: u32,
-    ) -> Result<(), &'static str> {
-        Err("station_runtime_bacnet_rpm_remote_apdu_not_implemented")
-    }
+        network_number: u16,
+        device_instance: u32,
+        remote_max_apdu: u32,
+    ) -> Result<(), &'static str>;
 
     fn record_bacnet_rpm_reject(
         &self,
-        _network_number: u16,
-        _device_instance: u32,
-        _reject: NiagaraRpmReject,
-    ) -> Result<NiagaraRpmRecovery, &'static str> {
-        Err("station_runtime_bacnet_rpm_reject_not_implemented")
-    }
+        network_number: u16,
+        device_instance: u32,
+        reject: NiagaraRpmReject,
+    ) -> Result<NiagaraRpmRecovery, &'static str>;
 
     /// Registration is atomic: Err guarantees that no lane was installed.
     fn register_worker_lane(
