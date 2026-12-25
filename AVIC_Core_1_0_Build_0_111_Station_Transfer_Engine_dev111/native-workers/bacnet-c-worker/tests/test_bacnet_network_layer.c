@@ -410,7 +410,7 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(ip.sends == 5u && mstp.sends == 2u);
 }
 
-static void test_newly_available_router_learns_route_and_flushes_pending(void)
+static void test_router_available_does_not_learn_unknown_route(void)
 {
     avic_bacnet_network_layer layer;
     capture_t port;
@@ -440,10 +440,11 @@ static void test_newly_available_router_learns_route_and_flushes_pending(void)
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
     assert(layer.route_count == 0u);
     assert(layer.pending_count == 1u);
+    assert(layer.discovery_count == 1u);
     assert(port.sends == 1u);
 
-    /* Niagara routers may announce a newly available DNET without a prior
-     * I-Am-Router-To-Network entry. Learn that next hop and flush the queue. */
+    /* Router-Available is congestion control, not a route advertisement.
+     * Without a previously learned next hop it cannot resolve the DNET. */
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
         MESSAGE_PRIORITY_NORMAL);
@@ -455,15 +456,10 @@ static void test_newly_available_router_learns_route_and_flushes_pending(void)
         &layer, 100u, &router_source, packet,
         (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
 
-    assert(layer.route_count == 1u);
-    assert(layer.routes[0].destination_network == 300u);
-    assert(layer.routes[0].egress_network == 100u);
-    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
-    assert(layer.discovery_count == 0u);
-    assert(layer.pending_count == 0u);
-    assert(port.sends == 2u); /* discovery + queued application NPDU */
-    assert(port.destination.mac_len == 1u);
-    assert(port.destination.mac[0] == router_source.mac[0]);
+    assert(layer.route_count == 0u);
+    assert(layer.discovery_count == 1u);
+    assert(layer.pending_count == 1u);
+    assert(port.sends == 1u); /* No fabricated next-hop or premature replay. */
 }
 
 static void test_pending_npdu_retries_router_discovery_then_expires(void)
@@ -736,10 +732,10 @@ static void test_router_available_list_capacity_failure_is_atomic(void)
 
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, packet,
-        (uint16_t)(header_length + 4u)) == AVIC_BACNET_NETWORK_CAPACITY);
+        (uint16_t)(header_length + 4u)) == AVIC_BACNET_NETWORK_OK);
 
-    /* A multi-DNET Router-Available announcement is one table transaction:
-     * capacity failure must not publish the first newly learned DNET. */
+    /* Router-Available cannot allocate routes, even when route-table
+     * capacity is nearly exhausted; unknown DNETs remain unlearned. */
     assert(layer.route_count ==
         AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES - 1u);
     for (size_t i = 0u; i < layer.route_count; ++i) {
@@ -2793,7 +2789,7 @@ int main(void)
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
     test_unknown_remote_network_requests_router_with_rate_limit();
-    test_newly_available_router_learns_route_and_flushes_pending();
+    test_router_available_does_not_learn_unknown_route();
     test_router_busy_available_reject_and_busy_timeout();
     test_router_busy_available_propagates_to_peer_ports();
     test_i_could_be_router_marks_not_connected_until_i_am();
