@@ -423,6 +423,12 @@ json_t *avic_bacnet_decode_exception_schedule(
     size_t event_count = 0u;
 
     while (offset < raw_length) {
+        /* Enforce the Station Creator's 256-event bound before decoding or
+         * allocating the next SpecialEvent. */
+        if (event_count >= 256u) {
+            json_decref(events);
+            return NULL;
+        }
         BACNET_TAG period_tag = { 0 };
         int tag_length = bacnet_tag_decode(
             raw + offset, (uint32_t)(raw_length - offset), &period_tag);
@@ -533,10 +539,6 @@ json_t *avic_bacnet_decode_exception_schedule(
             return NULL;
         }
         ++event_count;
-        if (event_count > 256u) {
-            json_decref(events);
-            return NULL;
-        }
     }
 
     json_t *result = json_object();
