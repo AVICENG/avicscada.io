@@ -273,8 +273,7 @@ fn merge_bacnet_port_dispatches_config(
     }
     let ip_network_number = worker_config
         .get("network_number")
-        .and_then(Value::as_u64)
-        .ok_or("driver_instance_bacnet_ip_network_number_missing")?;
+        .and_then(Value::as_u64);
     let mut ip_count = 0usize;
     let mut ip_port_id: Option<String> = None;
     let mut port_ids: Vec<&str> = Vec::new();
@@ -300,7 +299,7 @@ fn merge_bacnet_port_dispatches_config(
         match dispatch.transport {
             BacnetPortTransport::Ip => {
                 if dispatch.mstp.is_some()
-                    || dispatch.network_number as u64 != ip_network_number
+                    || ip_network_number != Some(dispatch.network_number as u64)
                     || ip_port_id.is_some()
                 {
                     return Err("driver_instance_bacnet_ip_port_mismatch");
@@ -360,8 +359,8 @@ fn merge_bacnet_port_dispatches_config(
     /* WorkerProcess currently inherits at most 32 serial handles on both
      * Unix and Windows. Reject oversized signed topologies here, before lease
      * acquisition or process creation, rather than failing late in spawn. */
-    if ip_count != 1
-        || endpoints.len() + 1 != dispatches.len()
+    if ip_count > 1
+        || endpoints.len() + ip_count != dispatches.len()
         || endpoints.len() > 32
     {
         return Err("driver_instance_bacnet_network_topology_invalid");
@@ -391,15 +390,24 @@ fn merge_bacnet_port_dispatches_config(
             }
         }
     }
-    let ip_port_id = ip_port_id.ok_or("driver_instance_bacnet_ip_port_missing")?;
-    if worker_config.get("ip_port_id").is_some_and(|existing| {
-        existing.as_str().is_some_and(|value| {
-            value != "ip/default" && value != ip_port_id.as_str()
-        })
-    }) {
-        return Err("driver_instance_bacnet_ip_port_mismatch");
+    if ip_count == 1 {
+        let ip_port_id = ip_port_id.ok_or("driver_instance_bacnet_ip_port_missing")?;
+        if worker_config.get("ip_port_id").is_some_and(|existing| {
+            existing.as_str().is_some_and(|value| {
+                value != "ip/default" && value != ip_port_id.as_str()
+            })
+        }) {
+            return Err("driver_instance_bacnet_ip_port_mismatch");
+        }
+        worker_config.insert("ip_port_id".to_owned(), Value::String(ip_port_id));
+    } else {
+        /* The signed Network Port dispatches are authoritative. Remove any
+         * stale IP-only template fields so the single C Worker starts in
+         * MS/TP-only mode instead of synthesizing an IP uplink. */
+        for key in ["ip_port_id", "host", "port", "local_port", "network_number"] {
+            worker_config.remove(key);
+        }
     }
-    worker_config.insert("ip_port_id".to_owned(), Value::String(ip_port_id));
     worker_config.insert("ports".to_owned(), normalized.clone());
     if let Some(Value::Object(first)) = normalized
         .as_array()
