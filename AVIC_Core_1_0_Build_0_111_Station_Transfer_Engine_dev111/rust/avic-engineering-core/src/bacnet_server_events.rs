@@ -403,12 +403,14 @@ impl BacnetEventParameters {
                 },
             ) => {
                 *unused_bits <= 7
-                    && !bitmask.is_empty()
                     && bitmask.len() <= 32
-                    && (*unused_bits == 0
-                        || bitmask.last().is_some_and(|last| {
-                            last & ((1u8 << *unused_bits) - 1) == 0
-                        }))
+                    && (bitmask.is_empty()
+                        && *unused_bits == 0
+                        || !bitmask.is_empty()
+                            && (*unused_bits == 0
+                                || bitmask.last().is_some_and(|last| {
+                                    last & ((1u8 << *unused_bits) - 1) == 0
+                                })))
             }
             (
                 BacnetEventType::ChangeOfState,
