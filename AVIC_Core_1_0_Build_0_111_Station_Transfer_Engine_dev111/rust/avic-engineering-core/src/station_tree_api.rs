@@ -1786,6 +1786,7 @@ mod tests {
                     array_index: None,
                 },
                 event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
+                event_detection_enable: true,
                 event_parameters: serde_json::json!({
                     "kind": "out_of_range",
                     "low_limit": 0.0,
