@@ -317,7 +317,8 @@ mod tests {
             decoded,
             vec![BacnetApplicationValue::OctetString(vec![
                 0;
-                MAX_APPLICATION_VALUE_BYTES - 4
+                MAX_APPLICATION_VALUE_BYTES
+                    - 4
             ])]
         );
         assert_eq!(
