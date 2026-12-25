@@ -5409,6 +5409,34 @@ mod tests {
     }
 
     #[test]
+    fn event_enrollment_cov_bitmask_decodes_real_niagara_wire_sequence() {
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: avic_engineering_core::bacnet_application_value::decode_application_values_hex(
+                "2e09141e0a03a01f2f",
+            ).unwrap(),
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::ChangeOfValue,
+                11,
+            ),
+            Ok(BacnetEventParameters::ChangeOfValueBitmask {
+                time_delay_seconds: 20,
+                unused_bits: 3,
+                bitmask: vec![0xa0],
+            })
+        );
+    }
+
+    #[test]
     fn event_enrollment_cov_parameters_reject_bitmask_criterion_and_invalid_increment() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_server_events::BacnetEventType;
