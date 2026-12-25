@@ -6081,16 +6081,20 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
     let mut dispatched = 0usize;
     let mut requeued = 0usize;
     let mut rejected = 0usize;
+    let mut timing_failed = false;
     let mut failures = Vec::new();
 
     for (frequency, list) in due {
         let started = std::time::Instant::now();
         let result = dispatch_bacnet_poll_list(supervisor, table, runtime, &list);
         let duration_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+
+        // Timing is advisory telemetry. A failed timing journal must never
+        // discard a PollList already removed from the Station outbox.
         if let Some(frequency) = frequency {
-            runtime
-                .record_bacnet_poll_duration(frequency, duration_ms)
-                .map_err(|_| "bacnet_poll_timing_record_failed")?;
+            if runtime.record_bacnet_poll_duration(frequency, duration_ms).is_err() {
+                timing_failed = true;
+            }
         }
 
         match result {
@@ -6115,6 +6119,9 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
         }
     }
 
+    if timing_failed {
+        return Err("bacnet_poll_timing_record_failed");
+    }
     Ok(serde_json::json!({
         "due_count": dispatched + requeued + rejected,
         "dispatched_count": dispatched,
