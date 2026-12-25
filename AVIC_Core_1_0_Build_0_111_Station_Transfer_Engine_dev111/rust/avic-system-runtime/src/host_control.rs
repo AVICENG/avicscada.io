@@ -261,7 +261,7 @@ fn merge_bacnet_port_dispatches_config(
             || dispatch.port_id.trim().is_empty()
             || dispatch.port_id.len() > 128
             || dispatch.backend != BacnetPortWorkerBackend::BacnetCWorker
-            || port_ids.iter().any(|id| *id == dispatch.port_id.as_str())
+            || port_ids.contains(&dispatch.port_id.as_str())
             || dispatch.network_number == 0
             || dispatch.network_number == u16::MAX
             || network_numbers.contains(&dispatch.network_number)
