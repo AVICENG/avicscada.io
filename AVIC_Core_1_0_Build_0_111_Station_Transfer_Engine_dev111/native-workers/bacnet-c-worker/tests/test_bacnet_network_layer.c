@@ -2566,9 +2566,84 @@ static void test_faulted_mstp_port_isolated_from_ip_and_peer_mstp(void)
     assert(delivered.source.net == 300u);
 }
 
+static void test_reply_uses_ingress_port_station_identity(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip_capture, mstp_capture;
+    BACNET_ADDRESS ip_source, mstp_source, destination;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int offset;
+
+    memset(&ip_capture, 0, sizeof(ip_capture));
+    memset(&mstp_capture, 0, sizeof(mstp_capture));
+    memset(&ip_source, 0, sizeof(ip_source));
+    memset(&mstp_source, 0, sizeof(mstp_source));
+    memset(&destination, 0, sizeof(destination));
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip_capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp_capture) == AVIC_BACNET_NETWORK_OK);
+
+    ip_source.net = 100u;
+    ip_source.len = 6u;
+    ip_source.mac_len = 6u;
+    memset(ip_source.adr, 0x11, 6u);
+    memset(ip_source.mac, 0x11, 6u);
+    mstp_source.net = 200u;
+    mstp_source.len = 1u;
+    mstp_source.mac_len = 1u;
+    mstp_source.adr[0] = 42u;
+    mstp_source.mac[0] = 42u;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 100u, &ip_source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 200u, &mstp_source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &ip_source) == AVIC_BACNET_NETWORK_OK);
+
+    destination.net = 200u;
+    destination.len = 1u;
+    destination.mac_len = 1u;
+    destination.adr[0] = 9u;
+    destination.mac[0] = 9u;
+    npdu_encode_npdu_data(&data, false, MESSAGE_PRIORITY_NORMAL);
+    assert(avic_bacnet_network_layer_send_from_network(
+        &layer, 200u, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(mstp_capture.sends == 1u);
+    offset = bacnet_npdu_decode(mstp_capture.npdu,
+        mstp_capture.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 0u);
+    assert(decoded_source.net == 200u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 42u);
+
+    destination.net = 100u;
+    destination.len = 6u;
+    destination.mac_len = 6u;
+    memset(destination.adr, 0x22, 6u);
+    memset(destination.mac, 0x22, 6u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip_capture.sends == 1u);
+    offset = bacnet_npdu_decode(ip_capture.npdu, ip_capture.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 6u);
+    assert(memcmp(decoded_source.adr, ip_source.adr, 6u) == 0);
+
+    assert(avic_bacnet_network_layer_send_from_network(
+        &layer, 300u, &destination, &data, apdu, sizeof(apdu)) == 0);
+}
+
 int main(void)
 {
     test_faulted_mstp_port_isolated_from_ip_and_peer_mstp();
+    test_reply_uses_ingress_port_station_identity();
     test_rejects_oversized_npdu_address_fields();
     test_direct_network_forwarding_preserves_snet_sadr();
     test_direct_network_packet_is_not_reflected_to_ingress();
