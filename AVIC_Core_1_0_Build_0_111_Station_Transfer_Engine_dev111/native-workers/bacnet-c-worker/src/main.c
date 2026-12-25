@@ -259,23 +259,51 @@ static uint16_t worker_datalink_receive(
     return 0u;
 }
 
-/* The BACnet Stack datalink boundary always receives an encoded NPDU. */
+/*
+ * The Stack's datalink hook has two legitimate payload forms: application
+ * APDUs (including TSM retries) and already encoded NPDUs. Distinguish the
+ * latter by version, reserved control bits and the typed network-message bit;
+ * never by an unqualified byte-prefix check.
+ */
+static int bacnet_station_pdu_is_encoded_npdu(
+    const BACNET_NPDU_DATA *npdu_data, const uint8_t *pdu, unsigned pdu_length)
+{
+    return npdu_data != NULL && pdu != NULL && pdu_length >= 2u &&
+        pdu[0] == 0x01u && (pdu[1] & 0x50u) == 0u &&
+        (((pdu[1] & 0x80u) != 0u) ==
+            (npdu_data->network_layer_message != 0u));
+}
+
 static int bacnet_station_network_send(
     BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
-    uint8_t *npdu, unsigned npdu_length)
+    uint8_t *pdu, unsigned pdu_length)
 {
+    int is_encoded_npdu;
     if (active_network_worker == NULL || npdu_data == NULL ||
         !worker_age_router_table(active_network_worker))
         return 0;
+    is_encoded_npdu = bacnet_station_pdu_is_encoded_npdu(
+        npdu_data, pdu, pdu_length);
     if (active_receive_network != 0u) {
-        return avic_bacnet_network_layer_send_npdu_from_network(
+        if (is_encoded_npdu) {
+            return avic_bacnet_network_layer_send_npdu_from_network(
+                &active_network_worker->network_layer,
+                active_receive_network, destination, npdu_data,
+                pdu, pdu_length);
+        }
+        return avic_bacnet_network_layer_send_from_network(
             &active_network_worker->network_layer,
             active_receive_network, destination, npdu_data,
-            npdu, npdu_length);
+            pdu, pdu_length);
     }
-    return avic_bacnet_network_layer_send_npdu(
+    if (is_encoded_npdu) {
+        return avic_bacnet_network_layer_send_npdu(
+            &active_network_worker->network_layer,
+            destination, npdu_data, pdu, pdu_length);
+    }
+    return avic_bacnet_network_layer_send(
         &active_network_worker->network_layer,
-        destination, npdu_data, npdu, npdu_length);
+        destination, npdu_data, pdu, pdu_length);
 }
 
 

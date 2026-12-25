@@ -6,7 +6,6 @@
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/datalink/datalink.h"
-#include "bacnet/npdu.h"
 #include "bacnet_server_cov_apdu.h"
 
 #define COV_TRANSPORT_MAX_TRACKED 128u
@@ -173,11 +172,8 @@ int avic_bacnet_cov_transport_send(
     const BACNET_COV_DATA *notification)
 {
     uint8_t apdu[MAX_MPDU];
-    uint8_t npdu[MAX_MPDU];
     BACNET_NPDU_DATA npdu_data = { 0 };
     int apdu_length;
-    int npdu_header_length;
-    unsigned npdu_length;
     int bytes_sent;
 
     if (!destination || !notification || delivery_id == 0u ||
@@ -213,19 +209,9 @@ int avic_bacnet_cov_transport_send(
         return 0;
     }
 
-    /* datalink_send_pdu consumes a complete NPDU. This COV transport builds
-     * the same NPDU envelope as the Stack's application send path before
-     * handing it to the shared Station router. */
+    /* TSM stores and retransmits this APDU with the same NPDU settings.
+     * The Station datalink hook encodes it on initial send and on retry. */
     npdu_encode_npdu_data(&npdu_data, confirmed != 0, priority);
-    npdu_header_length = npdu_encode_pdu(
-        npdu, (BACNET_ADDRESS *)destination, NULL, &npdu_data);
-    if (npdu_header_length <= 0 ||
-        (unsigned)npdu_header_length + (unsigned)apdu_length > sizeof(npdu)) {
-        if (invoke_id != 0u) tsm_free_invoke_id(invoke_id);
-        return 0;
-    }
-    memcpy(npdu + npdu_header_length, apdu, (size_t)apdu_length);
-    npdu_length = (unsigned)npdu_header_length + (unsigned)apdu_length;
 
     if (confirmed) {
         slot->active = 1;
@@ -238,7 +224,8 @@ int avic_bacnet_cov_transport_send(
     }
 
     bytes_sent = datalink_send_pdu(
-        (BACNET_ADDRESS *)destination, &npdu_data, npdu, npdu_length);
+        (BACNET_ADDRESS *)destination, &npdu_data, apdu,
+        (uint16_t)apdu_length);
     if (bytes_sent <= 0) {
         if (confirmed) {
             memset(slot, 0, sizeof(*slot));
