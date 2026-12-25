@@ -763,7 +763,8 @@ mod tests {
     fn journal_restart_requeues_in_flight_cov_delivery_for_worker_redelivery() {
         use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerValue};
         use avic_engineering_core::bacnet_server_cov::{
-            BacnetCovPropertyReference, BacnetCovSubscriber,
+            BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
+            BacnetCovSubscription,
         };
         use avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryCandidate;
 
@@ -773,15 +774,31 @@ mod tests {
             port: 47_808,
             process_id: 44,
         };
-        let candidate = BacnetCovDeliveryCandidate {
-            subscription_key: "station-a|sub-44".into(),
-            subscription_revision: 3,
-            station_generation: 4,
-            subscriber: subscriber.clone(),
-            monitored_object: BacnetObjectId {
-                object_type: 2,
-                instance: 7,
+        let object = BacnetObjectId {
+            object_type: 2,
+            instance: 7,
+        };
+        let subscription = BacnetCovSubscription::new(
+            BacnetCovSubscribeRequest {
+                subscriber: subscriber.clone(),
+                monitored_object: object,
+                monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                confirmed_notifications: true,
+                lifetime_seconds: 120,
+                cov_increment: None,
             },
+            1_000,
+            4,
+        )
+        .unwrap();
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        subscriptions.insert(subscription.clone()).unwrap();
+        let candidate = BacnetCovDeliveryCandidate {
+            subscription_key: subscription.key(),
+            subscription_revision: subscription.revision,
+            station_generation: subscription.station_generation,
+            subscriber: subscriber.clone(),
+            monitored_object: object,
             monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
             confirmed_notifications: true,
             source_revision: 91,
@@ -799,7 +816,7 @@ mod tests {
             store
                 .persist(
                     &queue,
-                    &BacnetCovSubscriptionTable::default(),
+                    &subscriptions,
                     &BacnetCovPublisherStateTable::default(),
                     1_000,
                 )
