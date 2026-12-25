@@ -420,6 +420,12 @@ fn decode_event_enrollment_event_type(
         2 => Ok(EventType::ChangeOfValue),
         4 => Ok(EventType::FloatingLimit),
         5 => Ok(EventType::OutOfRange),
+        // Niagara serializes these three as the same four-field
+        // timeDelay/lowLimit/highLimit/deadband shape as OutOfRange.
+        // The Station model preserves that shape without coercion.
+        14 => Ok(EventType::DoubleOutOfRange),
+        15 => Ok(EventType::SignedOutOfRange),
+        16 => Ok(EventType::UnsignedOutOfRange),
         _ => Err(invalid()),
     }
 }
@@ -4798,6 +4804,18 @@ mod tests {
         assert_eq!(
             decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(5)]), 1),
             Ok(BacnetEventType::OutOfRange)
+        );
+        assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(14)]), 1),
+            Ok(BacnetEventType::DoubleOutOfRange)
+        );
+        assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(15)]), 1),
+            Ok(BacnetEventType::SignedOutOfRange)
+        );
+        assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(16)]), 1),
+            Ok(BacnetEventType::UnsignedOutOfRange)
         );
         assert_eq!(
             decode_event_enrollment_notify_type(&initial(72, vec![Value::Enumerated(2)]), 2),
