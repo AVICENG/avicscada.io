@@ -10,17 +10,23 @@
 #include <stdio.h>
 #include <string.h>
 
+static size_t append_time_value(uint8_t *raw, size_t offset,
+    uint8_t hour, uint8_t minute, const uint8_t *value, size_t value_length)
+{
+    raw[offset++] = 0xb4u; /* application TIME */
+    raw[offset++] = hour;
+    raw[offset++] = minute;
+    raw[offset++] = 0u;
+    raw[offset++] = 0u;
+    memcpy(raw + offset, value, value_length);
+    return offset + value_length;
+}
+
 static size_t append_day_value(uint8_t *raw, size_t offset,
     uint8_t hour, const uint8_t *value, size_t value_length)
 {
     raw[offset++] = 0x0eu; /* opening context tag 0: DailySchedule */
-    raw[offset++] = 0xb4u; /* application TIME */
-    raw[offset++] = hour;
-    raw[offset++] = 0u;
-    raw[offset++] = 0u;
-    raw[offset++] = 0u;
-    memcpy(raw + offset, value, value_length);
-    offset += value_length;
+    offset = append_time_value(raw, offset, hour, 0u, value, value_length);
     raw[offset++] = 0x0fu; /* closing context tag 0 */
     return offset;
 }
@@ -76,10 +82,16 @@ static size_t append_empty_day(uint8_t *raw, size_t offset)
 
 static void test_daily_schedule_enforces_station_entry_limit(void)
 {
-    uint8_t raw[49u * 8u];
+    uint8_t raw[1u + 49u * 6u + 1u];
     size_t length = 0u;
-    for (size_t i = 0u; i < 48u; ++i)
-        length = append_day_boolean(raw, length, (uint8_t)(i % 24u), 1);
+    const uint8_t encoded_true[] = { 0x11u };
+    const uint8_t encoded_false[] = { 0x10u };
+    raw[length++] = 0x0eu; /* one DailySchedule containing 48 TimeValues */
+    for (size_t i = 0u; i < 48u; ++i) {
+        length = append_time_value(raw, length, (uint8_t)(i / 2u),
+            (uint8_t)((i % 2u) * 30u), encoded_true, sizeof(encoded_true));
+    }
+    raw[length++] = 0x0fu;
 
     json_t *decoded = avic_bacnet_decode_daily_schedule(
         raw, length, 1u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
@@ -87,7 +99,11 @@ static void test_daily_schedule_enforces_station_entry_limit(void)
     assert(json_integer_value(json_object_get(decoded, "time_value_count")) == 48);
     json_decref(decoded);
 
-    length = append_day_boolean(raw, length, 0u, 0);
+    /* Insert a 49th value before the single closing tag. */
+    --length;
+    length = append_time_value(raw, length, 23u, 30u,
+        encoded_false, sizeof(encoded_false));
+    raw[length++] = 0x0fu;
     assert(avic_bacnet_decode_daily_schedule(
         raw, length, 1u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 }

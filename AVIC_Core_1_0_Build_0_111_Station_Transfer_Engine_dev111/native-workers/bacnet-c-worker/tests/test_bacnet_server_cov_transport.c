@@ -130,9 +130,9 @@ static void test_routed_ack_rejects_direct_mac_alias(void)
     destination.len = 1u;
     destination.adr[0] = 42u;
     destination.mac_len = 1u;
-    destination.mac[0] = 42u;
+    destination.mac[0] = 9u; /* Previous-hop router, not remote SADR. */
 
-    /* Same octet value is not enough: a direct MAC is not routed SADR. */
+    /* Same SADR octet is not enough: a direct MAC is not the router MAC. */
     direct_alias.net = 2001u;
     direct_alias.mac_len = 1u;
     direct_alias.mac[0] = 42u;
