@@ -24,6 +24,8 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          git fetch origin "${BRANCH}"
+          git reset --hard "origin/${BRANCH}"
           cargo fmt --manifest-path AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/Cargo.toml --all
           rm .github/workflows/temporary-rustfmt.yml
           git config user.name "github-actions[bot]"
