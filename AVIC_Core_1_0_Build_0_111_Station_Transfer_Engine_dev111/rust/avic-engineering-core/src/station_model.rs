@@ -2078,6 +2078,17 @@ mod tests {
 
         validate_station_document(&document).unwrap();
 
+        // The compact Station projection and retained Niagara descriptor must
+        // agree on Event_Detection_Enable (property 353).
+        let mut inconsistent = document.clone();
+        inconsistent.stations[0].bacnet_event_enrollments[0]
+            .descriptor["event_detection_enable"] = serde_json::json!(false);
+        assert!(matches!(
+            validate_station_document(&inconsistent),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
         document.stations[0].bacnet_notification_classes.clear();
         assert!(matches!(
             validate_station_document(&document),
