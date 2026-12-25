@@ -33,6 +33,8 @@ typedef struct avic_bacnet_network_layer_port {
     uint8_t port_id;
     avic_bacnet_network_send_fn send;
     void *context;
+    BACNET_ADDRESS source_address;
+    unsigned source_address_set;
     unsigned enabled;
 } avic_bacnet_network_layer_port;
 
@@ -119,6 +121,13 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_source_address(
     avic_bacnet_network_layer *layer,
     const BACNET_ADDRESS *source_address);
 
+/* Set the Station's link identity for replies originating on one ingress
+ * network. This is distinct from the default Station-originated source. */
+avic_bacnet_network_result avic_bacnet_network_layer_set_port_source_address(
+    avic_bacnet_network_layer *layer,
+    uint16_t network_number,
+    const BACNET_ADDRESS *source_address);
+
 avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
     avic_bacnet_network_layer *layer,
     uint16_t network_number);
@@ -155,6 +164,15 @@ avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
  * zero means the packet was neither sent nor queued. */
 int avic_bacnet_network_layer_send(
     avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length);
+/* Send a response using the local SNET/SADR identity of its ingress port.
+ * Returns the same sent-or-queued byte count as send(). */
+int avic_bacnet_network_layer_send_from_network(
+    avic_bacnet_network_layer *layer,
+    uint16_t source_network,
     BACNET_ADDRESS *destination,
     BACNET_NPDU_DATA *npdu_data,
     const uint8_t *apdu,
