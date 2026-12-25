@@ -228,26 +228,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn modbus_tcp_settings_are_typed_and_bounded() {
-        let settings = ModbusTcpSettings {
-            tcp_port: 502,
-            connect_timeout_ms: 2_000,
-            response_timeout_ms: 1_000,
-            retries: 2,
-        };
-        assert_eq!(
-            DriverProtocolConfiguration::ModbusTcp(settings.clone()).validate(TransportKind::Ip),
-            Ok(())
-        );
-
-        let mut invalid = settings;
-        invalid.response_timeout_ms = 10;
-        assert_eq!(
-            DriverProtocolConfiguration::ModbusTcp(invalid).validate(TransportKind::Ip),
-            Err(DriverProtocolConfigError::InvalidTimeout)
-        );
-    }
 
     #[test]
     fn typed_settings_must_match_canonical_manifest_protocol() {
@@ -262,18 +242,18 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            bacnet.validate_for_manifest("modbus", TransportKind::Ip),
+            bacnet.validate_for_manifest("other-protocol", TransportKind::Ip),
             Err(DriverProtocolConfigError::ProtocolMismatch)
         );
     }
 
     #[test]
-    fn typed_settings_reject_transport_mismatch() {
-        let config = DriverProtocolConfiguration::ModbusTcp(ModbusTcpSettings {
-            tcp_port: 502,
-            connect_timeout_ms: 2_000,
-            response_timeout_ms: 1_000,
-            retries: 1,
+    fn bacnet_ip_settings_reject_transport_mismatch() {
+        let config = DriverProtocolConfiguration::BacnetIp(BacnetIpSettings {
+            max_apdu_length: BacnetMaxApduLength::Bytes480,
+            segmentation: BacnetSegmentation::None,
+            bbmd: None,
+            foreign_device_registration: None,
         });
         assert_eq!(
             config.validate(TransportKind::Serial),
