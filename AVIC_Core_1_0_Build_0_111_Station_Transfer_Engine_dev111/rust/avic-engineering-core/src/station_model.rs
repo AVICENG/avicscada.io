@@ -1182,6 +1182,16 @@ pub fn validate_station_document(
                     > crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER
                 || enrollment.event_enable_mask & !0x07 != 0
                 || enrollment.descriptor.get("event_detection_enable").and_then(serde_json::Value::as_bool).unwrap_or(false) != enrollment.event_detection_enable
+                || enrollment.descriptor.get("monitored_object")
+                    != serde_json::to_value(enrollment.monitored_object).ok().as_ref()
+                || enrollment.descriptor.get("monitored_property")
+                    != serde_json::to_value(enrollment.monitored_property).ok().as_ref()
+                || enrollment.descriptor.get("event_type")
+                    != serde_json::to_value(enrollment.event_type).ok().as_ref()
+                || enrollment.descriptor.get("event_parameters")
+                    != Some(&enrollment.event_parameters)
+                || enrollment.descriptor.get("notify_type")
+                    != serde_json::to_value(enrollment.notify_type).ok().as_ref()
                 || !event_parameters_valid
                 || enrollment
                     .folder_id
@@ -2067,7 +2077,17 @@ mod tests {
                     "id": {"object_type": 9, "instance": 3},
                     "notification_class": {"object_type": 15, "instance": 7},
                     "event_enable_mask": 7,
-                    "event_detection_enable": true
+                    "event_detection_enable": true,
+                    "monitored_object": {"object_type": 0, "instance": 1},
+                    "monitored_property": {"property_identifier": 85, "array_index": null},
+                    "event_type": "out_of_range",
+                    "event_parameters": {
+                        "kind": "out_of_range",
+                        "low_limit": 0.0,
+                        "high_limit": 40.0,
+                        "deadband": 1.0
+                    },
+                    "notify_type": "alarm"
                 }),
             });
         station.bacnet_trend_logs.push(BacnetTrendLog {
@@ -2120,6 +2140,24 @@ mod tests {
             .monitored_property.property_identifier = 111;
         assert!(matches!(
             validate_station_document(&unresolved_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
+        let mut mismatched_descriptor_reference = document.clone();
+        mismatched_descriptor_reference.stations[0].bacnet_event_enrollments[0]
+            .descriptor["monitored_property"]["property_identifier"] = serde_json::json!(111);
+        assert!(matches!(
+            validate_station_document(&mismatched_descriptor_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
+        let mut mismatched_descriptor_event = document.clone();
+        mismatched_descriptor_event.stations[0].bacnet_event_enrollments[0]
+            .descriptor["notify_type"] = serde_json::json!("ack_notification");
+        assert!(matches!(
+            validate_station_document(&mismatched_descriptor_event),
             Err(StationModelError::InvalidBacnetServerObject(id))
                 if id == "event_enrollment_3"
         ));
