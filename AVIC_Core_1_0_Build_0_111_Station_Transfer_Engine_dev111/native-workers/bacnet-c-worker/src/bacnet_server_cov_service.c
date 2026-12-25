@@ -1,6 +1,7 @@
 #include "bacnet_server_cov_service.h"
 
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "bacnet_server_cov_apdu.h"
