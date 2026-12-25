@@ -203,8 +203,7 @@ static int test_interleaved_peer_transactions(void)
         &complete_a, &length_a, &service_a) == 1);
     CHECK(length_a == 2 && memcmp(complete_a, "AB", 2) == 0);
     CHECK(service_a == 14);
-    /* The completed callback consumes and releases only transaction A. */
-    avic_bacnet_segmented_ack_clear_for_test();
+    /* A's completion must not overwrite B's still-pending segment buffer. */
     CHECK(append_segment(&source_b, 22, 1, 2, 14, b1, 1, false,
         &complete_b, &length_b, &service_b) == 1);
     CHECK(length_b == 2 && memcmp(complete_b, "XY", 2) == 0);
