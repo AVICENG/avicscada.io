@@ -453,7 +453,7 @@ impl BacnetEventParameters {
     }
 }
 
-/// Niagara BBacnetDeviceObjectPropertyReference used by FloatingLimit.
+/// Niagara BACnet DeviceObjectPropertyReference used by FloatingLimit and CommandFailure.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetEventDeviceObjectPropertyReference {
