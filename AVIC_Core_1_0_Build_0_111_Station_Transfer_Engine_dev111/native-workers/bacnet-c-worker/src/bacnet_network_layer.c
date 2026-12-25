@@ -369,9 +369,40 @@ static avic_bacnet_network_route *find_station_send_route(
     avic_bacnet_network_route *route =
         find_route_any(layer, destination_network);
     if (route == NULL || route->enabled == 0u ||
+        route->router_status == AVIC_BACNET_ROUTER_UNAVAILABLE ||
         find_port(layer, route->egress_network) == NULL)
         return NULL;
     return route;
+}
+
+/* Niagara's getRouter() initiates EstablishConnectionToNetwork when a
+ * learned router is marked NotConnected, then returns that router so the
+ * application request is still sent. Its default termination time is 120 s. */
+static void request_route_connection(
+    avic_bacnet_network_route *route,
+    avic_bacnet_network_layer_port *egress)
+{
+    uint8_t packet[16];
+    BACNET_NPDU_DATA network_data;
+    int header_length;
+    if (route == NULL || egress == NULL || egress->send == NULL ||
+        route->next_hop.mac_len == 0u ||
+        route->next_hop.mac_len > MAX_MAC_LEN)
+        return;
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ESTABLISH_CONNECTION_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    if (header_length <= 0 ||
+        (size_t)header_length + 3u > sizeof(packet))
+        return;
+    packet[header_length] =
+        (uint8_t)(route->destination_network >> 8);
+    packet[header_length + 1u] =
+        (uint8_t)route->destination_network;
+    packet[header_length + 2u] = 120u;
+    (void)egress->send(egress->context, &route->next_hop, packet,
+        (uint16_t)(header_length + 3u));
 }
 
 static void purge_expired_pending(
@@ -1917,6 +1948,9 @@ int avic_bacnet_network_layer_send(
     }
     if (link_destination.mac_len == 0u)
         link_destination = local_destination;
+    if (route != NULL &&
+        route->router_status == AVIC_BACNET_ROUTER_NOT_CONNECTED)
+        request_route_connection(route, egress);
     header_length = npdu_encode_pdu(
         packet, &local_destination, source_address, npdu_data);
     if (header_length <= 0 ||
