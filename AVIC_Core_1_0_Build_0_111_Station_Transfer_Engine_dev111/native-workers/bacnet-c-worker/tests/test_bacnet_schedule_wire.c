@@ -482,6 +482,7 @@ static void test_accepts_fully_unspecified_time(void)
 
 int main(void)
 {
+    test_daily_schedule_enforces_station_entry_limit();
     test_seven_day_boolean_schedule();
     test_single_indexed_daily_schedule_decoder();
     test_boolean_schedule_accepts_binary_enumerated();
