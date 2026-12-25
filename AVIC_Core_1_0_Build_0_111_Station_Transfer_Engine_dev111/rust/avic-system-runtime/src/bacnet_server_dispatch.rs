@@ -1400,6 +1400,20 @@ impl BacnetServerRuntimeDispatcher {
         self
     }
 
+    /// Replace the default-deny point-write authorizer with an explicit
+    /// Station-side gate. Production must pair this with the peer registry,
+    /// Host Control client slot, transactional write store and the Host's
+    /// LEASE → ARB → VALID admission path; this callback is not a Worker grant.
+    pub fn with_write_authorizer<Authorize>(mut self, authorize: Authorize) -> Self
+    where
+        Authorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.authorize_write = Box::new(authorize);
+        self
+    }
+
     /// Add a binding-aware peer authorization stage. This is intended for
     /// Station peer registries: it must re-check the live Worker lease and
     /// exact Station generation/epoch for every APDU. The legacy authorizer
