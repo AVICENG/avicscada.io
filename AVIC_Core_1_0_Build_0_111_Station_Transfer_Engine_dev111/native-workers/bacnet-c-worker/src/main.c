@@ -1460,6 +1460,9 @@ static void worker_cleanup_ip_datalink(worker_t *worker)
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
     const avic_bacnet_network_port *ip_port = NULL;
+    if (avic_bacnet_network_ports_validate_runtime_topology(
+            &w->network_ports) != AVIC_BACNET_PORTS_OK)
+        return 0;
     for (size_t i = 0u; i < w->network_ports.count; ++i) {
         const avic_bacnet_network_port *candidate = &w->network_ports.items[i];
         if (candidate->enabled == 0u ||
