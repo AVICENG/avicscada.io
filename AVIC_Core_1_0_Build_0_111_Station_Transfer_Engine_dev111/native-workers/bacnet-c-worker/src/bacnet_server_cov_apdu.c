@@ -8,6 +8,21 @@
 #include "bacnet/bacdcode.h"
 #include "bacnet/bacdevobjpropref.h"
 
+/* BACnet context tags 0..14 use a one-octet tag header. Optional
+ * fields must be detected before invoking typed decoders: the stack decoders
+ * report a tag mismatch as a negative length, which is not the same as a
+ * malformed optional field. */
+static int next_is_context_tag(
+    const uint8_t *apdu, size_t apdu_size, size_t offset,
+    uint8_t tag_number)
+{
+    uint8_t header;
+    if (apdu == NULL || offset >= apdu_size || tag_number >= 15u)
+        return 0;
+    header = apdu[offset];
+    return (header & 0x08u) != 0u && (header >> 4) == tag_number;
+}
+
 static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
     const uint8_t *apdu,
     size_t apdu_size,
@@ -39,18 +54,18 @@ static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
     if (length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
     offset += (size_t)length;
 
-    length = bacnet_boolean_context_decode(
-        apdu + offset, (uint32_t)(apdu_size - offset), 2, &confirmed);
-    if (length < 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
-    if (length > 0) {
+    if (next_is_context_tag(apdu, apdu_size, offset, 2u)) {
+        length = bacnet_boolean_context_decode(
+            apdu + offset, (uint32_t)(apdu_size - offset), 2, &confirmed);
+        if (length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
         if (has_confirmed_notifications) *has_confirmed_notifications = 1;
         offset += (size_t)length;
     }
 
-    length = bacnet_unsigned_context_decode(
-        apdu + offset, (uint32_t)(apdu_size - offset), 3, &unsigned_value);
-    if (length < 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
-    if (length > 0) {
+    if (next_is_context_tag(apdu, apdu_size, offset, 3u)) {
+        length = bacnet_unsigned_context_decode(
+            apdu + offset, (uint32_t)(apdu_size - offset), 3, &unsigned_value);
+        if (length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
         if ((uint64_t)unsigned_value > UINT32_MAX)
             return AVIC_BACNET_COV_APDU_INVALID_LIFETIME;
         if (has_lifetime) *has_lifetime = 1;
