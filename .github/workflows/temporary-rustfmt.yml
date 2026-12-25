@@ -24,7 +24,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          cargo fmt --all
+          cargo fmt --manifest-path AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/Cargo.toml --all
           rm .github/workflows/temporary-rustfmt.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
