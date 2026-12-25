@@ -9,7 +9,6 @@
 #include "bacnet_server_cov_apdu.h"
 
 #define COV_TRANSPORT_MAX_TRACKED 128u
-#define COV_TRANSPORT_MAX_PACKET MAX_MPDU
 
 typedef struct {
     int active;
@@ -139,11 +138,8 @@ int avic_bacnet_cov_transport_send(
     uint64_t delivery_id,
     const BACNET_COV_DATA *notification)
 {
-    uint8_t packet[COV_TRANSPORT_MAX_PACKET];
-    uint8_t apdu[COV_TRANSPORT_MAX_PACKET];
-    BACNET_ADDRESS local_address = { 0 };
+    uint8_t apdu[MAX_MPDU];
     BACNET_NPDU_DATA npdu_data = { 0 };
-    int npdu_length;
     int apdu_length;
     int bytes_sent;
 
@@ -175,21 +171,16 @@ int avic_bacnet_cov_transport_send(
         apdu_length = avic_bacnet_cov_encode_notification(
             apdu, sizeof(apdu), 0, 0u, notification);
     }
-    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(packet) - 32u) {
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu)) {
         if (invoke_id != 0u) tsm_free_invoke_id(invoke_id);
         return 0;
     }
 
-    datalink_get_my_address(&local_address);
+    /* datalink_send_pdu is the shared Station Network Layer boundary.
+     * Its callback owns NPDU encoding, routed next-hop selection and ingress
+     * network identity. Passing a pre-encoded NPDU here would make that
+     * callback wrap the packet a second time and break confirmed COV ACKs. */
     npdu_encode_npdu_data(&npdu_data, confirmed != 0, priority);
-    npdu_length = npdu_encode_pdu(
-        packet, (BACNET_ADDRESS *)destination, &local_address, &npdu_data);
-    if (npdu_length <= 0 ||
-        (size_t)npdu_length + (size_t)apdu_length > sizeof(packet)) {
-        if (invoke_id != 0u) tsm_free_invoke_id(invoke_id);
-        return 0;
-    }
-    memcpy(packet + npdu_length, apdu, (size_t)apdu_length);
 
     if (confirmed) {
         slot->active = 1;
@@ -202,8 +193,8 @@ int avic_bacnet_cov_transport_send(
     }
 
     bytes_sent = datalink_send_pdu(
-        (BACNET_ADDRESS *)destination, &npdu_data, packet,
-        (uint16_t)((size_t)npdu_length + (size_t)apdu_length));
+        (BACNET_ADDRESS *)destination, &npdu_data, apdu,
+        (uint16_t)apdu_length);
     if (bytes_sent <= 0) {
         if (confirmed) {
             memset(slot, 0, sizeof(*slot));
