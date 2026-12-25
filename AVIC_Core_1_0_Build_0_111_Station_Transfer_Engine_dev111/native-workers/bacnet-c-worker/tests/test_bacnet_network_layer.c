@@ -602,11 +602,12 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
     assert(layer.routes[0].busy_until_ms == 31000u);
 
-    /* Busy routers are not used; Station traffic is held for recovery. */
+    /* Niagara Station-originated requests still use the learned next hop
+     * while Router-Busy is advertised; Busy rejects transit forwarding. */
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
-    assert(layer.pending_count == 1u);
-    assert(port.sends == 0u); /* Busy is known; do not rediscover it */
+    assert(layer.pending_count == 0u);
+    assert(port.sends == 1u);
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
@@ -619,9 +620,10 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 1u); /* queued application NPDU replayed */
+    assert(port.sends == 1u);
 
-    /* A new Busy indication recovers automatically after Niagara's 30 s. */
+    /* A new Busy indication expires after Niagara's 30-second timer. */
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
         MESSAGE_PRIORITY_NORMAL);
@@ -631,17 +633,17 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, packet,
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
-    /* Queue just before Busy expires so pending-NPDU expiry cannot mask a
-     * missing flush on the 30-second Router-Busy transition. */
+    assert(layer.routes[0].busy_until_ms == 31000u);
     avic_bacnet_network_layer_set_time(&layer, 30000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
-    assert(layer.pending_count == 1u);
+    assert(layer.pending_count == 0u);
+    assert(port.sends == 2u);
     (void)avic_bacnet_network_layer_purge_expired(
         &layer, 31000u, 24u * 60u * 60u * 1000u);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 2u); /* Available and Busy-timeout replays */
+    assert(port.sends == 2u);
 
     /* Reject-No-Route makes the learned next hop unavailable until re-learn. */
     npdu_encode_npdu_network(&network_data,
@@ -1740,18 +1742,19 @@ static void test_explicit_route_withdrawal_restarts_pending_discovery(void)
     layer.routes[0].busy_until_ms = 31000u;
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
-    assert(layer.pending_count == 1u);
-    /* A known Busy router is not rediscovered; keep the APDU queued until
-     * that route is explicitly withdrawn. */
-    assert(first.sends == 0u && second.sends == 0u);
+    assert(layer.pending_count == 0u);
+    assert(first.sends == 0u && second.sends == 1u);
 
     assert(avic_bacnet_network_layer_remove_route(
         &layer, 300u) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 0u);
+    /* The next Station request has no route and starts discovery on both
+     * links while remaining in the bounded pending queue. */
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 1u);
     assert(layer.discovery_count == 1u);
-    /* Withdrawal starts one Who-Is-Router discovery on each live network. */
-    assert(first.sends == 1u && second.sends == 1u);
+    assert(first.sends == 1u && second.sends == 2u);
 
     int offset = bacnet_npdu_decode(first.npdu, first.npdu_length,
         &decoded_destination, &decoded_source, &decoded_data);
@@ -1791,10 +1794,9 @@ static void test_stopped_egress_restarts_pending_route_discovery(void)
     assert(avic_bacnet_network_layer_add_route(
         &layer, 300u, 200u, &router) == AVIC_BACNET_NETWORK_OK);
 
-    /* A Busy route queues application traffic and starts one discovery on
-     * both live links. Stopping its egress must not strand that queue. */
-    layer.routes[0].router_status = AVIC_BACNET_ROUTER_BUSY;
-    layer.routes[0].busy_until_ms = 31000u;
+    /* An unavailable route queues application traffic and starts one
+     * discovery on both live links. Stopping its egress must not strand it. */
+    layer.routes[0].router_status = AVIC_BACNET_ROUTER_UNAVAILABLE;
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 1u);
