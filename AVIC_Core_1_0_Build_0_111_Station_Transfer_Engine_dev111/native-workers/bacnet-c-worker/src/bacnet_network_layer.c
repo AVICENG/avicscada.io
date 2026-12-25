@@ -659,7 +659,37 @@ static avic_bacnet_network_result process_router_busy_or_available(
     for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
         uint16_t dnet = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
-        set_router_status(layer, dnet, status);
+        avic_bacnet_network_route *route = find_route_any(layer, dnet);
+
+        /* Router-Available-To-Network is also an unsolicited route
+         * advertisement. Niagara learns a previously unknown DNET from the
+         * announcing router; merely changing status on an existing route
+         * loses that network and leaves queued traffic stranded. Do not let
+         * a different router overwrite an already learned next hop. */
+        if (route != NULL &&
+            !router_address_matches(route, router_network, source))
+            continue;
+        if (route == NULL) {
+            if (status != AVIC_BACNET_ROUTER_AVAILABLE)
+                continue;
+            avic_bacnet_network_result add_status =
+                avic_bacnet_network_layer_add_route(
+                    layer, dnet, router_network, source);
+            if (add_status == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
+                continue; /* A configured local port is not a remote route. */
+            if (add_status != AVIC_BACNET_NETWORK_OK)
+                return add_status;
+            continue; /* add_route already clears discovery and flushes. */
+        }
+
+        route->router_status = status;
+        route->last_update_ms = layer->now_ms;
+        route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
+            layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
+        if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
+            forget_route_discovery(layer, dnet);
+            flush_pending_for_route(layer, dnet);
+        }
     }
     return AVIC_BACNET_NETWORK_OK;
 }
