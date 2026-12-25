@@ -6003,10 +6003,9 @@ pub(crate) fn dispatch_bacnet_poll_list(
             let mut partial_requeued_count = 0usize;
             let mut partial_rejected_count = 0usize;
             let mut partial_failures = Vec::new();
-            for (child, child_result) in [
-                (left, dispatch_bacnet_poll_list(supervisor, table, runtime, &left)),
-                (right, dispatch_bacnet_poll_list(supervisor, table, runtime, &right)),
-            ] {
+            let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left);
+            let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right);
+            for (child, child_result) in [(left, left_result), (right, right_result)] {
                 match child_result {
                     Ok(batch) => {
                         if let Some(items) = batch.get("items").and_then(Value::as_array) {
