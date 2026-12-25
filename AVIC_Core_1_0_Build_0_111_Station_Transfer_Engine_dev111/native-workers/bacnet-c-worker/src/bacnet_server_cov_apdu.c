@@ -12,9 +12,11 @@ static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
     const uint8_t *apdu,
     size_t apdu_size,
     avic_bacnet_cov_subscribe_kind_t kind,
+    int *has_confirmed_notifications,
     int *has_lifetime)
 {
     size_t offset = 0;
+    if (has_confirmed_notifications) *has_confirmed_notifications = 0;
     if (has_lifetime) *has_lifetime = 0;
     int length;
     BACNET_UNSIGNED_INTEGER unsigned_value = 0;
@@ -40,7 +42,10 @@ static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
     length = bacnet_boolean_context_decode(
         apdu + offset, (uint32_t)(apdu_size - offset), 2, &confirmed);
     if (length < 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
-    if (length > 0) offset += (size_t)length;
+    if (length > 0) {
+        if (has_confirmed_notifications) *has_confirmed_notifications = 1;
+        offset += (size_t)length;
+    }
 
     length = bacnet_unsigned_context_decode(
         apdu + offset, (uint32_t)(apdu_size - offset), 3, &unsigned_value);
@@ -100,6 +105,7 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
 {
     BACNET_SUBSCRIBE_COV_DATA decoded;
     int consumed;
+    int has_confirmed_notifications = 0;
     int has_lifetime = 0;
 
     if (!service_request || service_length == 0 || !request
@@ -117,7 +123,7 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     {
         avic_bacnet_cov_apdu_status_t width_status =
             validate_cov_integer_widths(service_request, service_length, kind,
-                &has_lifetime);
+                &has_confirmed_notifications, &has_lifetime);
         if (width_status != AVIC_BACNET_COV_APDU_OK) return width_status;
     }
 
@@ -132,9 +138,12 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
         return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
     }
     /* The upstream decoder marks Property cancellation whenever tag [2] is
-     * absent. BACnet cancellation requires both [2] and [3] to be absent. */
-    if (kind == AVIC_BACNET_COV_SUBSCRIBE_PROPERTY && has_lifetime)
-        decoded.cancellationRequest = false;
+     * absent. In Niagara-compatible SubscribeCOVProperty handling, omission
+     * of tag [2] alone is not cancellation when lifetime tag [3] is present. */
+    if (kind == AVIC_BACNET_COV_SUBSCRIBE_PROPERTY) {
+        decoded.cancellationRequest =
+            !has_confirmed_notifications && !has_lifetime;
+    }
     if ((size_t)consumed != service_length) {
         return AVIC_BACNET_COV_APDU_TRAILING_DATA;
     }
