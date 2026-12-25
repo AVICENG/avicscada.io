@@ -1318,25 +1318,6 @@ fn decode_event_enrollment_notify_type(
     }
 }
 
-fn decode_event_enrollment_detection_enable(
-    value: &BacnetDecodedCreateObjectInitialValue,
-    element_number: u32,
-) -> Result<bool, BacnetObjectCreateFailure> {
-    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-
-    let invalid = || BacnetObjectCreateFailure {
-        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
-        first_failed_element_number: element_number,
-    };
-    if value.array_index.is_some() || value.priority.is_some() {
-        return Err(invalid());
-    }
-    let [Value::Boolean(enabled)] = value.values.as_slice() else {
-        return Err(invalid());
-    };
-    Ok(*enabled)
-}
-
 fn decode_event_enrollment_transition_mask(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
@@ -2764,10 +2745,6 @@ impl BacnetServerRuntimeDispatcher {
                                 });
                             }
                         }
-                        353 if request.object_type == 9 => {
-                            event_detection_enable =
-                                decode_event_enrollment_detection_enable(value, element_number)?;
-                        }
                         _ => {
                             return Err(BacnetObjectCreateFailure {
                                 error: BacnetObjectLifecycleError::InitialValueNotSupported,
@@ -2817,9 +2794,10 @@ impl BacnetServerRuntimeDispatcher {
                                 event_parameters: event_parameters.ok_or_else(missing)?,
                                 notification_class: notification_class.ok_or_else(missing)?,
                                 notify_type: notify_type.ok_or_else(missing)?,
-                                // Niagara BBacnetEventEnrollmentDescriptor.writeProperty(353)
-                                // stores Event_Detection_Enable independently of Event_Enable.
-                                event_detection_enable,
+                                // Niagara EventEnrollmentCreator lists 353 in its initial
+                                // values but omits it from checkProperties(); BObjectHandler
+                                // rejects it before writeInitialValue. Keep descriptor default.
+                                event_detection_enable: false,
                                 event_enable_mask: event_enable_mask.ok_or_else(missing)?,
                                 folder_id: None,
                                 revision: 1,
@@ -6993,19 +6971,6 @@ mod tests {
                 object_type: 15,
                 instance: 9
             })
-        );
-        // Niagara property 353 is an independent Boolean, not Event_Enable (35).
-        assert_eq!(
-            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Boolean(true)]), 6),
-            Ok(true)
-        );
-        assert_eq!(
-            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Boolean(false)]), 7),
-            Ok(false)
-        );
-        assert!(
-            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Unsigned(1)]), 8)
-                .is_err()
         );
     }
 
