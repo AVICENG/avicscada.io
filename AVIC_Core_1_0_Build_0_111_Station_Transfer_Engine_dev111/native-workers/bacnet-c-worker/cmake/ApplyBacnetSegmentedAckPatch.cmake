@@ -242,7 +242,8 @@ int avic_bacnet_segmented_ack_append_for_test(
 
 void avic_bacnet_segmented_ack_clear_for_test(void)
 {
-    avic_segmented_ack_clear();
+    memset(Avic_Segmented_Acks, 0, sizeof(Avic_Segmented_Acks));
+    Avic_Segmented_Ack_Completed_Slot = -1;
 }
 #endif
 
