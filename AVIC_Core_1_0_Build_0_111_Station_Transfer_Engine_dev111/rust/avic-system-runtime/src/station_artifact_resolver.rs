@@ -2620,14 +2620,15 @@ type ParsedBinding<K> = (String, Value, K);
 
 fn parse_signed_bacnet_network_ports(
     value: &Value,
-) -> Result<Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>, ArtifactResolveError> {
+) -> Result<
+    Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    ArtifactResolveError,
+> {
     use avic_engineering_core::bacnet_port_contract::{
         dispatch_bacnet_network, BacnetNetworkPort, BacnetPortTransport,
     };
     let ports: Vec<BacnetNetworkPort> = serde_json::from_value(value.clone())
-        .map_err(|_| ArtifactResolveError::InvalidPointBindings(
-            "invalid_bacnet_network_ports",
-        ))?;
+        .map_err(|_| ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports"))?;
     /* WorkerProcess inherits at most 32 serial handles on Unix and
      * Windows. One signed BACnet Network may therefore contain one IP
      * uplink plus at most 32 MS/TP links. Enforce this at artifact resolution,
