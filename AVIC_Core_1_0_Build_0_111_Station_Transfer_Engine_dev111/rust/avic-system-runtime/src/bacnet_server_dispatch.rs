@@ -845,11 +845,9 @@ fn decode_event_enrollment_event_type(
     };
     match *event_type {
         // Supported Event_Parameter alternatives are deliberately limited
-        // to the typed Station model: ChangeOfState, ChangeOfValue,
-        // FloatingLimit and the four-field OutOfRange family. Other Niagara
-        // variants carry bit masks, lists, references, status flags or
-        // proprietary payloads that this descriptor cannot preserve. Do not
-        // map them to BacnetEventParameters::None or discard those fields.
+        // to typed Station models: ChangeOfBitstring, ChangeOfState,
+        // ChangeOfValue, FloatingLimit and the four-field OutOfRange family.
+        // Other Niagara variants remain fail-closed; do not discard fields.
         0 => Ok(EventType::ChangeOfBitstring),
         1 => Ok(EventType::ChangeOfState),
         2 => Ok(EventType::ChangeOfValue),
@@ -5376,7 +5374,6 @@ mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
-    #[test]
     #[test]
     fn event_enrollment_change_of_bitstring_decodes_niagara_parameter_shape() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
