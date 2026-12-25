@@ -830,20 +830,26 @@ impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
 pub trait StationRuntimeControlClient: Send + Sync {
     /// Read a bounded, owner-consistent page of explicitly selected Points.
     /// The caller validates station identity and Generation before publishing it.
+    #[allow(unused_variables)]
     fn point_snapshot_page(
         &self,
         point_ids: Vec<String>,
-    ) -> Result<crate::station_control_service::StationPointSnapshotBatch, &'static str>;
+    ) -> Result<crate::station_control_service::StationPointSnapshotBatch, &'static str> {
+        Err("station_point_snapshot_page_not_configured")
+    }
 
     /// Obtain the signed ProxyExt and live Point contract from the sole Station
     /// owner. The Station owner evaluates configured interlocks against current,
     /// good-quality, fresh, current-generation Point Runtime observations.
+    #[allow(unused_variables)]
     fn bacnet_point_command_snapshot(
         &self,
         point_id: &str,
         now_ns: u64,
         max_age_ns: u64,
-    ) -> Result<Option<StationPointCommandSnapshot>, &'static str>;
+    ) -> Result<Option<StationPointCommandSnapshot>, &'static str> {
+        Err("station_bacnet_point_command_snapshot_not_configured")
+    }
 
     /// Resolve the generic Station ARB owner from the same owner thread and
     /// durable command-authority journal. Incomplete source registration denies.
@@ -990,6 +996,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     }
 
     /// Station-owner admission for outbound client COV subscriptions.
+    #[allow(unused_variables)]
     fn begin_bacnet_client_cov(
         &self,
         key: crate::bacnet_client_cov::CovKey,
@@ -998,11 +1005,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
         lifetime_seconds: u32,
         now_monotonic_ms: u64,
         worker_epoch: u64,
-    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str>;
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        Err("station_begin_bacnet_client_cov_not_configured")
+    }
 
     /// Same Station-owned admission path with an optional BACnet REAL
     /// COV_Increment. The default method preserves compatibility for adapters
     /// that have not yet implemented configured increments.
+    #[allow(unused_variables)]
     fn begin_bacnet_client_cov_with_increment(
         &self,
         key: crate::bacnet_client_cov::CovKey,
@@ -1012,88 +1022,123 @@ pub trait StationRuntimeControlClient: Send + Sync {
         cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
         now_monotonic_ms: u64,
         worker_epoch: u64,
-    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str>;
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        Err("station_begin_bacnet_client_cov_with_increment_not_configured")
+    }
 
+    #[allow(unused_variables)]
     fn acknowledge_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
         request_id: u8,
         now_monotonic_ms: u64,
         worker_epoch: u64,
-    ) -> Result<(), &'static str>;
+    ) -> Result<(), &'static str> {
+        Err("station_acknowledge_bacnet_client_cov_not_configured")
+    }
 
+    #[allow(unused_variables)]
     fn fail_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
         request_id: u8,
         reason: &str,
         worker_epoch: u64,
-    ) -> Result<(), &'static str>;
+    ) -> Result<(), &'static str> {
+        Err("station_fail_bacnet_client_cov_not_configured")
+    }
 
     /// Reconcile durable COV intent after the Supervisor has attached a new
     /// Ready Worker session. Returned commands are still Station-correlated.
+    #[allow(unused_variables)]
     fn restart_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
         now_monotonic_ms: u64,
         worker_epoch: u64,
-    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str>;
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_restart_bacnet_client_cov_not_configured")
+    }
 
     /// Advance Station-owned client COV renewals, timeouts, and retry backoff.
     /// The Host dispatcher is the only layer allowed to dispatch returned I/O.
+    #[allow(unused_variables)]
     fn tick_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
         now_monotonic_ms: u64,
         worker_epoch: u64,
-    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str>;
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_tick_bacnet_client_cov_not_configured")
+    }
 
     /// Publish a point-scoped communication loss for a BACnet poll failure.
     /// Station verifies that every requested Point belongs to this live Worker lane.
+    #[allow(unused_variables)]
     fn mark_bacnet_poll_points_quality(
         &self,
         worker_id: &str,
         point_ids: Vec<String>,
         quality: PointQuality,
-    ) -> Result<usize, &'static str>;
+    ) -> Result<usize, &'static str> {
+        Err("station_mark_bacnet_poll_points_quality_not_configured")
+    }
 
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
+    #[allow(unused_variables)]
     fn take_due_bacnet_poll_lists(
         &self,
         max_items: usize,
-    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str>;
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str> {
+        Err("station_take_due_bacnet_poll_lists_not_configured")
+    }
 
     /// Return a temporarily undispatchable PollList to the Station DIBS queue.
-    fn requeue_bacnet_poll_list(&self, list: NiagaraPollList) -> Result<(), &'static str>;
+    #[allow(unused_variables)]
+    fn requeue_bacnet_poll_list(&self, list: NiagaraPollList) -> Result<(), &'static str> {
+        Err("station_requeue_bacnet_poll_list_not_configured")
+    }
 
+    #[allow(unused_variables)]
     fn record_bacnet_poll_duration(
         &self,
         frequency: NiagaraPollFrequency,
         duration_ms: u64,
-    ) -> Result<(), &'static str>;
+    ) -> Result<(), &'static str> {
+        Err("station_record_bacnet_poll_duration_not_configured")
+    }
 
+    #[allow(unused_variables)]
     fn bacnet_rpm_capability(
         &self,
         network_number: u16,
         device_instance: u32,
         advertised_max_apdu: u32,
-    ) -> Result<NiagaraRpmCapability, &'static str>;
+    ) -> Result<NiagaraRpmCapability, &'static str> {
+        Err("station_bacnet_rpm_capability_not_configured")
+    }
 
+    #[allow(unused_variables)]
     fn update_bacnet_rpm_remote_max_apdu(
         &self,
         network_number: u16,
         device_instance: u32,
         remote_max_apdu: u32,
-    ) -> Result<(), &'static str>;
+    ) -> Result<(), &'static str> {
+        Err("station_update_bacnet_rpm_remote_max_apdu_not_configured")
+    }
 
+    #[allow(unused_variables)]
     fn record_bacnet_rpm_reject(
         &self,
         network_number: u16,
         device_instance: u32,
         reject: NiagaraRpmReject,
-    ) -> Result<NiagaraRpmRecovery, &'static str>;
+    ) -> Result<NiagaraRpmRecovery, &'static str> {
+        Err("station_record_bacnet_rpm_reject_not_configured")
+    }
 
     /// Registration is atomic: Err guarantees that no lane was installed.
     fn register_worker_lane(
@@ -1160,49 +1205,70 @@ pub trait StationRuntimeControlClient: Send + Sync {
     }
 
     /// Persist the Niagara lastWriteLevel transition before the physical BACnet write.
+    #[allow(unused_variables)]
     fn begin_bacnet_priority_write(
         &self,
         point_id: &str,
         command_id: &str,
         requested_priority: u8,
         requested_value: crate::bacnet_priority::BacnetPriorityWriteValue,
-    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str>;
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_begin_bacnet_priority_write_not_configured")
+    }
 
+    #[allow(unused_variables)]
     fn begin_bacnet_priority_relinquish(
         &self,
         point_id: &str,
         command_id: &str,
         priority: u8,
-    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str>;
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_begin_bacnet_priority_relinquish_not_configured")
+    }
+    #[allow(unused_variables)]
     fn pending_bacnet_priority_transition(
         &self,
         point_id: &str,
-    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str>;
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
+        Err("station_pending_bacnet_priority_transition_not_configured")
+    }
 
     /// Confirm only after the C Worker independently reads the requested slot.
+    #[allow(unused_variables)]
     fn confirm_bacnet_priority_new_slot(
         &self,
         token: u64,
-    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str>;
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_confirm_bacnet_priority_new_slot_not_configured")
+    }
 
     /// Confirm only after the previous slot is independently read back as NULL.
+    #[allow(unused_variables)]
     fn confirm_bacnet_priority_previous_relinquished(
         &self,
         token: u64,
-    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str>;
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_confirm_bacnet_priority_previous_relinquished_not_configured")
+    }
 
     /// Block the point after any ambiguous Worker outcome until Priority_Array reconciliation.
+    #[allow(unused_variables)]
     fn mark_bacnet_priority_uncertain(
         &self,
         token: u64,
-    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str>;
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_mark_bacnet_priority_uncertain_not_configured")
+    }
 
     /// Clear the fail-closed gate only from a fresh independent Priority_Array observation.
+    #[allow(unused_variables)]
     fn reconcile_bacnet_priority(
         &self,
         point_id: &str,
         observations: Vec<crate::bacnet_priority::PrioritySlotObservation>,
-    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str>;
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
+        Err("station_reconcile_bacnet_priority_not_configured")
+    }
 }
 
 /// Dependencies are constructed by the Runtime Host owner thread and never
