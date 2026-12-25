@@ -337,7 +337,10 @@ impl BacnetCovDeliveryJournalStore {
             .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
             let digest: [u8; 32] = Sha256::digest(&payload).into();
             if digest != record.digest
-                || record.queue.validate().is_err()
+                || record
+                    .queue
+                    .validate_against(&record.subscriptions)
+                    .is_err()
                 || record.subscriptions.validate().is_err()
                 || !publisher_state_matches_subscriptions(
                     &record.publisher_state,
@@ -407,7 +410,7 @@ impl BacnetCovDeliveryJournalStore {
         publisher_state: &BacnetCovPublisherStateTable,
         now_monotonic_ms: u64,
     ) -> Result<(), BacnetCovDeliveryStoreError> {
-        if queue.validate().is_err()
+        if queue.validate_against(subscriptions).is_err()
             || subscriptions.validate().is_err()
             || !publisher_state_matches_subscriptions(publisher_state, subscriptions)
         {
