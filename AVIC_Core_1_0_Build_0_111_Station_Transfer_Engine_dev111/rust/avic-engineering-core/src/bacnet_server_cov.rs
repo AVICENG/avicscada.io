@@ -100,8 +100,7 @@ impl BacnetCovSubscriber {
         {
             return Err(BacnetCovError::InvalidSubscriberAddress);
         }
-        let valid_ip = self.address.parse::<std::net::IpAddr>().is_ok()
-            && self.port != 0;
+        let valid_ip = self.address.parse::<std::net::IpAddr>().is_ok() && self.port != 0;
         let valid_mstp = self.port == 0 && valid_mstp_peer(&self.address);
         let valid_routed_ip = self.port == 0 && valid_routed_ip_peer(&self.address);
         if !valid_ip && !valid_mstp && !valid_routed_ip {
