@@ -335,8 +335,7 @@ static void purge_expired_pending(
             layer->now_ms - pending->queued_at_ms >=
                 AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS) {
             avic_bacnet_network_route *route =
-                find_route(layer, pending->destination_network,
-                            pending->source_network);
+                find_route(layer, pending->destination_network);
             avic_bacnet_network_result send_status =
                 route != NULL ? send_pending_npdu(layer, pending, route) :
                 AVIC_BACNET_NETWORK_NO_ROUTE;
