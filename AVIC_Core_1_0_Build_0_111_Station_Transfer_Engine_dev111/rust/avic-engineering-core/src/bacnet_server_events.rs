@@ -752,6 +752,10 @@ impl BacnetEventEnrollmentTable {
         notification_classes: &BacnetNotificationClassTable,
     ) -> Result<(), BacnetEventError> {
         descriptor.validate()?;
+        // EventEnrollment depends on a valid NotificationClass table, not
+        // merely on a matching instance key. Reject corrupt/unsupported
+        // class projections before accepting a dependent object.
+        notification_classes.validate()?;
         if !notification_classes
             .descriptors
             .contains_key(&descriptor.notification_class.instance)
@@ -788,6 +792,7 @@ impl BacnetEventEnrollmentTable {
         if self.schema_version != BACNET_EVENT_SCHEMA_VERSION {
             return Err(BacnetEventError::UnsupportedSchemaVersion);
         }
+        notification_classes.validate()?;
         let mut names = BTreeSet::new();
         for (instance, descriptor) in &self.descriptors {
             descriptor.validate()?;
@@ -906,6 +911,22 @@ mod tests {
             folder_id: None,
             revision: 1,
         }
+    }
+
+    #[test]
+    fn event_enrollment_rejects_invalid_notification_class_table() {
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.schema_version = BACNET_EVENT_SCHEMA_VERSION + 1;
+        let mut events = BacnetEventEnrollmentTable::default();
+
+        assert_eq!(
+            events.insert(enrollment(12, 3), &classes),
+            Err(BacnetEventError::UnsupportedSchemaVersion)
+        );
+        assert_eq!(
+            events.validate(&classes),
+            Err(BacnetEventError::UnsupportedSchemaVersion)
+        );
     }
 
     #[test]
