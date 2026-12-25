@@ -45,7 +45,7 @@ pub enum BacnetApplicationValueDecodeError {
     TooManyValues,
 }
 
-const MAX_APPLICATION_VALUE_BYTES: usize = 8192;
+pub const MAX_APPLICATION_VALUE_BYTES: usize = 8192;
 const MAX_APPLICATION_VALUES: usize = 256;
 
 fn decode_length(
@@ -302,6 +302,29 @@ pub fn decode_application_values_hex(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_decoder_accepts_full_binary_payload_limit() {
+        // BACnet extended-length OCTET STRING: 4-byte header + 8188-byte payload.
+        let mut encoded = vec![0x65, 0xFE, 0x1F, 0xFC];
+        encoded.resize(MAX_APPLICATION_VALUE_BYTES, 0);
+        let hex = encoded
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let decoded = decode_application_values_hex(&hex).unwrap();
+        assert_eq!(
+            decoded,
+            vec![BacnetApplicationValue::OctetString(vec![
+                0;
+                MAX_APPLICATION_VALUE_BYTES - 4
+            ])]
+        );
+        assert_eq!(
+            decode_application_values_hex(&(hex + "00")),
+            Err(BacnetApplicationValueDecodeError::InvalidHex)
+        );
+    }
 
     #[test]
     fn decodes_basic_application_values() {
