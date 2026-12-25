@@ -161,10 +161,10 @@ fn merge_signed_serial_config(
         worker_config.insert(worker_key.to_owned(), signed_value.clone());
     }
 
-    if !serial
+    if serial
         .get("baud_rate")
         .and_then(Value::as_u64)
-        .is_some_and(|value| value > 0)
+        .is_none_or(|value| value == 0)
         || !matches!(serial.get("data_bits").and_then(Value::as_u64), Some(7 | 8))
         || !matches!(serial.get("stop_bits").and_then(Value::as_u64), Some(1 | 2))
         || !matches!(
