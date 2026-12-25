@@ -1058,11 +1058,11 @@ impl BacnetEventNotificationOutbox {
             .deliveries
             .get_mut(&delivery_id)
             .ok_or(BacnetEventError::UnknownDelivery)?;
-        if item.completed {
-            return Ok(());
-        }
         if item.lease_generation != lease_generation {
             return Err(BacnetEventError::StaleDeliveryLease);
+        }
+        if item.completed {
+            return Ok(());
         }
         if item
             .lease_until_monotonic_ms
@@ -1085,11 +1085,11 @@ impl BacnetEventNotificationOutbox {
             .deliveries
             .get_mut(&delivery_id)
             .ok_or(BacnetEventError::UnknownDelivery)?;
-        if item.completed {
-            return Ok(());
-        }
         if item.lease_generation != lease_generation {
             return Err(BacnetEventError::StaleDeliveryLease);
+        }
+        if item.completed {
+            return Ok(());
         }
         if item
             .lease_until_monotonic_ms
@@ -2207,7 +2207,44 @@ mod tests {
         let retry = outbox.claim_next(150, 50).unwrap().unwrap();
         assert_eq!(retry.delivery_id, id);
         assert_eq!(retry.attempt, 2);
-        outbox.complete(id, 199).unwrap();
+        outbox.complete(id, retry.lease_generation, 199).unwrap();
+    }
+
+    #[test]
+    fn event_notification_outbox_rejects_stale_settlement_after_completion() {
+        let class = notification_class(5);
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(class.clone()).unwrap();
+        let intent = BacnetEventRuntimeState::default()
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 1)
+            .unwrap()
+            .unwrap();
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let id = outbox.enqueue_transition(intent, &class, 0, 720).unwrap()[0];
+        let lease = outbox.claim_next(100, 50).unwrap().unwrap();
+        outbox.complete(id, lease.lease_generation, 101).unwrap();
+
+        let stale_generation = lease.lease_generation + 1;
+        assert_eq!(
+            outbox.complete(id, stale_generation, 102),
+            Err(BacnetEventError::StaleDeliveryLease)
+        );
+        assert_eq!(
+            outbox.fail(id, stale_generation, 102),
+            Err(BacnetEventError::StaleDeliveryLease)
+        );
+        // Idempotent settlement remains valid for the generation that
+        // actually completed the delivery.
+        outbox.complete(id, lease.lease_generation, 102).unwrap();
+        outbox.validate().unwrap();
     }
 
     #[test]
