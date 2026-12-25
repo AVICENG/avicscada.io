@@ -161,8 +161,9 @@ typedef struct {
 static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
 static uint16_t active_receive_network;
-/* Nested Network Layer deliveries share one worker thread; clear the one-shot
- * receive-port hint only after the outermost APDU callback returns. */
+/* The receive pump records the next frame's port separately from the active
+ * APDU callback context. This keeps nested dispatch from losing its parent. */
+static uint16_t pending_receive_network;
 static unsigned active_receive_depth;
 
 static int worker_age_router_table(worker_t *worker)
@@ -226,7 +227,7 @@ static uint16_t worker_datalink_receive(
             received = avic_bacnet_network_link_receive(
                 &worker->ip_network_link, source, npdu, capacity);
             if (received > 0u) {
-                active_receive_network = (uint16_t)worker->network_number;
+                pending_receive_network = (uint16_t)worker->network_number;
                 worker->receive_cursor = (index + 1u) % link_count;
                 return received;
             }
@@ -240,12 +241,12 @@ static uint16_t worker_datalink_receive(
             &port->link, source, npdu, capacity);
         worker_disable_faulted_mstp_port(worker, port);
         if (received > 0u) {
-            active_receive_network = port->network_number;
+            pending_receive_network = port->network_number;
             worker->receive_cursor = (index + 1u) % link_count;
             return received;
         }
     }
-    active_receive_network = worker->ip_datalink_started
+    pending_receive_network = worker->ip_datalink_started
         ? (uint16_t)worker->network_number
         : (worker->mstp_port_count != 0u
             ? worker->mstp_ports[0].network_number
@@ -334,7 +335,8 @@ static void dispatch_bacnet_network_npdu(
         npdu_handler(source, npdu, npdu_length);
         return;
     }
-    uint16_t ingress_network = active_receive_network;
+    uint16_t ingress_network = pending_receive_network;
+    pending_receive_network = 0u;
     if (ingress_network == 0u) {
         ingress_network = active_network_worker->ip_datalink_started
             ? (uint16_t)active_network_worker->network_number
@@ -342,14 +344,9 @@ static void dispatch_bacnet_network_npdu(
                 ? active_network_worker->mstp_ports[0].network_number
                 : (uint16_t)active_network_worker->network_number);
     }
-    /*
-     * worker_datalink_receive() records the ingress network for this one
-     * received frame. Consume that hint before entering the callback: the
-     * port-aware handler scopes it around npdu_handler() and restores the
-     * previous value. Leaving the receive hint installed here would make the
-     * next Station-originated request use the last peer's ingress port.
-     */
-    active_receive_network = 0u;
+    /* The pending ingress hint is now consumed. The port-aware handler owns
+     * active_receive_network for the callback and restores its parent value,
+     * including when a nested receive is dispatched synchronously. */
     dispatch_bacnet_network_npdu_on_port(
         active_network_worker, ingress_network, source, npdu, npdu_length);
 }
@@ -1678,6 +1675,7 @@ static void stop_stack(worker_t *w) {
     active_cov_worker = NULL;
     active_network_worker = NULL;
     active_receive_network = 0u;
+    pending_receive_network = 0u;
     active_receive_depth = 0u;
     active_cov_source_valid = 0;
     for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i)
