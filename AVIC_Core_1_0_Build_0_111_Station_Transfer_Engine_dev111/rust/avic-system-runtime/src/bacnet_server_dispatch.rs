@@ -418,7 +418,9 @@ fn decode_event_enrollment_parameter_type(
         });
     };
     match tag_number {
+        1 => Ok(BacnetEventType::ChangeOfState),
         2 => Ok(BacnetEventType::ChangeOfValue),
+        4 => Ok(BacnetEventType::FloatingLimit),
         5 => Ok(BacnetEventType::OutOfRange),
         14 => Ok(BacnetEventType::DoubleOutOfRange),
         15 => Ok(BacnetEventType::SignedOutOfRange),
