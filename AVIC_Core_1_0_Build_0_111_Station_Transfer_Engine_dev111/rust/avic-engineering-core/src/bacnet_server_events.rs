@@ -828,6 +828,55 @@ mod tests {
     }
 
     #[test]
+    fn character_string_and_status_flags_parameters_validate_losslessly() {
+        let character_strings = BacnetEventParameters::ChangeOfCharacterString {
+            time_delay_seconds: 9,
+            alarm_values: vec![
+                BacnetEventCharacterStringValue {
+                    encoding: 0,
+                    bytes: b"ALARM".to_vec(),
+                },
+                BacnetEventCharacterStringValue {
+                    encoding: 5,
+                    bytes: vec![0xc2, 0xb0],
+                },
+            ],
+        };
+        assert_eq!(
+            character_strings.validate_for(BacnetEventType::ChangeOfCharacterString),
+            Ok(())
+        );
+        let encoded = serde_json::to_string(&character_strings).unwrap();
+        assert_eq!(
+            serde_json::from_str::<BacnetEventParameters>(&encoded).unwrap(),
+            character_strings
+        );
+
+        let status_flags = BacnetEventParameters::ChangeOfStatusFlags {
+            time_delay_seconds: 7,
+            selected_flags: BacnetEventBitStringValue {
+                unused_bits: 4,
+                bytes: vec![0xa0],
+            },
+        };
+        assert_eq!(
+            status_flags.validate_for(BacnetEventType::ChangeOfStatusFlags),
+            Ok(())
+        );
+        let invalid = BacnetEventParameters::ChangeOfStatusFlags {
+            time_delay_seconds: 0,
+            selected_flags: BacnetEventBitStringValue {
+                unused_bits: 3,
+                bytes: vec![0xa0],
+            },
+        };
+        assert_eq!(
+            invalid.validate_for(BacnetEventType::ChangeOfStatusFlags),
+            Err(BacnetEventError::EventParameterMismatch)
+        );
+    }
+
+    #[test]
     fn change_of_bitstring_preserves_bit_lengths_and_round_trips() {
         let parameters = BacnetEventParameters::ChangeOfBitstring {
             time_delay_seconds: 12,
