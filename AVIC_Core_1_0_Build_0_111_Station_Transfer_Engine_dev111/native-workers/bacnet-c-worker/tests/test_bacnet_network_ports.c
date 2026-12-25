@@ -109,12 +109,12 @@ static void test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links(void)
         AVIC_BACNET_PORT_MSTP, (intptr_t)203, 1u) == AVIC_BACNET_PORTS_OK);
     assert(ports.count == 7u);
     assert(avic_bacnet_network_ports_enabled_count(&ports) == 7u);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_OK);
 
     assert(avic_bacnet_network_ports_set_enabled(&ports, 200u, 0u) ==
         AVIC_BACNET_PORTS_OK);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_OK);
 
     avic_bacnet_network_ports_init(&ports);
@@ -122,23 +122,23 @@ static void test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links(void)
         AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_add(&ports, "ip/two", 11,
         AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 
     avic_bacnet_network_ports_init(&ports);
     assert(avic_bacnet_network_ports_add(&ports, "mstp/only", 200,
         AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_add(&ports, "mstp/second", 201,
         AVIC_BACNET_PORT_MSTP, (intptr_t)199, 1u) == AVIC_BACNET_PORTS_OK);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_set_enabled(&ports, 200u, 0u) ==
         AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_set_enabled(&ports, 201u, 0u) ==
         AVIC_BACNET_PORTS_OK);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 }
 
@@ -178,7 +178,7 @@ static void test_worker_capacity_supports_one_ip_and_maximum_mstp_set(void)
     assert(ports.count == AVIC_BACNET_MAX_NETWORK_PORTS);
     assert(avic_bacnet_network_ports_enabled_count(&ports) ==
         AVIC_BACNET_MAX_NETWORK_PORTS);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_add(&ports, "mstp/overflow", 1000u,
         AVIC_BACNET_PORT_MSTP, (intptr_t)999, 1u) ==
