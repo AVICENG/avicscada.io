@@ -427,6 +427,7 @@ fn decode_event_enrollment_parameter_type(
         15 => Ok(BacnetEventType::SignedOutOfRange),
         16 => Ok(BacnetEventType::UnsignedOutOfRange),
         17 => Ok(BacnetEventType::ChangeOfCharacterString),
+        3 => Ok(BacnetEventType::CommandFailure),
         18 => Ok(BacnetEventType::ChangeOfStatusFlags),
         _ => Err(BacnetObjectCreateFailure {
             error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
@@ -462,6 +463,7 @@ fn decode_event_enrollment_event_parameters(
         BacnetEventType::ChangeOfBitstring => 0,
         BacnetEventType::ChangeOfState => 1,
         BacnetEventType::ChangeOfValue => 2,
+        BacnetEventType::CommandFailure => 3,
         BacnetEventType::FloatingLimit => 4,
         BacnetEventType::OutOfRange => 5,
         BacnetEventType::DoubleOutOfRange => 14,
@@ -478,6 +480,104 @@ fn decode_event_enrollment_event_parameters(
             if *tag_number == expected_choice => children.as_slice(),
         _ => return Err(invalid()),
     };
+    if event_type == BacnetEventType::CommandFailure {
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventDeviceObjectPropertyReference, BacnetEventParameters,
+        };
+        if fields.len() != 2 {
+            return Err(invalid());
+        }
+        let time_delay_seconds = match &fields[0] {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if !bytes.is_empty() && bytes.len() <= 4 =>
+            {
+                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
+            }
+            _ => return Err(invalid()),
+        };
+        let reference_fields = match &fields[1] {
+            BacnetCreatorNode::Constructed { tag_number: 1, children }
+                if (2..=4).contains(&children.len()) => children.as_slice(),
+            _ => return Err(invalid()),
+        };
+        let context_unsigned = |node: &BacnetCreatorNode, tag: u32| -> Option<u32> {
+            match node {
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
+                    if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
+                {
+                    Some(bytes.iter().fold(0u32, |acc, byte| {
+                        (acc << 8) | u32::from(*byte)
+                    }))
+                }
+                _ => None,
+            }
+        };
+        let packed_object = context_unsigned(&reference_fields[0], 0).ok_or_else(invalid)?;
+        if !matches!(
+            &reference_fields[0],
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if bytes.len() == 4
+        ) {
+            return Err(invalid());
+        }
+        let object = BacnetObjectId {
+            object_type: (packed_object >> 22) as u16,
+            instance: packed_object & 0x003f_ffff,
+        };
+        if object.instance > 4_194_302
+            || object.object_type > avic_engineering_core::bacnet_server_events::BACNET_MAX_OBJECT_TYPE
+        {
+            return Err(invalid());
+        }
+        let property_identifier =
+            context_unsigned(&reference_fields[1], 1).ok_or_else(invalid)?;
+        if property_identifier
+            > avic_engineering_core::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER
+        {
+            return Err(invalid());
+        }
+        let mut cursor = 2usize;
+        let array_index = if reference_fields.get(cursor).is_some_and(|node| {
+            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
+        }) {
+            let value = context_unsigned(&reference_fields[cursor], 2).ok_or_else(invalid)?;
+            cursor += 1;
+            Some(value)
+        } else {
+            None
+        };
+        let device_instance = if reference_fields.get(cursor).is_some_and(|node| {
+            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
+        }) {
+            let packed = context_unsigned(&reference_fields[cursor], 3).ok_or_else(invalid)?;
+            if !matches!(
+                &reference_fields[cursor],
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, bytes })
+                    if bytes.len() == 4
+            ) || (packed >> 22) as u16 != 8
+            {
+                return Err(invalid());
+            }
+            cursor += 1;
+            Some(packed & 0x003f_ffff)
+        } else {
+            None
+        };
+        if cursor != reference_fields.len() {
+            return Err(invalid());
+        }
+        let parameters = BacnetEventParameters::CommandFailure {
+            time_delay_seconds,
+            feedback_property_reference: BacnetEventDeviceObjectPropertyReference {
+                object,
+                property_identifier,
+                array_index,
+                device_instance,
+            },
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
     if event_type == BacnetEventType::ChangeOfCharacterString {
         use avic_engineering_core::bacnet_server_events::{
             BacnetEventCharacterStringValue, BacnetEventParameters,
@@ -5425,6 +5525,49 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_command_failure_decodes_feedback_reference_losslessly() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventDeviceObjectPropertyReference, BacnetEventParameters, BacnetEventType,
+        };
+
+        let object_identifier = (0u32 << 22) | 7;
+        let device_identifier = (8u32 << 22) | 1001;
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(3),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![5] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 0, bytes: object_identifier.to_be_bytes().to_vec() },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
+                Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
+                Value::ContextPrimitive { tag_number: 3, bytes: device_identifier.to_be_bytes().to_vec() },
+                Value::ClosingTag(1),
+                Value::ClosingTag(3),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::CommandFailure,
+                16,
+            ),
+            Ok(BacnetEventParameters::CommandFailure {
+                time_delay_seconds: 5,
+                feedback_property_reference: BacnetEventDeviceObjectPropertyReference {
+                    object: BacnetObjectId { object_type: 0, instance: 7 },
+                    property_identifier: 85,
+                    array_index: Some(3),
+                    device_instance: Some(1001),
+                },
+            })
+        );
+    }
 
     #[test]
     fn event_enrollment_change_of_character_string_preserves_encodings_and_alarm_values() {
