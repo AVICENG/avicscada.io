@@ -6404,7 +6404,7 @@ mod tests {
 
     #[test]
     fn station_runtime_durably_reserves_command_before_dispatch() {
-        use crate::command_channel::{ModbusWriteValue, ProtocolWrite, COMMAND_CHANNEL_MAJOR};
+        use crate::command_channel::{ProtocolWrite, COMMAND_CHANNEL_MAJOR};
         use std::fs;
 
         let path = std::env::temp_dir().join(format!(
@@ -6432,12 +6432,15 @@ mod tests {
                     generation: 7,
                     fencing_epoch: 3,
                     deadline_monotonic_ns: 10_000,
-                    operation: ProtocolWrite::Modbus {
-                        unit_id: 1,
-                        function_code: 6,
-                        address: 10,
-                        value: ModbusWriteValue::Register(123),
-                    },
+                    operation: ProtocolWrite::BacnetWriteProperty {
+                device_instance: 1,
+                object_type: 2,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                priority: 8,
+                value: crate::command_channel::BacnetWriteValue::Real(21.5),
+            },
                 },
                 &TrustedCommandBinding {
                     worker_id: "worker-1".into(),
@@ -6469,11 +6472,14 @@ mod tests {
             generation: 7,
             fencing_epoch: 3,
             deadline_monotonic_ns: 10_000,
-            operation: ProtocolWrite::Modbus {
-                unit_id: 1,
-                function_code: 6,
-                address: 10,
-                value: ModbusWriteValue::Register(123),
+            operation: ProtocolWrite::BacnetWriteProperty {
+                device_instance: 1,
+                object_type: 2,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                priority: 8,
+                value: crate::command_channel::BacnetWriteValue::Real(21.5),
             },
         };
         let binding = TrustedCommandBinding {
