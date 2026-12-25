@@ -6082,6 +6082,7 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
     let mut requeued = 0usize;
     let mut rejected = 0usize;
     let mut timing_failed = false;
+    let mut requeue_failed = false;
     let mut failures = Vec::new();
 
     for (frequency, list) in due {
@@ -6100,23 +6101,18 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
         match result {
             Ok(_) => dispatched += 1,
             Err(reason) => {
-                let permanent = matches!(
-                    reason,
-                    "bacnet_poll_list_invalid"
-                        | "bacnet_poll_list_duplicate_point"
-                        | "bacnet_poll_driver_protocol_mismatch"
-                        | "bacnet_poll_point_read_failed"
-                        | "bacnet_poll_telemetry_ingress_not_admitted"
-                        | "driver_protocol_mismatch"
-                        | "bacnet_poll_target_ambiguous"
-                );
+                let permanent =
+                    !crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(reason);
                 if permanent {
                     rejected += 1;
                 } else {
-                    runtime
-                        .requeue_bacnet_poll_list(list)
-                        .map_err(|_| "bacnet_poll_requeue_failed")?;
-                    requeued += 1;
+                    if runtime.requeue_bacnet_poll_list(list).is_err() {
+                        // Continue settling the remainder of this already-drained
+                        // batch. The Host owner will fail closed after this turn.
+                        requeue_failed = true;
+                    } else {
+                        requeued += 1;
+                    }
                 }
                 failures.push(serde_json::json!({ "reason": reason }));
             }
@@ -6127,6 +6123,9 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
     // adaptive-scheduler telemetry only: report its failure without turning
     // already completed dispatches into a failed drain (which could cause a
     // caller to retry work that has already reached the Worker).
+    if requeue_failed {
+        return Err("bacnet_poll_requeue_failed");
+    }
     Ok(serde_json::json!({
         "due_count": dispatched + requeued + rejected,
         "dispatched_count": dispatched,
