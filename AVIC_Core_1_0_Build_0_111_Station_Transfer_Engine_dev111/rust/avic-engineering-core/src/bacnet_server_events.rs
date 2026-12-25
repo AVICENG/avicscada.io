@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const BACNET_EVENT_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_MAX_OBJECT_INSTANCE: u32 = 4_194_302;
 const MAX_RECIPIENTS_PER_CLASS: usize = 256;
+/// Bound Station-owned alarm delivery state, including recent terminal receipts.
+const MAX_EVENT_NOTIFICATION_DELIVERIES: usize = 16_384;
 const MAX_STATE_VALUES: usize = 256;
 /// BACnet property identifiers are encoded as 22-bit unsigned values.
 pub const BACNET_MAX_PROPERTY_IDENTIFIER: u32 = 4_194_303;
@@ -849,6 +851,7 @@ pub enum BacnetEventError {
     MissingNotificationClass,
     NotificationClassInUse,
     DeliveryIdExhausted,
+    EventNotificationOutboxFull,
     DeliveryAttemptExhausted,
     DeliveryLeaseExhausted,
     UnknownDelivery,
@@ -955,7 +958,28 @@ impl BacnetEventNotificationOutbox {
             .next_delivery_id
             .checked_add(recipient_count)
             .ok_or(BacnetEventError::DeliveryIdExhausted)?;
+        let final_len = self
+            .deliveries
+            .len()
+            .checked_add(recipients.len())
+            .ok_or(BacnetEventError::EventNotificationOutboxFull)?;
+        let prune_count = final_len.saturating_sub(MAX_EVENT_NOTIFICATION_DELIVERIES);
+        // Keep the outbox bounded without discarding pending alarms. Only the
+        // oldest completed receipts may be compacted; if pending work alone
+        // fills the bound, reject the whole transition before mutating state.
+        let completed_to_prune: Vec<u64> = self
+            .deliveries
+            .iter()
+            .filter_map(|(id, item)| item.completed.then_some(*id))
+            .take(prune_count)
+            .collect();
+        if completed_to_prune.len() != prune_count {
+            return Err(BacnetEventError::EventNotificationOutboxFull);
+        }
         let mut ids = Vec::with_capacity(recipients.len());
+        for id in completed_to_prune {
+            self.deliveries.remove(&id);
+        }
         for (offset, recipient) in recipients.into_iter().enumerate() {
             let id = self.next_delivery_id + offset as u64 + 1;
             ids.push(id);
@@ -1087,7 +1111,8 @@ impl BacnetEventNotificationOutbox {
     }
 
     pub fn validate(&self) -> Result<(), BacnetEventError> {
-        if self.deliveries.iter().any(|(id, item)| {
+        if self.deliveries.len() > MAX_EVENT_NOTIFICATION_DELIVERIES
+            || self.deliveries.iter().any(|(id, item)| {
             *id == 0
                 || *id != item.delivery_id
                 || item.attempt == 0 && (item.lease_generation != 0 || item.lease_until_monotonic_ms.is_some())
@@ -2032,6 +2057,55 @@ mod tests {
             Err(BacnetEventError::InvalidScheduleTime)
         );
         assert_eq!(outbox.pending_len(), 0);
+    }
+
+    #[test]
+    fn event_notification_outbox_is_bounded_and_only_compacts_completed_receipts() {
+        let class = notification_class(5);
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(class.clone()).unwrap();
+        let intent = BacnetEventRuntimeState::default()
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 1)
+            .unwrap()
+            .unwrap();
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let id = outbox.enqueue_transition(intent, &class, 0, 720).unwrap()[0];
+        let delivery = outbox.deliveries.get_mut(&id).unwrap();
+        delivery.completed = true;
+
+        // Fill the retained receipt window. The next transition can evict
+        // only the oldest completed record, never a pending notification.
+        let template = outbox.deliveries.get(&id).unwrap().clone();
+        for next_id in 2..=MAX_EVENT_NOTIFICATION_DELIVERIES as u64 {
+            let mut receipt = template.clone();
+            receipt.delivery_id = next_id;
+            outbox.deliveries.insert(next_id, receipt);
+        }
+        outbox.next_delivery_id = MAX_EVENT_NOTIFICATION_DELIVERIES as u64;
+        let new_ids = outbox.enqueue_transition(intent, &class, 0, 721).unwrap();
+        assert_eq!(new_ids, vec![MAX_EVENT_NOTIFICATION_DELIVERIES as u64 + 1]);
+        assert_eq!(outbox.deliveries.len(), MAX_EVENT_NOTIFICATION_DELIVERIES);
+        assert!(!outbox.deliveries.contains_key(&1));
+        assert!(outbox.validate().is_ok());
+
+        // A full outbox containing pending work fails atomically.
+        for item in outbox.deliveries.values_mut() {
+            item.completed = false;
+        }
+        let before = outbox.clone();
+        assert_eq!(
+            outbox.enqueue_transition(intent, &class, 0, 722),
+            Err(BacnetEventError::EventNotificationOutboxFull)
+        );
+        assert_eq!(outbox, before);
     }
 
     #[test]
