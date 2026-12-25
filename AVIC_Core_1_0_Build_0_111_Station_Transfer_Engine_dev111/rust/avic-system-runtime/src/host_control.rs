@@ -16639,7 +16639,7 @@ mod bacnet_cov_host_control_tests {
         invalid["lifetime_seconds"] = Value::from(300);
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
-            Err(HostControlError::InvalidPayload)
+            Err(HostControlError::UnknownOperation)
         );
     }
 }

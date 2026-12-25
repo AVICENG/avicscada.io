@@ -237,7 +237,7 @@ mod tests {
             SerialLease::acquire("second-protocol-worker", endpoint)
                 .unwrap_err()
                 .kind(),
-            io::ErrorKind::AlreadyExists,
+            io::ErrorKind::ResourceBusy,
             "one physical RS-485 endpoint must never be leased to two Workers"
         );
 

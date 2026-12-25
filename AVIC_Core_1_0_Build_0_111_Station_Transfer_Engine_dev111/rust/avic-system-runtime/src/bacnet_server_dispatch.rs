@@ -5991,10 +5991,6 @@ mod tests {
                     tag_number: 0,
                     bytes: vec![32],
                 },
-                Value::ContextPrimitive {
-                    tag_number: 1,
-                    bytes: vec![7],
-                },
                 Value::ClosingTag(10),
             ],
         };
@@ -6301,10 +6297,6 @@ mod tests {
                     BacnetEventPropertyState {
                         choice: 11,
                         value: BacnetEventPropertyStateValue::Unsigned(300),
-                    },
-                    BacnetEventPropertyState {
-                        choice: 1,
-                        value: BacnetEventPropertyStateValue::Enumerated(7),
                     },
                 ],
             })

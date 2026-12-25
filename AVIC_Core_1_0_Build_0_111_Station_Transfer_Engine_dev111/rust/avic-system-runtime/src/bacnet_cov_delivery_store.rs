@@ -410,10 +410,19 @@ impl BacnetCovDeliveryJournalStore {
         publisher_state: &BacnetCovPublisherStateTable,
         now_monotonic_ms: u64,
     ) -> Result<(), BacnetCovDeliveryStoreError> {
-        if queue.validate_against(subscriptions).is_err()
-            || subscriptions.validate().is_err()
-            || !publisher_state_matches_subscriptions(publisher_state, subscriptions)
-        {
+        if let Err(error) = queue.validate_against(subscriptions) {
+            #[cfg(test)]
+            eprintln!("COV journal queue validation failed: {error:?}");
+            return Err(BacnetCovDeliveryStoreError::QueueInvalid);
+        }
+        if let Err(error) = subscriptions.validate() {
+            #[cfg(test)]
+            eprintln!("COV journal subscription validation failed: {error:?}");
+            return Err(BacnetCovDeliveryStoreError::QueueInvalid);
+        }
+        if !publisher_state_matches_subscriptions(publisher_state, subscriptions) {
+            #[cfg(test)]
+            eprintln!("COV journal publisher baseline does not match live subscriptions");
             return Err(BacnetCovDeliveryStoreError::QueueInvalid);
         }
         let saved_wall_unix_ms = wall_clock_unix_ms()?;
