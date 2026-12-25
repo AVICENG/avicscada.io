@@ -1812,13 +1812,13 @@ impl BacnetServerRuntimeDispatcher {
     /// remain fail-closed.
     ///
     /// Schedule already has a typed Station descriptor and transactional
-    /// persistence path; it is deliberately NOT enabled here until this APDU
-    /// adapter can decode the complete Schedule program (Effective_Period,
-    /// Weekly_Schedule, Exception_Schedule, Schedule_Default,
-    /// List_Of_Object_Property_References and Priority_For_Writing) without
-    /// lossy coercion. EventEnrollment and TrendLog likewise remain fail-closed
-    /// until their complete Creator inputs are mapped to trusted Station
-    /// manager bindings. Never widen the object-type gate without that mapping.
+    /// persistence path; it remains fail-closed until this APDU adapter can
+    /// decode the complete Schedule program (Effective_Period, Weekly_Schedule,
+    /// Exception_Schedule, Schedule_Default, List_Of_Object_Property_References
+    /// and Priority_For_Writing) without lossy coercion. TrendLog likewise
+    /// remains fail-closed until its complete Creator inputs are mapped to a
+    /// trusted Station History binding. Never widen the object-type gate
+    /// without that mapping.
     /// No incomplete descriptor is exported and no false ComplexACK is returned.
     pub fn with_transactional_station_store(
         self,
