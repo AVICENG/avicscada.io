@@ -117,6 +117,18 @@ static void test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links(void)
     assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_OK);
 
+    /* A disabled IP port remains in the Station registry, but must not be
+     * counted as a live datalink when the MS/TP transport starts. */
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/standby", 10,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 0u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/active", 20,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(ports.count == 2u);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) == 1u);
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
+        AVIC_BACNET_PORTS_OK);
+
     avic_bacnet_network_ports_init(&ports);
     assert(avic_bacnet_network_ports_add(&ports, "ip/one", 10,
         AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
