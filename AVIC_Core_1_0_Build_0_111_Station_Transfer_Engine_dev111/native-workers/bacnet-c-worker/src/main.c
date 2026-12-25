@@ -6704,7 +6704,7 @@ static int process(worker_t *w,json_t *r) {
                             w->router_entry_lifetime_ms = router_lifetime_ms;
                             w->configured = 1;
                             out_kind = "configured";
-                            out = json_pack("{s:b,s:s,s:b,s:s,s:i,s:I}",
+                            out = json_pack("{s:b,s:s,s:b,s:s,s:b,s:I,s:I}",
                                 "configured", 1,
                                 "protocol", "bacnet-ip",
                                 "ip_enabled", has_ip,
