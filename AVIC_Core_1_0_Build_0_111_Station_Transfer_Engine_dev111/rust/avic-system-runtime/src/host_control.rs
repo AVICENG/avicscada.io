@@ -6137,7 +6137,10 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
         // Timing is advisory telemetry. A failed timing journal must never
         // discard a PollList already removed from the Station outbox.
         if let Some(frequency) = frequency {
-            if runtime.record_bacnet_poll_duration(frequency, duration_ms).is_err() {
+            if runtime
+                .record_bacnet_poll_duration(frequency, duration_ms)
+                .is_err()
+            {
                 timing_failed = true;
             }
         }
@@ -16039,18 +16042,38 @@ mod bacnet_write_readback_tests {
             "typed_value": {"kind": "real", "value": 21.5},
             "telemetry_delivery": "ingress_admitted"
         });
-        assert!(bacnet_read_result_matches(&result, 123, 0, 7, 85, u64::from(u32::MAX)));
+        assert!(bacnet_read_result_matches(
+            &result,
+            123,
+            0,
+            7,
+            85,
+            u64::from(u32::MAX)
+        ));
 
         let mut missing_sequence = result.clone();
-        missing_sequence.as_object_mut().unwrap().remove("readback_sequence");
+        missing_sequence
+            .as_object_mut()
+            .unwrap()
+            .remove("readback_sequence");
         assert!(!bacnet_read_result_matches(
-            &missing_sequence, 123, 0, 7, 85, u64::from(u32::MAX)
+            &missing_sequence,
+            123,
+            0,
+            7,
+            85,
+            u64::from(u32::MAX)
         ));
 
         let mut stale_identity = result.clone();
         stale_identity["object_instance"] = json!(8);
         assert!(!bacnet_read_result_matches(
-            &stale_identity, 123, 0, 7, 85, u64::from(u32::MAX)
+            &stale_identity,
+            123,
+            0,
+            7,
+            85,
+            u64::from(u32::MAX)
         ));
     }
 

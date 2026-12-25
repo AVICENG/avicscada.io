@@ -7300,10 +7300,9 @@ mod tests {
             ]
         );
 
-        let tree = avic_engineering_core::bacnet_creator_decode::decode_creator_values(
-            &decoded[0].values,
-        )
-        .unwrap();
+        let tree =
+            avic_engineering_core::bacnet_creator_decode::decode_creator_values(&decoded[0].values)
+                .unwrap();
         assert_eq!(
             tree,
             BacnetCreatorNode::Constructed {

@@ -862,7 +862,6 @@ pub enum BacnetEventError {
     UnsupportedSchemaVersion,
 }
 
-
 /// Current Event_State maintained by the Station-owned BACnet event evaluator.
 /// This is intentionally separate from Event_Enable: detection updates state
 /// even when a particular transition is not configured for notification.
@@ -889,7 +888,6 @@ pub struct BacnetEventTransitionIntent {
     pub notify_type: BacnetNotifyType,
     pub observed_monotonic_ms: u64,
 }
-
 
 /// A single NotificationClass recipient delivery. This is serializable so the
 /// Station owner can persist the queue in its event journal before dispatch.
@@ -934,8 +932,10 @@ impl BacnetEventNotificationOutbox {
         }
         let state_matches_transition = matches!(
             (intent.state, intent.transition),
-            (BacnetEventState::Offnormal, BacnetEventTransition::ToOffnormal)
-                | (BacnetEventState::Fault, BacnetEventTransition::ToFault)
+            (
+                BacnetEventState::Offnormal,
+                BacnetEventTransition::ToOffnormal
+            ) | (BacnetEventState::Fault, BacnetEventTransition::ToFault)
                 | (BacnetEventState::Normal, BacnetEventTransition::ToNormal)
         );
         if !(1..=16).contains(&intent.priority) || !state_matches_transition {
@@ -957,8 +957,8 @@ impl BacnetEventNotificationOutbox {
         );
         // Reserve the entire ID range before mutating the outbox. A counter
         // overflow must never leave only some recipients queued for one alarm.
-        let recipient_count = u64::try_from(recipients.len())
-            .map_err(|_| BacnetEventError::DeliveryIdExhausted)?;
+        let recipient_count =
+            u64::try_from(recipients.len()).map_err(|_| BacnetEventError::DeliveryIdExhausted)?;
         let final_delivery_id = self
             .next_delivery_id
             .checked_add(recipient_count)
@@ -1112,7 +1112,10 @@ impl BacnetEventNotificationOutbox {
         }
     }
     pub fn pending_len(&self) -> usize {
-        self.deliveries.values().filter(|item| !item.completed).count()
+        self.deliveries
+            .values()
+            .filter(|item| !item.completed)
+            .count()
     }
 
     pub fn validate(&self) -> Result<(), BacnetEventError> {
@@ -1254,17 +1257,39 @@ impl BacnetEventParameters {
     /// timeDelay field (including BufferReady) are immediate.
     pub const fn time_delay_seconds(&self) -> u32 {
         match self {
-            Self::ChangeOfBitstring { time_delay_seconds, .. }
-            | Self::CommandFailure { time_delay_seconds, .. }
-            | Self::UnsignedRange { time_delay_seconds, .. }
-            | Self::ChangeOfLifeSafety { time_delay_seconds, .. }
-            | Self::ChangeOfValue { time_delay_seconds, .. }
-            | Self::ChangeOfCharacterString { time_delay_seconds, .. }
-            | Self::ChangeOfStatusFlags { time_delay_seconds, .. }
-            | Self::ChangeOfValueBitmask { time_delay_seconds, .. }
-            | Self::ChangeOfState { time_delay_seconds, .. }
-            | Self::OutOfRange { time_delay_seconds, .. }
-            | Self::FloatingLimitSetpoint { time_delay_seconds, .. } => *time_delay_seconds,
+            Self::ChangeOfBitstring {
+                time_delay_seconds, ..
+            }
+            | Self::CommandFailure {
+                time_delay_seconds, ..
+            }
+            | Self::UnsignedRange {
+                time_delay_seconds, ..
+            }
+            | Self::ChangeOfLifeSafety {
+                time_delay_seconds, ..
+            }
+            | Self::ChangeOfValue {
+                time_delay_seconds, ..
+            }
+            | Self::ChangeOfCharacterString {
+                time_delay_seconds, ..
+            }
+            | Self::ChangeOfStatusFlags {
+                time_delay_seconds, ..
+            }
+            | Self::ChangeOfValueBitmask {
+                time_delay_seconds, ..
+            }
+            | Self::ChangeOfState {
+                time_delay_seconds, ..
+            }
+            | Self::OutOfRange {
+                time_delay_seconds, ..
+            }
+            | Self::FloatingLimitSetpoint {
+                time_delay_seconds, ..
+            } => *time_delay_seconds,
             Self::None | Self::BufferReady { .. } | Self::FloatingLimit { .. } => 0,
         }
     }
@@ -1982,12 +2007,13 @@ mod tests {
             outbox.complete(first.delivery_id, first.lease_generation, 1_052),
             Err(BacnetEventError::StaleDeliveryLease)
         );
-        outbox.complete(retry.delivery_id, retry.lease_generation, 1_052).unwrap();
+        outbox
+            .complete(retry.delivery_id, retry.lease_generation, 1_052)
+            .unwrap();
         assert_eq!(outbox.pending_len(), 0);
         outbox.validate().unwrap();
         let encoded = serde_json::to_vec(&outbox).unwrap();
-        let recovered: BacnetEventNotificationOutbox =
-            serde_json::from_slice(&encoded).unwrap();
+        let recovered: BacnetEventNotificationOutbox = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(recovered, outbox);
         let mut restarted = recovered;
         restarted.recover_after_restart();
@@ -2339,11 +2365,21 @@ mod tests {
         let mut runtime = BacnetEventRuntimeState::default();
 
         assert_eq!(
-            runtime.observe(&enrollment, &empty_classes, BacnetEventState::Offnormal, 1_000),
+            runtime.observe(
+                &enrollment,
+                &empty_classes,
+                BacnetEventState::Offnormal,
+                1_000
+            ),
             Ok(None)
         );
         assert_eq!(
-            runtime.observe(&enrollment, &empty_classes, BacnetEventState::Offnormal, 6_000),
+            runtime.observe(
+                &enrollment,
+                &empty_classes,
+                BacnetEventState::Offnormal,
+                6_000
+            ),
             Err(BacnetEventError::MissingNotificationClass)
         );
         assert_eq!(runtime.state(44), BacnetEventState::Normal);
@@ -2374,8 +2410,7 @@ mod tests {
         assert_eq!(runtime.pending.get(&44).unwrap().since_monotonic_ms, 1_000);
 
         let snapshot = serde_json::to_vec(&runtime).unwrap();
-        let mut recovered: BacnetEventRuntimeState =
-            serde_json::from_slice(&snapshot).unwrap();
+        let mut recovered: BacnetEventRuntimeState = serde_json::from_slice(&snapshot).unwrap();
         recovered.recover_after_restart();
 
         assert!(recovered.pending.is_empty());
@@ -2459,5 +2494,4 @@ mod tests {
         );
         assert_eq!(runtime.state(1), BacnetEventState::Normal);
     }
-
 }

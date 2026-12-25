@@ -585,9 +585,7 @@ mod tests {
 
     #[test]
     fn publisher_baseline_must_match_subscription_revision_and_generation() {
-        use avic_engineering_core::bacnet_server_contract::{
-            BacnetObjectId, BacnetServerValue,
-        };
+        use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerValue};
         use avic_engineering_core::bacnet_server_cov::{
             BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
             BacnetCovSubscription,
@@ -632,7 +630,11 @@ mod tests {
             &subscriptions
         ));
 
-        publisher_state.states.get_mut(&key).unwrap().subscription_revision += 1;
+        publisher_state
+            .states
+            .get_mut(&key)
+            .unwrap()
+            .subscription_revision += 1;
         assert!(!publisher_state_matches_subscriptions(
             &publisher_state,
             &subscriptions

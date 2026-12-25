@@ -126,11 +126,7 @@ impl BacnetScheduleTime {
                 Err(ScheduleError::InvalidTime)
             };
         }
-        if self.hour > 23
-            || self.minute > 59
-            || self.second > 59
-            || self.hundredths > 99
-        {
+        if self.hour > 23 || self.minute > 59 || self.second > 59 || self.hundredths > 99 {
             return Err(ScheduleError::InvalidTime);
         }
         Ok(())
@@ -156,9 +152,8 @@ impl BacnetScheduleTime {
         if self.unspecified {
             return Ok(None);
         }
-        let seconds = u32::from(self.hour) * 3600
-            + u32::from(self.minute) * 60
-            + u32::from(self.second);
+        let seconds =
+            u32::from(self.hour) * 3600 + u32::from(self.minute) * 60 + u32::from(self.second);
         Ok(Some(seconds * 100 + u32::from(self.hundredths)))
     }
 }
@@ -268,9 +263,7 @@ impl BacnetScheduleWireWeeklyProgram {
         for day in &self.days {
             projected.push(day.exact_minute_projection(expected)?);
         }
-        projected
-            .try_into()
-            .map_err(|_| ScheduleError::InvalidTime)
+        projected.try_into().map_err(|_| ScheduleError::InvalidTime)
     }
 }
 
@@ -345,7 +338,10 @@ impl BacnetScheduleWireProgram {
                 return Err(ScheduleError::DuplicateTargetReference);
             }
         }
-        if self.calendar_reference.is_some_and(|instance| instance > BACNET_SCHEDULE_MAX_INSTANCE) {
+        if self
+            .calendar_reference
+            .is_some_and(|instance| instance > BACNET_SCHEDULE_MAX_INSTANCE)
+        {
             return Err(ScheduleError::ObjectInstanceOutOfRange);
         }
         Ok(())
@@ -374,9 +370,7 @@ impl BacnetScheduleWireProgram {
             weekly_schedule,
             exception_schedule: exceptions,
             schedule_default: self.schedule_default.clone(),
-            list_of_object_property_references: self
-                .list_of_object_property_references
-                .clone(),
+            list_of_object_property_references: self.list_of_object_property_references.clone(),
             priority_for_writing: self.priority_for_writing,
             calendar_reference: self.calendar_reference,
         };
@@ -713,7 +707,10 @@ mod tests {
             Err(ScheduleError::TimePrecisionNotRepresentable)
         );
         let encoded = serde_json::to_string(&time).unwrap();
-        assert_eq!(serde_json::from_str::<BacnetScheduleTime>(&encoded).unwrap(), time);
+        assert_eq!(
+            serde_json::from_str::<BacnetScheduleTime>(&encoded).unwrap(),
+            time
+        );
     }
 
     #[test]
@@ -727,7 +724,10 @@ mod tests {
         };
         assert_eq!(unspecified.validate(), Ok(()));
         assert_eq!(unspecified.hundredths_since_midnight(), Ok(None));
-        assert_eq!(unspecified.exact_minute_of_day(), Err(ScheduleError::InvalidTime));
+        assert_eq!(
+            unspecified.exact_minute_of_day(),
+            Err(ScheduleError::InvalidTime)
+        );
 
         let malformed = BacnetScheduleTime {
             second: 0,
@@ -780,7 +780,14 @@ mod tests {
                 value: ScheduleValue::Boolean(true),
             }],
         };
-        assert_eq!(exact.exact_minute_projection(ScheduleValueType::Boolean).unwrap().entries[0].minute_of_day, 390);
+        assert_eq!(
+            exact
+                .exact_minute_projection(ScheduleValueType::Boolean)
+                .unwrap()
+                .entries[0]
+                .minute_of_day,
+            390
+        );
 
         let unspecified = BacnetScheduleWireDailyProgram {
             entries: vec![BacnetScheduleWireTimeValue {
@@ -794,7 +801,10 @@ mod tests {
                 value: ScheduleValue::Boolean(false),
             }],
         };
-        assert_eq!(unspecified.validate(ScheduleValueType::Boolean), Err(ScheduleError::InvalidTime));
+        assert_eq!(
+            unspecified.validate(ScheduleValueType::Boolean),
+            Err(ScheduleError::InvalidTime)
+        );
     }
 
     fn wire_day(hour: u8, second: u8, hundredths: u8) -> BacnetScheduleWireDailyProgram {
@@ -838,8 +848,16 @@ mod tests {
         let program = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
             effective_period: ScheduleDateRange {
-                start: ScheduleDate { year: 2026, month: 1, day: 1 },
-                end: ScheduleDate { year: 2026, month: 12, day: 31 },
+                start: ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: ScheduleDate {
+                    year: 2026,
+                    month: 12,
+                    day: 31,
+                },
             },
             weekly_schedule: BacnetScheduleWireWeeklyProgram {
                 days: std::array::from_fn(|day| wire_day(6 + day as u8, 0, 0)),

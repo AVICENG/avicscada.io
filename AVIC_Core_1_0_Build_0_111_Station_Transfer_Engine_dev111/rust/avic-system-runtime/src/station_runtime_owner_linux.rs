@@ -257,17 +257,12 @@ impl LinuxStationRuntimeOwner {
 
         dispatcher = dispatcher.with_command_authority_preflight_write_gate();
         dispatcher = dispatcher
-            .with_device_handler_journal(
-                device_handler_store,
-                authorize,
-                verify_password,
-                || {
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
-                        .map_err(|error| error.to_string())
-                },
-            )
+            .with_device_handler_journal(device_handler_store, authorize, verify_password, || {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
+                    .map_err(|error| error.to_string())
+            })
             .map_err(|error| {
                 io::Error::other(format!(
                     "Station BACnet DeviceHandler dispatcher initialization failed: {error}"
