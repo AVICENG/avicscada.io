@@ -3323,7 +3323,7 @@ mod tests {
             id: "obs-wrong-protocol".into(),
             source_driver_id: "driver-a".into(),
             port_id: None,
-            protocol: ProtocolId("modbus".into()),
+            protocol: ProtocolId("other-protocol".into()),
             protocol_address: "slave:1".into(),
             origin: DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
