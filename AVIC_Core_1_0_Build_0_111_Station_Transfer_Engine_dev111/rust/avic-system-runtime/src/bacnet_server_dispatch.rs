@@ -5053,6 +5053,18 @@ mod tests {
             deadband: 1.25,
         });
 
+        let double_out_of_range = decode_event_enrollment_event_parameters(
+            &make(14, double_bytes(-5.0), double_bytes(5.0), double_bytes(0.5)),
+            BacnetEventType::DoubleOutOfRange,
+            8,
+        ).unwrap();
+        assert_eq!(double_out_of_range, BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 30,
+            low_limit: -5.0,
+            high_limit: 5.0,
+            deadband: 0.5,
+        });
+
         let signed_decoded = decode_event_enrollment_event_parameters(
             &make(15, vec![0xf6], vec![0x64], vec![0x02]),
             BacnetEventType::SignedOutOfRange,
