@@ -458,7 +458,11 @@ mod tests {
         assert_eq!(p.validate(), Ok(()));
         assert_eq!(
             p.evaluate_at(
-                ScheduleDate { year: 2026, month: 1, day: 5 },
+                ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 5
+                },
                 1,
                 430,
                 &BacnetCalendarTable::default(),
