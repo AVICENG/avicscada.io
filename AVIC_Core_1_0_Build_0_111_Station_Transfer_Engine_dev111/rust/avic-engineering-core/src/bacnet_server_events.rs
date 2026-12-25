@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn event_property_reference_rejects_out_of_range_property_identifier() {
-        let mut descriptor = enrollment(9);
+        let mut descriptor = enrollment(9, 5);
         descriptor.monitored_property.property_identifier = BACNET_MAX_PROPERTY_IDENTIFIER;
         assert!(descriptor.validate().is_ok());
 
