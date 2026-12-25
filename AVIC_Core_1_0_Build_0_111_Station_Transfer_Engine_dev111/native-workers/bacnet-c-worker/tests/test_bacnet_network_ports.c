@@ -129,6 +129,16 @@ static void test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links(void)
     assert(avic_bacnet_network_ports_add(&ports, "mstp/only", 200,
         AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/second", 201,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)199, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_set_enabled(&ports, 200u, 0u) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_set_enabled(&ports, 201u, 0u) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 }
 
