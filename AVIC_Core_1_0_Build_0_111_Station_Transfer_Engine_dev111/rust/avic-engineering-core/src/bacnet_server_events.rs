@@ -386,7 +386,6 @@ impl BacnetEventParameters {
                                     })))
                 };
                 valid_bits(*bitmask_unused_bits, bitmask)
-                    && !list_of_bitstring_values.is_empty()
                     && list_of_bitstring_values.len() <= MAX_STATE_VALUES
                     && list_of_bitstring_values.iter().all(|value| {
                         valid_bits(value.unused_bits, &value.bytes)
@@ -423,8 +422,7 @@ impl BacnetEventParameters {
                     && monitored_states.len() <= MAX_STATE_VALUES
                     && monitored_states.iter().copied().collect::<BTreeSet<_>>().len()
                         == monitored_states.len();
-                let typed_valid = !property_states.is_empty()
-                    && property_states.len() <= MAX_STATE_VALUES
+                let typed_valid = property_states.len() <= MAX_STATE_VALUES
                     && property_states
                         .iter()
                         .map(|state| (state.choice, state.value.clone()))
