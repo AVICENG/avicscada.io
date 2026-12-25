@@ -5071,7 +5071,7 @@ mod tests {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_server_events::BacnetEventType;
 
-        let initial = |states: Vec<Value>| BacnetDecodedCreateObjectInitialValue {
+        let ambiguous_boolean = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
             array_index: None,
             priority: None,
@@ -5079,17 +5079,11 @@ mod tests {
                 Value::OpeningTag(1),
                 Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
                 Value::OpeningTag(1),
-                states.into_iter().fold(Vec::new(), |mut all, state| {
-                    all.push(state);
-                    all
-                }).into_iter().next().unwrap_or(Value::Null),
+                Value::ContextPrimitive { tag_number: 0, bytes: Vec::new() },
                 Value::ClosingTag(1),
                 Value::ClosingTag(1),
             ],
         };
-        let ambiguous_boolean = initial(vec![
-            Value::ContextPrimitive { tag_number: 0, bytes: Vec::new() },
-        ]);
         assert!(decode_event_enrollment_event_parameters(
             &ambiguous_boolean, BacnetEventType::ChangeOfState, 1
         ).is_err());
@@ -5110,7 +5104,6 @@ mod tests {
         assert!(decode_event_enrollment_event_parameters(
             &duplicate, BacnetEventType::ChangeOfState, 2
         ).is_err());
-        let _ = initial;
     }
 
     #[test]
