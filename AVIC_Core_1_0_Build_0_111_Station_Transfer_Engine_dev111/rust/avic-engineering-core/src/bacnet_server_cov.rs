@@ -374,12 +374,21 @@ impl BacnetCovSubscriptionTable {
             {
                 return Err(BacnetCovError::InvalidCovIncrement);
             }
-            if subscription.expires_at_monotonic_ms
-                != expiry(
-                    subscription.renewed_at_monotonic_ms,
-                    subscription.lifetime_seconds,
-                )?
-            {
+            let maximum_expiry = expiry(
+                subscription.renewed_at_monotonic_ms,
+                subscription.lifetime_seconds,
+            )?;
+            let expiry_is_valid = match (
+                maximum_expiry,
+                subscription.expires_at_monotonic_ms,
+            ) {
+                (None, None) => true,
+                (Some(maximum), Some(actual)) => {
+                    actual >= subscription.renewed_at_monotonic_ms && actual <= maximum
+                }
+                _ => false,
+            };
+            if !expiry_is_valid {
                 return Err(BacnetCovError::ExpiryMismatch);
             }
             if key != &subscription.key() {
@@ -528,6 +537,25 @@ mod tests {
         let indefinite = subscription(0);
         assert_eq!(indefinite.expires_at_monotonic_ms, None);
         assert!(!indefinite.is_expired_at(u64::MAX));
+    }
+
+    #[test]
+    fn table_accepts_restart_rebased_remaining_lifetime_but_never_extension() {
+        let mut table = BacnetCovSubscriptionTable::default();
+        let item = subscription(30);
+        let key = item.key();
+        table.insert(item).unwrap();
+        let rebased = table.get_mut(&key).unwrap();
+        rebased.renewed_at_monotonic_ms = 20_000;
+        // The store rebases the monotonic origin and subtracts downtime.
+        // Remaining lifetime may be shorter than the original 30 seconds.
+        rebased.expires_at_monotonic_ms = Some(29_500);
+        assert!(table.validate().is_ok());
+
+        table.get_mut(&key).unwrap().expires_at_monotonic_ms = Some(50_001);
+        assert_eq!(table.validate(), Err(BacnetCovError::ExpiryMismatch));
+        table.get_mut(&key).unwrap().expires_at_monotonic_ms = Some(19_999);
+        assert_eq!(table.validate(), Err(BacnetCovError::ExpiryMismatch));
     }
 
     #[test]
