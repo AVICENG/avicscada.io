@@ -359,17 +359,16 @@ static avic_bacnet_network_route *find_route(
     return NULL;
 }
 
-/* Niagara's Station-originated sendRequest uses a learned router even while
- * it advertises Router-Busy. Busy is a transit-forwarding rejection state,
- * not a reason for a local Station to discard the known next hop. */
+/* Niagara's BBacnetNetworkLayer.sendRequest resolves a learned DNET
+ * entry and sends through its next hop without gating on router status.
+ * Status gates transit forwarding in receiveRemoteTraffic, not local
+ * Station-originated requests. Keep the link/route availability checks here. */
 static avic_bacnet_network_route *find_station_send_route(
     avic_bacnet_network_layer *layer, uint16_t destination_network)
 {
     avic_bacnet_network_route *route =
         find_route_any(layer, destination_network);
     if (route == NULL || route->enabled == 0u ||
-        route->router_status == AVIC_BACNET_ROUTER_UNAVAILABLE ||
-        route->router_status == AVIC_BACNET_ROUTER_NOT_CONNECTED ||
         find_port(layer, route->egress_network) == NULL)
         return NULL;
     return route;
