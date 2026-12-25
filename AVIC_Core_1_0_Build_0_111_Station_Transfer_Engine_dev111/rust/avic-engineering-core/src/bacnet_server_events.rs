@@ -835,6 +835,7 @@ pub enum BacnetEventError {
     InvalidObjectIdentifier,
     InvalidDescriptor,
     InvalidRecipient,
+    InvalidScheduleTime,
     InvalidTransitionMask,
     InvalidComponentBinding,
     DuplicateRecipient,
@@ -921,18 +922,26 @@ impl BacnetEventNotificationOutbox {
         if intent.notification_class_instance != notification_class.id.instance {
             return Err(BacnetEventError::MissingNotificationClass);
         }
+        if weekday_index > 6 || minute_of_day > 1_439 {
+            return Err(BacnetEventError::InvalidScheduleTime);
+        }
         let recipients = notification_class.recipients_for_transition_at(
             weekday_index,
             minute_of_day,
             intent.transition,
         );
+        // Reserve the entire ID range before mutating the outbox. A counter
+        // overflow must never leave only some recipients queued for one alarm.
+        let recipient_count = u64::try_from(recipients.len())
+            .map_err(|_| BacnetEventError::DeliveryIdExhausted)?;
+        let final_delivery_id = self
+            .next_delivery_id
+            .checked_add(recipient_count)
+            .ok_or(BacnetEventError::DeliveryIdExhausted)?;
         let mut ids = Vec::with_capacity(recipients.len());
-        for recipient in recipients {
-            self.next_delivery_id = self
-                .next_delivery_id
-                .checked_add(1)
-                .ok_or(BacnetEventError::DeliveryIdExhausted)?;
-            let id = self.next_delivery_id;
+        for (offset, recipient) in recipients.into_iter().enumerate() {
+            let id = self.next_delivery_id + offset as u64 + 1;
+            ids.push(id);
             self.deliveries.insert(
                 id,
                 BacnetEventNotificationDelivery {
@@ -945,8 +954,8 @@ impl BacnetEventNotificationOutbox {
                     completed: false,
                 },
             );
-            ids.push(id);
         }
+        self.next_delivery_id = final_delivery_id;
         Ok(ids)
     }
 
@@ -1053,7 +1062,8 @@ impl BacnetEventNotificationOutbox {
         if self.deliveries.iter().any(|(id, item)| {
             *id == 0
                 || *id != item.delivery_id
-                || item.attempt == 0 && item.lease_until_monotonic_ms.is_some()
+                || item.attempt == 0 && (item.lease_generation != 0 || item.lease_until_monotonic_ms.is_some())
+                || item.attempt > 0 && item.lease_generation == 0
                 // A completed delivery must never retain an active lease.
                 || item.completed && item.lease_until_monotonic_ms.is_some()
         }) {
@@ -1906,6 +1916,40 @@ mod tests {
         assert_eq!(after_restart.attempt, 3);
         assert!(after_restart.lease_generation > retry.lease_generation);
     }
+    #[test]
+    fn event_notification_outbox_enqueue_is_atomic_on_id_exhaustion_and_rejects_bad_time() {
+        let mut class = notification_class(5);
+        class.recipients = vec![
+            recipient(1, 100, true),
+            recipient(2, 101, true),
+        ];
+        let intent = BacnetEventTransitionIntent {
+            enrollment_instance: 1,
+            notification_class_instance: 5,
+            state: BacnetEventState::Offnormal,
+            transition: BacnetEventTransition::ToOffnormal,
+            priority: 8,
+            acknowledgement_required: false,
+            notify_type: BacnetNotifyType::Alarm,
+            observed_monotonic_ms: 10,
+        };
+        let mut outbox = BacnetEventNotificationOutbox {
+            next_delivery_id: u64::MAX - 1,
+            deliveries: BTreeMap::new(),
+        };
+        assert_eq!(
+            outbox.enqueue_transition(intent, &class, 0, 60),
+            Err(BacnetEventError::DeliveryIdExhausted)
+        );
+        assert_eq!(outbox.pending_len(), 0);
+        assert_eq!(outbox.next_delivery_id, u64::MAX - 1);
+        assert_eq!(
+            outbox.enqueue_transition(intent, &class, 7, 60),
+            Err(BacnetEventError::InvalidScheduleTime)
+        );
+        assert_eq!(outbox.pending_len(), 0);
+    }
+
     #[test]
     fn event_notification_outbox_expires_leases_at_the_exact_deadline() {
         let class = notification_class(5);
