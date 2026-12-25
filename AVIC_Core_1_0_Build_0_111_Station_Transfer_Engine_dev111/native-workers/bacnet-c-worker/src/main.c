@@ -2802,7 +2802,10 @@ static json_t *do_who_has(
                 "%02X", entry->source.adr[j]);
         }
         char source_address[96] = { 0 };
-        if (entry->source.mac_len == 6u) {
+        if (entry->source.net != 0u && entry->source.len != 0u) {
+            (void)snprintf(source_address, sizeof(source_address),
+                "network:%u/mac:%s", (unsigned)entry->source.net, adr_hex);
+        } else if (entry->source.mac_len == 6u) {
             unsigned source_port =
                 ((unsigned)entry->source.mac[4] << 8) | entry->source.mac[5];
             (void)snprintf(source_address, sizeof(source_address),
@@ -3028,7 +3031,18 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         }
         char protocol_address[96];
         int address_length;
-        if (entry->source.mac_len == 6u) {
+        if (entry->source.net != 0u && entry->source.len != 0u) {
+            char routed_mac_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+            for (unsigned j = 0u; j < entry->source.len; ++j) {
+                (void)snprintf(routed_mac_hex + j * 2u,
+                    sizeof(routed_mac_hex) - j * 2u,
+                    "%02X", entry->source.adr[j]);
+            }
+            address_length = snprintf(protocol_address, sizeof(protocol_address),
+                "network:%u/mac:%s/device-instance/%u",
+                (unsigned)entry->source.net, routed_mac_hex,
+                (unsigned)entry->device_instance);
+        } else if (entry->source.mac_len == 6u) {
             unsigned source_port =
                 ((unsigned)entry->source.mac[4] << 8) | entry->source.mac[5];
             address_length = snprintf(protocol_address, sizeof(protocol_address),
