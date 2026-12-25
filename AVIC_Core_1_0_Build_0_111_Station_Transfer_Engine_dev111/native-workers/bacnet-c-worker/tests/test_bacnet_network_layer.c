@@ -2628,6 +2628,19 @@ static void test_station_send_npdu_entry_preserves_stack_encoded_packet(void)
     assert(capture.sends == 1u);
     assert(capture.npdu_length == (uint16_t)(header_length + sizeof(apdu)));
     assert(memcmp(capture.npdu, npdu, capture.npdu_length) == 0);
+
+    /* Network-layer messages are already encoded by h_npdu as well. */
+    npdu_encode_npdu_network(
+        &data, NETWORK_MESSAGE_WHAT_IS_NETWORK_NUMBER, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(npdu, NULL, NULL, &data);
+    assert(header_length > 0);
+    capture.sends = 0u;
+    assert(avic_bacnet_network_layer_send_npdu(
+        &layer, &destination, &data, npdu, (unsigned)header_length) > 0);
+    assert(capture.sends == 1u);
+    assert(capture.npdu_length == (uint16_t)header_length);
+    assert(memcmp(capture.npdu, npdu, capture.npdu_length) == 0);
 }
 
 static void test_station_send_selects_direct_network_port(void){

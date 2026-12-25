@@ -166,6 +166,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
  * local network; routed destinations use the learned router table. Returns
  * encoded bytes sent, or bytes accepted into the bounded discovery queue;
  * zero means the packet was neither sent nor queued. */
+/* Station-originated application APDU; this function encodes its NPDU. */
 int avic_bacnet_network_layer_send(
     avic_bacnet_network_layer *layer,
     BACNET_ADDRESS *destination,
@@ -173,6 +174,7 @@ int avic_bacnet_network_layer_send(
     const uint8_t *apdu,
     unsigned apdu_length);
 
+/* Stack datalink callback: pdu already contains a complete NPDU. */
 int avic_bacnet_network_layer_send_npdu(
     avic_bacnet_network_layer *layer,
     BACNET_ADDRESS *destination,
@@ -181,6 +183,7 @@ int avic_bacnet_network_layer_send_npdu(
     unsigned npdu_length);
 /* Send a response using the local SNET/SADR identity of its ingress port.
  * Returns the same sent-or-queued byte count as send(). */
+/* APDU response scoped to the BACnet ingress network. */
 int avic_bacnet_network_layer_send_from_network(
     avic_bacnet_network_layer *layer,
     uint16_t source_network,
@@ -189,6 +192,7 @@ int avic_bacnet_network_layer_send_from_network(
     const uint8_t *apdu,
     unsigned apdu_length);
 
+/* Pre-encoded Stack NPDU scoped to the BACnet ingress network. */
 int avic_bacnet_network_layer_send_npdu_from_network(
     avic_bacnet_network_layer *layer,
     uint16_t source_network,
