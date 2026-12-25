@@ -533,7 +533,7 @@ json_t *avic_bacnet_decode_exception_schedule(
             return NULL;
         }
         ++event_count;
-        if (event_count > 128u) {
+        if (event_count > 256u) {
             json_decref(events);
             return NULL;
         }
