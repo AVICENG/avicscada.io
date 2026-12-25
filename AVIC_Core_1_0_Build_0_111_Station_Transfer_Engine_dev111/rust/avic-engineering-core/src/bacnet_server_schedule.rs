@@ -97,6 +97,72 @@ impl ScheduleDate {
     }
 }
 
+/// Lossless BACnet Time carried by a Schedule's TimeValue.
+///
+/// The wire decoder emits all four BACnet fields plus the all-255
+/// unspecified sentinel. Keep this representation separate from the
+/// minute-resolution evaluator model: conversion must never silently discard
+/// seconds or hundredths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleTime {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub hundredths: u8,
+    pub unspecified: bool,
+}
+
+impl BacnetScheduleTime {
+    pub fn validate(self) -> Result<(), ScheduleError> {
+        if self.unspecified {
+            return if self.hour == u8::MAX
+                && self.minute == u8::MAX
+                && self.second == u8::MAX
+                && self.hundredths == u8::MAX
+            {
+                Ok(())
+            } else {
+                Err(ScheduleError::InvalidTime)
+            };
+        }
+        if self.hour > 23
+            || self.minute > 59
+            || self.second > 59
+            || self.hundredths > 99
+        {
+            return Err(ScheduleError::InvalidTime);
+        }
+        Ok(())
+    }
+
+    /// Convert only when the legacy Station evaluator can represent the exact
+    /// BACnet time. Sub-minute precision is rejected, never rounded/truncated.
+    pub fn exact_minute_of_day(self) -> Result<u16, ScheduleError> {
+        self.validate()?;
+        if self.unspecified {
+            return Err(ScheduleError::InvalidTime);
+        }
+        if self.second != 0 || self.hundredths != 0 {
+            return Err(ScheduleError::TimePrecisionNotRepresentable);
+        }
+        Ok(u16::from(self.hour) * 60 + u16::from(self.minute))
+    }
+
+    /// Hundredths since midnight; None represents BACnet's all-255
+    /// unspecified Time sentinel.
+    pub fn hundredths_since_midnight(self) -> Result<Option<u32>, ScheduleError> {
+        self.validate()?;
+        if self.unspecified {
+            return Ok(None);
+        }
+        let seconds = u32::from(self.hour) * 3600
+            + u32::from(self.minute) * 60
+            + u32::from(self.second);
+        Ok(Some(seconds * 100 + u32::from(self.hundredths)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleTimeValue {
@@ -358,6 +424,7 @@ pub enum ScheduleError {
     InvalidDateRange,
     InvalidWeekNDay,
     InvalidTime,
+    TimePrecisionNotRepresentable,
     ValueTypeMismatch,
     NonFiniteReal,
     TooManyDailyEntries,
@@ -408,6 +475,45 @@ mod tests {
             calendar_reference: None,
         }
     }
+    #[test]
+    fn bacnet_time_preserves_hundredths_and_refuses_lossy_minute_projection() {
+        let time = BacnetScheduleTime {
+            hour: 6,
+            minute: 30,
+            second: 12,
+            hundredths: 34,
+            unspecified: false,
+        };
+        assert_eq!(time.validate(), Ok(()));
+        assert_eq!(time.hundredths_since_midnight(), Ok(Some(2_341_234)));
+        assert_eq!(
+            time.exact_minute_of_day(),
+            Err(ScheduleError::TimePrecisionNotRepresentable)
+        );
+        let encoded = serde_json::to_string(&time).unwrap();
+        assert_eq!(serde_json::from_str::<BacnetScheduleTime>(&encoded).unwrap(), time);
+    }
+
+    #[test]
+    fn bacnet_time_unspecified_sentinel_is_lossless_and_strict() {
+        let unspecified = BacnetScheduleTime {
+            hour: u8::MAX,
+            minute: u8::MAX,
+            second: u8::MAX,
+            hundredths: u8::MAX,
+            unspecified: true,
+        };
+        assert_eq!(unspecified.validate(), Ok(()));
+        assert_eq!(unspecified.hundredths_since_midnight(), Ok(None));
+        assert_eq!(unspecified.exact_minute_of_day(), Err(ScheduleError::InvalidTime));
+
+        let malformed = BacnetScheduleTime {
+            second: 0,
+            ..unspecified
+        };
+        assert_eq!(malformed.validate(), Err(ScheduleError::InvalidTime));
+    }
+
     #[test]
     fn weekly_entries_are_typed_and_strictly_ordered() {
         let mut p = program();
