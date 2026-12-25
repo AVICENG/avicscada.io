@@ -107,7 +107,11 @@ impl BacnetNotificationClassDescriptor {
         // BACnet NotificationClass.Priority contains three priority
         // levels, each constrained to the standard command priority range
         // 1..=16. Reject zero and out-of-range values before persistence.
-        if self.priorities.iter().any(|priority| !(1..=16).contains(priority)) {
+        if self
+            .priorities
+            .iter()
+            .any(|priority| !(1..=16).contains(priority))
+        {
             return Err(BacnetEventError::InvalidDescriptor);
         }
         if self.ack_required_mask & !0x07 != 0 {
@@ -577,19 +581,26 @@ mod tests {
     fn legacy_event_parameter_snapshots_default_missing_time_delay_to_zero() {
         let cov: BacnetEventParameters =
             serde_json::from_str(r#"{"kind":"change_of_value","increment":0.5}"#).unwrap();
-        assert_eq!(cov, BacnetEventParameters::ChangeOfValue {
-            time_delay_seconds: 0,
-            increment: 0.5,
-        });
+        assert_eq!(
+            cov,
+            BacnetEventParameters::ChangeOfValue {
+                time_delay_seconds: 0,
+                increment: 0.5,
+            }
+        );
         let out_of_range: BacnetEventParameters = serde_json::from_str(
             r#"{"kind":"out_of_range","low_limit":1.0,"high_limit":9.0,"deadband":0.5}"#,
-        ).unwrap();
-        assert_eq!(out_of_range, BacnetEventParameters::OutOfRange {
-            time_delay_seconds: 0,
-            low_limit: 1.0,
-            high_limit: 9.0,
-            deadband: 0.5,
-        });
+        )
+        .unwrap();
+        assert_eq!(
+            out_of_range,
+            BacnetEventParameters::OutOfRange {
+                time_delay_seconds: 0,
+                low_limit: 1.0,
+                high_limit: 9.0,
+                deadband: 0.5,
+            }
+        );
     }
 
     #[test]
@@ -608,10 +619,16 @@ mod tests {
         assert_eq!(descriptor.validate(), Ok(()));
 
         descriptor.priorities = [0, 2, 3];
-        assert_eq!(descriptor.validate(), Err(BacnetEventError::InvalidDescriptor));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetEventError::InvalidDescriptor)
+        );
 
         descriptor.priorities = [1, 17, 3];
-        assert_eq!(descriptor.validate(), Err(BacnetEventError::InvalidDescriptor));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetEventError::InvalidDescriptor)
+        );
     }
 
     #[test]
@@ -636,8 +653,7 @@ mod tests {
         descriptor.monitored_property.property_identifier = BACNET_MAX_PROPERTY_IDENTIFIER;
         assert!(descriptor.validate().is_ok());
 
-        descriptor.monitored_property.property_identifier =
-            BACNET_MAX_PROPERTY_IDENTIFIER + 1;
+        descriptor.monitored_property.property_identifier = BACNET_MAX_PROPERTY_IDENTIFIER + 1;
         assert_eq!(
             descriptor.validate(),
             Err(BacnetEventError::InvalidObjectIdentifier)
@@ -667,7 +683,10 @@ mod tests {
         assert!(decoded.event_detection_enable);
 
         let mut legacy = encoded;
-        legacy.as_object_mut().unwrap().remove("event_detection_enable");
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("event_detection_enable");
         let decoded_legacy: BacnetEventEnrollmentDescriptor =
             serde_json::from_value(legacy).unwrap();
         assert!(!decoded_legacy.event_detection_enable);
