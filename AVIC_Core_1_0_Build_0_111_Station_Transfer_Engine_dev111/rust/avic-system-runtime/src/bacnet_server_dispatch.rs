@@ -1028,7 +1028,9 @@ fn decode_event_enrollment_event_parameters(
         parameters.validate_for(event_type).map_err(|_| invalid())?;
         return Ok(parameters);
     }
-    if fields.len() != 4 {
+    // FloatingLimit has five top-level fields (delay, reference, low, high, deadband);
+    // the remaining legacy event forms decoded below use four.
+    if event_type != BacnetEventType::FloatingLimit && fields.len() != 4 {
         return Err(invalid());
     }
     fn primitive_bytes<'a>(
