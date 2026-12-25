@@ -189,47 +189,6 @@ fn merge_signed_serial_config(
     Ok(endpoint.to_owned())
 }
 
-fn merge_signed_mstp_config(
-    worker_config: &mut serde_json::Map<String, Value>,
-    serial: &Value,
-) -> Result<String, &'static str> {
-    let serial = serial
-        .as_object()
-        .ok_or("driver_instance_serial_config_invalid")?;
-    let endpoint = serial
-        .get("endpoint")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or("driver_instance_serial_endpoint_missing")?;
-    if serial.get("parity").and_then(Value::as_str) != Some("N") {
-        return Err("driver_instance_serial_parity_invalid");
-    }
-    for (worker_key, signed_key) in [
-        ("serial_port", "endpoint"),
-        ("baud_rate", "baud_rate"),
-        ("node_role", "node_role"),
-        ("station_mac", "station_mac"),
-        ("max_master", "max_master"),
-        ("max_info_frames", "max_info_frames"),
-        ("data_bits", "data_bits"),
-        ("stop_bits", "stop_bits"),
-        ("parity", "parity"),
-        ("direction_control", "direction_control"),
-    ] {
-        let signed_value = serial
-            .get(signed_key)
-            .ok_or("driver_instance_serial_config_invalid")?;
-        if worker_config
-            .get(worker_key)
-            .is_some_and(|existing| existing != signed_value)
-        {
-            return Err("driver_instance_serial_config_mismatch");
-        }
-        worker_config.insert(worker_key.to_owned(), signed_value.clone());
-    }
-    Ok(endpoint.to_owned())
-}
-
 /// Match Niagara BBacnetNetworkLayer routerEntryLifetime semantics before
 /// starting the native worker: default remains owned by the C worker (24h),
 /// configured values are non-negative integer milliseconds, and values below
@@ -448,7 +407,6 @@ fn merge_bacnet_port_dispatches_config(
 fn driver_protocol_for_id(driver_id: &str) -> Option<DriverProtocol> {
     match driver_id {
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
@@ -459,7 +417,7 @@ fn driver_protocol_for_id(driver_id: &str) -> Option<DriverProtocol> {
 fn is_bacnet_driver_id(driver_id: &str) -> bool {
     matches!(
         driver_protocol_for_id(driver_id),
-        Some(DriverProtocol::BacnetIp | DriverProtocol::BacnetMstp)
+        Some(DriverProtocol::BacnetIp)
     )
 }
 
@@ -1433,7 +1391,6 @@ pub fn provision_driver_instance_transaction(
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         _ => None,
     };
@@ -1445,9 +1402,8 @@ pub fn provision_driver_instance_transaction(
         return Err("driver_instance_unexpected_bacnet_port_dispatches");
     }
     match (&resolved.protocol, &resolved.serial_config) {
-        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config))
-            if config.is_object() => {}
-        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, _) => {
+        (DriverProtocol::ModbusRtu, Some(config)) if config.is_object() => {}
+        (DriverProtocol::ModbusRtu, _) => {
             return Err("driver_instance_serial_config_missing");
         }
         (DriverProtocol::BacnetIp, Some(_)) => {
@@ -1732,7 +1688,6 @@ impl StagedStartDriverInstance {
             .ok_or("driver_instance_protocol_profile_mismatch")?;
         let protocol_name = match protocol {
             DriverProtocol::BacnetIp => "bacnet-ip",
-            DriverProtocol::BacnetMstp => "bacnet-mstp",
             DriverProtocol::KnxNetIp => "knxnet-ip",
             DriverProtocol::ModbusTcp => "modbus-tcp",
             DriverProtocol::ModbusRtu => "modbus-rtu",
@@ -1770,10 +1725,7 @@ impl StagedStartDriverInstance {
                 config,
                 &manifest.bacnet_port_dispatches,
             )?)
-        } else if matches!(
-            protocol,
-            DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp
-        ) {
+        } else if protocol == DriverProtocol::ModbusRtu {
             let serial = manifest
                 .serial_config
                 .as_ref()
@@ -1784,11 +1736,7 @@ impl StagedStartDriverInstance {
                 .as_mut()
                 .and_then(Value::as_object_mut)
                 .ok_or("driver_instance_staged_start_input_invalid")?;
-            if protocol == DriverProtocol::BacnetMstp {
-                Some(vec![merge_signed_mstp_config(config, serial)?])
-            } else {
-                Some(vec![merge_signed_serial_config(config, serial)?])
-            }
+            Some(vec![merge_signed_serial_config(config, serial)?])
         } else {
             None
         };
@@ -1796,7 +1744,7 @@ impl StagedStartDriverInstance {
             Some(endpoints)
                 if matches!(
                     protocol,
-                    DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp
+                    DriverProtocol::BacnetIp
                 ) && endpoints.len() > 1 =>
             {
                 supervisor.start_deferred_for_verified_artifact_with_serial_endpoints(
@@ -7661,7 +7609,7 @@ fn run_bacnet_point_worker_command(
 fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
     match driver_id {
         "modbus-tcp" | "modbus-rtu" => Some("modbus"),
-        "bacnet-ip" | "bacnet-mstp" => Some("bacnet"),
+        "bacnet-ip" => Some("bacnet"),
         _ => None,
     }
 }
@@ -9824,7 +9772,7 @@ mod tests {
     #[test]
     fn driver_instance_stop_is_restricted_to_bacnet_protocols() {
         assert!(is_bacnet_driver_id("bacnet-ip"));
-        assert!(is_bacnet_driver_id("bacnet-mstp"));
+        assert!(!is_bacnet_driver_id("bacnet-mstp"));
         assert!(!is_bacnet_driver_id("modbus-tcp"));
         assert!(!is_bacnet_driver_id("modbus-rtu"));
         assert!(!is_bacnet_driver_id("knxnet-ip"));
@@ -15490,10 +15438,7 @@ mod discovery_provenance_tests {
             discovery_observation_protocol_for_driver("bacnet-ip"),
             Some("bacnet")
         );
-        assert_eq!(
-            discovery_observation_protocol_for_driver("bacnet-mstp"),
-            Some("bacnet")
-        );
+        assert_eq!(discovery_observation_protocol_for_driver("bacnet-mstp"), None);
         assert_eq!(
             discovery_observation_protocol_for_driver("unknown-driver"),
             None
@@ -15527,49 +15472,8 @@ mod discovery_provenance_tests {
 }
 
 #[cfg(test)]
-mod bacnet_mstp_serial_manifest_tests {
+mod bacnet_network_port_dispatch_tests {
     use super::*;
-
-    #[test]
-    fn staged_start_resolves_bacnet_mstp_to_its_own_protocol_identity() {
-        assert_eq!(
-            driver_protocol_for_id("bacnet-mstp"),
-            Some(DriverProtocol::BacnetMstp)
-        );
-        assert_ne!(
-            driver_protocol_for_id("bacnet-mstp"),
-            driver_protocol_for_id("bacnet-ip")
-        );
-    }
-
-    #[test]
-    fn signed_mstp_serial_settings_are_injected_into_the_worker_config() {
-        let serial = serde_json::json!({
-            "endpoint": "/dev/ttyS4",
-            "baud_rate": 38400,
-            "node_role": "master",
-            "station_mac": 5,
-            "max_master": 127,
-            "max_info_frames": 1,
-            "data_bits": 8,
-            "stop_bits": 1,
-            "parity": "N",
-            "direction_control": "kernel_rs485"
-        });
-        let mut config = serde_json::Map::new();
-        let endpoint = merge_signed_mstp_config(&mut config, &serial).unwrap();
-        assert_eq!(endpoint, "/dev/ttyS4");
-        assert_eq!(config["serial_port"], "/dev/ttyS4");
-        assert_eq!(config["baud_rate"], 38400);
-        assert_eq!(config["node_role"], "master");
-        assert_eq!(config["station_mac"], 5);
-        assert_eq!(config["max_master"], 127);
-        assert_eq!(config["max_info_frames"], 1);
-        assert_eq!(config["data_bits"], 8);
-        assert_eq!(config["stop_bits"], 1);
-        assert_eq!(config["parity"], "N");
-        assert_eq!(config["direction_control"], "kernel_rs485");
-    }
 
     #[test]
     fn canonical_bacnet_port_dispatches_build_one_ip_plus_mstp_worker_config() {
@@ -15761,47 +15665,6 @@ mod bacnet_mstp_serial_manifest_tests {
         );
     }
 
-    #[test]
-    fn signed_mstp_settings_cannot_override_a_conflicting_worker_config() {
-        let serial = serde_json::json!({
-            "endpoint": "/dev/ttyS4",
-            "baud_rate": 38400,
-            "node_role": "master",
-            "station_mac": 5,
-            "max_master": 127,
-            "max_info_frames": 1,
-            "data_bits": 8,
-            "stop_bits": 1,
-            "parity": "N",
-            "direction_control": "none"
-        });
-        let mut config = serde_json::Map::new();
-        config.insert("station_mac".to_owned(), Value::from(6));
-        assert_eq!(
-            merge_signed_mstp_config(&mut config, &serial),
-            Err("driver_instance_serial_config_mismatch")
-        );
-    }
-
-    #[test]
-    fn signed_mstp_settings_require_a_physical_endpoint_and_complete_uart_shape() {
-        let missing_endpoint = serde_json::json!({
-            "baud_rate": 38400,
-            "node_role": "master",
-            "station_mac": 5,
-            "max_master": 127,
-            "max_info_frames": 1,
-            "data_bits": 8,
-            "stop_bits": 1,
-            "parity": "N",
-            "direction_control": "none"
-        });
-        let mut config = serde_json::Map::new();
-        assert_eq!(
-            merge_signed_mstp_config(&mut config, &missing_endpoint),
-            Err("driver_instance_serial_endpoint_missing")
-        );
-    }
     #[test]
     fn bacnet_learn_property_records_are_bound_to_their_object_and_niagara_property() {
         let object = serde_json::json!({
