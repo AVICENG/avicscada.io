@@ -3088,9 +3088,18 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
 
         /* Keep the native BACnet link identity. IP uses IPv4:UDP; MS/TP and
          * other datalinks use their routed BACnet network plus link MAC. */
-        if (entry->source.mac_len == 0u ||
-            entry->source.mac_len > MAX_MAC_LEN ||
-            entry->source.len > MAX_MAC_LEN) {
+        /* A routed BACnet source is identified by SNET/SADR. The
+         * NPDU decoder may leave the link-layer MAC fields empty for that
+         * remote address; do not discard it before checking the routed form. */
+        const int has_routed_source =
+            entry->source.net != 0u &&
+            entry->source.net != BACNET_BROADCAST_NETWORK &&
+            entry->source.len != 0u;
+        if (entry->source.mac_len > MAX_MAC_LEN ||
+            entry->source.len > MAX_MAC_LEN ||
+            (entry->source.net == BACNET_BROADCAST_NETWORK) ||
+            (entry->source.mac_len == 0u && !has_routed_source) ||
+            (entry->source.net != 0u && entry->source.len == 0u)) {
             unsupported_source_count++;
             continue;
         }
