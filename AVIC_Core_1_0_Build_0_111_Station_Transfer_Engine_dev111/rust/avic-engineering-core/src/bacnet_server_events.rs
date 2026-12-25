@@ -264,6 +264,11 @@ pub struct BacnetEventEnrollmentDescriptor {
     pub event_parameters: BacnetEventParameters,
     pub notification_class: BacnetObjectId,
     pub notify_type: BacnetNotifyType,
+    /// BACnet Event_Detection_Enable (property 353). Niagara's
+    /// EventEnrollment Creator persists this independently from Event_Enable.
+    /// Missing values in older Station snapshots default to disabled.
+    #[serde(default)]
+    pub event_detection_enable: bool,
     /// Bit mask: offnormal=1, fault=2, normal=4.
     pub event_enable_mask: u8,
     pub folder_id: Option<String>,
@@ -538,6 +543,7 @@ mod tests {
                 instance: class_instance,
             },
             notify_type: BacnetNotifyType::Alarm,
+            event_detection_enable: true,
             event_enable_mask: 0x07,
             folder_id: None,
             revision: 1,
