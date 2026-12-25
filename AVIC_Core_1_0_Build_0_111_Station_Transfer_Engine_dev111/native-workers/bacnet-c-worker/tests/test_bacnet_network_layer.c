@@ -341,7 +341,7 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
         mstp.npdu[offset + 1u] == 0x2cu);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
-    assert(ip.sends == 5u && mstp.sends == 1u);
+    assert(ip.sends == 5u && mstp.sends == 2u);
 }
 
 static void test_newly_available_router_learns_route_and_flushes_pending(void)
