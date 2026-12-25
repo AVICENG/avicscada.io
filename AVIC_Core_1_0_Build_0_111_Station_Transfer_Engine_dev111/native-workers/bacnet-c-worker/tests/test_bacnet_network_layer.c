@@ -1552,6 +1552,83 @@ static void test_explicit_local_broadcast_all_ports_for_management(void)
     assert(memcmp(mstp.npdu + offset, apdu, sizeof(apdu)) == 0);
 }
 
+static void run_route_recovery_for_all_pending_ingress(unsigned mode)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress_a, ingress_b, egress;
+    BACNET_ADDRESS router;
+    memset(&ingress_a, 0, sizeof(ingress_a));
+    memset(&ingress_b, 0, sizeof(ingress_b));
+    memset(&egress, 0, sizeof(egress));
+    memset(&router, 0, sizeof(router));
+    router.mac_len = 1u;
+    router.mac[0] = 7u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ingress_a) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &ingress_b) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 300u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 300u, &router) == AVIC_BACNET_NETWORK_OK);
+
+    /* Two accepted NPDUs for the same DNET arrived through different local
+     * BACnet ports. Each ingress needs its own Who-Is-Router exclusion. */
+    layer.pending[0].destination_network = 400u;
+    layer.pending[0].npdu_length = 1u;
+    layer.pending[0].npdu[0] = 0x01u;
+    layer.pending[0].queued_at_ms = 1000u;
+    layer.pending[0].source_network = 100u;
+    layer.pending[0].used = 1u;
+    layer.pending[1].destination_network = 400u;
+    layer.pending[1].npdu_length = 1u;
+    layer.pending[1].npdu[0] = 0x01u;
+    layer.pending[1].queued_at_ms = 1000u;
+    layer.pending[1].source_network = 200u;
+    layer.pending[1].used = 1u;
+    layer.pending_count = 2u;
+
+    if (mode == 0u) {
+        assert(avic_bacnet_network_layer_remove_route(
+            &layer, 400u) == AVIC_BACNET_NETWORK_OK);
+    } else if (mode == 1u) {
+        assert(avic_bacnet_network_layer_set_port_enabled(
+            &layer, 300u, 0u) == AVIC_BACNET_NETWORK_OK);
+    } else {
+        assert(mode == 2u);
+        assert(avic_bacnet_network_layer_purge_expired(
+            &layer, 2000u, 1000u) == 1u);
+    }
+
+    assert(layer.route_count == 0u);
+    assert(layer.pending_count == 2u);
+    assert(layer.discovery_count == 2u);
+    assert(ingress_a.sends == 1u); /* query excluding ingress B */
+    assert(ingress_b.sends == 1u); /* query excluding ingress A */
+    assert(egress.sends == (mode == 1u ? 0u : 2u));
+
+    unsigned saw_exclude_a = 0u, saw_exclude_b = 0u;
+    for (size_t i = 0u; i < layer.discovery_count; ++i) {
+        if (layer.discoveries[i].destination_network == 400u &&
+            layer.discoveries[i].exclude_network == 100u)
+            saw_exclude_a = 1u;
+        if (layer.discoveries[i].destination_network == 400u &&
+            layer.discoveries[i].exclude_network == 200u)
+            saw_exclude_b = 1u;
+    }
+    assert(saw_exclude_a != 0u && saw_exclude_b != 0u);
+}
+
+static void test_route_recovery_discovers_for_each_pending_ingress(void)
+{
+    run_route_recovery_for_all_pending_ingress(0u); /* explicit withdrawal */
+    run_route_recovery_for_all_pending_ingress(1u); /* egress stopped */
+    run_route_recovery_for_all_pending_ingress(2u); /* route aged out */
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -2828,6 +2905,7 @@ int main(void)
     test_transit_unknown_dnet_requests_router_discovery();
     test_transit_pending_npdu_replays_with_hop_decrement();
     test_router_route_lifetime_refresh_and_expiry();
+    test_route_recovery_discovers_for_each_pending_ingress();
     test_explicit_route_withdrawal_restarts_pending_discovery();
     test_stopped_egress_restarts_pending_route_discovery();
     test_disabled_local_network_cannot_be_shadowed_by_route();
