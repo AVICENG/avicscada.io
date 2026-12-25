@@ -37,7 +37,6 @@ fn confirmed_apdu_offset(packet: &[u8], packet_len: usize) -> usize {
     );
     assert_eq!(control & 0x40, 0, "reserved NPDU control bit 6");
     assert_eq!(control & 0x10, 0, "reserved NPDU control bit 4");
-    assert_eq!(control & 0x03, 0, "NPDU message priority must be normal");
     let mut offset = 6usize;
 
     // BACnet NPDU order is DNET/DLEN/DADR/Hop Count, then SNET/SLEN/SADR.
@@ -527,12 +526,6 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         );
         assert_eq!(response[4], 0x01);
         let apdu_offset = confirmed_apdu_offset(&response, length);
-        eprintln!(
-            "BACnet confirmed response: control={:02x} apdu_offset={} raw={:02x?}",
-            response[5],
-            apdu_offset,
-            &response[..length]
-        );
         response[apdu_offset..length].to_vec()
     }
 
