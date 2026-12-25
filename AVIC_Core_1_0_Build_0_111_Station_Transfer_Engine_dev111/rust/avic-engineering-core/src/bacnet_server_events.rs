@@ -234,7 +234,7 @@ pub enum BacnetEventParameters {
         list_of_alarm_values: Vec<u32>,
         mode_property_reference: BacnetEventDeviceObjectPropertyReference,
     },
-    /// Niagara Event_Parameter CHOICE 10: BufferReady.
+    /// Niagara Event_Parameter CHOICE 10 (and deprecated CHOICE 7): BufferReady.
     BufferReady {
         notification_threshold: u32,
         previous_notification_count: u32,
