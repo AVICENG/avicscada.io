@@ -230,6 +230,9 @@ pub struct BacnetEventEnrollment {
     /// The BACnet event-parameter CHOICE is retained as a tagged typed envelope.
     pub event_parameters: serde_json::Value,
     pub notify_type: crate::bacnet_server_events::BacnetNotifyType,
+    /// Niagara Event_Detection_Enable (property 353), independent of Event_Enable.
+    #[serde(default)]
+    pub event_detection_enable: bool,
     pub event_enable_mask: u8,
     pub folder_id: Option<String>,
     pub descriptor: serde_json::Value,
@@ -1176,6 +1179,7 @@ pub fn validate_station_document(
                 || enrollment.object_instance > 4_194_302
                 || enrollment.monitored_object.instance > 4_194_302
                 || enrollment.event_enable_mask & !0x07 != 0
+                || enrollment.descriptor.get("event_detection_enable").and_then(serde_json::Value::as_bool).unwrap_or(false) != enrollment.event_detection_enable
                 || !event_parameters_valid
                 || enrollment
                     .folder_id
@@ -2031,12 +2035,14 @@ mod tests {
                     "deadband": 1.0
                 }),
                 notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
+                event_detection_enable: true,
                 event_enable_mask: 0b111,
                 folder_id: None,
                 descriptor: serde_json::json!({
                     "id": {"object_type": 9, "instance": 3},
                     "notification_class": {"object_type": 15, "instance": 7},
-                    "event_enable_mask": 7
+                    "event_enable_mask": 7,
+                    "event_detection_enable": true
                 }),
             });
         station.bacnet_trend_logs.push(BacnetTrendLog {
