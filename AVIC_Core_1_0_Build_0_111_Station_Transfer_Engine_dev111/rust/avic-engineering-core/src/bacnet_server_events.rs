@@ -850,6 +850,7 @@ pub enum BacnetEventError {
     DeliveryAttemptExhausted,
     UnknownDelivery,
     DeliveryLeaseExpired,
+    StaleDeliveryLease,
     UnsupportedSchemaVersion,
 }
 
@@ -891,6 +892,8 @@ pub struct BacnetEventNotificationDelivery {
     pub intent: BacnetEventTransitionIntent,
     pub recipient: BacnetNotificationRecipient,
     pub attempt: u32,
+    /// Fences completion calls from a Worker holding an expired lease.
+    pub lease_generation: u64,
     pub lease_until_monotonic_ms: Option<u64>,
     pub completed: bool,
 }
@@ -937,6 +940,7 @@ impl BacnetEventNotificationOutbox {
                     intent,
                     recipient: recipient.clone(),
                     attempt: 0,
+                    lease_generation: 0,
                     lease_until_monotonic_ms: None,
                     completed: false,
                 },
@@ -970,6 +974,9 @@ impl BacnetEventNotificationOutbox {
             .attempt
             .checked_add(1)
             .ok_or(BacnetEventError::DeliveryAttemptExhausted)?;
+        item.lease_generation = item.lease_generation
+            .checked_add(1)
+            .ok_or(BacnetEventError::DeliveryAttemptExhausted)?;
         item.lease_until_monotonic_ms =
             Some(now_monotonic_ms.saturating_add(lease_ms));
         Ok(Some(item.clone()))
@@ -978,6 +985,7 @@ impl BacnetEventNotificationOutbox {
     pub fn complete(
         &mut self,
         delivery_id: u64,
+        lease_generation: u64,
         now_monotonic_ms: u64,
     ) -> Result<(), BacnetEventError> {
         let item = self
@@ -986,6 +994,9 @@ impl BacnetEventNotificationOutbox {
             .ok_or(BacnetEventError::UnknownDelivery)?;
         if item.completed {
             return Ok(());
+        }
+        if item.lease_generation != lease_generation {
+            return Err(BacnetEventError::StaleDeliveryLease);
         }
         if item
             .lease_until_monotonic_ms
@@ -1001,6 +1012,7 @@ impl BacnetEventNotificationOutbox {
     pub fn fail(
         &mut self,
         delivery_id: u64,
+        lease_generation: u64,
         now_monotonic_ms: u64,
     ) -> Result<(), BacnetEventError> {
         let item = self
@@ -1009,6 +1021,9 @@ impl BacnetEventNotificationOutbox {
             .ok_or(BacnetEventError::UnknownDelivery)?;
         if item.completed {
             return Ok(());
+        }
+        if item.lease_generation != lease_generation {
+            return Err(BacnetEventError::StaleDeliveryLease);
         }
         if item
             .lease_until_monotonic_ms
@@ -1862,7 +1877,11 @@ mod tests {
         let retry = outbox.claim_next(1_051, 50).unwrap().unwrap();
         assert_eq!(retry.delivery_id, first.delivery_id);
         assert_eq!(retry.attempt, 2);
-        outbox.complete(retry.delivery_id, 1_052).unwrap();
+        assert_eq!(
+            outbox.complete(first.delivery_id, first.lease_generation, 1_052),
+            Err(BacnetEventError::StaleDeliveryLease)
+        );
+        outbox.complete(retry.delivery_id, retry.lease_generation, 1_052).unwrap();
         assert_eq!(outbox.pending_len(), 0);
         outbox.validate().unwrap();
         let encoded = serde_json::to_vec(&outbox).unwrap();
