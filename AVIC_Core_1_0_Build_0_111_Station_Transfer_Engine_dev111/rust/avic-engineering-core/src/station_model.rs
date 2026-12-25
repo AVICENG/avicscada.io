@@ -2826,7 +2826,7 @@ mod tests {
         let mut document = fixture();
         document.stations[0].networks[0].drivers[0].protocol_configuration =
             Some(DriverProtocolConfiguration::Unconfigured {
-                protocol_id: "modbus".into(),
+                protocol_id: "other-protocol".into(),
                 transport: TransportKind::Ip,
             });
         assert!(matches!(
