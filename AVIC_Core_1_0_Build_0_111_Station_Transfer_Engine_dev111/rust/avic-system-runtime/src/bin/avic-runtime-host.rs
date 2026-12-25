@@ -606,7 +606,7 @@ fn build_linux_station_provisioning(
             // dispatch then re-checks the live peer binding above and routes
             // the physical write through Host Control; this callback is not
             // itself a grant or an alternate write path.
-            .with_write_authorizer(|_authorization| Ok(()))
+            .with_command_authority_preflight_write_gate()
             .with_station_generation_guard(engineering_store, station_generation),
         ) as Box<dyn avic_system_runtime::station_control_service::BacnetServerRpcDispatcher>)
     } else {
