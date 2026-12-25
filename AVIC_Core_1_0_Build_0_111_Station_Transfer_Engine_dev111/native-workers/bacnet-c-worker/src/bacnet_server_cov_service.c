@@ -22,23 +22,22 @@ void avic_bacnet_server_cov_service_set_publisher(
 static int cov_send_response(
     BACNET_ADDRESS *destination,
     BACNET_CONFIRMED_SERVICE_DATA *service_data,
-    const uint8_t *apdu,
+    uint8_t *apdu,
     size_t apdu_length)
 {
-    uint8_t packet[MAX_NPDU];
     BACNET_NPDU_DATA npdu_data = { 0 };
-    BACNET_ADDRESS local_address = { 0 };
-    int npdu_length;
-    if (!destination || !service_data || !apdu || apdu_length == 0
-        || apdu_length > sizeof(packet) - 32u) return 0;
-    datalink_get_my_address(&local_address);
-    npdu_encode_npdu_data(&npdu_data, false, service_data->priority);
-    npdu_length = npdu_encode_pdu(packet, destination, &local_address, &npdu_data);
-    if (npdu_length <= 0 || (size_t)npdu_length + apdu_length > sizeof(packet))
+    if (!destination || !service_data || !apdu || apdu_length == 0u ||
+        apdu_length > UINT16_MAX)
         return 0;
-    memcpy(packet + npdu_length, apdu, apdu_length);
-    return datalink_send_pdu(destination, &npdu_data, packet,
-        (uint16_t)((size_t)npdu_length + apdu_length)) > 0;
+
+    /* datalink_send_pdu is intercepted by the shared BACnet Network Layer
+     * callback. Pass the APDU, not a pre-encoded NPDU: the callback selects
+     * the active ingress port, installs that port's SNET/SADR and encodes
+     * exactly one NPDU. Pre-encoding here would double-wrap the packet and
+     * lose the correct per-port source identity. */
+    npdu_encode_npdu_data(&npdu_data, false, service_data->priority);
+    return datalink_send_pdu(destination, &npdu_data, apdu,
+        (uint16_t)apdu_length) > 0;
 }
 
 static void handle_cov_subscribe(
