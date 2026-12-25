@@ -1154,55 +1154,57 @@ impl BacnetEventRuntimeState {
             return Ok(None);
         }
 
-        let since = match self.pending.get(&enrollment.id.instance) {
+        let pending_since = match self.pending.get(&enrollment.id.instance) {
             Some(pending) if pending.state == desired_state => pending.since_monotonic_ms,
-            _ => {
-                self.pending.insert(
-                    enrollment.id.instance,
-                    PendingBacnetEventTransition {
-                        state: desired_state,
-                        since_monotonic_ms: now_monotonic_ms,
-                    },
-                );
-                now_monotonic_ms
-            }
+            _ => now_monotonic_ms,
         };
 
         let delay_seconds = enrollment.event_parameters.time_delay_seconds();
         let delay_ms = u64::from(delay_seconds).saturating_mul(1_000);
-        if now_monotonic_ms.saturating_sub(since) < delay_ms {
+        if now_monotonic_ms.saturating_sub(pending_since) < delay_ms {
+            self.pending.insert(
+                enrollment.id.instance,
+                PendingBacnetEventTransition {
+                    state: desired_state,
+                    since_monotonic_ms: pending_since,
+                },
+            );
             return Ok(None);
         }
 
-        self.pending.remove(&enrollment.id.instance);
-        self.states.insert(enrollment.id.instance, desired_state);
         let transition = match desired_state {
             BacnetEventState::Normal => BacnetEventTransition::ToNormal,
             BacnetEventState::Offnormal => BacnetEventTransition::ToOffnormal,
             BacnetEventState::Fault => BacnetEventTransition::ToFault,
         };
 
-        // Event_Enable filters notification generation, not Event_State updates.
-        if !enrollment.notification_enabled_for(transition) {
-            return Ok(None);
-        }
-        let notification_class = notification_classes
-            .descriptors
-            .get(&enrollment.notification_class.instance)
-            .ok_or(BacnetEventError::MissingNotificationClass)?;
-        notification_class.validate()?;
+        // Resolve every dependency before committing Event_State. A broken
+        // NotificationClass must not consume the pending transition and lose
+        // the alarm on the next Point Runtime observation.
+        let intent = if enrollment.notification_enabled_for(transition) {
+            let notification_class = notification_classes
+                .descriptors
+                .get(&enrollment.notification_class.instance)
+                .ok_or(BacnetEventError::MissingNotificationClass)?;
+            notification_class.validate()?;
+            Some(BacnetEventTransitionIntent {
+                enrollment_instance: enrollment.id.instance,
+                notification_class_instance: notification_class.id.instance,
+                state: desired_state,
+                transition,
+                priority: notification_class.priority_for(transition),
+                acknowledgement_required: notification_class
+                    .acknowledgement_required_for(transition),
+                notify_type: enrollment.notify_type,
+                observed_monotonic_ms: now_monotonic_ms,
+            })
+        } else {
+            None
+        };
 
-        Ok(Some(BacnetEventTransitionIntent {
-            enrollment_instance: enrollment.id.instance,
-            notification_class_instance: notification_class.id.instance,
-            state: desired_state,
-            transition,
-            priority: notification_class.priority_for(transition),
-            acknowledgement_required: notification_class
-                .acknowledgement_required_for(transition),
-            notify_type: enrollment.notify_type,
-            observed_monotonic_ms: now_monotonic_ms,
-        }))
+        self.pending.remove(&enrollment.id.instance);
+        self.states.insert(enrollment.id.instance, desired_state);
+        Ok(intent)
     }
 }
 
@@ -2151,6 +2153,36 @@ mod tests {
         let delivery = outbox.deliveries.get_mut(&id).unwrap();
         delivery.completed = true;
         assert_eq!(outbox.validate(), Err(BacnetEventError::InvalidDescriptor));
+    }
+
+    #[test]
+    fn event_runtime_does_not_consume_transition_when_notification_class_is_missing() {
+        let mut enrollment = enrollment(44, 99);
+        enrollment.event_parameters = BacnetEventParameters::ChangeOfValue {
+            time_delay_seconds: 5,
+            increment: 0.5,
+        };
+        let empty_classes = BacnetNotificationClassTable::default();
+        let mut runtime = BacnetEventRuntimeState::default();
+
+        assert_eq!(
+            runtime.observe(&enrollment, &empty_classes, BacnetEventState::Offnormal, 1_000),
+            Ok(None)
+        );
+        assert_eq!(
+            runtime.observe(&enrollment, &empty_classes, BacnetEventState::Offnormal, 6_000),
+            Err(BacnetEventError::MissingNotificationClass)
+        );
+        assert_eq!(runtime.state(44), BacnetEventState::Normal);
+
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(notification_class(99)).unwrap();
+        let intent = runtime
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 6_000)
+            .unwrap()
+            .expect("the pending transition must survive the missing dependency");
+        assert_eq!(intent.transition, BacnetEventTransition::ToOffnormal);
+        assert_eq!(runtime.state(44), BacnetEventState::Offnormal);
     }
 
     #[test]
