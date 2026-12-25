@@ -174,22 +174,23 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
             &object_type, &object_instance);
         if (prefix_length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
         insertion_offset += (size_t)prefix_length;
-        if (service_length >= UINT_MAX) {
+        if (service_length > UINT_MAX - 2u) {
             return AVIC_BACNET_COV_APDU_INVALID_ARGUMENT;
         }
-        normalized_request = (uint8_t *)malloc(service_length + 1u);
+        normalized_request = (uint8_t *)malloc(service_length + 2u);
         if (normalized_request == NULL) {
             return AVIC_BACNET_COV_APDU_INVALID_ARGUMENT;
         }
         memcpy(normalized_request, service_request, insertion_offset);
-        /* BACnet context BOOLEAN carries FALSE in the tag LVT; it has
-         * no following contents octet. 0x28 is the complete encoding. */
-        normalized_request[insertion_offset] = 0x28u;
-        memcpy(normalized_request + insertion_offset + 1u,
+        /* BACnet context BOOLEAN uses a one-byte tag header with LVT=1,
+         * followed by one contents octet. 0x29 0x00 is FALSE. */
+        normalized_request[insertion_offset] = 0x29u;
+        normalized_request[insertion_offset + 1u] = 0x00u;
+        memcpy(normalized_request + insertion_offset + 2u,
             service_request + insertion_offset,
             service_length - insertion_offset);
         decode_request = normalized_request;
-        decode_length = service_length + 1u;
+        decode_length = service_length + 2u;
         (void)subscriber_process_id;
         (void)object_type;
         (void)object_instance;
