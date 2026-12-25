@@ -64,13 +64,43 @@ impl BacnetNotificationRecipient {
             || self.valid_days_mask & !0x7f != 0
             || self.from_minutes > 1_439
             || self.to_minutes > 1_439
-            || self.from_minutes > self.to_minutes
             || self.transitions_mask == 0
             || self.transitions_mask & !0x07 != 0
         {
             return Err(BacnetEventError::InvalidRecipient);
         }
         Ok(())
+    }
+
+    /// Niagara BAlarmRecipient.accept() filtering for a BACnet alarm record.
+    /// weekday_index is Monday=0 through Sunday=6; minute_of_day is 0..=1439.
+    /// BTimeRange treats end=00:00 as the end of the day and permits ranges
+    /// crossing midnight. The weekday check is against the alarm timestamp's
+    /// weekday, independently of the time-range wraparound.
+    pub fn accepts_at(
+        &self,
+        weekday_index: u8,
+        minute_of_day: u16,
+        transition: BacnetEventTransition,
+    ) -> bool {
+        if weekday_index > 6 || minute_of_day > 1_439 {
+            return false;
+        }
+        if self.valid_days_mask & (1u8 << weekday_index) == 0
+            || self.transitions_mask & transition.mask() == 0
+        {
+            return false;
+        }
+        let end = if self.to_minutes == 0 {
+            1_440
+        } else {
+            self.to_minutes
+        };
+        if self.from_minutes < end {
+            minute_of_day >= self.from_minutes && minute_of_day <= end
+        } else {
+            minute_of_day >= self.from_minutes || minute_of_day <= end
+        }
     }
 }
 
