@@ -66,7 +66,7 @@ fn publisher_state_matches_subscriptions(
                     && state.station_generation != 0
                     && state.last_source_revision != 0
                     && !matches!(
-                        state.last_value,
+                        &state.last_value,
                         avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(value)
                             if !value.is_finite()
                     )
@@ -578,6 +578,84 @@ mod tests {
             "avic-cov-journal-{}-{nonce}.wal",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn publisher_baseline_must_match_subscription_revision_and_generation() {
+        use avic_engineering_core::bacnet_server_contract::{
+            BacnetObjectId, BacnetServerValue,
+        };
+        use avic_engineering_core::bacnet_server_cov::{
+            BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
+            BacnetCovSubscription,
+        };
+        use avic_engineering_core::bacnet_server_cov_publish::BacnetCovPublisherState;
+
+        let subscription = BacnetCovSubscription::new(
+            BacnetCovSubscribeRequest {
+                subscriber: BacnetCovSubscriber {
+                    address: "192.0.2.77".into(),
+                    port: 47_808,
+                    process_id: 7,
+                },
+                monitored_object: BacnetObjectId {
+                    object_type: 2,
+                    instance: 77,
+                },
+                monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                confirmed_notifications: true,
+                lifetime_seconds: 120,
+                cov_increment: None,
+            },
+            1_000,
+            9,
+        )
+        .unwrap();
+        let key = subscription.key();
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        subscriptions.insert(subscription.clone()).unwrap();
+        let baseline = BacnetCovPublisherState {
+            subscription_revision: subscription.revision,
+            station_generation: subscription.station_generation,
+            last_source_revision: 12,
+            last_value: BacnetServerValue::Real(23.5),
+        };
+        let mut publisher_state = BacnetCovPublisherStateTable {
+            schema_version: BACNET_COV_SCHEMA_VERSION,
+            states: std::collections::BTreeMap::from([(key.clone(), baseline.clone())]),
+        };
+        assert!(publisher_state_matches_subscriptions(
+            &publisher_state,
+            &subscriptions
+        ));
+
+        publisher_state.states.get_mut(&key).unwrap().subscription_revision += 1;
+        assert!(!publisher_state_matches_subscriptions(
+            &publisher_state,
+            &subscriptions
+        ));
+        publisher_state.states.insert(
+            key.clone(),
+            BacnetCovPublisherState {
+                station_generation: subscription.station_generation + 1,
+                ..baseline.clone()
+            },
+        );
+        assert!(!publisher_state_matches_subscriptions(
+            &publisher_state,
+            &subscriptions
+        ));
+        publisher_state.states.insert(
+            key,
+            BacnetCovPublisherState {
+                last_value: BacnetServerValue::Real(f64::NAN),
+                ..baseline
+            },
+        );
+        assert!(!publisher_state_matches_subscriptions(
+            &publisher_state,
+            &subscriptions
+        ));
     }
 
     #[test]
