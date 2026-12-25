@@ -43,19 +43,37 @@ fn confirmed_apdu_offset(packet: &[u8], packet_len: usize) -> usize {
     if control & 0x20 != 0 {
         assert!(packet_len >= offset + 3, "DNET/DLEN/DADR is truncated");
         let destination_network = u16::from_be_bytes([packet[offset], packet[offset + 1]]);
-        assert_ne!(destination_network, 0xffff, "DNET must not be global broadcast");
+        assert_ne!(
+            destination_network, 0xffff,
+            "DNET must not be global broadcast"
+        );
         let destination_length = packet[offset + 2] as usize;
-        assert!(destination_length <= 6, "BACnet destination MAC exceeds supported width");
-        assert!(packet_len >= offset + 3 + destination_length, "DADR is truncated");
+        assert!(
+            destination_length <= 6,
+            "BACnet destination MAC exceeds supported width"
+        );
+        assert!(
+            packet_len >= offset + 3 + destination_length,
+            "DADR is truncated"
+        );
         offset += 3 + destination_length;
     }
     if control & 0x08 != 0 {
-        assert!(packet_len >= offset + 3, "SNET/SLEN/SADR source specifier is truncated");
+        assert!(
+            packet_len >= offset + 3,
+            "SNET/SLEN/SADR source specifier is truncated"
+        );
         let source_network = u16::from_be_bytes([packet[offset], packet[offset + 1]]);
         let source_length = packet[offset + 2] as usize;
         assert_eq!(source_network, 1, "Station source network identity");
-        assert_eq!(source_length, 6, "BACnet/IP source MAC is IPv4 plus UDP port");
-        assert!(packet_len >= offset + 3 + source_length, "SADR source address is truncated");
+        assert_eq!(
+            source_length, 6,
+            "BACnet/IP source MAC is IPv4 plus UDP port"
+        );
+        assert!(
+            packet_len >= offset + 3 + source_length,
+            "SADR source address is truncated"
+        );
         offset += 3 + source_length;
     }
     if control & 0x20 != 0 {
