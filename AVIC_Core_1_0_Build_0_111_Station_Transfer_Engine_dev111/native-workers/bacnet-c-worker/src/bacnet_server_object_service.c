@@ -193,7 +193,8 @@ static int append_create_initial_values(
             json_decref(values);
             return 0;
         }
-        if (++count > 256u) {
+        /* Keep the C APDU bridge aligned with the Rust/Niagara Creator cap. */
+        if (++count > 64u) {
             json_decref(values);
             return 0;
         }
