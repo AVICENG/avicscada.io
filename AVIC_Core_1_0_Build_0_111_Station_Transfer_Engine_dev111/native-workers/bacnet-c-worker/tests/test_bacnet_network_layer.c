@@ -538,15 +538,17 @@ static void test_transit_unknown_dnet_requests_router_discovery(void)
     memset(&decoded_destination, 0, sizeof(decoded_destination));
     memset(&decoded_source, 0, sizeof(decoded_source));
     memset(&decoded_data, 0, sizeof(decoded_data));
+    /* Router discovery is broadcast on the other enabled ports, not
+     * reflected to the ingress network. Decode the egress capture. */
     int offset = bacnet_npdu_decode(
-        ingress.npdu, ingress.npdu_length,
+        egress.npdu, egress.npdu_length,
         &decoded_destination, &decoded_source, &decoded_data);
     assert(offset > 0);
     assert(decoded_data.network_layer_message != 0u);
     assert(decoded_data.network_message_type ==
         NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
-    assert(ingress.npdu[offset] == 0x01u &&
-        ingress.npdu[offset + 1u] == 0x2cu);
+    assert(egress.npdu[offset] == 0x01u &&
+        egress.npdu[offset + 1u] == 0x2cu);
 
     /* A repeated transit packet is throttled by the same per-DNET lookup. */
     assert(avic_bacnet_network_layer_receive(
