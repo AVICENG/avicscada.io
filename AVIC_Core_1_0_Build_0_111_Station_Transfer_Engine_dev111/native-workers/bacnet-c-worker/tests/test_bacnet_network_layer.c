@@ -2911,6 +2911,30 @@ static void test_local_source_address_requires_matching_link_identity(void)
         &layer, 100u, &source) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_set_source_address(
         &layer, &source) == AVIC_BACNET_NETWORK_OK);
+
+    /* A rejected reconfiguration must not partially replace the active
+     * per-port or Station source identity. */
+    source.mac[0] = 12u;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 100u, &source) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &source) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    assert(layer.ports[0].source_address_set != 0u);
+    assert(layer.ports[0].source_address.adr[0] == 10u);
+    assert(layer.ports[0].source_address.mac[0] == 10u);
+    assert(layer.local_source_address_set != 0u);
+    assert(layer.local_source_address.adr[0] == 10u);
+    assert(layer.local_source_address.mac[0] == 10u);
+
+    source.mac[0] = source.adr[0];
+    source.net = BACNET_BROADCAST_NETWORK;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, BACNET_BROADCAST_NETWORK, &source)
+        == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    source.net = 0u;
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &source) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    assert(layer.local_source_address.net == 100u);
 }
 
 int main(void)
