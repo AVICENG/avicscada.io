@@ -1812,9 +1812,10 @@ static int network_layer_encode_or_copy_pdu(
     if (packet == NULL || npdu_data == NULL ||
         (pdu_length != 0u && pdu == NULL))
         return 0;
-    /* APDU PDU types use the high nibble; 0x01 is the BACnet NPDU version. */
+    /* Version 1 plus zero reserved bits identifies an NPDU. Bit 7 may be set
+     * for a network-layer control message and is valid here too. */
     if (pdu_length >= 2u && pdu[0] == 0x01u &&
-        (pdu[1] & 0xd0u) == 0u) {
+        (pdu[1] & 0x50u) == 0u) {
         if (pdu_length > packet_capacity)
             return 0;
         memcpy(packet, pdu, pdu_length);

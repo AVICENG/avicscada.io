@@ -2634,6 +2634,22 @@ static void test_station_send_does_not_wrap_an_encoded_npdu_twice(void)
     assert(decoded_destination.net == 0u);
     assert((uint16_t)(capture.npdu_length - (uint16_t)offset) == sizeof(apdu));
     assert(memcmp(capture.npdu + offset, apdu, sizeof(apdu)) == 0);
+
+    /* Network-layer control NPDUs set bit 7; they are already encoded too. */
+    {
+        const uint8_t network_message[] = { 0x00u, 0x01u };
+        data.network_layer_message = true;
+        header_length = npdu_encode_pdu(encoded, NULL, NULL, &data);
+        assert(header_length > 0);
+        memcpy(encoded + header_length, network_message, sizeof(network_message));
+        capture.sends = 0u;
+        assert(avic_bacnet_network_layer_send(
+            &layer, &destination, &data, encoded,
+            (unsigned)header_length + sizeof(network_message)) > 0);
+        assert(capture.sends == 1u);
+        assert(capture.npdu_length == (uint16_t)(header_length + sizeof(network_message)));
+        assert(memcmp(capture.npdu, encoded, capture.npdu_length) == 0);
+    }
 }
 
 static void test_station_send_selects_direct_network_port(void){
