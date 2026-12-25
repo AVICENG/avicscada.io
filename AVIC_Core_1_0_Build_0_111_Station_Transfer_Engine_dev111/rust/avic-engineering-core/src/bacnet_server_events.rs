@@ -218,6 +218,13 @@ pub enum BacnetEventParameters {
         time_delay_seconds: u32,
         feedback_property_reference: BacnetEventDeviceObjectPropertyReference,
     },
+    /// Niagara Event_Parameter CHOICE 11: UnsignedRange.
+    UnsignedRange {
+        #[serde(default)]
+        time_delay_seconds: u32,
+        low_limit: u32,
+        high_limit: u32,
+    },
     /// Niagara Event_Parameter CHOICE 10: BufferReady.
     BufferReady {
         notification_threshold: u32,
@@ -288,6 +295,14 @@ pub enum BacnetEventParameters {
 impl BacnetEventParameters {
     pub fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
         let valid = match (event_type, self) {
+            (
+                BacnetEventType::UnsignedRange,
+                Self::UnsignedRange {
+                    low_limit,
+                    high_limit,
+                    ..
+                },
+            ) => low_limit <= high_limit,
             (
                 BacnetEventType::BufferReady,
                 Self::BufferReady { .. },
