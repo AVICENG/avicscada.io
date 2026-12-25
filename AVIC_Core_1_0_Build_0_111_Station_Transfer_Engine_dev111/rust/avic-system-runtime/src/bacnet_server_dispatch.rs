@@ -421,7 +421,13 @@ fn decode_notification_class_recipients(
     let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
         .map_err(|_| invalid())?;
     let nodes = match &root {
-        BacnetCreatorNode::Constructed { tag_number: u32::MAX, children } => children.as_slice(),
+        // The property decoder retains the outer BACnet Recipient_List
+        // context wrapper (tag 0). Niagara's sequence-of reader consumes its
+        // children; an empty wrapper is therefore a valid empty list.
+        BacnetCreatorNode::Constructed { tag_number: 0, children }
+        | BacnetCreatorNode::Constructed { tag_number: u32::MAX, children } => {
+            children.as_slice()
+        }
         _ => std::slice::from_ref(&root),
     };
     // Niagara encodes Recipient_List as a sequence of BBacnetDestination
