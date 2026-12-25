@@ -5860,6 +5860,7 @@ mod wpm_replay_prefix_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use avic_engineering_core::bacnet_server_events::BacnetEventParameters;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
