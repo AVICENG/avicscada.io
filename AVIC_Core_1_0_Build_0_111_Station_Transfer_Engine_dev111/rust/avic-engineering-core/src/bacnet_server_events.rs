@@ -2021,7 +2021,11 @@ mod tests {
         assert_eq!(after_restart.attempt, 3);
         assert!(after_restart.lease_generation > retry.lease_generation);
         restarted
-            .complete(after_restart.delivery_id, after_restart.lease_generation, 11)
+            .complete(
+                after_restart.delivery_id,
+                after_restart.lease_generation,
+                11,
+            )
             .unwrap();
         assert_eq!(restarted.pending_len(), 0);
         assert!(restarted.claim_next(12, 50).unwrap().is_none());
