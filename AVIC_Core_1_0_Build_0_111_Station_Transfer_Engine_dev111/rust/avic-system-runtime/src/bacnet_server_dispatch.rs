@@ -1804,12 +1804,12 @@ impl BacnetServerRuntimeDispatcher {
     /// Component identity is derived from the allocated Object Identifier and
     /// trusted ingress Station generation.
     ///
-    /// This adapter currently materializes Calendar and NotificationClass
-    /// CreateObject requests only. It preserves Object_Name and Description,
-    /// Calendar Date_List, and NotificationClass Priority, Ack_Required and
-    /// device-addressed Recipient_List values at minute precision. BACnet
-    /// address-CHOICE recipients and sub-minute time ranges remain fail-closed
-    /// because the Station model cannot preserve them losslessly.
+    /// This adapter materializes Calendar, EventEnrollment and
+    /// NotificationClass Creator requests. EventEnrollment is accepted only
+    /// for Event_Parameter CHOICEs whose complete payload is represented by
+    /// the Station descriptor (COV and the supported OutOfRange family).
+    /// Unsupported CHOICEs, lossy recipient forms and malformed references
+    /// remain fail-closed.
     ///
     /// Schedule already has a typed Station descriptor and transactional
     /// persistence path; it is deliberately NOT enabled here until this APDU
@@ -1836,6 +1836,7 @@ impl BacnetServerRuntimeDispatcher {
         store: Arc<Mutex<TransactionalEngineeringStore>>,
         registry: Arc<BlockTypeRegistry>,
     ) -> Self {
+        let server_device_instance = self.device.device_instance;
         self.with_object_lifecycle_services(
             policy,
             authorize_lifecycle,
@@ -1846,7 +1847,7 @@ impl BacnetServerRuntimeDispatcher {
             authorize_create,
             // The dispatcher retains this resolver for its lifetime; move the shared store Arc into it.
             move |principal, request, decoded, object_id| {
-                if !matches!(request.object_type, 6 | 15) {
+                if !matches!(request.object_type, 6 | 9 | 15) {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
                         first_failed_element_number: 0,
@@ -1862,6 +1863,7 @@ impl BacnetServerRuntimeDispatcher {
                     ).map_err(|_| BacnetObjectCreateFailure {
                         error: match request.object_type {
                             6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+                            9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
                             15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                             _ => BacnetObjectLifecycleError::UnsupportedCreator,
                         },
@@ -1870,11 +1872,13 @@ impl BacnetServerRuntimeDispatcher {
                 }
                 let default_name = match request.object_type {
                     6 => format!("calendar_{}", object_id.instance),
+                    9 => format!("eventEnrollment{}", object_id.instance),
                     15 => format!("notificationClass_{}", object_id.instance),
                     _ => unreachable!("object type was checked above"),
                 };
                 let descriptor_error = match request.object_type {
                     6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+                    9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
                     15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                     _ => BacnetObjectLifecycleError::UnsupportedCreator,
                 };
@@ -1884,6 +1888,13 @@ impl BacnetServerRuntimeDispatcher {
                 let mut ack_required_mask = 0u8;
                 let mut notification_recipients = Vec::new();
                 let mut calendar_date_list = Vec::new();
+                let mut event_type = None;
+                let mut event_parameters = None;
+                let mut monitored_reference = None;
+                let mut notification_class = None;
+                let mut notify_type = None;
+                let mut event_enable_mask = None;
+                let mut event_detection_enable = None;
                 for (index, value) in decoded.iter().enumerate() {
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     if value.array_index.is_some() || value.priority.is_some() {
@@ -1958,6 +1969,86 @@ impl BacnetServerRuntimeDispatcher {
                             notification_recipients =
                                 decode_notification_class_recipients(value, element_number)?;
                         }
+                        37 if request.object_type == 9 => {
+                            if event_type.replace(
+                                decode_event_enrollment_event_type(value, element_number)?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
+                        83 if request.object_type == 9 => {
+                            let Some(kind) = event_type else {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            };
+                            if event_parameters.replace(
+                                decode_event_enrollment_event_parameters(value, kind, element_number)?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
+                        78 if request.object_type == 9 => {
+                            if monitored_reference.replace(
+                                decode_event_enrollment_object_property_reference(
+                                    value,
+                                    server_device_instance,
+                                    element_number,
+                                )?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
+                        17 if request.object_type == 9 => {
+                            if notification_class.replace(
+                                decode_event_enrollment_notification_class(value, element_number)?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
+                        72 if request.object_type == 9 => {
+                            if notify_type.replace(
+                                decode_event_enrollment_notify_type(value, element_number)?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
+                        35 if request.object_type == 9 => {
+                            if event_enable_mask.replace(
+                                decode_event_enrollment_transition_mask(value, element_number)?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
+                        353 if request.object_type == 9 => {
+                            if event_detection_enable.replace(
+                                decode_event_enrollment_detection_enable(value, element_number)?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: descriptor_error,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
                         _ => {
                             return Err(BacnetObjectCreateFailure {
                                 error: BacnetObjectLifecycleError::InitialValueNotSupported,
@@ -1971,6 +2062,7 @@ impl BacnetServerRuntimeDispatcher {
                         station_id: principal.station_id.clone(),
                         component_id: match request.object_type {
                             6 => format!("bacnet-calendar-{}", object_id.instance),
+                            9 => format!("bacnet-event-enrollment-{}", object_id.instance),
                             15 => format!("bacnet-notification-class-{}", object_id.instance),
                             _ => unreachable!("object type was checked above"),
                         },
@@ -1987,6 +2079,32 @@ impl BacnetServerRuntimeDispatcher {
                             folder_id: None,
                         },
                     )),
+                    9 => {
+                        let missing = || BacnetObjectCreateFailure {
+                            error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                            first_failed_element_number: 0,
+                        };
+                        let (monitored_object, monitored_property) =
+                            monitored_reference.ok_or_else(missing)?;
+                        Ok(BacnetStationObjectCreatePlan::EventEnrollment(
+                            avic_engineering_core::bacnet_server_events::BacnetEventEnrollmentDescriptor {
+                                id: object_id,
+                                object_name,
+                                description,
+                                component,
+                                monitored_object,
+                                monitored_property,
+                                event_type: event_type.ok_or_else(missing)?,
+                                event_parameters: event_parameters.ok_or_else(missing)?,
+                                notification_class: notification_class.ok_or_else(missing)?,
+                                notify_type: notify_type.ok_or_else(missing)?,
+                                event_detection_enable: event_detection_enable.unwrap_or(false),
+                                event_enable_mask: event_enable_mask.ok_or_else(missing)?,
+                                folder_id: None,
+                                revision: 1,
+                            },
+                        ))
+                    }
                     15 => Ok(BacnetStationObjectCreatePlan::NotificationClass(
                         avic_engineering_core::bacnet_server_events::BacnetNotificationClassDescriptor {
 
