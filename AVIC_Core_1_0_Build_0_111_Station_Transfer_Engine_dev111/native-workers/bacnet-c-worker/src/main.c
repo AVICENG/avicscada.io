@@ -188,7 +188,7 @@ static void worker_disable_faulted_mstp_port(
     if (worker == NULL || port == NULL || !port->started ||
         !avic_mstp_dlmstp_port_faulted(&port->session))
         return;
-    fprintf(stderr, "BACnet MS/TP port %s entered a faulted state\\n",
+    fprintf(stderr, "BACnet MS/TP port %s entered a faulted state\n",
         port->port_id);
     (void)avic_bacnet_network_layer_set_port_enabled(
         &worker->network_layer, port->network_number, 0u);
@@ -232,8 +232,12 @@ static uint16_t worker_datalink_receive(
     }
     active_receive_network = (uint16_t)worker->network_number;
     worker->receive_cursor = (worker->receive_cursor + 1u) % link_count;
-    return datalink_receive(source, npdu, capacity,
-        timeout_ms > 1u ? 1u : timeout_ms);
+    /* Every configured ingress is polled through its registered Network
+     * Layer link above. Falling back to the legacy datalink receive path can
+     * consume a frame outside its registered port context and bypass the
+     * shared IP/MS-TP scheduler. The outer Worker loop owns the next poll. */
+    (void)timeout_ms;
+    return 0u;
 }
 
 static int bacnet_station_network_send(
