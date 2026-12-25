@@ -39,6 +39,8 @@ pub enum BacnetScheduleDataType {
     Signed,
     Real,
     Enumerated,
+    /// Niagara BStringSchedule / BACnet CharacterString schedule values.
+    String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +121,9 @@ impl BacnetScheduleExportDescriptor {
                 }
                 BacnetScheduleDataType::Enumerated => {
                     crate::bacnet_server_schedule::ScheduleValueType::Enumerated
+                }
+                BacnetScheduleDataType::String => {
+                    crate::bacnet_server_schedule::ScheduleValueType::String
                 }
                 BacnetScheduleDataType::Null => {
                     return Err(BacnetResourceError::InvalidScheduleDataType)
@@ -492,6 +497,13 @@ mod tests {
             descriptor.validate(),
             Err(BacnetResourceError::InvalidBinding)
         );
+    }
+
+    #[test]
+    fn station_schedule_accepts_niagara_string_schedule_datatype() {
+        let mut descriptor = schedule(2, "string-schedule");
+        descriptor.data_type = BacnetScheduleDataType::String;
+        assert_eq!(descriptor.validate(), Ok(()));
     }
 
     #[test]
