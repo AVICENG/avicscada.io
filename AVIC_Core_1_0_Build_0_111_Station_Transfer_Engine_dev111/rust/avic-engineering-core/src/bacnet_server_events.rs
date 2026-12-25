@@ -672,6 +672,39 @@ mod tests {
     }
 
     #[test]
+    fn cov_bitmask_criteria_preserve_bacnet_unused_bit_semantics() {
+        let valid = BacnetEventParameters::ChangeOfValueBitmask {
+            time_delay_seconds: 3,
+            unused_bits: 3,
+            bitmask: vec![0xa0],
+        };
+        assert_eq!(valid.validate_for(BacnetEventType::ChangeOfValue), Ok(()));
+
+        for invalid in [
+            BacnetEventParameters::ChangeOfValueBitmask {
+                time_delay_seconds: 0,
+                unused_bits: 8,
+                bitmask: vec![0],
+            },
+            BacnetEventParameters::ChangeOfValueBitmask {
+                time_delay_seconds: 0,
+                unused_bits: 3,
+                bitmask: vec![0xa7],
+            },
+            BacnetEventParameters::ChangeOfValueBitmask {
+                time_delay_seconds: 0,
+                unused_bits: 0,
+                bitmask: Vec::new(),
+            },
+        ] {
+            assert_eq!(
+                invalid.validate_for(BacnetEventType::ChangeOfValue),
+                Err(BacnetEventError::EventParameterMismatch)
+            );
+        }
+    }
+
+    #[test]
     fn change_of_state_preserves_property_state_choice_and_legacy_snapshots() {
         let legacy: BacnetEventParameters =
             serde_json::from_str(r#"{"kind":"change_of_state","monitored_states":[1,2]}"#)
