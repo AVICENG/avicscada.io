@@ -6674,10 +6674,9 @@ mod tests {
             BacnetNetworkPort, BacnetPortIdentity, BacnetPortTransport,
         };
         use avic_engineering_core::station_model::{
-            BacnetProxyExt, Device, DeviceOrigin, DriverInstance, DriverManifest, Network,
-            NetworkConfiguration, NetworkKind, Point, PointAccess, PointDirection, PointOwner,
-            PointValueType, ProtocolId, QualitySemantics, ScalarType, TransportBinding,
-            TransportKind, UnitDimension,
+            Device, DeviceOrigin, DriverInstance, Network, NetworkConfiguration, NetworkKind,
+            Point, PointAccess, PointDirection, PointValueType, ProtocolId, QualitySemantics,
+            ScalarType, TransportBinding, TransportKind, UnitDimension,
         };
 
         let port = BacnetNetworkPort {
