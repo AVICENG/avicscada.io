@@ -929,6 +929,9 @@ impl BacnetEventNotificationOutbox {
         if intent.notification_class_instance != notification_class.id.instance {
             return Err(BacnetEventError::MissingNotificationClass);
         }
+        if intent.enrollment_instance > BACNET_MAX_OBJECT_INSTANCE {
+            return Err(BacnetEventError::InvalidTransitionIntent);
+        }
         let state_matches_transition = matches!(
             (intent.state, intent.transition),
             (BacnetEventState::Offnormal, BacnetEventTransition::ToOffnormal)
@@ -1117,6 +1120,8 @@ impl BacnetEventNotificationOutbox {
             || self.deliveries.iter().any(|(id, item)| {
             *id == 0
                 || *id != item.delivery_id
+                || item.intent.enrollment_instance > BACNET_MAX_OBJECT_INSTANCE
+                || item.intent.notification_class_instance > BACNET_MAX_OBJECT_INSTANCE
                 || item.attempt == 0 && (item.lease_generation != 0 || item.lease_until_monotonic_ms.is_some())
                 || u64::from(item.attempt) != item.lease_generation
                 || item.recipient.validate().is_err()
@@ -2229,6 +2234,52 @@ mod tests {
         let delivery = outbox.deliveries.get_mut(&id).unwrap();
         delivery.completed = true;
         assert_eq!(outbox.validate(), Err(BacnetEventError::InvalidDescriptor));
+    }
+
+    #[test]
+    fn event_notification_outbox_rejects_out_of_range_object_identifiers() {
+        let class = notification_class(7);
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let intent = BacnetEventTransitionIntent {
+            enrollment_instance: BACNET_MAX_OBJECT_INSTANCE + 1,
+            notification_class_instance: class.id.instance,
+            state: BacnetEventState::Offnormal,
+            transition: BacnetEventTransition::ToOffnormal,
+            priority: class.priority_for(BacnetEventTransition::ToOffnormal),
+            acknowledgement_required: class
+                .acknowledgement_required_for(BacnetEventTransition::ToOffnormal),
+            notify_type: BacnetNotifyType::Alarm,
+            observed_monotonic_ms: 1,
+        };
+        assert_eq!(
+            outbox.enqueue_transition(intent, &class, 0, 0),
+            Err(BacnetEventError::InvalidTransitionIntent)
+        );
+
+        let mut corrupt = BacnetEventNotificationOutbox::default();
+        corrupt.next_delivery_id = 1;
+        corrupt.deliveries.insert(
+            1,
+            BacnetEventNotificationDelivery {
+                delivery_id: 1,
+                intent: BacnetEventTransitionIntent {
+                    enrollment_instance: 1,
+                    notification_class_instance: BACNET_MAX_OBJECT_INSTANCE + 1,
+                    state: BacnetEventState::Offnormal,
+                    transition: BacnetEventTransition::ToOffnormal,
+                    priority: 1,
+                    acknowledgement_required: false,
+                    notify_type: BacnetNotifyType::Alarm,
+                    observed_monotonic_ms: 1,
+                },
+                recipient: class.recipients[0].clone(),
+                attempt: 0,
+                lease_generation: 0,
+                lease_until_monotonic_ms: None,
+                completed: false,
+            },
+        );
+        assert_eq!(corrupt.validate(), Err(BacnetEventError::InvalidDescriptor));
     }
 
     #[test]
