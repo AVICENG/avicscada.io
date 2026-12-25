@@ -1762,7 +1762,21 @@ mod tests {
                 ack_required_mask: 0b111,
                 recipients: vec![],
                 folder_id: None,
-                descriptor: serde_json::json!({"id":{"object_type":15,"instance":7}}),
+                descriptor: serde_json::json!({
+                    "id": {"object_type": 15, "instance": 7},
+                    "object_name": "Plant Alarms",
+                    "description": "Alarm class",
+                    "revision": 1,
+                    "priorities": [1, 2, 3],
+                    "ack_required_mask": 7,
+                    "recipients": [],
+                    "folder_id": null,
+                    "component": {
+                        "station_id": "station-a",
+                        "component_id": "notification_class_7",
+                        "generation": 1
+                    }
+                }),
             });
         owner
             .bacnet_event_enrollments
