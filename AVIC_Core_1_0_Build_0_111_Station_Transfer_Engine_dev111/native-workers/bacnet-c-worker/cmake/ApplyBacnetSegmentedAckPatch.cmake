@@ -15,6 +15,7 @@ if(NOT _avic_h_content MATCHES "AVIC_SEGMENTED_ACK_REASSEMBLY")
 #include "bacnet/npdu.h"
 #include "bacnet/datalink/datalink.h"
 #include <string.h>
+#include <time.h>
 ]=])
   if(NOT _avic_h_content MATCHES "#include \"bacnet/datalink/datalink.h\"")
     string(REPLACE "#include \"bacnet/basic/tsm/tsm.h\"" "${_avic_h_includes_new}" _avic_h_content "${_avic_h_content}")
@@ -39,6 +40,7 @@ typedef struct {
     uint8_t window_size;
     uint8_t segments_in_window;
     size_t length;
+    time_t last_activity;
     uint8_t data[AVIC_SEGMENTED_ACK_MAX_BYTES];
 } AVIC_SEGMENTED_ACK_STATE;
 #define AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS 16u
@@ -130,6 +132,7 @@ static int avic_segmented_ack_append(
     uint8_t window_size = proposed_window;
     AVIC_SEGMENTED_ACK_STATE *state = NULL;
     size_t free_slot = AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS;
+    time_t now = time(NULL);
     if (!source || !complete_data || !complete_length ||
         !complete_service_choice || (segment_length > 0u && !segment_data)) {
         return -1;
@@ -142,6 +145,11 @@ static int avic_segmented_ack_append(
      * transaction isolated so interleaved ComplexACKs cannot corrupt data. */
     for (size_t i = 0u; i < AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS; ++i) {
         AVIC_SEGMENTED_ACK_STATE *candidate = &Avic_Segmented_Acks[i];
+        if (candidate->active && now != (time_t)-1 &&
+            candidate->last_activity != (time_t)-1 &&
+            now > candidate->last_activity && now - candidate->last_activity > 30) {
+            memset(candidate, 0, sizeof(*candidate));
+        }
         if (candidate->active && candidate->invoke_id == invoke_id &&
             avic_segment_source_equal(&candidate->source, source)) {
             state = candidate;
@@ -166,6 +174,7 @@ static int avic_segmented_ack_append(
         state->window_size = window_size;
         Avic_Segmented_Ack_Completed_Slot = (int)free_slot;
     }
+    state->last_activity = now;
     if (state->service_choice != service_choice) {
         (void)avic_send_segment_ack(source, invoke_id,
             (uint8_t)(state->expected_sequence - 1u), state->window_size, true);
