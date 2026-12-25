@@ -147,11 +147,13 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
         if (width_status != AVIC_BACNET_COV_APDU_OK) return width_status;
     }
 
-    /* The pinned bacnet-stack decoder already skips an omitted optional
-     * Issue_Confirmed_Notifications [2] field and continues with lifetime [3].
-     * Its legacy cancellation flag treats any omission as cancellation, so
-     * the Station corrects that flag below using both optional-field presences.
-     * The original wire request remains unchanged for typed decoding. */
+    /* Niagara's SubscribeCOV and SubscribeCOVProperty decoders require
+     * Issue_Confirmed_Notifications [2] whenever lifetime [3] is supplied.
+     * Omission of both optional fields is the cancellation form. Reject the
+     * [3]-without-[2] form instead of accepting a non-Niagara subscription. */
+    if (!has_confirmed_notifications && has_lifetime) {
+        return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+    }
 
     if (kind == AVIC_BACNET_COV_SUBSCRIBE_OBJECT) {
         consumed = cov_subscribe_decode_service_request(
@@ -162,13 +164,6 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     }
     if (consumed <= 0) {
         return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
-    }
-    /* The upstream decoder marks Property cancellation whenever tag [2] is
-     * absent. In Niagara-compatible SubscribeCOVProperty handling, omission
-     * of tag [2] alone is not cancellation when lifetime tag [3] is present. */
-    if (kind == AVIC_BACNET_COV_SUBSCRIBE_PROPERTY) {
-        decoded.cancellationRequest =
-            !has_confirmed_notifications && !has_lifetime;
     }
     if ((size_t)consumed != service_length) {
         return AVIC_BACNET_COV_APDU_TRAILING_DATA;
