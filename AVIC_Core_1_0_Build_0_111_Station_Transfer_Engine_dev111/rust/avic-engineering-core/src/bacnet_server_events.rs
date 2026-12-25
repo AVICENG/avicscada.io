@@ -227,6 +227,15 @@ pub enum BacnetEventParameters {
         setpoint: f64,
         error_limit: f64,
     },
+    /// Lossless Niagara FloatingLimit representation. The legacy scalar
+    /// variant above remains readable for older Station snapshots.
+    FloatingLimitSetpoint {
+        time_delay_seconds: u32,
+        setpoint_reference: BacnetEventDeviceObjectPropertyReference,
+        low_diff_limit: f64,
+        high_diff_limit: f64,
+        deadband: f64,
+    },
 }
 
 impl BacnetEventParameters {
@@ -311,6 +320,29 @@ impl BacnetEventParameters {
                     && *error_limit >= 0.0
             }
             (
+                BacnetEventType::FloatingLimit,
+                Self::FloatingLimitSetpoint {
+                    setpoint_reference,
+                    low_diff_limit,
+                    high_diff_limit,
+                    deadband,
+                    ..
+                },
+            ) => {
+                setpoint_reference.object.instance <= BACNET_MAX_OBJECT_INSTANCE
+                    && setpoint_reference.object.object_type <= BACNET_MAX_OBJECT_TYPE
+                    && setpoint_reference.property_identifier <= BACNET_MAX_PROPERTY_IDENTIFIER
+                    && setpoint_reference.device_instance.is_none_or(|instance| {
+                        instance <= BACNET_MAX_OBJECT_INSTANCE
+                    })
+                    && low_diff_limit.is_finite()
+                    && high_diff_limit.is_finite()
+                    && deadband.is_finite()
+                    && *low_diff_limit >= 0.0
+                    && *high_diff_limit >= 0.0
+                    && *deadband >= 0.0
+            }
+            (
                 BacnetEventType::CommandFailure
                 | BacnetEventType::BufferReady
                 | BacnetEventType::AccessEvent
@@ -327,6 +359,16 @@ impl BacnetEventParameters {
             Err(BacnetEventError::EventParameterMismatch)
         }
     }
+}
+
+/// Niagara BBacnetDeviceObjectPropertyReference used by FloatingLimit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventDeviceObjectPropertyReference {
+    pub object: BacnetObjectId,
+    pub property_identifier: u32,
+    pub array_index: Option<u32>,
+    pub device_instance: Option<u32>,
 }
 
 /// BACnet Property_Reference for the monitored source object.
