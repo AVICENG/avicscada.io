@@ -1349,6 +1349,39 @@ mod tests {
     }
 
     #[test]
+    fn schedule_creator_matches_niagara_initial_property_ids_and_order() {
+        let contract = creator_property_contract(17).unwrap();
+
+        // Niagara BScheduleCreator infers the schedule value type from
+        // Present_Value (85) / Schedule_Default (174), then Weekly_Schedule
+        // (123), Exception_Schedule (38), and target references (54).
+        // Priority_For_Writing is 88, not 85.
+        assert_eq!(
+            contract.supported_initial_values,
+            &[77, 32, 123, 38, 54, 88, 81, 28, 85, 174]
+        );
+        assert_eq!(
+            contract.supported_properties,
+            &[75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174]
+        );
+
+        // Niagara exposes these as readable properties but does not accept
+        // them as CreateObject initial values.
+        assert_eq!(
+            validate_creator_initial_values(17, &[111]),
+            Err((BacnetObjectLifecycleError::InitialValueNotSupported, 1))
+        );
+        assert_eq!(
+            validate_creator_initial_values(17, &[103]),
+            Err((BacnetObjectLifecycleError::InitialValueNotSupported, 1))
+        );
+        assert_eq!(
+            validate_creator_initial_values(17, &[85, 88, 123, 38, 54, 174]),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn schedule_creator_commits_typed_station_binding_and_object_list() {
         let mut model = device();
         let id = create_schedule_object(
