@@ -234,6 +234,58 @@ static void assert_failure_event(uint64_t delivery_id, uint8_t invoke_id,
     assert(avic_bacnet_cov_transport_take_event(&event) == 0);
 }
 
+
+static uint8_t captured_apdu[2048];
+static unsigned captured_apdu_length;
+static int captured_send_count;
+
+static int capture_network_layer_send(
+    BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
+    uint8_t *apdu, unsigned apdu_length)
+{
+    assert(destination != NULL);
+    assert(npdu_data != NULL);
+    assert(apdu != NULL);
+    assert(apdu_length > 0u);
+    assert(apdu_length <= sizeof(captured_apdu));
+    memcpy(captured_apdu, apdu, apdu_length);
+    captured_apdu_length = apdu_length;
+    ++captured_send_count;
+    return (int)apdu_length;
+}
+
+static void test_network_layer_callback_receives_apdu_only(void)
+{
+    BACNET_PROPERTY_VALUE value;
+    BACNET_COV_DATA notification = make_notification(&value);
+    BACNET_ADDRESS destination = make_destination(47808u);
+    avic_bacnet_cov_transport_event_t event;
+
+    memset(captured_apdu, 0, sizeof(captured_apdu));
+    captured_apdu_length = 0u;
+    captured_send_count = 0;
+    avic_bacnet_cov_transport_reset();
+    datalink_set_send_callback(capture_network_layer_send);
+
+    assert(avic_bacnet_cov_transport_send(&destination,
+        MESSAGE_PRIORITY_NORMAL, 1, 7007u, &notification) == 1);
+    assert(captured_send_count == 1);
+    assert(captured_apdu_length >= 4u);
+    assert(captured_apdu[0] == PDU_TYPE_CONFIRMED_SERVICE_REQUEST);
+    assert(captured_apdu[2] != 0u);
+    assert(captured_apdu[3] == SERVICE_CONFIRMED_COV_NOTIFICATION);
+
+    avic_bacnet_cov_transport_simple_ack(&destination, captured_apdu[2]);
+    assert(avic_bacnet_cov_transport_take_event(&event) == 1);
+    assert(event.delivery_id == 7007u);
+    assert(event.invoke_id == captured_apdu[2]);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(avic_bacnet_cov_transport_take_event(&event) == 0);
+
+    datalink_set_send_callback(NULL);
+    avic_bacnet_cov_transport_reset();
+}
+
 static void test_unconfirmed_udp_delivery(void)
 {
     avic_bacnet_cov_transport_event_t event;
@@ -305,6 +357,7 @@ static void test_confirmed_error_reject_abort_udp_round_trips(void)
 int main(void)
 {
     initialize_stack();
+    test_network_layer_callback_receives_apdu_only();
     test_unconfirmed_udp_delivery();
     test_confirmed_simple_ack_udp_round_trip();
     test_confirmed_error_reject_abort_udp_round_trips();
