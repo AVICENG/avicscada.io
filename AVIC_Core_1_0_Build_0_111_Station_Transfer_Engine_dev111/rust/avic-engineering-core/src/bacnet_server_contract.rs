@@ -1569,6 +1569,7 @@ mod tests {
                     event_type: crate::bacnet_server_events::BacnetEventType::ChangeOfValue,
                     event_parameters:
                         crate::bacnet_server_events::BacnetEventParameters::ChangeOfValue {
+                            time_delay_seconds: 0,
                             increment: 0.5,
                         },
                     notification_class: BacnetObjectId {
@@ -1576,6 +1577,7 @@ mod tests {
                         instance: 1,
                     },
                     notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
+                    event_detection_enable: true,
                     event_enable_mask: 7,
                     folder_id: None,
                     revision: 1,
