@@ -1442,15 +1442,15 @@ static void test_router_route_lifetime_refresh_and_expiry(void)
     memset(&decoded, 0, sizeof(decoded));
     memset(&decoded_destination, 0, sizeof(decoded_destination));
     memset(&decoded_source, 0, sizeof(decoded_source));
-    int decoded_length = bacnet_npdu_decode(capture.last_npdu,
-        capture.last_npdu_length, &decoded_destination, &decoded_source,
+    int decoded_length = bacnet_npdu_decode(capture.npdu,
+        capture.npdu_length, &decoded_destination, &decoded_source,
         &decoded);
     assert(decoded_length > 0);
     assert(decoded.network_layer_message != 0u);
     assert(decoded.network_message_type ==
         NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
-    assert(capture.last_npdu[decoded_length] == 0x01u &&
-        capture.last_npdu[decoded_length + 1] == 0x2eu); /* DNET 302 */
+    assert(capture.npdu[decoded_length] == 0x01u &&
+        capture.npdu[decoded_length + 1] == 0x2eu); /* DNET 302 */
 }
 
 static void test_explicit_route_withdrawal_restarts_pending_discovery(void)
