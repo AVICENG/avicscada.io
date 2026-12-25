@@ -465,7 +465,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
       response.end(await readFile(path.join(webRoot, "tree.css")));
       return;
     }
-    const moduleMatch = url.pathname.match(/^\\/engineering-tree\\/([a-z0-9-]+\\.js)$/i);
+    const moduleMatch = url.pathname.match(/^\/engineering-tree\/([a-z0-9-]+\.js)$/i);
     if (moduleMatch) {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       response.end(await readFile(path.join(webRoot, moduleMatch[1])));
@@ -664,7 +664,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
       response.end(await readFile(path.join(webRoot, "tree.css")));
       return;
     }
-    const moduleMatch = url.pathname.match(/^\\/engineering-tree\\/([a-z0-9-]+\\.js)$/i);
+    const moduleMatch = url.pathname.match(/^\/engineering-tree\/([a-z0-9-]+\.js)$/i);
     if (moduleMatch) {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       response.end(await readFile(path.join(webRoot, moduleMatch[1])));
