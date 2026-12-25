@@ -40,10 +40,9 @@ typedef struct avic_mstp_dlmstp_port {
  * adapter selects a port before every synchronous stack operation, allowing
  * multiple independent MS/TP ports to be time-sliced by one worker thread.
  *
- * IMPORTANT: this adapter is not yet wired into main.c's shared IP/MS/TP
- * Network Layer dispatch. Multi-port MS/TP adapter support alone is not full
- * Niagara BACnet Network parity. The serial handle remains Supervisor-owned
- * and is never closed here. */
+ * The shared BACnet C Worker polls these sessions through its one Network
+ * Layer alongside an optional IP uplink. Each physical serial handle remains
+ * Supervisor-owned and is never closed here. */
 /* Caller provides a zero-initialized session object that remains at a stable
  * address until stop. Multiple session objects may be active in one worker. */
 avic_mstp_serial_status avic_mstp_dlmstp_port_start(
