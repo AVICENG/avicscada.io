@@ -11,8 +11,6 @@
 
 typedef struct {
     unsigned sends;
-    unsigned attempts;
-    int fail_sends;
     BACNET_ADDRESS destination;
     uint8_t npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
     uint16_t npdu_length;
@@ -20,6 +18,27 @@ typedef struct {
     uint8_t first_npdu[512];
     uint16_t first_npdu_length;
 } capture_t;
+
+typedef struct {
+    unsigned attempts;
+    unsigned sends;
+    int fail;
+} send_failure_capture_t;
+
+static int capture_send_with_failure(
+    void *context, const BACNET_ADDRESS *destination,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    send_failure_capture_t *capture = (send_failure_capture_t *)context;
+    assert(capture != NULL);
+    assert(destination != NULL);
+    assert(npdu != NULL);
+    (void)npdu_length;
+    capture->attempts++;
+    if (capture->fail) return 0;
+    capture->sends++;
+    return 1;
+}
 
 typedef struct {
     unsigned deliveries;
@@ -35,8 +54,6 @@ static int capture_send(
     assert(destination != NULL);
     assert(npdu != NULL);
     assert(npdu_length <= sizeof(capture->npdu));
-    capture->attempts++;
-    if (capture->fail_sends) return 0;
     if (capture->sends == 0u && npdu_length <= sizeof(capture->first_npdu)) {
         capture->first_destination = *destination;
         memcpy(capture->first_npdu, npdu, npdu_length);
@@ -267,7 +284,7 @@ static void test_local_apdu_is_delivered_with_ingress_network(void)
 static void test_failed_router_discovery_send_does_not_rate_limit_retry(void)
 {
     avic_bacnet_network_layer layer;
-    capture_t ip, mstp;
+    send_failure_capture_t ip, mstp;
     BACNET_ADDRESS destination;
     BACNET_NPDU_DATA data;
     const uint8_t apdu[] = { 0x10u, 0x20u };
@@ -276,13 +293,13 @@ static void test_failed_router_discovery_send_does_not_rate_limit_retry(void)
     memset(&mstp, 0, sizeof(mstp));
     memset(&destination, 0, sizeof(destination));
     memset(&data, 0, sizeof(data));
-    ip.fail_sends = 1;
-    mstp.fail_sends = 1;
+    ip.fail = 1;
+    mstp.fail = 1;
     avic_bacnet_network_layer_init(&layer, NULL, NULL);
     assert(avic_bacnet_network_layer_add_port(
-        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+        &layer, 100u, capture_send_with_failure, &ip) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_port(
-        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+        &layer, 200u, capture_send_with_failure, &mstp) == AVIC_BACNET_NETWORK_OK);
     destination.net = 300u;
     destination.len = 1u;
     destination.adr[0] = 9u;
@@ -299,8 +316,8 @@ static void test_failed_router_discovery_send_does_not_rate_limit_retry(void)
 
     /* Once a link recovers, the next application send must trigger discovery
      * immediately rather than being suppressed by a false rate-limit entry. */
-    ip.fail_sends = 0;
-    mstp.fail_sends = 0;
+    ip.fail = 0;
+    mstp.fail = 0;
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 2u);
