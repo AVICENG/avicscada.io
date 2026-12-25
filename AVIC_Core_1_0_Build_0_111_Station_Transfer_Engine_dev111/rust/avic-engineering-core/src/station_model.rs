@@ -2255,6 +2255,16 @@ mod tests {
                 if id == "event_enrollment_3"
         ));
 
+        let mut invalid_monitored_object_type = document.clone();
+        invalid_monitored_object_type.stations[0].bacnet_event_enrollments[0]
+            .monitored_object.object_type =
+            crate::bacnet_server_events::BACNET_MAX_OBJECT_TYPE + 1;
+        assert!(matches!(
+            validate_station_document(&invalid_monitored_object_type),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
         // Object_Property_Reference (78) must resolve to the actual
         // Station Point's BACnet ProxyExt binding.
         let mut unresolved_reference = document.clone();
