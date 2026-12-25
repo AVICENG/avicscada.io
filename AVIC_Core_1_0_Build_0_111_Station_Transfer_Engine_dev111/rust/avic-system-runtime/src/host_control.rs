@@ -10906,6 +10906,7 @@ mod tests {
             HostControlOperation::TimeSynchronizeBacnetDevice { .. }
         ));
         let change_ids = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
             "version": HOST_CONTROL_MUTATION_VERSION,
             "request_id": "change-device-id-01",
             "operation": "change_bacnet_device_ids",

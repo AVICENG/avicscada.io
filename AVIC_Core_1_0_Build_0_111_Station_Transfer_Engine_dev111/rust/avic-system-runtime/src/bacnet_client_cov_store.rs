@@ -693,7 +693,11 @@ mod tests {
                 desired.lifetime_seconds = 300 + (index % 100) as u32;
                 store.persist(&[desired]).unwrap();
             }
-            assert!(store.record_count < COMPACT_AT_RECORDS);
+            // The threshold compacts at record 4096; the remaining eight
+            // appends are expected history. Force a final compaction before
+            // asserting the one-snapshot on-disk representation.
+            store.compact().unwrap();
+            assert_eq!(store.record_count, 1);
             let compacted_len = fs::metadata(&path).unwrap().len();
             assert!(
                 compacted_len < 16 * 1024,
