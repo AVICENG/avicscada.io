@@ -1547,18 +1547,15 @@ static int start_stack(worker_t *w) {
         memcpy(station_source.mac, local_address.mac,
             local_address.mac_len);
     } else {
+        /* The first MS/TP port supplies the Station's local source identity.
+         * Its MAC may be in the slave range (128..254); the port parser has
+         * already validated the configured node role and reserved addresses. */
         const uint8_t station_mac = w->mstp_ports[0].session.config.station_mac;
-        if (station_mac > 127u) return 0;
         station_source.net = w->mstp_ports[0].network_number;
         station_source.len = 1u;
         station_source.mac_len = 1u;
         station_source.adr[0] = station_mac;
         station_source.mac[0] = station_mac;
-    }
-    if (avic_bacnet_network_layer_set_source_address(
-            &w->network_layer, &station_source) != AVIC_BACNET_NETWORK_OK) {
-        worker_cleanup_ip_datalink(w);
-        return 0;
     }
     for (size_t i = 0u; i < w->mstp_port_count; ++i) {
         mstp_runtime_port_t *port = &w->mstp_ports[i];
@@ -1593,6 +1590,22 @@ static int start_stack(worker_t *w) {
             memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
             return 0;
         }
+    }
+    /* All direct networks must be registered before selecting the local
+     * source network; set_source_address validates that the network exists. */
+    if (avic_bacnet_network_layer_set_source_address(
+            &w->network_layer, &station_source) != AVIC_BACNET_NETWORK_OK) {
+        for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+            if (w->mstp_ports[i].started) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[i].session, w->generation);
+                w->mstp_ports[i].started = 0;
+            }
+        }
+        worker_cleanup_ip_datalink(w);
+        memset(&w->network_layer, 0, sizeof(w->network_layer));
+        memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+        return 0;
     }
     for (size_t i = 0u; i < w->network_layer.port_count; ++i) {
         uint16_t network_number = w->network_layer.ports[i].network_number;
