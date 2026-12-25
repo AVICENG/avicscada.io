@@ -2780,7 +2780,6 @@ impl WorkerSupervisor {
                     typed,
                 )
             }
-            ProtocolWrite::Modbus { .. } => return Err(invalid()),
         };
         if device_instance > 4_194_302
             || object_instance > 4_194_302
