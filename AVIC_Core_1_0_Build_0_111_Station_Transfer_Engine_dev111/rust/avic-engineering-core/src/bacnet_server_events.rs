@@ -989,7 +989,7 @@ impl BacnetEventNotificationOutbox {
         }
         if item
             .lease_until_monotonic_ms
-            .is_none_or(|deadline| deadline < now_monotonic_ms)
+            .is_none_or(|deadline| deadline <= now_monotonic_ms)
         {
             return Err(BacnetEventError::DeliveryLeaseExpired);
         }
@@ -1012,7 +1012,7 @@ impl BacnetEventNotificationOutbox {
         }
         if item
             .lease_until_monotonic_ms
-            .is_none_or(|deadline| deadline < now_monotonic_ms)
+            .is_none_or(|deadline| deadline <= now_monotonic_ms)
         {
             return Err(BacnetEventError::DeliveryLeaseExpired);
         }
@@ -1870,6 +1870,45 @@ mod tests {
             serde_json::from_slice(&encoded).unwrap();
         assert_eq!(recovered, outbox);
     }
+    #[test]
+    fn event_notification_outbox_expires_leases_at_the_exact_deadline() {
+        let class = notification_class(5);
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(class.clone()).unwrap();
+        let intent = BacnetEventRuntimeState::default()
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 1)
+            .unwrap()
+            .unwrap();
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let id = outbox.enqueue_transition(intent, &class, 0, 720).unwrap()[0];
+        let first = outbox.claim_next(100, 50).unwrap().unwrap();
+        assert_eq!(first.delivery_id, id);
+        assert_eq!(first.lease_until_monotonic_ms, Some(150));
+
+        // claim_next considers deadline == now expired; settlement must use
+        // the same half-open lease interval [start, deadline).
+        assert_eq!(
+            outbox.complete(id, 150),
+            Err(BacnetEventError::DeliveryLeaseExpired)
+        );
+        assert_eq!(
+            outbox.fail(id, 150),
+            Err(BacnetEventError::DeliveryLeaseExpired)
+        );
+        let retry = outbox.claim_next(150, 50).unwrap().unwrap();
+        assert_eq!(retry.delivery_id, id);
+        assert_eq!(retry.attempt, 2);
+        outbox.complete(id, 199).unwrap();
+    }
+
     #[test]
     fn event_runtime_applies_niagara_time_delay_and_separates_detection_from_notification() {
         let mut classes = BacnetNotificationClassTable::default();
