@@ -388,19 +388,18 @@ impl BacnetEventParameters {
             ) => {
                 list_of_life_safety_alarm_values.len() <= MAX_STATE_VALUES
                     && list_of_alarm_values.len() <= MAX_STATE_VALUES
-                    && list_of_life_safety_alarm_values.iter().all(|value| *value <= 65_535)
+                    && list_of_life_safety_alarm_values
+                        .iter()
+                        .all(|value| *value <= 65_535)
                     && list_of_alarm_values.iter().all(|value| *value <= 65_535)
                     && mode_property_reference.object.instance <= BACNET_MAX_OBJECT_INSTANCE
                     && mode_property_reference.object.object_type <= BACNET_MAX_OBJECT_TYPE
                     && mode_property_reference.property_identifier <= BACNET_MAX_PROPERTY_IDENTIFIER
-                    && mode_property_reference.device_instance.is_none_or(|instance| {
-                        instance <= BACNET_MAX_OBJECT_INSTANCE
-                    })
+                    && mode_property_reference
+                        .device_instance
+                        .is_none_or(|instance| instance <= BACNET_MAX_OBJECT_INSTANCE)
             }
-            (
-                BacnetEventType::BufferReady,
-                Self::BufferReady { .. },
-            ) => true,
+            (BacnetEventType::BufferReady, Self::BufferReady { .. }) => true,
             (
                 BacnetEventType::CommandFailure,
                 Self::CommandFailure {
@@ -412,9 +411,9 @@ impl BacnetEventParameters {
                     && feedback_property_reference.object.object_type <= BACNET_MAX_OBJECT_TYPE
                     && feedback_property_reference.property_identifier
                         <= BACNET_MAX_PROPERTY_IDENTIFIER
-                    && feedback_property_reference.device_instance.is_none_or(|instance| {
-                        instance <= BACNET_MAX_OBJECT_INSTANCE
-                    })
+                    && feedback_property_reference
+                        .device_instance
+                        .is_none_or(|instance| instance <= BACNET_MAX_OBJECT_INSTANCE)
             }
             (
                 BacnetEventType::ChangeOfCharacterString,
@@ -442,8 +441,7 @@ impl BacnetEventParameters {
             ) => {
                 let valid_bits = |unused_bits: u8, bytes: &[u8]| {
                     unused_bits <= 7
-                        && (bytes.is_empty()
-                            && unused_bits == 0
+                        && (bytes.is_empty() && unused_bits == 0
                             || !bytes.is_empty()
                                 && (unused_bits == 0
                                     || bytes.last().is_some_and(|last| {
@@ -452,9 +450,9 @@ impl BacnetEventParameters {
                 };
                 valid_bits(*bitmask_unused_bits, bitmask)
                     && list_of_bitstring_values.len() <= MAX_STATE_VALUES
-                    && list_of_bitstring_values.iter().all(|value| {
-                        valid_bits(value.unused_bits, &value.bytes)
-                    })
+                    && list_of_bitstring_values
+                        .iter()
+                        .all(|value| valid_bits(value.unused_bits, &value.bytes))
             }
             (BacnetEventType::ChangeOfValue, Self::ChangeOfValue { increment, .. }) => {
                 increment.is_finite() && *increment >= 0.0
@@ -469,13 +467,12 @@ impl BacnetEventParameters {
             ) => {
                 *unused_bits <= 7
                     && bitmask.len() <= 32
-                    && (bitmask.is_empty()
-                        && *unused_bits == 0
+                    && (bitmask.is_empty() && *unused_bits == 0
                         || !bitmask.is_empty()
                             && (*unused_bits == 0
-                                || bitmask.last().is_some_and(|last| {
-                                    last & ((1u8 << *unused_bits) - 1) == 0
-                                })))
+                                || bitmask
+                                    .last()
+                                    .is_some_and(|last| last & ((1u8 << *unused_bits) - 1) == 0)))
             }
             (
                 BacnetEventType::ChangeOfState,
@@ -487,7 +484,11 @@ impl BacnetEventParameters {
             ) => {
                 let legacy_valid = !monitored_states.is_empty()
                     && monitored_states.len() <= MAX_STATE_VALUES
-                    && monitored_states.iter().copied().collect::<BTreeSet<_>>().len()
+                    && monitored_states
+                        .iter()
+                        .copied()
+                        .collect::<BTreeSet<_>>()
+                        .len()
                         == monitored_states.len();
                 let typed_valid = property_states.len() <= MAX_STATE_VALUES
                     && property_states
@@ -496,12 +497,18 @@ impl BacnetEventParameters {
                         .collect::<BTreeSet<_>>()
                         .len()
                         == property_states.len()
-                    && property_states.iter().all(|state| match (&state.choice, &state.value) {
-                        (0, BacnetEventPropertyStateValue::Boolean(_)) => true,
-                        (11, BacnetEventPropertyStateValue::Unsigned(_)) => true,
-                        (1..=40, BacnetEventPropertyStateValue::Enumerated(_)) if state.choice != 11 => true,
-                        _ => false,
-                    });
+                    && property_states
+                        .iter()
+                        .all(|state| match (&state.choice, &state.value) {
+                            (0, BacnetEventPropertyStateValue::Boolean(_)) => true,
+                            (11, BacnetEventPropertyStateValue::Unsigned(_)) => true,
+                            (1..=40, BacnetEventPropertyStateValue::Enumerated(_))
+                                if state.choice != 11 =>
+                            {
+                                true
+                            }
+                            _ => false,
+                        });
                 legacy_valid || typed_valid
             }
             (
@@ -548,9 +555,9 @@ impl BacnetEventParameters {
                 setpoint_reference.object.instance <= BACNET_MAX_OBJECT_INSTANCE
                     && setpoint_reference.object.object_type <= BACNET_MAX_OBJECT_TYPE
                     && setpoint_reference.property_identifier <= BACNET_MAX_PROPERTY_IDENTIFIER
-                    && setpoint_reference.device_instance.is_none_or(|instance| {
-                        instance <= BACNET_MAX_OBJECT_INSTANCE
-                    })
+                    && setpoint_reference
+                        .device_instance
+                        .is_none_or(|instance| instance <= BACNET_MAX_OBJECT_INSTANCE)
                     && low_diff_limit.is_finite()
                     && high_diff_limit.is_finite()
                     && deadband.is_finite()
@@ -984,8 +991,7 @@ mod tests {
 
         let mut invalid = parameters.clone();
         if let BacnetEventParameters::FloatingLimitSetpoint {
-            setpoint_reference,
-            ..
+            setpoint_reference, ..
         } = &mut invalid
         {
             setpoint_reference.property_identifier = BACNET_MAX_PROPERTY_IDENTIFIER + 1;
@@ -1050,7 +1056,10 @@ mod tests {
             notification_threshold: 32,
             previous_notification_count: 7,
         };
-        assert_eq!(buffer_ready.validate_for(BacnetEventType::BufferReady), Ok(()));
+        assert_eq!(
+            buffer_ready.validate_for(BacnetEventType::BufferReady),
+            Ok(())
+        );
         assert_eq!(
             serde_json::from_str::<BacnetEventParameters>(
                 &serde_json::to_string(&buffer_ready).unwrap()
@@ -1064,7 +1073,10 @@ mod tests {
             low_limit: 256,
             high_limit: 512,
         };
-        assert_eq!(unsigned_range.validate_for(BacnetEventType::UnsignedRange), Ok(()));
+        assert_eq!(
+            unsigned_range.validate_for(BacnetEventType::UnsignedRange),
+            Ok(())
+        );
         let invalid = BacnetEventParameters::UnsignedRange {
             time_delay_seconds: 4,
             low_limit: 513,
@@ -1204,13 +1216,15 @@ mod tests {
     #[test]
     fn change_of_state_preserves_property_state_choice_and_legacy_snapshots() {
         let legacy: BacnetEventParameters =
-            serde_json::from_str(r#"{"kind":"change_of_state","monitored_states":[1,2]}"#)
-                .unwrap();
-        assert_eq!(legacy, BacnetEventParameters::ChangeOfState {
-            time_delay_seconds: 0,
-            monitored_states: vec![1, 2],
-            property_states: Vec::new(),
-        });
+            serde_json::from_str(r#"{"kind":"change_of_state","monitored_states":[1,2]}"#).unwrap();
+        assert_eq!(
+            legacy,
+            BacnetEventParameters::ChangeOfState {
+                time_delay_seconds: 0,
+                monitored_states: vec![1, 2],
+                property_states: Vec::new(),
+            }
+        );
         let typed = BacnetEventParameters::ChangeOfState {
             time_delay_seconds: 12,
             monitored_states: Vec::new(),
@@ -1235,7 +1249,10 @@ mod tests {
         };
         assert_eq!(typed.validate_for(BacnetEventType::ChangeOfState), Ok(()));
         let encoded = serde_json::to_string(&typed).unwrap();
-        assert_eq!(serde_json::from_str::<BacnetEventParameters>(&encoded).unwrap(), typed);
+        assert_eq!(
+            serde_json::from_str::<BacnetEventParameters>(&encoded).unwrap(),
+            typed
+        );
 
         let duplicate = BacnetEventParameters::ChangeOfState {
             time_delay_seconds: 0,
@@ -1295,27 +1312,24 @@ mod tests {
         normal_only.transitions_mask = BacnetEventTransition::ToNormal.mask();
         descriptor.recipients.push(normal_only);
 
-        assert_eq!(descriptor.priority_for(BacnetEventTransition::ToOffnormal), 4);
+        assert_eq!(
+            descriptor.priority_for(BacnetEventTransition::ToOffnormal),
+            4
+        );
         assert_eq!(descriptor.priority_for(BacnetEventTransition::ToFault), 9);
         assert_eq!(descriptor.priority_for(BacnetEventTransition::ToNormal), 15);
         assert!(descriptor.acknowledgement_required_for(BacnetEventTransition::ToOffnormal));
         assert!(!descriptor.acknowledgement_required_for(BacnetEventTransition::ToFault));
         assert!(descriptor.acknowledgement_required_for(BacnetEventTransition::ToNormal));
 
-        let recipients = descriptor.recipients_for_transition_at(
-            0,
-            12 * 60,
-            BacnetEventTransition::ToOffnormal,
-        );
+        let recipients =
+            descriptor.recipients_for_transition_at(0, 12 * 60, BacnetEventTransition::ToOffnormal);
         assert_eq!(recipients.len(), 1);
         assert_eq!(recipients[0].process_identifier, 7);
         assert!(recipients[0].issue_confirmed_notifications);
 
-        let normal_recipients = descriptor.recipients_for_transition_at(
-            0,
-            12 * 60,
-            BacnetEventTransition::ToNormal,
-        );
+        let normal_recipients =
+            descriptor.recipients_for_transition_at(0, 12 * 60, BacnetEventTransition::ToNormal);
         assert_eq!(normal_recipients.len(), 2);
     }
 
@@ -1513,5 +1527,4 @@ mod tests {
         assert!(recipient.accepts_at(2, 0, BacnetEventTransition::ToOffnormal));
         assert!(!recipient.accepts_at(2, 7 * 60 + 59, BacnetEventTransition::ToOffnormal));
     }
-
 }
