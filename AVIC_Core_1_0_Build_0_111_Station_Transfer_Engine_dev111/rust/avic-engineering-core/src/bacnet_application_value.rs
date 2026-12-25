@@ -149,9 +149,9 @@ fn decode_one(
     }
     // In BACnet Event_Parameter ChangeOfState, PropertyStates is a
     // CHOICE list nested at [1][1]. Its Boolean alternative (choice 0) stores
-    // the value in LVT rather than a length-prefixed payload. Interpret that
-    // one schema-known position here; elsewhere context tag 0 remains an
-    // ordinary length-prefixed value (for example timeDelay).
+    // the value in LVT rather than a length-prefixed payload. The outer [1]
+    // may first contain Time_Delay [0] as an ordinary unsigned value; do not
+    // apply the Boolean rule until the inner PropertyStates [1] is open.
     if context && property_state_boolean && tag_number == 0 && lvt <= 1 {
         return Ok((
             BacnetApplicationValue::ContextPrimitive {
