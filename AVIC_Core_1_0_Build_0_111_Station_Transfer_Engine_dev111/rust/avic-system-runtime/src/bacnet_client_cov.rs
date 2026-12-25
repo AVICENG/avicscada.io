@@ -209,6 +209,8 @@ impl CovRegistry {
         self.subscribe_with_increment(key, confirmed, lifetime, None, now, generation, epoch)
     }
 
+    // Keep the full COV identity and fencing tuple explicit at this Station boundary.
+    #[allow(clippy::too_many_arguments)]
     pub fn subscribe_with_increment(
         &mut self,
         key: CovKey,
