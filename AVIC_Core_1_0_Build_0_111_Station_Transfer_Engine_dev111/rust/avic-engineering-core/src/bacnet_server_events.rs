@@ -850,6 +850,7 @@ pub enum BacnetEventError {
     NotificationClassInUse,
     DeliveryIdExhausted,
     DeliveryAttemptExhausted,
+    DeliveryLeaseExhausted,
     UnknownDelivery,
     DeliveryLeaseExpired,
     StaleDeliveryLease,
@@ -994,16 +995,27 @@ impl BacnetEventNotificationOutbox {
         }) else {
             return Ok(None);
         };
-        let item = self.deliveries.get_mut(&id).expect("selected delivery exists");
-        item.attempt = item
+        let item = self
+            .deliveries
+            .get_mut(&id)
+            .ok_or(BacnetEventError::UnknownDelivery)?;
+        // Calculate every fallible counter/deadline before mutating the
+        // delivery. A generation or clock overflow must not consume an
+        // attempt while leaving the lease unissued.
+        let next_attempt = item
             .attempt
             .checked_add(1)
             .ok_or(BacnetEventError::DeliveryAttemptExhausted)?;
-        item.lease_generation = item.lease_generation
+        let next_lease_generation = item
+            .lease_generation
             .checked_add(1)
             .ok_or(BacnetEventError::DeliveryAttemptExhausted)?;
-        item.lease_until_monotonic_ms =
-            Some(now_monotonic_ms.saturating_add(lease_ms));
+        let lease_until = now_monotonic_ms
+            .checked_add(lease_ms)
+            .ok_or(BacnetEventError::DeliveryLeaseExhausted)?;
+        item.attempt = next_attempt;
+        item.lease_generation = next_lease_generation;
+        item.lease_until_monotonic_ms = Some(lease_until);
         Ok(Some(item.clone()))
     }
 
@@ -2018,6 +2030,62 @@ mod tests {
             Err(BacnetEventError::InvalidScheduleTime)
         );
         assert_eq!(outbox.pending_len(), 0);
+    }
+
+    #[test]
+    fn event_notification_outbox_claim_is_atomic_on_counter_and_clock_overflow() {
+        let class = notification_class(5);
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(class.clone()).unwrap();
+        let intent = BacnetEventRuntimeState::default()
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 1)
+            .unwrap()
+            .unwrap();
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let id = outbox.enqueue_transition(intent, &class, 0, 720).unwrap()[0];
+
+        let delivery = outbox.deliveries.get_mut(&id).unwrap();
+        delivery.attempt = u32::MAX;
+        delivery.lease_generation = 7;
+        assert_eq!(
+            outbox.claim_next(100, 50),
+            Err(BacnetEventError::DeliveryAttemptExhausted)
+        );
+        let delivery = outbox.deliveries.get(&id).unwrap();
+        assert_eq!(delivery.attempt, u32::MAX);
+        assert_eq!(delivery.lease_generation, 7);
+        assert_eq!(delivery.lease_until_monotonic_ms, None);
+
+        let delivery = outbox.deliveries.get_mut(&id).unwrap();
+        delivery.attempt = 1;
+        delivery.lease_generation = u64::MAX;
+        assert_eq!(
+            outbox.claim_next(100, 50),
+            Err(BacnetEventError::DeliveryAttemptExhausted)
+        );
+        let delivery = outbox.deliveries.get(&id).unwrap();
+        assert_eq!(delivery.attempt, 1);
+        assert_eq!(delivery.lease_generation, u64::MAX);
+        assert_eq!(delivery.lease_until_monotonic_ms, None);
+
+        let delivery = outbox.deliveries.get_mut(&id).unwrap();
+        delivery.lease_generation = 2;
+        assert_eq!(
+            outbox.claim_next(u64::MAX - 10, 50),
+            Err(BacnetEventError::DeliveryLeaseExhausted)
+        );
+        let delivery = outbox.deliveries.get(&id).unwrap();
+        assert_eq!(delivery.attempt, 1);
+        assert_eq!(delivery.lease_generation, 2);
+        assert_eq!(delivery.lease_until_monotonic_ms, None);
     }
 
     #[test]
