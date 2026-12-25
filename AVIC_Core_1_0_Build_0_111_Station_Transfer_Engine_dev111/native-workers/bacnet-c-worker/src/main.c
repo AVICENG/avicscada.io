@@ -259,9 +259,10 @@ static uint16_t worker_datalink_receive(
     return 0u;
 }
 
+/* bacnet-stack datalink_send_pdu supplies an encoded NPDU, not an APDU. */
 static int bacnet_station_network_send(
     BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
-    uint8_t *apdu, unsigned apdu_length)
+    uint8_t *npdu, unsigned npdu_length)
 {
     if (active_network_worker == NULL || npdu_data == NULL ||
         !worker_age_router_table(active_network_worker))
@@ -270,11 +271,11 @@ static int bacnet_station_network_send(
         return avic_bacnet_network_layer_send_npdu_from_network(
             &active_network_worker->network_layer,
             active_receive_network, destination, npdu_data,
-            apdu, apdu_length);
+            npdu, npdu_length);
     }
     return avic_bacnet_network_layer_send_npdu(
         &active_network_worker->network_layer,
-        destination, npdu_data, apdu, apdu_length);
+        destination, npdu_data, npdu, npdu_length);
 }
 
 

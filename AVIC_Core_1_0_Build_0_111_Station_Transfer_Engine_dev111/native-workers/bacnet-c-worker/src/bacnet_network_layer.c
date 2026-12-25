@@ -1814,10 +1814,12 @@ static int network_layer_build_packet(
         (pdu_length != 0u && pdu == NULL))
         return 0;
     if (pdu_is_encoded != 0) {
-        if (pdu_length > packet_capacity)
+        if (pdu_length < 2u || pdu_length > packet_capacity ||
+            pdu[0] != 0x01u || (pdu[1] & 0x50u) != 0u ||
+            (((pdu[1] & 0x80u) != 0u) !=
+                (npdu_data->network_layer_message != 0u)))
             return 0;
-        if (pdu_length != 0u)
-            memcpy(packet, pdu, pdu_length);
+        memcpy(packet, pdu, pdu_length);
         return (int)pdu_length;
     }
     header_length = npdu_encode_pdu(
