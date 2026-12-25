@@ -1571,6 +1571,9 @@ async fn record_discovery_inbox(
     validate_id(&application_id)?;
     validate_id(&station_id)?;
     validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
@@ -8544,7 +8547,7 @@ mod tests {
             object_instance: 42,
             property_id,
             array_index,
-            niagara_type: "Real".into(),
+            niagara_type: "BNumericWritable".into(),
             scalar: ScalarType::F32,
             dimension: UnitDimension::Dimensionless,
             unit_code: "none".into(),
