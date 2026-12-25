@@ -2948,6 +2948,90 @@ static void test_local_source_address_requires_matching_link_identity(void)
     assert(layer.local_source_address.net == 100u);
 }
 
+static void test_initialize_routing_table_withdrawal_restarts_discovery_for_each_pending_ingress(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t port100, port200, port300;
+    BACNET_ADDRESS source100, source200, router, destination;
+    BACNET_NPDU_DATA send_data, network_data;
+    uint8_t initialize[16];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int header_length;
+
+    memset(&port100, 0, sizeof(port100));
+    memset(&port200, 0, sizeof(port200));
+    memset(&port300, 0, sizeof(port300));
+    memset(&source100, 0, sizeof(source100));
+    memset(&source200, 0, sizeof(source200));
+    memset(&router, 0, sizeof(router));
+    memset(&destination, 0, sizeof(destination));
+    memset(&send_data, 0, sizeof(send_data));
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &port100) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &port200) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 300u, capture_send, &port300) == AVIC_BACNET_NETWORK_OK);
+
+    source100.net = 100u;
+    source100.len = 1u;
+    source100.mac_len = 1u;
+    source100.adr[0] = 10u;
+    source100.mac[0] = 10u;
+    source200.net = 200u;
+    source200.len = 1u;
+    source200.mac_len = 1u;
+    source200.adr[0] = 20u;
+    source200.mac[0] = 20u;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 100u, &source100) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 200u, &source200) == AVIC_BACNET_NETWORK_OK);
+
+    destination.net = 400u;
+    destination.len = 1u;
+    destination.adr[0] = 40u;
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_send_from_network(
+        &layer, 100u, &destination, &send_data, apdu, sizeof(apdu)) > 0);
+    assert(avic_bacnet_network_layer_send_from_network(
+        &layer, 200u, &destination, &send_data, apdu, sizeof(apdu)) > 0);
+    assert(layer.pending_count == 2u);
+    assert(layer.discovery_count == 2u);
+
+    /* A router withdraws DNET 400 through Initialize-Routing-Table.
+     * Both pending source networks must restart discovery independently. */
+    router.mac_len = 1u;
+    router.mac[0] = 30u;
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(initialize, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    initialize[header_length] = 1u;
+    initialize[header_length + 1u] = 0x01u;
+    initialize[header_length + 2u] = 0x90u; /* DNET 400 */
+    initialize[header_length + 3u] = 0u; /* portId 0 withdraws route */
+    initialize[header_length + 4u] = 0u; /* no portInfo */
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 300u, &router, initialize,
+        (uint16_t)(header_length + 5u)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.pending_count == 2u);
+    assert(layer.discovery_count == 2u);
+    assert(layer.discoveries[0].used != 0u);
+    assert(layer.discoveries[1].used != 0u);
+    assert(layer.discoveries[0].destination_network == 400u);
+    assert(layer.discoveries[1].destination_network == 400u);
+    assert(layer.discoveries[0].exclude_network !=
+        layer.discoveries[1].exclude_network);
+    assert(port100.sends == 2u);
+    assert(port200.sends == 2u);
+    /* Two fresh discovery broadcasts plus the IRT ACK to the router. */
+    assert(port300.sends == 5u);
+}
+
 int main(void)
 {
     test_failed_router_discovery_send_does_not_rate_limit_retry();
@@ -2973,6 +3057,7 @@ int main(void)
     test_unqualified_who_is_advertises_only_routes_off_ingress();
     test_initialize_routing_table_learns_routes_and_acks();
     test_initialize_routing_table_port_zero_withdraws_route();
+    test_initialize_routing_table_withdrawal_restarts_discovery_for_each_pending_ingress();
     test_initialize_routing_table_empty_request_returns_local_table();
     test_initialize_routing_table_ack_does_not_learn_routes();
     test_router_table_capacity_failure_is_atomic();
