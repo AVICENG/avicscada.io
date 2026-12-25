@@ -1210,7 +1210,7 @@ pub fn validate_station_document(
                 || enrollment.monitored_property.property_identifier
                     > crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER
                 || enrollment.event_enable_mask & !0x07 != 0
-                || enrollment.descriptor.get("event_detection_enable").and_then(serde_json::Value::as_bool).unwrap_or(false) != enrollment.event_detection_enable
+                || enrollment.descriptor.get("event_detection_enable").and_then(serde_json::Value::as_bool) != Some(enrollment.event_detection_enable)
                 || enrollment.descriptor.get("object_name").and_then(serde_json::Value::as_str)
                     != Some(enrollment.name.as_str())
                 || enrollment.descriptor.get("description").and_then(serde_json::Value::as_str)
@@ -2260,6 +2260,17 @@ mod tests {
             .monitored_property.property_identifier = 111;
         assert!(matches!(
             validate_station_document(&unresolved_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
+        let mut missing_descriptor_detection_enable = document.clone();
+        missing_descriptor_detection_enable.stations[0].bacnet_event_enrollments[0]
+            .event_detection_enable = false;
+        missing_descriptor_detection_enable.stations[0].bacnet_event_enrollments[0]
+            .descriptor.as_object_mut().unwrap().remove("event_detection_enable");
+        assert!(matches!(
+            validate_station_document(&missing_descriptor_detection_enable),
             Err(StationModelError::InvalidBacnetServerObject(id))
                 if id == "event_enrollment_3"
         ));
