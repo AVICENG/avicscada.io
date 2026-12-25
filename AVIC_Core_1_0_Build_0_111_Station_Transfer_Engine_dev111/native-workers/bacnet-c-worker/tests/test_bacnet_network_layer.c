@@ -681,6 +681,54 @@ static void test_router_status_list_validation_is_atomic(void)
     assert(layer.routes[1].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
 }
 
+static void test_router_available_list_capacity_failure_is_atomic(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS router;
+    BACNET_NPDU_DATA network_data;
+    uint8_t packet[16];
+    int header_length;
+
+    memset(&capture, 0, sizeof(capture));
+    memset(&router, 0, sizeof(router));
+    router.mac_len = 1u;
+    router.mac[0] = 0x08u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    for (uint16_t i = 0u; i < AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES - 1u; ++i) {
+        assert(avic_bacnet_network_layer_add_route(
+            &layer, (uint16_t)(1000u + i), 100u, &router)
+            == AVIC_BACNET_NETWORK_OK);
+    }
+    assert(layer.route_count ==
+        AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES - 1u);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x13u;
+    packet[header_length + 1u] = 0x88u; /* DNET 5000 fits remaining slot */
+    packet[header_length + 2u] = 0x13u;
+    packet[header_length + 3u] = 0x89u; /* DNET 5001 exceeds route capacity */
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet,
+        (uint16_t)(header_length + 4u)) == AVIC_BACNET_NETWORK_CAPACITY);
+
+    /* A multi-DNET Router-Available announcement is one table transaction:
+     * capacity failure must not publish the first newly learned DNET. */
+    assert(layer.route_count ==
+        AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES - 1u);
+    for (size_t i = 0u; i < layer.route_count; ++i) {
+        assert(layer.routes[i].destination_network != 5000u);
+        assert(layer.routes[i].destination_network != 5001u);
+    }
+}
+
 static void test_router_busy_available_propagates_to_peer_ports(void)
 {
     avic_bacnet_network_layer layer;
@@ -2734,6 +2782,7 @@ int main(void)
     test_busy_transit_route_returns_reject_to_original_source();
     test_i_could_be_router_rejects_malformed_networks_atomically();
     test_router_status_list_validation_is_atomic();
+    test_router_available_list_capacity_failure_is_atomic();
     test_pending_npdu_retries_router_discovery_then_expires();
     test_transit_unknown_dnet_requests_router_discovery();
     test_transit_pending_npdu_replays_with_hop_decrement();
