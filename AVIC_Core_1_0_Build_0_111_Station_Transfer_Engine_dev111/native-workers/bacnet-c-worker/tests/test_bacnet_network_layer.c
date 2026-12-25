@@ -124,7 +124,8 @@ static void test_direct_network_forwarding_preserves_snet_sadr(void)
     assert(decoded_destination.net == 0u);
     assert(decoded_source.net == 100u);
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
-    assert(decoded_data.hop_count == 1u);
+    /* The egress NPDU is addressed to the directly connected link, so
+     * DNET/DADR and the routed hop-count field are no longer present. */
     assert((uint16_t)(egress.npdu_length - (uint16_t)offset) == sizeof(apdu));
     assert(memcmp(egress.npdu + offset, apdu, sizeof(apdu)) == 0);
 }
