@@ -1396,7 +1396,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     int apdu_offset;
     uint16_t apdu_length;
 
-    if (layer == NULL || source == NULL || source->mac_len > MAX_MAC_LEN ||
+    if (layer == NULL || source == NULL || source->mac_len == 0u ||
+        source->mac_len > MAX_MAC_LEN || source->len > 6u ||
         npdu == NULL || npdu_length < 2u ||
         npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
