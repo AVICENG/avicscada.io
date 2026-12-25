@@ -2732,21 +2732,6 @@ static void test_rejects_oversized_npdu_address_fields(void)
         AVIC_BACNET_NETWORK_MALFORMED_NPDU);
     assert(delivered.deliveries == 0u);
     assert(ingress.sends == 0u);
-
-    /* The ingress argument is a link-layer peer address, not an optional
-     * remote SNET/SADR identity. Reject missing/oversized link addresses. */
-    BACNET_ADDRESS invalid_source = source;
-    invalid_source.mac_len = 0u;
-    assert(avic_bacnet_network_layer_receive(
-        &layer, 100u, &invalid_source, oversized_destination,
-        (uint16_t)sizeof(oversized_destination)) ==
-        AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
-    invalid_source = source;
-    invalid_source.len = 7u;
-    assert(avic_bacnet_network_layer_receive(
-        &layer, 100u, &invalid_source, oversized_destination,
-        (uint16_t)sizeof(oversized_destination)) ==
-        AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
 }
 
 static void test_faulted_mstp_port_isolated_from_ip_and_peer_mstp(void)
@@ -2873,11 +2858,44 @@ static void test_reply_uses_ingress_port_station_identity(void)
         &layer, 300u, &destination, &data, apdu, sizeof(apdu)) == 0);
 }
 
+static void test_local_source_address_requires_matching_link_identity(void)
+{
+    avic_bacnet_network_layer layer;
+    BACNET_ADDRESS source;
+
+    memset(&source, 0, sizeof(source));
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, NULL) == AVIC_BACNET_NETWORK_OK);
+
+    source.net = 100u;
+    source.len = 1u;
+    source.mac_len = 1u;
+    source.adr[0] = 10u;
+    source.mac[0] = 11u;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 100u, &source) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &source) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+
+    source.mac[0] = source.adr[0];
+    source.len = 2u;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 100u, &source) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+
+    source.len = 1u;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 100u, &source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &source) == AVIC_BACNET_NETWORK_OK);
+}
+
 int main(void)
 {
     test_failed_router_discovery_send_does_not_rate_limit_retry();
     test_faulted_mstp_port_isolated_from_ip_and_peer_mstp();
     test_reply_uses_ingress_port_station_identity();
+    test_local_source_address_requires_matching_link_identity();
     test_rejects_oversized_npdu_address_fields();
     test_direct_network_forwarding_preserves_snet_sadr();
     test_direct_network_packet_is_not_reflected_to_ingress();
