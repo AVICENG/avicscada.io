@@ -574,6 +574,25 @@ mod tests {
     }
 
     #[test]
+    fn legacy_event_parameter_snapshots_default_missing_time_delay_to_zero() {
+        let cov: BacnetEventParameters =
+            serde_json::from_str(r#"{"kind":"change_of_value","increment":0.5}"#).unwrap();
+        assert_eq!(cov, BacnetEventParameters::ChangeOfValue {
+            time_delay_seconds: 0,
+            increment: 0.5,
+        });
+        let out_of_range: BacnetEventParameters = serde_json::from_str(
+            r#"{"kind":"out_of_range","low_limit":1.0,"high_limit":9.0,"deadband":0.5}"#,
+        ).unwrap();
+        assert_eq!(out_of_range, BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 1.0,
+            high_limit: 9.0,
+            deadband: 0.5,
+        });
+    }
+
+    #[test]
     fn notification_class_preserves_priority_ack_and_recipient_policy() {
         let descriptor = notification_class(3);
         assert_eq!(descriptor.descriptor_slot_name(), "notificationClass_3");
