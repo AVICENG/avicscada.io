@@ -557,7 +557,10 @@ mod tests {
                 array_index: None,
             },
             event_type: BacnetEventType::ChangeOfValue,
-            event_parameters: BacnetEventParameters::ChangeOfValue { increment: 0.5 },
+            event_parameters: BacnetEventParameters::ChangeOfValue {
+                time_delay_seconds: 0,
+                increment: 0.5,
+            },
             notification_class: BacnetObjectId {
                 object_type: 15,
                 instance: class_instance,
