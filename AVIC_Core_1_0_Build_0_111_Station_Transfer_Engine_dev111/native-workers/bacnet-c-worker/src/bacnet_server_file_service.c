@@ -694,7 +694,7 @@ static json_t *write_value_json(const BACNET_APPLICATION_DATA_VALUE *value)
 /* The RPC sequence is allocated per call, so it cannot identify a BACnet
  * retransmission. Cache by peer/invoke/payload and the current Station fence. */
 typedef struct {
-    char source[16];
+    char source[97];
     uint16_t source_port;
     uint8_t invoke_id;
     uint64_t station_generation;
