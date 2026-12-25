@@ -1307,13 +1307,21 @@ impl BacnetServerRuntimeDispatcher {
     /// Component identity is derived from the allocated Object Identifier and
     /// trusted ingress Station generation.
     ///
-    /// Supported initial values are Object_Name and Description for both
-    /// Creators, Calendar Date_List, and NotificationClass Priority,
-    /// Ack_Required and device-addressed Recipient_List values at minute
-    /// precision. BACnet address-CHOICE recipients and sub-minute time ranges
-    /// remain fail-closed because the Station model cannot preserve them
-    /// losslessly. EventEnrollment, Schedule and TrendLog remain fail-closed
-    /// until their Station manager bindings and typed persistence paths exist.
+    /// This adapter currently materializes Calendar and NotificationClass
+    /// CreateObject requests only. It preserves Object_Name and Description,
+    /// Calendar Date_List, and NotificationClass Priority, Ack_Required and
+    /// device-addressed Recipient_List values at minute precision. BACnet
+    /// address-CHOICE recipients and sub-minute time ranges remain fail-closed
+    /// because the Station model cannot preserve them losslessly.
+    ///
+    /// Schedule already has a typed Station descriptor and transactional
+    /// persistence path; it is deliberately NOT enabled here until this APDU
+    /// adapter can decode the complete Schedule program (Effective_Period,
+    /// Weekly_Schedule, Exception_Schedule, Schedule_Default,
+    /// List_Of_Object_Property_References and Priority_For_Writing) without
+    /// lossy coercion. EventEnrollment and TrendLog likewise remain fail-closed
+    /// until their complete Creator inputs are mapped to trusted Station
+    /// manager bindings. Never widen the object-type gate without that mapping.
     /// No incomplete descriptor is exported and no false ComplexACK is returned.
     pub fn with_transactional_station_store(
         self,
