@@ -1387,6 +1387,7 @@ mod tests {
 
         for error in [
             "bacnet_poll_list_invalid",
+            "bacnet_poll_list_duplicate_point",
             "bacnet_poll_driver_protocol_mismatch",
             "bacnet_poll_point_read_failed",
             "bacnet_poll_telemetry_ingress_not_admitted",
