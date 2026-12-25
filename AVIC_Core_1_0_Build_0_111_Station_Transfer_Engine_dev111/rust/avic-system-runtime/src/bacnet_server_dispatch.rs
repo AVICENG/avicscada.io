@@ -992,25 +992,6 @@ fn decode_event_enrollment_transition_mask(
         | (u8::from(bytes[0] & 0x20 != 0) << 2))
 }
 
-fn decode_event_enrollment_detection_enable(
-    value: &BacnetDecodedCreateObjectInitialValue,
-    element_number: u32,
-) -> Result<bool, BacnetObjectCreateFailure> {
-    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-
-    let invalid = || BacnetObjectCreateFailure {
-        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
-        first_failed_element_number: element_number,
-    };
-    if value.array_index.is_some() || value.priority.is_some() {
-        return Err(invalid());
-    }
-    match value.values.as_slice() {
-        [Value::Boolean(enabled)] => Ok(*enabled),
-        _ => Err(invalid()),
-    }
-}
-
 fn decode_event_enrollment_notification_class(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
@@ -2209,7 +2190,6 @@ impl BacnetServerRuntimeDispatcher {
                 let mut notification_class = None;
                 let mut notify_type = None;
                 let mut event_enable_mask = None;
-                let mut event_detection_enable = None;
                 for (index, value) in decoded.iter().enumerate() {
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     if value.array_index.is_some() || value.priority.is_some() {
@@ -2355,16 +2335,6 @@ impl BacnetServerRuntimeDispatcher {
                                 });
                             }
                         }
-                        353 if request.object_type == 9 => {
-                            if event_detection_enable.replace(
-                                decode_event_enrollment_detection_enable(value, element_number)?,
-                            ).is_some() {
-                                return Err(BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                });
-                            }
-                        }
                         _ => {
                             return Err(BacnetObjectCreateFailure {
                                 error: BacnetObjectLifecycleError::InitialValueNotSupported,
@@ -2414,7 +2384,9 @@ impl BacnetServerRuntimeDispatcher {
                                 event_parameters: event_parameters.ok_or_else(missing)?,
                                 notification_class: notification_class.ok_or_else(missing)?,
                                 notify_type: notify_type.ok_or_else(missing)?,
-                                event_detection_enable: event_detection_enable.unwrap_or(false),
+                                // Niagara lists 353 as an initial property but omits it from checkProperties();
+                                // BObjectHandler rejects it before writeInitialValue().
+                                event_detection_enable: false,
                                 event_enable_mask: event_enable_mask.ok_or_else(missing)?,
                                 folder_id: None,
                                 revision: 1,
@@ -6027,10 +5999,6 @@ mod tests {
             Ok(0b101)
         );
         assert_eq!(
-            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Boolean(true)]), 4),
-            Ok(true)
-        );
-        assert_eq!(
             decode_event_enrollment_notification_class(
                 &initial(17, vec![Value::ObjectIdentifier { object_type: 15, instance: 9 }]),
                 5
@@ -6057,9 +6025,6 @@ mod tests {
         ).is_err());
         assert!(decode_event_enrollment_transition_mask(
             &initial(35, vec![Value::BitString { unused_bits: 5, bytes: vec![0xa1] }]), 3
-        ).is_err());
-        assert!(decode_event_enrollment_detection_enable(
-            &initial(353, vec![Value::Unsigned(1)]), 4
         ).is_err());
         assert!(decode_event_enrollment_notification_class(
             &initial(17, vec![Value::ObjectIdentifier { object_type: 8, instance: 9 }]), 5
