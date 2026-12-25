@@ -173,6 +173,8 @@ endif()
 if(BUILD_TESTING)
   add_executable(avic-bacnet-source-address-tests
     tests/test_bacnet_source_address.c)
+  target_include_directories(avic-bacnet-source-address-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(avic-bacnet-source-address-tests PRIVATE bacnet-stack)
   if(MSVC)
     target_compile_options(avic-bacnet-source-address-tests PRIVATE /W4 /WX)
