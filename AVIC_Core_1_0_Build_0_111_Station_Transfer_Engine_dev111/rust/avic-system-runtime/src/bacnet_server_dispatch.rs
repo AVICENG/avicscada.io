@@ -7003,7 +7003,10 @@ mod tests {
             decode_event_enrollment_detection_enable(&initial(353, vec![Value::Boolean(false)]), 7),
             Ok(false)
         );
-        assert!(decode_event_enrollment_detection_enable(&initial(353, vec![Value::Unsigned(1)]), 8).is_err());
+        assert!(
+            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Unsigned(1)]), 8)
+                .is_err()
+        );
     }
 
     #[test]
