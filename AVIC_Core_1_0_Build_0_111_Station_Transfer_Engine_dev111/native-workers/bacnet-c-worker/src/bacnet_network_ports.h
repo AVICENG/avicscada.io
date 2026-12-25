@@ -64,8 +64,8 @@ size_t avic_bacnet_network_ports_enabled_count(
     const avic_bacnet_network_ports *ports);
 avic_bacnet_ports_status avic_bacnet_network_ports_set_enabled(
     avic_bacnet_network_ports *ports, uint16_t network_number, unsigned enabled);
-/* Current Worker runtime binds one BACnet/IP uplink and any number of
- * independently supervised MS/TP links into one shared Network Layer. */
+/* One shared Worker Network Layer accepts IP-only, MS/TP-only, or mixed
+ * topologies, with at most one IP uplink and independent MS/TP links. */
 avic_bacnet_ports_status avic_bacnet_network_ports_validate_ip_runtime(
     const avic_bacnet_network_ports *ports);
 const char *avic_bacnet_ports_status_string(avic_bacnet_ports_status status);
