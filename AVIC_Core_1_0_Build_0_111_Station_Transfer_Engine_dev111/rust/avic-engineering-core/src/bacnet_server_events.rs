@@ -898,6 +898,46 @@ mod tests {
     }
 
     #[test]
+    fn change_of_life_safety_preserves_state_enumerations_and_reference() {
+        let parameters = BacnetEventParameters::ChangeOfLifeSafety {
+            time_delay_seconds: 6,
+            list_of_life_safety_alarm_values: vec![2, 5],
+            list_of_alarm_values: vec![0, 7],
+            mode_property_reference: BacnetEventDeviceObjectPropertyReference {
+                object: BacnetObjectId {
+                    object_type: 0,
+                    instance: 7,
+                },
+                property_identifier: 81,
+                array_index: Some(1),
+                device_instance: Some(1001),
+            },
+        };
+        assert_eq!(
+            parameters.validate_for(BacnetEventType::ChangeOfLifeSafety),
+            Ok(())
+        );
+        let encoded = serde_json::to_string(&parameters).unwrap();
+        assert_eq!(
+            serde_json::from_str::<BacnetEventParameters>(&encoded).unwrap(),
+            parameters
+        );
+
+        let mut invalid = parameters.clone();
+        if let BacnetEventParameters::ChangeOfLifeSafety {
+            mode_property_reference,
+            ..
+        } = &mut invalid
+        {
+            mode_property_reference.property_identifier = BACNET_MAX_PROPERTY_IDENTIFIER + 1;
+        }
+        assert_eq!(
+            invalid.validate_for(BacnetEventType::ChangeOfLifeSafety),
+            Err(BacnetEventError::EventParameterMismatch)
+        );
+    }
+
+    #[test]
     fn unsupported_access_event_cannot_pass_with_empty_parameters() {
         assert_eq!(
             BacnetEventParameters::None.validate_for(BacnetEventType::AccessEvent),
