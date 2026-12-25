@@ -165,6 +165,25 @@ pub enum BacnetNotifyType {
     AckNotification,
 }
 
+/// A BACnet PropertyStates CHOICE value carried by Niagara ChangeOfState.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetEventPropertyStateValue {
+    Boolean(bool),
+    Unsigned(u64),
+    Enumerated(u32),
+}
+
+/// Retains the PropertyStates CHOICE discriminator instead of coercing every
+/// state to an integer. Niagara defines choice 0 as Boolean, choice 11 as
+/// Unsigned, and the remaining standard choices as Enumerated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventPropertyState {
+    pub choice: u32,
+    pub value: BacnetEventPropertyStateValue,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetEventParameters {
@@ -177,7 +196,15 @@ pub enum BacnetEventParameters {
         increment: f64,
     },
     ChangeOfState {
+        /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
+        #[serde(default)]
+        time_delay_seconds: u32,
+        /// Legacy integer-only state list retained for old Station snapshots.
+        #[serde(default)]
         monitored_states: Vec<u32>,
+        /// Lossless typed PropertyStates values for newly learned objects.
+        #[serde(default)]
+        property_states: Vec<BacnetEventPropertyState>,
     },
     OutOfRange {
         /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
@@ -201,15 +228,29 @@ impl BacnetEventParameters {
             (BacnetEventType::ChangeOfValue, Self::ChangeOfValue { increment, .. }) => {
                 increment.is_finite() && *increment >= 0.0
             }
-            (BacnetEventType::ChangeOfState, Self::ChangeOfState { monitored_states }) => {
-                !monitored_states.is_empty()
+            (
+                BacnetEventType::ChangeOfState,
+                Self::ChangeOfState {
+                    monitored_states,
+                    property_states,
+                    ..
+                },
+            ) => {
+                let legacy_valid = !monitored_states.is_empty()
                     && monitored_states.len() <= MAX_STATE_VALUES
-                    && monitored_states
-                        .iter()
-                        .copied()
-                        .collect::<BTreeSet<_>>()
-                        .len()
-                        == monitored_states.len()
+                    && monitored_states.iter().copied().collect::<BTreeSet<_>>().len()
+                        == monitored_states.len();
+                let typed_valid = !property_states.is_empty()
+                    && property_states.len() <= MAX_STATE_VALUES
+                    && property_states.iter().map(|state| state.choice).collect::<BTreeSet<_>>().len()
+                        == property_states.len()
+                    && property_states.iter().all(|state| match (&state.choice, &state.value) {
+                        (0, BacnetEventPropertyStateValue::Boolean(_)) => true,
+                        (11, BacnetEventPropertyStateValue::Unsigned(_)) => true,
+                        (1..=40, BacnetEventPropertyStateValue::Enumerated(_)) if state.choice != 11 => true,
+                        _ => false,
+                    });
+                legacy_valid || typed_valid
             }
             (
                 BacnetEventType::OutOfRange
