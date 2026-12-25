@@ -230,6 +230,31 @@ fn merge_signed_mstp_config(
     Ok(endpoint.to_owned())
 }
 
+/// Match Niagara BBacnetNetworkLayer routerEntryLifetime semantics before
+/// starting the native worker: default remains owned by the C worker (24h),
+/// configured values are non-negative integer milliseconds, and values below
+/// five minutes are clamped rather than creating an aggressively purged table.
+/// The C worker repeats this validation at its IPC trust boundary.
+fn normalize_bacnet_router_entry_lifetime(
+    worker_config: &mut serde_json::Map<String, Value>,
+) -> Result<(), &'static str> {
+    const MIN_LIFETIME_MS: u64 = 5 * 60 * 1000;
+    const CONFIG_KEY: &str = "router_entry_lifetime_ms";
+    let Some(configured) = worker_config.get(CONFIG_KEY) else {
+        // Preserve Niagara's one-day default in the C Network Layer.
+        return Ok(());
+    };
+    let configured_ms = configured
+        .as_i64()
+        .filter(|value| *value >= 0)
+        .ok_or("driver_instance_bacnet_router_lifetime_invalid")? as u64;
+    worker_config.insert(
+        CONFIG_KEY.to_owned(),
+        Value::from(configured_ms.max(MIN_LIFETIME_MS)),
+    );
+    Ok(())
+}
+
 fn merge_bacnet_port_dispatches_config(
     worker_config: &mut serde_json::Map<String, Value>,
     dispatches: &[avic_engineering_core::bacnet_port_contract::BacnetPortDispatch],
@@ -241,6 +266,7 @@ fn merge_bacnet_port_dispatches_config(
     if dispatches.is_empty() {
         return Err("driver_instance_bacnet_network_ports_missing");
     }
+    normalize_bacnet_router_entry_lifetime(worker_config)?;
     let network_id = dispatches[0].network_id.as_str();
     if network_id.trim().is_empty() {
         return Err("driver_instance_bacnet_network_port_invalid");
@@ -15458,6 +15484,41 @@ mod bacnet_mstp_serial_manifest_tests {
         assert_eq!(config["ports"][1]["network_number"], 201);
         assert_eq!(config["ports"][0]["data_bits"], 8);
         assert_eq!(config["ports"][0]["parity"], "N");
+    }
+
+    #[test]
+    fn niagara_router_entry_lifetime_defaults_in_worker_and_clamps_to_five_minutes() {
+        let mut default_config = serde_json::Map::new();
+        normalize_bacnet_router_entry_lifetime(&mut default_config).unwrap();
+        assert!(!default_config.contains_key("router_entry_lifetime_ms"));
+
+        let mut short_config = serde_json::Map::new();
+        short_config.insert("router_entry_lifetime_ms".to_owned(), Value::from(1));
+        normalize_bacnet_router_entry_lifetime(&mut short_config).unwrap();
+        assert_eq!(short_config["router_entry_lifetime_ms"], 300_000);
+
+        let mut normal_config = serde_json::Map::new();
+        normal_config.insert(
+            "router_entry_lifetime_ms".to_owned(),
+            Value::from(24 * 60 * 60 * 1000u64),
+        );
+        normalize_bacnet_router_entry_lifetime(&mut normal_config).unwrap();
+        assert_eq!(
+            normal_config["router_entry_lifetime_ms"],
+            24 * 60 * 60 * 1000u64
+        );
+    }
+
+    #[test]
+    fn niagara_router_entry_lifetime_rejects_negative_fractional_and_non_numeric_values() {
+        for invalid in [Value::from(-1), serde_json::json!(1.5), Value::String("300000".into())] {
+            let mut config = serde_json::Map::new();
+            config.insert("router_entry_lifetime_ms".to_owned(), invalid);
+            assert_eq!(
+                normalize_bacnet_router_entry_lifetime(&mut config),
+                Err("driver_instance_bacnet_router_lifetime_invalid")
+            );
+        }
     }
 
     #[test]
