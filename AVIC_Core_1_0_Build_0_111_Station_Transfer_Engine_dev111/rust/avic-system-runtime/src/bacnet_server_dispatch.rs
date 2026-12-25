@@ -6424,6 +6424,10 @@ mod tests {
             Ok(BacnetEventType::CommandFailure)
         );
         assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(8)]), 1),
+            Ok(BacnetEventType::ChangeOfLifeSafety)
+        );
+        assert_eq!(
             decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(10)]), 1),
             Ok(BacnetEventType::BufferReady)
         );
@@ -6459,6 +6463,25 @@ mod tests {
         assert_eq!(
             decode_event_enrollment_parameter_type(&command_failure, 4),
             Ok(BacnetEventType::CommandFailure)
+        );
+        let life_safety = initial(83, vec![
+            Value::OpeningTag(8),
+            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+            Value::OpeningTag(1),
+            Value::Enumerated(2),
+            Value::ClosingTag(1),
+            Value::OpeningTag(2),
+            Value::Enumerated(0),
+            Value::ClosingTag(2),
+            Value::OpeningTag(3),
+            Value::ContextPrimitive { tag_number: 0, bytes: 0x0000_0007u32.to_be_bytes().to_vec() },
+            Value::ContextPrimitive { tag_number: 1, bytes: vec![81] },
+            Value::ClosingTag(3),
+            Value::ClosingTag(8),
+        ]);
+        assert_eq!(
+            decode_event_enrollment_parameter_type(&life_safety, 5),
+            Ok(BacnetEventType::ChangeOfLifeSafety)
         );
         let buffer_ready = initial(83, vec![
             Value::OpeningTag(10),
