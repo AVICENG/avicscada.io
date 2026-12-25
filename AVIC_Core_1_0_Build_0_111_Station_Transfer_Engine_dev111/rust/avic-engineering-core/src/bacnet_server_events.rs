@@ -212,6 +212,12 @@ pub enum BacnetEventParameters {
         bitmask: Vec<u8>,
         list_of_bitstring_values: Vec<BacnetEventBitStringValue>,
     },
+    /// Niagara Event_Parameter CHOICE 3: CommandFailure.
+    CommandFailure {
+        #[serde(default)]
+        time_delay_seconds: u32,
+        feedback_property_reference: BacnetEventDeviceObjectPropertyReference,
+    },
     ChangeOfValue {
         /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
         /// Older Station snapshots omitted this field and default to zero.
@@ -277,6 +283,21 @@ pub enum BacnetEventParameters {
 impl BacnetEventParameters {
     pub fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
         let valid = match (event_type, self) {
+            (
+                BacnetEventType::CommandFailure,
+                Self::CommandFailure {
+                    feedback_property_reference,
+                    ..
+                },
+            ) => {
+                feedback_property_reference.object.instance <= BACNET_MAX_OBJECT_INSTANCE
+                    && feedback_property_reference.object.object_type <= BACNET_MAX_OBJECT_TYPE
+                    && feedback_property_reference.property_identifier
+                        <= BACNET_MAX_PROPERTY_IDENTIFIER
+                    && feedback_property_reference.device_instance.is_none_or(|instance| {
+                        instance <= BACNET_MAX_OBJECT_INSTANCE
+                    })
+            }
             (
                 BacnetEventType::ChangeOfCharacterString,
                 Self::ChangeOfCharacterString { alarm_values, .. },
@@ -419,9 +440,7 @@ impl BacnetEventParameters {
                     && *deadband >= 0.0
             }
             (
-                BacnetEventType::CommandFailure
-                | BacnetEventType::BufferReady
-                | BacnetEventType::AccessEvent,
+                BacnetEventType::BufferReady | BacnetEventType::AccessEvent,
                 Self::None,
             ) => true,
             _ => false,
