@@ -1123,6 +1123,9 @@ pub fn validate_station_document(
             if class.device_instance > 4_194_302
                 || class.object_instance > 4_194_302
                 || class.ack_required_mask & !0x07 != 0
+                || class.priorities.iter().any(|priority| !(1..=16).contains(priority))
+                || class.description.len() > 4096
+                || class.description.chars().any(char::is_control)
                 || class.recipients.len() > 256
                 || class
                     .recipients
@@ -2046,6 +2049,28 @@ mod tests {
             }],
         });
         validate_station_document(&document).unwrap();
+
+        let mut invalid_class_priority_low = document.clone();
+        invalid_class_priority_low.stations[0].bacnet_notification_classes[0]
+            .priorities[0] = 0;
+        invalid_class_priority_low.stations[0].bacnet_notification_classes[0]
+            .descriptor["priorities"] = serde_json::json!([0, 2, 3]);
+        assert!(matches!(
+            validate_station_document(&invalid_class_priority_low),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "notification_class_7"
+        ));
+
+        let mut invalid_class_priority_high = document.clone();
+        invalid_class_priority_high.stations[0].bacnet_notification_classes[0]
+            .priorities[1] = 17;
+        invalid_class_priority_high.stations[0].bacnet_notification_classes[0]
+            .descriptor["priorities"] = serde_json::json!([1, 17, 3]);
+        assert!(matches!(
+            validate_station_document(&invalid_class_priority_high),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "notification_class_7"
+        ));
 
         let mut mismatched_class_descriptor = document.clone();
         mismatched_class_descriptor.stations[0].bacnet_notification_classes[0]
