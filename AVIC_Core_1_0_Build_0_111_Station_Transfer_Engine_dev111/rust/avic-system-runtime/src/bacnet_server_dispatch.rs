@@ -5311,6 +5311,33 @@ mod tests {
     }
 
     #[test]
+    fn event_enrollment_parameter_choice_derives_type_without_property_37() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::BacnetEventType;
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(2),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![45] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: 0.75f32.to_bits().to_be_bytes().to_vec(),
+                },
+                Value::ClosingTag(1),
+                Value::ClosingTag(2),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_parameter_type(&initial, 1),
+            Ok(BacnetEventType::ChangeOfValue)
+        );
+    }
+
+    #[test]
     fn event_enrollment_cov_parameters_preserve_niagara_time_delay_and_increment() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_server_events::{
