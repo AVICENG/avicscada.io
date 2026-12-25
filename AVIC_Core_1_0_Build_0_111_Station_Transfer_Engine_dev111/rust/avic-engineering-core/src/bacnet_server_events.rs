@@ -1958,13 +1958,13 @@ mod tests {
             outbox.enqueue_transition(base, &class, 0, 60),
             Err(BacnetEventError::InvalidTransitionIntent)
         );
-        let invalid_state = BacnetEventTransitionIntent {
-            priority: 1,
+        let invalid_priority = BacnetEventTransitionIntent {
+            priority: 16,
             acknowledgement_required: true,
             ..base
         };
         assert_eq!(
-            outbox.enqueue_transition(invalid_state, &class, 0, 60),
+            outbox.enqueue_transition(invalid_priority, &class, 0, 60),
             Err(BacnetEventError::InvalidTransitionIntent)
         );
         assert_eq!(outbox.pending_len(), 0);
