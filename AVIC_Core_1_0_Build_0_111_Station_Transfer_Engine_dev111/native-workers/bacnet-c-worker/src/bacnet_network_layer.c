@@ -1830,7 +1830,8 @@ static int network_layer_encode_or_copy_pdu(
     return header_length + (int)pdu_length;
 }
 
-int avic_bacnet_network_layer_send(    avic_bacnet_network_layer *layer,
+int avic_bacnet_network_layer_send(
+    avic_bacnet_network_layer *layer,
     BACNET_ADDRESS *destination,
     BACNET_NPDU_DATA *npdu_data,
     const uint8_t *apdu,
@@ -1852,7 +1853,7 @@ int avic_bacnet_network_layer_send(    avic_bacnet_network_layer *layer,
         (destination != NULL &&
             (destination->mac_len > MAX_MAC_LEN ||
              destination->len > MAX_MAC_LEN)) ||
-        apdu_length > sizeof(packet) - 16u)
+        apdu_length > sizeof(packet))
         return 0;
     if (source_address != NULL &&
         find_port(layer, source_address->net) == NULL)
