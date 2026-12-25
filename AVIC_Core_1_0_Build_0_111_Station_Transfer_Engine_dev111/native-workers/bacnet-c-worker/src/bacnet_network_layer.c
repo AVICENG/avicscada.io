@@ -548,6 +548,22 @@ static int request_router_for_network(
                 (uint16_t)(header_length + 2)))
             sent = 1;
     }
+    if (sent == 0) {
+        /* Do not leave a rate-limit entry for a discovery packet that never
+         * reached any link. A transiently unavailable set of ports must not
+         * suppress the next application retry for the full retry interval. */
+        if (slot < layer->discovery_count &&
+            layer->discoveries[slot].used != 0u &&
+            layer->discoveries[slot].destination_network ==
+                destination_network &&
+            layer->discoveries[slot].exclude_network == exclude_network) {
+            layer->discoveries[slot] =
+                layer->discoveries[layer->discovery_count - 1u];
+            memset(&layer->discoveries[layer->discovery_count - 1u], 0,
+                sizeof(layer->discoveries[layer->discovery_count - 1u]));
+            --layer->discovery_count;
+        }
+    }
     return sent;
 }
 
