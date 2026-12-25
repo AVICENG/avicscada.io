@@ -152,6 +152,29 @@ static void test_two_rj45_and_two_rs485_ports_fit_one_network_registry(void)
         (intptr_t)199);
 }
 
+static void test_worker_capacity_supports_one_ip_and_maximum_mstp_set(void)
+{
+    avic_bacnet_network_ports ports;
+    char id[32];
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/uplink", 1u,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    for (unsigned i = 0u; i < AVIC_BACNET_MAX_NETWORK_PORTS - 1u; ++i) {
+        (void)snprintf(id, sizeof(id), "mstp/port-%03u", i);
+        assert(avic_bacnet_network_ports_add(&ports, id,
+            (uint16_t)(i + 2u), AVIC_BACNET_PORT_MSTP,
+            (intptr_t)i, 1u) == AVIC_BACNET_PORTS_OK);
+    }
+    assert(ports.count == AVIC_BACNET_MAX_NETWORK_PORTS);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) ==
+        AVIC_BACNET_MAX_NETWORK_PORTS);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/overflow", 1000u,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)999, 1u) ==
+        AVIC_BACNET_PORTS_CAPACITY);
+}
+
 static void test_capacity_is_bounded(void)
 {
     avic_bacnet_network_ports ports;
@@ -176,6 +199,7 @@ int main(void)
     test_two_rj45_and_two_rs485_ports_fit_one_network_registry();
     test_runtime_port_failure_updates_registry_without_removing_identity();
     test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links();
+    test_worker_capacity_supports_one_ip_and_maximum_mstp_set();
     puts("BACnet Network port registry tests passed");
     return 0;
 }
