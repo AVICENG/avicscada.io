@@ -184,7 +184,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
                                     destination_network) {
                                 (void)request_router_for_network(
                                     layer, destination_network,
-                        layer->pending[pending_index].source_network);
+                                    layer->pending[pending_index].source_network);
                             }
                         }
                     } else {
