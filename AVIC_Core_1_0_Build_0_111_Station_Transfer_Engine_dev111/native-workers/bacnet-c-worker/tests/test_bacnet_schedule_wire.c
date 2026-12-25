@@ -108,7 +108,11 @@ static void test_seven_day_boolean_schedule(void)
         "boolean") == 0);
     json_t *days = json_object_get(decoded, "days");
     assert(json_is_array(days) && json_array_size(days) == 7);
-    json_t *monday_values = json_object_get(json_array_get(days, 0), "time_values");
+    json_t *monday = json_array_get(days, 0);
+    json_t *sunday = json_array_get(days, 6);
+    assert(json_integer_value(json_object_get(monday, "day_index")) == 1);
+    assert(json_integer_value(json_object_get(sunday, "day_index")) == 7);
+    json_t *monday_values = json_object_get(monday, "time_values");
     assert(json_is_array(monday_values) && json_array_size(monday_values) == 1);
     json_t *entry = json_array_get(monday_values, 0);
     json_t *time = json_object_get(entry, "time");
