@@ -359,10 +359,9 @@ static avic_bacnet_network_route *find_route(
     return NULL;
 }
 
-/* Niagara's BBacnetNetworkLayer.sendRequest resolves a learned DNET
- * entry and sends through its next hop without gating on router status.
- * Status gates transit forwarding in receiveRemoteTraffic, not local
- * Station-originated requests. Keep the link/route availability checks here. */
+/* Niagara's getRouter() returns Busy/Unknown routes, initiates connection
+ * establishment for NotConnected, and treats Unavailable as no route.
+ * Transit forwarding applies the stricter status checks in find_route(). */
 static avic_bacnet_network_route *find_station_send_route(
     avic_bacnet_network_layer *layer, uint16_t destination_network)
 {
