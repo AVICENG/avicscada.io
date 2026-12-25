@@ -1225,9 +1225,9 @@ pub fn validate_station_document(
                 crate::bacnet_server_events::BacnetEventParameters,
             >(enrollment.event_parameters.clone())
             .ok();
-            let event_parameters_valid = event_parameters.as_ref().is_some_and(|parameters| {
-                parameters.validate_for(enrollment.event_type).is_ok()
-            });
+            let event_parameters_valid = event_parameters
+                .as_ref()
+                .is_some_and(|parameters| parameters.validate_for(enrollment.event_type).is_ok());
             // Niagara FloatingLimit uses a second DeviceObjectPropertyReference
             // for its setpoint. Resolve it against the same canonical Point
             // Manager index as the monitored Object_Property_Reference; never
@@ -1269,18 +1269,14 @@ pub fn validate_station_document(
                         ..
                     },
                 ) => referenced_point_is_valid(setpoint_reference),
-                Some(
-                    crate::bacnet_server_events::BacnetEventParameters::CommandFailure {
-                        feedback_property_reference,
-                        ..
-                    },
-                ) => referenced_point_is_valid(feedback_property_reference),
-                Some(
-                    crate::bacnet_server_events::BacnetEventParameters::ChangeOfLifeSafety {
-                        mode_property_reference,
-                        ..
-                    },
-                ) => referenced_point_is_valid(mode_property_reference),
+                Some(crate::bacnet_server_events::BacnetEventParameters::CommandFailure {
+                    feedback_property_reference,
+                    ..
+                }) => referenced_point_is_valid(feedback_property_reference),
+                Some(crate::bacnet_server_events::BacnetEventParameters::ChangeOfLifeSafety {
+                    mode_property_reference,
+                    ..
+                }) => referenced_point_is_valid(mode_property_reference),
                 _ => true,
             };
             validate_identity(
