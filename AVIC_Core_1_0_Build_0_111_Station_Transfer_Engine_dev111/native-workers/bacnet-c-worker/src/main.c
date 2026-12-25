@@ -259,41 +259,23 @@ static uint16_t worker_datalink_receive(
     return 0u;
 }
 
-/*
- * The Stack's datalink_send_pdu contract is deliberately dual-form:
- * application services pass an APDU with network_layer_message=false;
- * h_npdu network-control services pass an already encoded NPDU with it=true.
- * Select by the typed NPDU flag, never by sniffing payload bytes.
- */
+/* The BACnet Stack datalink boundary always receives an encoded NPDU. */
 static int bacnet_station_network_send(
     BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
-    uint8_t *pdu, unsigned pdu_length)
+    uint8_t *npdu, unsigned npdu_length)
 {
-    int is_encoded_npdu;
     if (active_network_worker == NULL || npdu_data == NULL ||
         !worker_age_router_table(active_network_worker))
         return 0;
-    is_encoded_npdu = npdu_data->network_layer_message != 0u;
     if (active_receive_network != 0u) {
-        if (is_encoded_npdu) {
-            return avic_bacnet_network_layer_send_npdu_from_network(
-                &active_network_worker->network_layer,
-                active_receive_network, destination, npdu_data,
-                pdu, pdu_length);
-        }
-        return avic_bacnet_network_layer_send_from_network(
+        return avic_bacnet_network_layer_send_npdu_from_network(
             &active_network_worker->network_layer,
             active_receive_network, destination, npdu_data,
-            pdu, pdu_length);
+            npdu, npdu_length);
     }
-    if (is_encoded_npdu) {
-        return avic_bacnet_network_layer_send_npdu(
-            &active_network_worker->network_layer,
-            destination, npdu_data, pdu, pdu_length);
-    }
-    return avic_bacnet_network_layer_send(
+    return avic_bacnet_network_layer_send_npdu(
         &active_network_worker->network_layer,
-        destination, npdu_data, pdu, pdu_length);
+        destination, npdu_data, npdu, npdu_length);
 }
 
 
