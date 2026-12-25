@@ -163,6 +163,84 @@ impl BacnetScheduleTime {
     }
 }
 
+/// Full-precision wire-level Schedule TimeValue. This is kept distinct
+/// from the legacy minute-resolution Station projection until the Station
+/// evaluator and persistence schema can store hundredths without loss.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleWireTimeValue {
+    pub time: BacnetScheduleTime,
+    pub value: ScheduleValue,
+}
+
+impl BacnetScheduleWireTimeValue {
+    pub fn hundredths_since_midnight(&self) -> Result<u32, ScheduleError> {
+        self.time
+            .hundredths_since_midnight()?
+            .ok_or(ScheduleError::InvalidTime)
+    }
+
+    pub fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
+        self.time.validate()?;
+        if self.time.unspecified {
+            return Err(ScheduleError::InvalidTime);
+        }
+        if !self.value.valid() {
+            return Err(ScheduleError::NonFiniteReal);
+        }
+        if !self.value.matches(expected) {
+            return Err(ScheduleError::ValueTypeMismatch);
+        }
+        Ok(())
+    }
+}
+
+/// A DailySchedule retaining BACnet's 1/100-second time resolution.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleWireDailyProgram {
+    pub entries: Vec<BacnetScheduleWireTimeValue>,
+}
+
+impl BacnetScheduleWireDailyProgram {
+    pub fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
+        if self.entries.len() > BACNET_SCHEDULE_MAX_DAILY_ENTRIES {
+            return Err(ScheduleError::TooManyDailyEntries);
+        }
+        let mut previous = None;
+        for entry in &self.entries {
+            entry.validate(expected)?;
+            let current = entry.hundredths_since_midnight()?;
+            if previous.is_some_and(|prior| current <= prior) {
+                return Err(ScheduleError::TimesNotStrictlyIncreasing);
+            }
+            previous = Some(current);
+        }
+        Ok(())
+    }
+
+    /// Legacy projection is allowed only if every time is exactly minute
+    /// aligned. This prevents a CreateObject/import path from silently
+    /// rounding BACnet seconds or hundredths.
+    pub fn exact_minute_projection(
+        &self,
+        expected: ScheduleValueType,
+    ) -> Result<ScheduleDailyProgram, ScheduleError> {
+        self.validate(expected)?;
+        let entries = self
+            .entries
+            .iter()
+            .map(|entry| {
+                Ok(ScheduleTimeValue {
+                    minute_of_day: entry.time.exact_minute_of_day()?,
+                    value: entry.value.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, ScheduleError>>()?;
+        Ok(ScheduleDailyProgram { entries })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleTimeValue {
@@ -512,6 +590,67 @@ mod tests {
             ..unspecified
         };
         assert_eq!(malformed.validate(), Err(ScheduleError::InvalidTime));
+    }
+
+    #[test]
+    fn wire_daily_program_orders_at_hundredth_second_precision() {
+        let entry = |hundredths| BacnetScheduleWireTimeValue {
+            time: BacnetScheduleTime {
+                hour: 6,
+                minute: 0,
+                second: 0,
+                hundredths,
+                unspecified: false,
+            },
+            value: ScheduleValue::Boolean(true),
+        };
+        let program = BacnetScheduleWireDailyProgram {
+            entries: vec![entry(0), entry(1)],
+        };
+        assert_eq!(program.validate(ScheduleValueType::Boolean), Ok(()));
+        assert_eq!(
+            program.exact_minute_projection(ScheduleValueType::Boolean),
+            Err(ScheduleError::TimePrecisionNotRepresentable)
+        );
+
+        let duplicate = BacnetScheduleWireDailyProgram {
+            entries: vec![entry(1), entry(1)],
+        };
+        assert_eq!(
+            duplicate.validate(ScheduleValueType::Boolean),
+            Err(ScheduleError::TimesNotStrictlyIncreasing)
+        );
+    }
+
+    #[test]
+    fn wire_daily_program_rejects_unspecified_time_and_preserves_exact_minutes() {
+        let exact = BacnetScheduleWireDailyProgram {
+            entries: vec![BacnetScheduleWireTimeValue {
+                time: BacnetScheduleTime {
+                    hour: 6,
+                    minute: 30,
+                    second: 0,
+                    hundredths: 0,
+                    unspecified: false,
+                },
+                value: ScheduleValue::Boolean(true),
+            }],
+        };
+        assert_eq!(exact.exact_minute_projection(ScheduleValueType::Boolean).unwrap().entries[0].minute_of_day, 390);
+
+        let unspecified = BacnetScheduleWireDailyProgram {
+            entries: vec![BacnetScheduleWireTimeValue {
+                time: BacnetScheduleTime {
+                    hour: u8::MAX,
+                    minute: u8::MAX,
+                    second: u8::MAX,
+                    hundredths: u8::MAX,
+                    unspecified: true,
+                },
+                value: ScheduleValue::Boolean(false),
+            }],
+        };
+        assert_eq!(unspecified.validate(ScheduleValueType::Boolean), Err(ScheduleError::InvalidTime));
     }
 
     #[test]
