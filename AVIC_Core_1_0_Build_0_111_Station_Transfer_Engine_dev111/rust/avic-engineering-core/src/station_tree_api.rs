@@ -1529,6 +1529,7 @@ mod tests {
         station.driver_catalog[0].protocol = crate::station_model::ProtocolId("modbus".into());
         let driver = &mut station.stations[0].networks[0].drivers[0];
         driver.bacnet_ports.clear();
+        driver.devices[0].port_id = None;
         driver.name = "Modbus TCP Driver".into();
         driver.manifest_id = "modbus-tcp".into();
         match driver.protocol_configuration.as_mut() {
