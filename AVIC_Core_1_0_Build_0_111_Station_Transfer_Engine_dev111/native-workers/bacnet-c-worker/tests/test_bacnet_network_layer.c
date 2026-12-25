@@ -1296,6 +1296,38 @@ static void test_station_source_identity_and_broadcast_scope(void)
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 0x11u);
 }
 
+static void test_mstp_slave_station_mac_is_valid_source_identity(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t mstp_port;
+    BACNET_ADDRESS station_source, broadcast, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u };
+    memset(&mstp_port, 0, sizeof(mstp_port));
+    memset(&station_source, 0, sizeof(station_source));
+    memset(&broadcast, 0, sizeof(broadcast));
+    memset(&data, 0, sizeof(data));
+    station_source.net = 200u;
+    station_source.len = 1u;
+    station_source.adr[0] = 200u; /* valid MS/TP slave station MAC */
+    station_source.mac_len = 1u;
+    station_source.mac[0] = 200u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp_port) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &station_source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &broadcast, &data, apdu, sizeof(apdu)) > 0);
+    assert(mstp_port.sends == 1u);
+    int offset = bacnet_npdu_decode(mstp_port.npdu, mstp_port.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_source.net == 200u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 200u);
+}
+
 static void test_station_router_discovery_excludes_source_port(void)
 {
     avic_bacnet_network_layer layer;
@@ -2546,6 +2578,7 @@ int main(void)
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
     test_station_source_identity_and_broadcast_scope();
+    test_mstp_slave_station_mac_is_valid_source_identity();
     test_explicit_local_broadcast_all_ports_for_management();
     test_station_router_discovery_excludes_source_port();
     test_forwarded_i_am_learns_via_original_local_snet();
