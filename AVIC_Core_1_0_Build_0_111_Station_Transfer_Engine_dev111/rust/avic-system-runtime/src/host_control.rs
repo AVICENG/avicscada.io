@@ -5684,6 +5684,38 @@ fn bacnet_write_readback_matches(kind: &str, requested: &Value, readback: &Value
     }
 }
 
+fn bacnet_read_result_matches(
+    payload: &Value,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+) -> bool {
+    payload.get("device_instance").and_then(Value::as_u64) == Some(device_instance)
+        && payload.get("object_type").and_then(Value::as_u64) == Some(object_type)
+        && payload.get("object_instance").and_then(Value::as_u64) == Some(object_instance)
+        && payload.get("property_id").and_then(Value::as_u64) == Some(property_id)
+        && payload.get("array_index").and_then(Value::as_u64) == Some(array_index)
+        && payload
+            .get("application_data_length")
+            .and_then(Value::as_u64)
+            .is_some_and(|length| (1..=65_535).contains(&length))
+        && payload
+            .get("readback_sequence")
+            .and_then(Value::as_u64)
+            .is_some_and(|sequence| sequence > 0)
+        && payload
+            .get("readback_observed_at_ns")
+            .and_then(Value::as_u64)
+            .is_some_and(|observed_at| observed_at > 0)
+        && payload.get("typed_value").is_some_and(Value::is_object)
+        && matches!(
+            payload.get("telemetry_delivery").and_then(Value::as_str),
+            Some("ingress_admitted" | "disabled" | "unmapped")
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_write_command(
     supervisor: &mut crate::WorkerSupervisor,
@@ -6754,23 +6786,14 @@ fn run_bacnet_point_worker_command(
                 expected_read.ok_or("bacnet_read_expectation_missing")?;
             let (object_type, object_instance) =
                 expected_object.ok_or("bacnet_read_target_missing")?;
-            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
-                || payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
-                || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
-                || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
-                || payload.get("array_index").and_then(Value::as_u64) != Some(array_index)
-                || payload
-                    .get("application_data_length")
-                    .and_then(Value::as_u64)
-                    .is_none_or(|length| length == 0 || length > 65_535)
-                || payload
-                    .get("typed_value")
-                    .is_none_or(|value| !value.is_object())
-                || !matches!(
-                    payload.get("telemetry_delivery").and_then(Value::as_str),
-                    Some("ingress_admitted" | "disabled" | "unmapped")
-                )
-            {
+            if !bacnet_read_result_matches(
+                &payload,
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
+            ) {
                 return Err("bacnet_read_result_invalid");
             }
         }
@@ -15762,7 +15785,7 @@ mod bacnet_mstp_serial_manifest_tests {
 
 #[cfg(test)]
 mod bacnet_write_readback_tests {
-    use super::bacnet_write_readback_matches;
+    use super::{bacnet_read_result_matches, bacnet_write_readback_matches};
     use serde_json::json;
 
     #[test]
@@ -15833,6 +15856,35 @@ mod bacnet_write_readback_tests {
             Some(&json!(2)),
             Some(&multistate_slot),
             Some(14)
+        ));
+    }
+
+    #[test]
+    fn single_point_read_requires_matching_target_and_fresh_worker_evidence() {
+        let result = json!({
+            "device_instance": 123,
+            "object_type": 0,
+            "object_instance": 7,
+            "property_id": 85,
+            "array_index": u32::MAX,
+            "application_data_length": 5,
+            "readback_sequence": 1,
+            "readback_observed_at_ns": 10_000,
+            "typed_value": {"kind": "real", "value": 21.5},
+            "telemetry_delivery": "ingress_admitted"
+        });
+        assert!(bacnet_read_result_matches(&result, 123, 0, 7, 85, u64::from(u32::MAX)));
+
+        let mut missing_sequence = result.clone();
+        missing_sequence.as_object_mut().unwrap().remove("readback_sequence");
+        assert!(!bacnet_read_result_matches(
+            &missing_sequence, 123, 0, 7, 85, u64::from(u32::MAX)
+        ));
+
+        let mut stale_identity = result.clone();
+        stale_identity["object_instance"] = json!(8);
+        assert!(!bacnet_read_result_matches(
+            &stale_identity, 123, 0, 7, 85, u64::from(u32::MAX)
         ));
     }
 
