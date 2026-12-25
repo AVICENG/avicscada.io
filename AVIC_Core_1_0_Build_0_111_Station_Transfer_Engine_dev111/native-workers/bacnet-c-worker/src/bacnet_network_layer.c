@@ -77,6 +77,21 @@ void avic_bacnet_network_layer_init(
     layer->deliver_context = deliver_context;
 }
 
+static int valid_port_source_address(
+    const BACNET_ADDRESS *source_address,
+    uint16_t network_number)
+{
+    return source_address != NULL &&
+        network_number != 0u &&
+        network_number != BACNET_BROADCAST_NETWORK &&
+        source_address->net == network_number &&
+        source_address->len != 0u &&
+        source_address->len <= MAX_MAC_LEN &&
+        source_address->mac_len == source_address->len &&
+        memcmp(source_address->adr, source_address->mac,
+            source_address->len) == 0;
+}
+
 avic_bacnet_network_result avic_bacnet_network_layer_set_source_address(
     avic_bacnet_network_layer *layer,
     const BACNET_ADDRESS *source_address)
@@ -88,10 +103,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_source_address(
         layer->local_source_address_set = 0u;
         return AVIC_BACNET_NETWORK_OK;
     }
-    if (source_address->net == 0u ||
-        source_address->net == BACNET_BROADCAST_NETWORK ||
-        source_address->len == 0u ||
-        source_address->len > MAX_MAC_LEN)
+    if (!valid_port_source_address(source_address, source_address->net))
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     if (find_port(layer, source_address->net) == NULL)
         return AVIC_BACNET_NETWORK_NO_ROUTE;
@@ -106,14 +118,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_source_address(
     const BACNET_ADDRESS *source_address)
 {
     avic_bacnet_network_layer_port *port;
-    if (layer == NULL || source_address == NULL ||
-        network_number == 0u ||
-        network_number == BACNET_BROADCAST_NETWORK ||
-        source_address->net != network_number ||
-        source_address->len == 0u ||
-        source_address->len > MAX_MAC_LEN ||
-        source_address->mac_len == 0u ||
-        source_address->mac_len > MAX_MAC_LEN)
+    if (layer == NULL ||
+        !valid_port_source_address(source_address, network_number))
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     port = find_port(layer, network_number);
     if (port == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
