@@ -7268,6 +7268,54 @@ mod tests {
     }
 
     #[test]
+    fn create_object_weekly_schedule_initial_value_preserves_nested_tags() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
+
+        // BACnet DailySchedule [0]: 06:00 -> TRUE. The C Worker transports
+        // the complete PropertyValue application data; Rust must retain the
+        // constructed boundary instead of flattening it into a scalar.
+        let request = BacnetCreateObjectApduRequest {
+            object_type: 17,
+            requested_instance: Some(31),
+            initial_values: vec![BacnetCreateObjectInitialValue {
+                property_id: 123,
+                array_index: None,
+                priority: None,
+                application_data_hex: "0eb406000000110f".into(),
+            }],
+        };
+
+        let decoded = request.decode_initial_values().unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].property_id, 123);
+        assert_eq!(
+            decoded[0].values,
+            vec![
+                Value::OpeningTag(0),
+                Value::Time([6, 0, 0, 0]),
+                Value::Boolean(true),
+                Value::ClosingTag(0),
+            ]
+        );
+
+        let tree = avic_engineering_core::bacnet_creator_decode::decode_creator_values(
+            &decoded[0].values,
+        )
+        .unwrap();
+        assert_eq!(
+            tree,
+            BacnetCreatorNode::Constructed {
+                tag_number: 0,
+                children: vec![
+                    BacnetCreatorNode::Value(Value::Time([6, 0, 0, 0])),
+                    BacnetCreatorNode::Value(Value::Boolean(true)),
+                ],
+            }
+        );
+    }
+
+    #[test]
     fn calendar_date_list_decodes_date_date_range_and_week_n_day_choices() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
 
