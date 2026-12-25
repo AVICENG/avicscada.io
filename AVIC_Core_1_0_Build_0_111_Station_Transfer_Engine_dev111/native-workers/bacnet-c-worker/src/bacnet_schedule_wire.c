@@ -272,7 +272,7 @@ json_t *avic_bacnet_decode_weekly_schedule(
         size_t day_length = 0u;
         json_t *day = decode_daily_schedule(
             raw + offset, raw_length - offset, &day_length,
-            day_index, 0u, &total_time_values, &first_wire_tag, schedule_kind);
+            day_index + 1, 0u, &total_time_values, &first_wire_tag, schedule_kind);
         if (!day || day_length == 0u ||
             json_array_append_new(days, day) != 0) {
             if (day) json_decref(day);
