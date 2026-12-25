@@ -875,9 +875,23 @@ static void test_i_could_be_router_marks_not_connected_until_i_am(void)
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 1u);
-    assert(port.destination.mac_len == router.mac_len);
-    assert(port.destination.mac[0] == router.mac[0]);
+    assert(port.sends == 2u);
+    assert(port.first_destination.mac_len == router.mac_len);
+    assert(port.first_destination.mac[0] == router.mac[0]);
+    {
+        BACNET_ADDRESS first_destination, first_source;
+        BACNET_NPDU_DATA first_data;
+        int first_offset = bacnet_npdu_decode(port.first_npdu,
+            port.first_npdu_length, &first_destination, &first_source,
+            &first_data);
+        assert(first_offset > 0);
+        assert(first_data.network_layer_message != 0u);
+        assert(first_data.network_message_type ==
+            NETWORK_MESSAGE_ESTABLISH_CONNECTION_TO_NETWORK);
+        assert(port.first_npdu[first_offset] == 0x01u);
+        assert(port.first_npdu[first_offset + 1u] == 0x90u);
+        assert(port.first_npdu[first_offset + 2u] == 120u);
+    }
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
@@ -891,7 +905,7 @@ static void test_i_could_be_router_marks_not_connected_until_i_am(void)
         (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 1u);
+    assert(port.sends == 2u);
 }
 
 static void test_i_could_be_router_rejects_malformed_networks_atomically(void)
