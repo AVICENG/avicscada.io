@@ -1231,6 +1231,19 @@ pub fn validate_station_document(
                     .get("event_enable_mask")
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(enrollment.event_enable_mask))
+                // Niagara Object_Property_Reference (property 78) must bind
+                // to an actual Station Point/ProxyExt, not merely a syntactically
+                // valid remote BACnet object identifier.
+                || !station.points.iter().any(|point| {
+                    point.bacnet_proxy.as_ref().is_some_and(|proxy| {
+                        proxy.device_instance == enrollment.device_instance
+                            && proxy.object_type == enrollment.monitored_object.object_type
+                            && proxy.object_instance == enrollment.monitored_object.instance
+                            && proxy.property_id
+                                == enrollment.monitored_property.property_identifier
+                            && proxy.array_index == enrollment.monitored_property.array_index
+                    })
+                })
             {
                 return Err(StationModelError::InvalidBacnetServerObject(
                     enrollment.id.clone(),
@@ -2077,6 +2090,17 @@ mod tests {
         });
 
         validate_station_document(&document).unwrap();
+
+        // Object_Property_Reference (78) must resolve to the actual
+        // Station Point's BACnet ProxyExt binding.
+        let mut unresolved_reference = document.clone();
+        unresolved_reference.stations[0].bacnet_event_enrollments[0]
+            .monitored_property.property_identifier = 111;
+        assert!(matches!(
+            validate_station_document(&unresolved_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
 
         // The compact Station projection and retained Niagara descriptor must
         // agree on Event_Detection_Enable (property 353).
