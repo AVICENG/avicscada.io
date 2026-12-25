@@ -159,6 +159,10 @@ static size_t receive_notification(uint8_t *packet, size_t capacity)
     assert(packet[0] == 0x81u);
     assert(packet[1] == 0x0au);
     assert((((unsigned)packet[2] << 8) | packet[3]) == (unsigned)received);
+    if (packet[4] != 0x01u) {
+        fprintf(stderr, "unexpected BACnet NPDU header: len=%zd bytes=%02x %02x %02x %02x %02x %02x\\n",
+            received, packet[0], packet[1], packet[2], packet[3], packet[4], packet[5]);
+    }
     assert(packet[4] == 0x01u);
     return (size_t)received;
 }
