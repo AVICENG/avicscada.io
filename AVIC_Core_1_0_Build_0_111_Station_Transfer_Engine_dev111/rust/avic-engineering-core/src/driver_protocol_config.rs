@@ -1,8 +1,7 @@
 //! Typed, versioned protocol settings used by the Station schema.
 //!
 //! These settings are deliberately separate from generic IP/serial transport
-//! bindings. A transport endpoint is not enough to infer BACnet or Modbus
-//! protocol behavior. BACnet network numbers and UDP endpoint ports remain
+//! bindings. A transport endpoint is not enough to infer BACnet protocol behavior. BACnet network numbers and UDP endpoint ports remain
 //! owned by the canonical BACnet port and transport bindings. Legacy Station
 //! documents must map to Unconfigured;
 //! this module never supplies protocol defaults during migration.
@@ -13,8 +12,6 @@ use std::net::Ipv4Addr;
 use crate::station_model::TransportKind;
 
 pub const MAX_PROTOCOL_HOST_BYTES: usize = 253;
-pub const MIN_PROTOCOL_TIMEOUT_MS: u32 = 50;
-pub const MAX_PROTOCOL_TIMEOUT_MS: u32 = 120_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "settings", rename_all = "snake_case")]
@@ -24,7 +21,6 @@ pub enum DriverProtocolConfiguration {
         transport: TransportKind,
     },
     BacnetIp(BacnetIpSettings),
-    ModbusTcp(ModbusTcpSettings),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,28 +82,16 @@ pub struct BacnetForeignDeviceSettings {
     pub registration_ttl_seconds: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModbusTcpSettings {
-    /// Explicitly configured Modbus/TCP endpoint port.
-    pub tcp_port: u16,
-    pub connect_timeout_ms: u32,
-    pub response_timeout_ms: u32,
-    pub retries: u8,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DriverProtocolConfigError {
     InvalidProtocolId,
     ProtocolMismatch,
     TransportMismatch,
-    InvalidTcpPort,
     InvalidIpv4Address,
     InvalidBbmdPort,
     ConflictingBacnetBbmdModes,
     InvalidRegistrationTtl,
-    InvalidTimeout,
-    InvalidRetryCount,
 }
 
 impl DriverProtocolConfiguration {
@@ -121,7 +105,6 @@ impl DriverProtocolConfiguration {
         let expected_protocol = match self {
             Self::Unconfigured { protocol_id, .. } => protocol_id.as_str(),
             Self::BacnetIp(_) => "bacnet",
-            Self::ModbusTcp(_) => "modbus",
         };
         if !manifest_protocol.eq_ignore_ascii_case(expected_protocol) {
             return Err(DriverProtocolConfigError::ProtocolMismatch);
@@ -154,12 +137,6 @@ impl DriverProtocolConfiguration {
                 }
                 validate_bacnet_ip(settings)
             }
-            Self::ModbusTcp(settings) => {
-                if transport != TransportKind::Ip {
-                    return Err(DriverProtocolConfigError::TransportMismatch);
-                }
-                validate_modbus_tcp(settings)
-            }
         }
     }
 }
@@ -186,22 +163,6 @@ fn validate_bacnet_ip(settings: &BacnetIpSettings) -> Result<(), DriverProtocolC
     Ok(())
 }
 
-fn validate_modbus_tcp(settings: &ModbusTcpSettings) -> Result<(), DriverProtocolConfigError> {
-    if settings.tcp_port == 0 {
-        return Err(DriverProtocolConfigError::InvalidTcpPort);
-    }
-    if !valid_timeout(settings.connect_timeout_ms) || !valid_timeout(settings.response_timeout_ms) {
-        return Err(DriverProtocolConfigError::InvalidTimeout);
-    }
-    if settings.retries > 10 {
-        return Err(DriverProtocolConfigError::InvalidRetryCount);
-    }
-    Ok(())
-}
-
-fn valid_timeout(timeout_ms: u32) -> bool {
-    (MIN_PROTOCOL_TIMEOUT_MS..=MAX_PROTOCOL_TIMEOUT_MS).contains(&timeout_ms)
-}
 
 fn validate_ipv4(address: &str) -> Result<(), DriverProtocolConfigError> {
     if address.len() > MAX_PROTOCOL_HOST_BYTES || address.parse::<Ipv4Addr>().is_err() {
