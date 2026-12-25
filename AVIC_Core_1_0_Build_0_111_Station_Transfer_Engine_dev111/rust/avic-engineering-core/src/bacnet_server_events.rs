@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const BACNET_EVENT_SCHEMA_VERSION: u16 = 1;
-const BACNET_MAX_OBJECT_INSTANCE: u32 = 4_194_302;
+pub const BACNET_MAX_OBJECT_INSTANCE: u32 = 4_194_302;
 const MAX_RECIPIENTS_PER_CLASS: usize = 256;
 const MAX_STATE_VALUES: usize = 256;
 /// BACnet property identifiers are encoded as 22-bit unsigned values.
