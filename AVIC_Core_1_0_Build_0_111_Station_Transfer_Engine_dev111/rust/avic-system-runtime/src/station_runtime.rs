@@ -552,10 +552,9 @@ fn build_station_bacnet_poll_lists(
                     .iter()
                     .find(|device| &device.id == device_id)
                     .ok_or(RuntimeTransitionError::StationModelMismatch)?;
-                let device_instance = bacnet_device_instance_from_protocol_address(
-                    &device.protocol_address,
-                )
-                .ok_or(RuntimeTransitionError::StationModelMismatch)?;
+                let device_instance =
+                    bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                        .ok_or(RuntimeTransitionError::StationModelMismatch)?;
                 if !proxy.is_valid() || proxy.device_instance != device_instance {
                     return Err(RuntimeTransitionError::StationModelMismatch);
                 }
@@ -586,9 +585,11 @@ fn build_station_bacnet_poll_lists(
             }
         }
     }
-    if station.points.iter().any(|point| {
-        point.bacnet_proxy.is_some() && !seen_point_ids.contains(point.id.as_str())
-    }) {
+    if station
+        .points
+        .iter()
+        .any(|point| point.bacnet_proxy.is_some() && !seen_point_ids.contains(point.id.as_str()))
+    {
         return Err(RuntimeTransitionError::StationModelMismatch);
     }
     let lists = niagara_build_poll_lists(&entries, 1_476, 1_476)
