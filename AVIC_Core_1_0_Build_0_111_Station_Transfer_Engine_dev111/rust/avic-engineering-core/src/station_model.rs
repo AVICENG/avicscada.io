@@ -2047,6 +2047,24 @@ mod tests {
         });
         validate_station_document(&document).unwrap();
 
+        let mut mismatched_class_descriptor = document.clone();
+        mismatched_class_descriptor.stations[0].bacnet_notification_classes[0]
+            .descriptor["ack_required_mask"] = serde_json::json!(0);
+        assert!(matches!(
+            validate_station_document(&mismatched_class_descriptor),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "notification_class_7"
+        ));
+
+        let mut foreign_class_component = document.clone();
+        foreign_class_component.stations[0].bacnet_notification_classes[0]
+            .descriptor["component"]["station_id"] = serde_json::json!("another-station");
+        assert!(matches!(
+            validate_station_document(&foreign_class_component),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "notification_class_7"
+        ));
+
         let mut invalid = document.clone();
         invalid.stations[0].interlocks[0].conditions[0].point_id = "missing-safety-input".into();
         assert!(matches!(
@@ -2098,24 +2116,6 @@ mod tests {
                     }
                 }),
             });
-        let mut mismatched_class_descriptor = document.clone();
-        mismatched_class_descriptor.stations[0].bacnet_notification_classes[0]
-            .descriptor["ack_required_mask"] = serde_json::json!(0);
-        assert!(matches!(
-            validate_station_document(&mismatched_class_descriptor),
-            Err(StationModelError::InvalidBacnetServerObject(id))
-                if id == "notification_class_7"
-        ));
-
-        let mut foreign_class_component = document.clone();
-        foreign_class_component.stations[0].bacnet_notification_classes[0]
-            .descriptor["component"]["station_id"] = serde_json::json!("another-station");
-        assert!(matches!(
-            validate_station_document(&foreign_class_component),
-            Err(StationModelError::InvalidBacnetServerObject(id))
-                if id == "notification_class_7"
-        ));
-
         station
             .bacnet_event_enrollments
             .push(BacnetEventEnrollment {
