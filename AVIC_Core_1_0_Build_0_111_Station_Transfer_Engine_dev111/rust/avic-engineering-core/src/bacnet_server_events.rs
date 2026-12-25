@@ -91,15 +91,20 @@ impl BacnetNotificationRecipient {
         {
             return false;
         }
-        let end = if self.to_minutes == 0 {
-            1_440
+        // Niagara BTimeRange treats 00:00 as the end of the day.
+        // Preserve the midnight instant itself when a range starts later
+        // than midnight (for example 08:00..00:00), while 00:00..00:00
+        // remains the all-day range handled by the equal-endpoint case.
+        if self.to_minutes == 0 {
+            return self.from_minutes == 0
+                || minute_of_day >= self.from_minutes
+                || minute_of_day == 0;
+        }
+        if self.from_minutes < self.to_minutes {
+            minute_of_day >= self.from_minutes && minute_of_day <= self.to_minutes
         } else {
-            self.to_minutes
-        };
-        if self.from_minutes < end {
-            minute_of_day >= self.from_minutes && minute_of_day <= end
-        } else {
-            minute_of_day >= self.from_minutes || minute_of_day <= end
+            // Equal endpoints denote a full-day range in Niagara.
+            minute_of_day >= self.from_minutes || minute_of_day <= self.to_minutes
         }
     }
 }
@@ -1386,6 +1391,8 @@ mod tests {
         assert!(recipient.validate().is_ok());
         assert!(recipient.accepts_at(2, 8 * 60, BacnetEventTransition::ToOffnormal));
         assert!(recipient.accepts_at(2, 1_439, BacnetEventTransition::ToOffnormal));
+        // Niagara's midnight end-of-day boundary includes 00:00 itself.
+        assert!(recipient.accepts_at(2, 0, BacnetEventTransition::ToOffnormal));
         assert!(!recipient.accepts_at(2, 7 * 60 + 59, BacnetEventTransition::ToOffnormal));
     }
 
