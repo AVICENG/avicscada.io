@@ -1318,6 +1318,25 @@ fn decode_event_enrollment_notify_type(
     }
 }
 
+fn decode_event_enrollment_detection_enable(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<bool, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let [Value::Boolean(enabled)] = value.values.as_slice() else {
+        return Err(invalid());
+    };
+    Ok(*enabled)
+}
+
 fn decode_event_enrollment_transition_mask(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
@@ -2597,6 +2616,9 @@ impl BacnetServerRuntimeDispatcher {
                 let mut notification_class = None;
                 let mut notify_type = None;
                 let mut event_enable_mask = None;
+                // Niagara EventEnrollment property 353 is Event_Detection_Enable.
+                // Preserve the supplied Boolean; omission retains the protocol default false.
+                let mut event_detection_enable = false;
                 for (index, value) in decoded.iter().enumerate() {
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     if value.array_index.is_some() || value.priority.is_some() {
@@ -2742,6 +2764,10 @@ impl BacnetServerRuntimeDispatcher {
                                 });
                             }
                         }
+                        353 if request.object_type == 9 => {
+                            event_detection_enable =
+                                decode_event_enrollment_detection_enable(value, element_number)?;
+                        }
                         _ => {
                             return Err(BacnetObjectCreateFailure {
                                 error: BacnetObjectLifecycleError::InitialValueNotSupported,
@@ -2791,9 +2817,9 @@ impl BacnetServerRuntimeDispatcher {
                                 event_parameters: event_parameters.ok_or_else(missing)?,
                                 notification_class: notification_class.ok_or_else(missing)?,
                                 notify_type: notify_type.ok_or_else(missing)?,
-                                // Niagara lists 353 as an initial property but omits it from checkProperties();
-                                // BObjectHandler rejects it before writeInitialValue().
-                                event_detection_enable: false,
+                                // Niagara BBacnetEventEnrollmentDescriptor.writeProperty(353)
+                                // stores Event_Detection_Enable independently of Event_Enable.
+                                event_detection_enable,
                                 event_enable_mask: event_enable_mask.ok_or_else(missing)?,
                                 folder_id: None,
                                 revision: 1,
