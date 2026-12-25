@@ -29,9 +29,13 @@ jobs:
             rustfmt --edition 2021 --skip-children "${rust_files[@]}"
             cd "${GITHUB_WORKSPACE}"
           fi
-          rm .github/workflows/temporary-bacnet-rustfmt.yml
+          if [ -f .github/workflows/temporary-bacnet-rustfmt.yml ]; then
+            rm .github/workflows/temporary-bacnet-rustfmt.yml
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -u
-          git commit -m "style(rust): format BACnet branch files [skip rustfmt]"
-          git push origin "HEAD:${GITHUB_REF}"
+          if ! git diff --cached --quiet; then
+            git commit -m "style(rust): format BACnet branch files [skip rustfmt]"
+            git push origin "HEAD:${GITHUB_REF}"
+          fi
