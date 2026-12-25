@@ -3,8 +3,10 @@
 //! The Niagara archive exposes distinct NotificationClass and EventEnrollment
 //! descriptors plus independent Creator/Deletor components. AVIC keeps these
 //! as separate typed engineering resources. This module validates descriptor
-//! configuration and cross-object references; it does not implement BACnet
-//! EventNotification APDUs, alarm state machines, or network delivery.
+//! configuration and cross-object references, evaluates explicit event-state
+//! transitions, and owns the bounded serializable recipient-delivery outbox.
+//! BACnet EventNotification APDU encoding, invoke/TSM correlation, durable
+//! Station journal ownership, and network delivery belong to Runtime/Worker.
 
 use crate::bacnet_server_contract::{BacnetObjectId, BacnetServerComponentBinding};
 use serde::{Deserialize, Serialize};
