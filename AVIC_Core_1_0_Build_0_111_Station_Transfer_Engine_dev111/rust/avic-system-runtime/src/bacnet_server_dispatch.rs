@@ -904,7 +904,7 @@ fn decode_event_enrollment_event_parameters(
         };
         let state_nodes = match &fields[1] {
             BacnetCreatorNode::Constructed { tag_number: 1, children }
-                if !children.is_empty() && children.len() <= 256 => children,
+                if children.len() <= 256 => children,
             _ => return Err(invalid()),
         };
         let mut property_states = Vec::with_capacity(state_nodes.len());
