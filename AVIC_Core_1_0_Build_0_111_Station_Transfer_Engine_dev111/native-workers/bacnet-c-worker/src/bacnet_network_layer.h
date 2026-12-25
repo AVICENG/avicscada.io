@@ -21,6 +21,8 @@ extern "C" {
 #define AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_RETRIES 6u
 /* Niagara Router-Busy-To-Network recovery interval. */
 #define AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS 30000u
+/* Niagara BBacnetNetworkLayer.terminationTimeValue default (seconds). */
+#define AVIC_BACNET_NETWORK_LAYER_DEFAULT_TERMINATION_SECONDS 120u
 
 typedef int (*avic_bacnet_network_send_fn)(
     void *context, const BACNET_ADDRESS *link_destination,
