@@ -302,22 +302,6 @@ pub struct BacnetDecodedCreateObjectInitialValue {
     pub values: Vec<avic_engineering_core::bacnet_application_value::BacnetApplicationValue>,
 }
 
-/// Niagara Creator initial values are a property set, not an ordered list of
-/// overrides. Reject duplicate property identifiers before decoding the
-/// descriptor so the last duplicate cannot silently replace an earlier value.
-fn first_duplicate_creator_property(
-    values: &[BacnetDecodedCreateObjectInitialValue],
-) -> Option<u32> {
-    let mut seen = std::collections::BTreeSet::new();
-    values.iter().enumerate().find_map(|(index, value)| {
-        if seen.insert(value.property_id) {
-            None
-        } else {
-            Some(u32::try_from(index + 1).unwrap_or(u32::MAX))
-        }
-    })
-}
-
 /// The element number is one-based, matching BACnet CreateObject's
 /// firstFailedElementNumber response parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1416,12 +1400,6 @@ impl BacnetServerRuntimeDispatcher {
                 let mut ack_required_mask = 0u8;
                 let mut notification_recipients = Vec::new();
                 let mut calendar_date_list = Vec::new();
-                if let Some(element_number) = first_duplicate_creator_property(decoded) {
-                    return Err(BacnetObjectCreateFailure {
-                        error: descriptor_error,
-                        first_failed_element_number: element_number,
-                    });
-                }
                 for (index, value) in decoded.iter().enumerate() {
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     if value.array_index.is_some() || value.priority.is_some() {
@@ -4692,33 +4670,6 @@ mod tests {
         );
     }
 
-
-    #[test]
-    fn niagara_creator_initial_values_reject_duplicate_property_ids() {
-        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue;
-        let values = vec![
-            BacnetDecodedCreateObjectInitialValue {
-                property_id: 77,
-                array_index: None,
-                priority: None,
-                values: vec![BacnetApplicationValue::Unsigned(1)],
-            },
-            BacnetDecodedCreateObjectInitialValue {
-                property_id: 28,
-                array_index: None,
-                priority: None,
-                values: vec![BacnetApplicationValue::Unsigned(2)],
-            },
-            BacnetDecodedCreateObjectInitialValue {
-                property_id: 77,
-                array_index: None,
-                priority: None,
-                values: vec![BacnetApplicationValue::Unsigned(3)],
-            },
-        ];
-        assert_eq!(first_duplicate_creator_property(&values), Some(3));
-        assert_eq!(first_duplicate_creator_property(&values[..2]), None);
-    }
 
     #[test]
     fn create_object_initial_values_decode_as_typed_bacnet_values() {
