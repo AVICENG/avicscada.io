@@ -103,6 +103,21 @@ fn required_value(name: &str) -> Result<String, Box<dyn Error>> {
     Ok(value)
 }
 
+fn required_number<T>(name: &str) -> Result<T, Box<dyn Error>>
+where
+    T: std::str::FromStr,
+    T::Err: Error + 'static,
+{
+    let value = required_value(name)?;
+    value.parse::<T>().map_err(|error| {
+        IoError::new(
+            ErrorKind::InvalidInput,
+            format!("environment variable {name} must be a valid number: {error}"),
+        )
+        .into()
+    })
+}
+
 fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     let value = env::var_os(name).ok_or_else(|| {
         IoError::new(
