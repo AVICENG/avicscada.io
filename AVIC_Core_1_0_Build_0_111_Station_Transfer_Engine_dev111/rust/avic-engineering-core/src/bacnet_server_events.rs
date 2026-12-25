@@ -836,6 +836,7 @@ pub enum BacnetEventError {
     InvalidDescriptor,
     InvalidRecipient,
     InvalidScheduleTime,
+    InvalidTransitionIntent,
     InvalidTransitionMask,
     InvalidComponentBinding,
     DuplicateRecipient,
@@ -921,6 +922,21 @@ impl BacnetEventNotificationOutbox {
         notification_class.validate()?;
         if intent.notification_class_instance != notification_class.id.instance {
             return Err(BacnetEventError::MissingNotificationClass);
+        }
+        let state_matches_transition = matches!(
+            (intent.state, intent.transition),
+            (BacnetEventState::Offnormal, BacnetEventTransition::ToOffnormal)
+                | (BacnetEventState::Fault, BacnetEventTransition::ToFault)
+                | (BacnetEventState::Normal, BacnetEventTransition::ToNormal)
+        );
+        if !(1..=16).contains(&intent.priority) || !state_matches_transition {
+            return Err(BacnetEventError::InvalidTransitionIntent);
+        }
+        if intent.priority != notification_class.priority_for(intent.transition)
+            || intent.acknowledgement_required
+                != notification_class.acknowledgement_required_for(intent.transition)
+        {
+            return Err(BacnetEventError::InvalidTransitionIntent);
         }
         if weekday_index > 6 || minute_of_day > 1_439 {
             return Err(BacnetEventError::InvalidScheduleTime);
@@ -1063,7 +1079,15 @@ impl BacnetEventNotificationOutbox {
             *id == 0
                 || *id != item.delivery_id
                 || item.attempt == 0 && (item.lease_generation != 0 || item.lease_until_monotonic_ms.is_some())
-                || item.attempt > 0 && item.lease_generation == 0
+                || item.attempt != item.lease_generation
+                || item.recipient.validate().is_err()
+                || !(1..=16).contains(&item.intent.priority)
+                || !matches!(
+                    (item.intent.state, item.intent.transition),
+                    (BacnetEventState::Offnormal, BacnetEventTransition::ToOffnormal)
+                        | (BacnetEventState::Fault, BacnetEventTransition::ToFault)
+                        | (BacnetEventState::Normal, BacnetEventTransition::ToNormal)
+                )
                 // A completed delivery must never retain an active lease.
                 || item.completed && item.lease_until_monotonic_ms.is_some()
         }) {
@@ -1916,6 +1940,36 @@ mod tests {
         assert_eq!(after_restart.attempt, 3);
         assert!(after_restart.lease_generation > retry.lease_generation);
     }
+    #[test]
+    fn event_notification_outbox_rejects_inconsistent_transition_intents() {
+        let class = notification_class(5);
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let base = BacnetEventTransitionIntent {
+            enrollment_instance: 1,
+            notification_class_instance: 5,
+            state: BacnetEventState::Offnormal,
+            transition: BacnetEventTransition::ToOffnormal,
+            priority: 1,
+            acknowledgement_required: false,
+            notify_type: BacnetNotifyType::Alarm,
+            observed_monotonic_ms: 10,
+        };
+        assert_eq!(
+            outbox.enqueue_transition(base, &class, 0, 60),
+            Err(BacnetEventError::InvalidTransitionIntent)
+        );
+        let invalid_state = BacnetEventTransitionIntent {
+            priority: 1,
+            acknowledgement_required: true,
+            ..base
+        };
+        assert_eq!(
+            outbox.enqueue_transition(invalid_state, &class, 0, 60),
+            Err(BacnetEventError::InvalidTransitionIntent)
+        );
+        assert_eq!(outbox.pending_len(), 0);
+    }
+
     #[test]
     fn event_notification_outbox_enqueue_is_atomic_on_id_exhaustion_and_rejects_bad_time() {
         let mut class = notification_class(5);
