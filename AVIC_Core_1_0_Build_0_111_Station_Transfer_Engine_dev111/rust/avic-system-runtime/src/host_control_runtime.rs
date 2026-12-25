@@ -1046,6 +1046,14 @@ fn run_dispatcher_with_watchdog<F>(
                 }
                 Err(error) => {
                     eprintln!("AVIC BACnet PollList Host turn deferred: {error}");
+                    if error == "bacnet_poll_requeue_failed" {
+                        // A drained scheduler obligation could not be returned.
+                        // Stop the Host owner rather than continue with a silent gap.
+                        if let Some(signal) = shutdown_signal.as_ref() {
+                            signal.store(true, Ordering::Release);
+                        }
+                        break 'dispatcher;
+                    }
                 }
             }
         }
@@ -1227,7 +1235,7 @@ fn run_dispatcher_with_watchdog<F>(
 /// restart, transient IPC failure, or short network outage cannot silently
 /// consume the only scheduled acquisition for that bucket. Permanent contract
 /// errors are deliberately not retried: they require engineering correction.
-fn bacnet_poll_dispatch_error_is_retryable(error: &str) -> bool {
+pub(crate) fn bacnet_poll_dispatch_error_is_retryable(error: &str) -> bool {
     matches!(
         error,
         "bacnet_poll_target_not_active"
