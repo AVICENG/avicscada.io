@@ -142,6 +142,24 @@ pub(crate) struct WorkerProcess {
 }
 
 impl WorkerProcess {
+    /// Spawn a Worker without inherited serial descriptors.
+    pub(crate) fn spawn(
+        path: &Path,
+        args: &[std::ffi::OsString],
+    ) -> io::Result<(Self, ProcessContainment)> {
+        Self::spawn_with_serial_handles(path, args, &[])
+    }
+
+    /// Compatibility entry point for one Supervisor-owned serial lease.
+    /// The plural implementation remains the single descriptor handoff path.
+    pub(crate) fn spawn_with_serial_handle(
+        path: &Path,
+        args: &[std::ffi::OsString],
+        serial_handle: &File,
+    ) -> io::Result<(Self, ProcessContainment)> {
+        Self::spawn_with_serial_handles(path, args, &[serial_handle])
+    }
+
     /// Spawn with multiple Supervisor-owned serial leases using a strict
     /// descriptor/handle allowlist. Parent lease handles remain owned by Supervisor.
     pub(crate) fn spawn_with_serial_handles(
