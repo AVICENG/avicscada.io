@@ -461,8 +461,10 @@ impl CovRegistry {
         s.state = CovState::Failed;
         s.last_error = Some(reason.to_owned());
         s.failed_operation = Some(p.operation);
-        self.retry_after_ms
-            .insert(p.key, p.deadline_ms.saturating_add(COV_RETRY_BACKOFF_MS));
+        // A protocol Error/Reject/Abort is an observed response, not a
+        // timeout. Permit an explicit retry immediately; timeout handling in
+        // tick() applies the backoff from the actual expiry instant.
+        self.retry_after_ms.insert(p.key, 0);
         Ok(())
     }
     /// Retry the exact failed operation. In particular, a failed Unsubscribe is
@@ -556,13 +558,26 @@ impl CovRegistry {
                 self.pending.remove(&id);
                 continue;
             }
-            let _ = self.fail(
+            if self.fail(
                 driver_instance_id,
                 id,
                 "request_timeout",
                 request_generation,
                 request_epoch,
-            );
+            ).is_ok() {
+                if let Some(pending) = self.subscriptions.keys().find(|key| {
+                    self.subscriptions.get(*key).is_some_and(|snapshot| {
+                        snapshot.state == CovState::Failed
+                            && snapshot.station_generation == request_generation
+                            && snapshot.worker_epoch == request_epoch
+                    })
+                }).cloned() {
+                    self.retry_after_ms.insert(
+                        pending,
+                        now.saturating_add(COV_RETRY_BACKOFF_MS),
+                    );
+                }
+            }
         }
         let due: Vec<CovKey> = self
             .subscriptions
