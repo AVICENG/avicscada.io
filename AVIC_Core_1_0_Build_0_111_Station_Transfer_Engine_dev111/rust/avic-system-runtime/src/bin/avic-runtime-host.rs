@@ -589,14 +589,6 @@ fn build_linux_station_provisioning(
                 station_bacnet_file_modification_clock,
             )
             .with_host_control_client_slot(host_client_slot)
-            // This callback only opens the generic service-level gate. Every
-            // point write is still fenced before dispatch by the Station
-            // command-authority preflight, live peer/object grant, and the
-            // Host Control LEASE → ARB → VALID admission path. The physical
-            // command is submitted asynchronously through the sole Host
-            // Control client; the dispatcher commits projection + audit only
-            // after verified Worker readback. No direct Worker bypass exists.
-            .with_write_authorizer(|_authorization| Ok(()))
             .with_transactional_server_write_store(Arc::new(
                 avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore::open(
                     &engineering_store_dir,
