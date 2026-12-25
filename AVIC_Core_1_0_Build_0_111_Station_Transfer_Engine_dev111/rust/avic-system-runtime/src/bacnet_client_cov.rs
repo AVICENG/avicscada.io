@@ -327,9 +327,11 @@ impl CovRegistry {
         // primitive: issue Unsubscribe with a fresh request ID and let the
         // state machine retire any older response without resurrecting intent.
         // Only a second in-flight Unsubscribe is a duplicate operation.
-        if self.pending.values().any(|pending| {
-            &pending.key == key && pending.operation == CovOperation::Unsubscribe
-        }) {
+        if self
+            .pending
+            .values()
+            .any(|pending| &pending.key == key && pending.operation == CovOperation::Unsubscribe)
+        {
             return Err(CovError::OperationPending);
         }
         let s = self

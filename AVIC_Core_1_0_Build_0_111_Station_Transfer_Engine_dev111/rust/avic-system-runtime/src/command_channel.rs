@@ -18,7 +18,8 @@ pub enum ProtocolWrite {
         priority: u8,
         value: BacnetWriteValue,
     },
-}#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum BacnetWriteValue {
     /// BACnet NULL relinquishes the selected Priority_Array slot.

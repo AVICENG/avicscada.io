@@ -260,8 +260,7 @@ fn merge_bacnet_port_dispatches_config(
     dispatches: &[avic_engineering_core::bacnet_port_contract::BacnetPortDispatch],
 ) -> Result<Vec<String>, &'static str> {
     use avic_engineering_core::bacnet_port_contract::{
-        BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
-        Rs485DirectionControl,
+        BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole, Rs485DirectionControl,
     };
     if dispatches.is_empty() {
         return Err("driver_instance_bacnet_network_ports_missing");
@@ -271,9 +270,7 @@ fn merge_bacnet_port_dispatches_config(
     if network_id.trim().is_empty() {
         return Err("driver_instance_bacnet_network_port_invalid");
     }
-    let ip_network_number = worker_config
-        .get("network_number")
-        .and_then(Value::as_u64);
+    let ip_network_number = worker_config.get("network_number").and_then(Value::as_u64);
     let mut ip_count = 0usize;
     let mut ip_port_id: Option<String> = None;
     let mut port_ids: Vec<&str> = Vec::new();
@@ -324,7 +321,9 @@ fn merge_bacnet_port_dispatches_config(
                     || (mstp.node_role == MstpNodeRole::Master
                         && mstp.station_mac > mstp.max_master)
                     || mstp.max_info_frames == 0
-                    || endpoints.iter().any(|endpoint| endpoint == &mstp.serial_port)
+                    || endpoints
+                        .iter()
+                        .any(|endpoint| endpoint == &mstp.serial_port)
                 {
                     return Err("driver_instance_bacnet_mstp_config_invalid");
                 }
@@ -359,10 +358,7 @@ fn merge_bacnet_port_dispatches_config(
     /* WorkerProcess currently inherits at most 32 serial handles on both
      * Unix and Windows. Reject oversized signed topologies here, before lease
      * acquisition or process creation, rather than failing late in spawn. */
-    if ip_count > 1
-        || endpoints.len() + ip_count != dispatches.len()
-        || endpoints.len() > 32
-    {
+    if ip_count > 1 || endpoints.len() + ip_count != dispatches.len() || endpoints.len() > 32 {
         return Err("driver_instance_bacnet_network_topology_invalid");
     }
     let normalized = Value::Array(mstp_ports);
@@ -378,9 +374,18 @@ fn merge_bacnet_port_dispatches_config(
         }
         for (existing_port, expected_port) in existing_ports.iter().zip(normalized_ports) {
             for key in [
-                "port_id", "network_number", "serial_port", "baud_rate",
-                "node_role", "station_mac", "max_master", "max_info_frames",
-                "data_bits", "stop_bits", "parity", "direction_control",
+                "port_id",
+                "network_number",
+                "serial_port",
+                "baud_rate",
+                "node_role",
+                "station_mac",
+                "max_master",
+                "max_info_frames",
+                "data_bits",
+                "stop_bits",
+                "parity",
+                "direction_control",
             ] {
                 if existing_port.get(key).is_some()
                     && existing_port.get(key) != expected_port.get(key)
@@ -393,9 +398,9 @@ fn merge_bacnet_port_dispatches_config(
     if ip_count == 1 {
         let ip_port_id = ip_port_id.ok_or("driver_instance_bacnet_ip_port_missing")?;
         if worker_config.get("ip_port_id").is_some_and(|existing| {
-            existing.as_str().is_some_and(|value| {
-                value != "ip/default" && value != ip_port_id.as_str()
-            })
+            existing
+                .as_str()
+                .is_some_and(|value| value != "ip/default" && value != ip_port_id.as_str())
         }) {
             return Err("driver_instance_bacnet_ip_port_mismatch");
         }
@@ -415,12 +420,22 @@ fn merge_bacnet_port_dispatches_config(
         .cloned()
     {
         for key in [
-            "serial_port", "baud_rate", "node_role", "station_mac",
-            "max_master", "max_info_frames", "data_bits", "stop_bits",
-            "parity", "direction_control",
+            "serial_port",
+            "baud_rate",
+            "node_role",
+            "station_mac",
+            "max_master",
+            "max_info_frames",
+            "data_bits",
+            "stop_bits",
+            "parity",
+            "direction_control",
         ] {
             if let Some(value) = first.get(key) {
-                if worker_config.get(key).is_some_and(|existing| existing != value) {
+                if worker_config
+                    .get(key)
+                    .is_some_and(|existing| existing != value)
+                {
                     return Err("driver_instance_serial_config_mismatch");
                 }
                 worker_config.insert(key.to_owned(), value.clone());
@@ -1494,8 +1509,7 @@ pub fn provision_driver_instance_transaction(
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
         return Err("driver_instance_protocol_profile_mismatch");
     }
-    if resolved.protocol != DriverProtocol::BacnetIp
-        && !resolved.bacnet_port_dispatches.is_empty()
+    if resolved.protocol != DriverProtocol::BacnetIp && !resolved.bacnet_port_dispatches.is_empty()
     {
         return Err("driver_instance_unexpected_bacnet_port_dispatches");
     }
@@ -1825,7 +1839,10 @@ impl StagedStartDriverInstance {
                 config,
                 &manifest.bacnet_port_dispatches,
             )?)
-        } else if matches!(protocol, DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp) {
+        } else if matches!(
+            protocol,
+            DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp
+        ) {
             let serial = manifest
                 .serial_config
                 .as_ref()
@@ -1846,8 +1863,10 @@ impl StagedStartDriverInstance {
         };
         let start_result = match serial_endpoints.as_deref() {
             Some(endpoints)
-                if matches!(protocol, DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp)
-                    && endpoints.len() > 1 =>
+                if matches!(
+                    protocol,
+                    DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp
+                ) && endpoints.len() > 1 =>
             {
                 supervisor.start_deferred_for_verified_artifact_with_serial_endpoints(
                     &manifest.verified_identity,
@@ -15433,8 +15452,8 @@ mod bacnet_mstp_serial_manifest_tests {
     #[test]
     fn canonical_bacnet_port_dispatches_build_one_ip_plus_mstp_worker_config() {
         use avic_engineering_core::bacnet_port_contract::{
-            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend,
-            MstpNodeRole, MstpPortConfig, Rs485DirectionControl,
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
+            MstpPortConfig, Rs485DirectionControl,
         };
         let dispatches = vec![
             BacnetPortDispatch {
@@ -15481,8 +15500,7 @@ mod bacnet_mstp_serial_manifest_tests {
         let mut config = serde_json::Map::new();
         config.insert("network_number".to_owned(), Value::from(100));
         config.insert("router_entry_lifetime_ms".to_owned(), Value::from(1));
-        let endpoints =
-            merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
+        let endpoints = merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
         assert_eq!(config["router_entry_lifetime_ms"], 300_000);
         assert_eq!(
             endpoints,
@@ -15499,8 +15517,8 @@ mod bacnet_mstp_serial_manifest_tests {
     #[test]
     fn canonical_mstp_only_dispatch_removes_template_ip_uplink_and_keeps_serial_lease() {
         use avic_engineering_core::bacnet_port_contract::{
-            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend,
-            MstpNodeRole, MstpPortConfig, Rs485DirectionControl,
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
+            MstpPortConfig, Rs485DirectionControl,
         };
         let dispatches = vec![BacnetPortDispatch {
             network_id: "network-A".to_owned(),
@@ -15523,10 +15541,12 @@ mod bacnet_mstp_serial_manifest_tests {
         config.insert("port".to_owned(), Value::from(47808));
         config.insert("local_port".to_owned(), Value::from(47808));
         config.insert("network_number".to_owned(), Value::from(100));
-        config.insert("ip_port_id".to_owned(), Value::String("ip/default".to_owned()));
+        config.insert(
+            "ip_port_id".to_owned(),
+            Value::String("ip/default".to_owned()),
+        );
 
-        let endpoints =
-            merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
+        let endpoints = merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
 
         assert_eq!(endpoints, vec!["/dev/ttyS4".to_owned()]);
         assert!(!config.contains_key("host"));
@@ -15565,7 +15585,11 @@ mod bacnet_mstp_serial_manifest_tests {
 
     #[test]
     fn niagara_router_entry_lifetime_rejects_negative_fractional_and_non_numeric_values() {
-        for invalid in [Value::from(-1), serde_json::json!(1.5), Value::String("300000".into())] {
+        for invalid in [
+            Value::from(-1),
+            serde_json::json!(1.5),
+            Value::String("300000".into()),
+        ] {
             let mut config = serde_json::Map::new();
             config.insert("router_entry_lifetime_ms".to_owned(), invalid);
             assert_eq!(
@@ -15578,8 +15602,8 @@ mod bacnet_mstp_serial_manifest_tests {
     #[test]
     fn bacnet_network_rejects_more_serial_ports_than_supervisor_can_inherit() {
         use avic_engineering_core::bacnet_port_contract::{
-            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend,
-            MstpNodeRole, MstpPortConfig, Rs485DirectionControl,
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
+            MstpPortConfig, Rs485DirectionControl,
         };
         let mut dispatches = vec![BacnetPortDispatch {
             network_id: "network-A".to_owned(),

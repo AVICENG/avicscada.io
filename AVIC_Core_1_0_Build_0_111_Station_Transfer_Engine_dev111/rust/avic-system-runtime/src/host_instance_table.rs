@@ -95,7 +95,8 @@ pub struct ProvisionedManifestState {
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
     pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
-    pub bacnet_port_dispatches: Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    pub bacnet_port_dispatches:
+        Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
     pub serial_config: Option<Value>,
 }
 

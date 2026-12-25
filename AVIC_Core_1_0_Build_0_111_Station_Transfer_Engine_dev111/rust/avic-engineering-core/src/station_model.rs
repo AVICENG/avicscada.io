@@ -2167,36 +2167,38 @@ mod tests {
             source_binding: "binary-input:2/present-value".into(),
         };
         station.points.push(safety_input);
-        station.bacnet_notification_classes.push(BacnetNotificationClass {
-            id: "notification_class_7".into(),
-            origin: BacnetServerObjectOrigin::StationExport,
-            name: "Plant Alarms".into(),
-            revision: 1,
-            driver_id: "driver-a".into(),
-            device_id: "device-a".into(),
-            device_instance: 1001,
-            object_instance: 7,
-            description: "Alarm class".into(),
-            priorities: [1, 2, 3],
-            ack_required_mask: 0b111,
-            recipients: vec![],
-            folder_id: None,
-            descriptor: serde_json::json!({
-                "id": {"object_type": 15, "instance": 7},
-                "object_name": "Plant Alarms",
-                "description": "Alarm class",
-                "revision": 1,
-                "priorities": [1, 2, 3],
-                "ack_required_mask": 7,
-                "recipients": [],
-                "folder_id": null,
-                "component": {
-                    "station_id": "station-a",
-                    "component_id": "notification_class_7",
-                    "generation": 1
-                }
-            }),
-        });
+        station
+            .bacnet_notification_classes
+            .push(BacnetNotificationClass {
+                id: "notification_class_7".into(),
+                origin: BacnetServerObjectOrigin::StationExport,
+                name: "Plant Alarms".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 7,
+                description: "Alarm class".into(),
+                priorities: [1, 2, 3],
+                ack_required_mask: 0b111,
+                recipients: vec![],
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "id": {"object_type": 15, "instance": 7},
+                    "object_name": "Plant Alarms",
+                    "description": "Alarm class",
+                    "revision": 1,
+                    "priorities": [1, 2, 3],
+                    "ack_required_mask": 7,
+                    "recipients": [],
+                    "folder_id": null,
+                    "component": {
+                        "station_id": "station-a",
+                        "component_id": "notification_class_7",
+                        "generation": 1
+                    }
+                }),
+            });
         station.interlocks.push(StationInterlock {
             id: "supply_fan_safety".into(),
             target_point_id: "supply_fan_enable".into(),

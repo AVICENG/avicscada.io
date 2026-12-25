@@ -8,8 +8,7 @@
 use crate::command_admission::{AdmittedCommand, CommandValue};
 use crate::command_channel::{
     read_device_result_frame, write_command_frame, BacnetWriteValue, CommandChannelError,
-    CommandDeviceResult, CommandDispatchFrame, ProtocolWrite,
-    TrustedCommandBinding,
+    CommandDeviceResult, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
 };
 use crate::control_sync::ProcessIdentity;
 use crate::station_runtime::{RuntimeCommandLedgerError, StationRuntime};

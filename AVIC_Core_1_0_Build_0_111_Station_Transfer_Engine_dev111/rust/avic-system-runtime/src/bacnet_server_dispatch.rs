@@ -395,10 +395,8 @@ pub struct BacnetObjectCreateFailure {
 fn decode_event_enrollment_parameter_type(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
-) -> Result<
-    avic_engineering_core::bacnet_server_events::BacnetEventType,
-    BacnetObjectCreateFailure,
-> {
+) -> Result<avic_engineering_core::bacnet_server_events::BacnetEventType, BacnetObjectCreateFailure>
+{
     use avic_engineering_core::bacnet_server_events::BacnetEventType;
 
     if value.array_index.is_some() || value.priority.is_some() {
@@ -409,9 +407,9 @@ fn decode_event_enrollment_parameter_type(
     }
     let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
         .map_err(|_| BacnetObjectCreateFailure {
-            error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
-            first_failed_element_number: element_number,
-        })?;
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    })?;
     let BacnetCreatorNode::Constructed { tag_number, .. } = root else {
         return Err(BacnetObjectCreateFailure {
             error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
@@ -452,9 +450,7 @@ fn decode_event_enrollment_event_parameters(
     BacnetObjectCreateFailure,
 > {
     use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-    use avic_engineering_core::bacnet_server_events::{
-        BacnetEventParameters, BacnetEventType,
-    };
+    use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
     let invalid = || BacnetObjectCreateFailure {
         error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
@@ -483,12 +479,14 @@ fn decode_event_enrollment_event_parameters(
     let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
         .map_err(|_| invalid())?;
     let fields = match &root {
-        BacnetCreatorNode::Constructed { tag_number, children }
-            if *tag_number == expected_choice
-                || (event_type == BacnetEventType::BufferReady && *tag_number == 7) =>
+        BacnetCreatorNode::Constructed {
+            tag_number,
+            children,
+        } if *tag_number == expected_choice
+            || (event_type == BacnetEventType::BufferReady && *tag_number == 7) =>
         {
             children.as_slice()
-        },
+        }
         _ => return Err(invalid()),
     };
     if event_type == BacnetEventType::ChangeOfLifeSafety {
@@ -503,9 +501,11 @@ fn decode_event_enrollment_event_parameters(
                 BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
                     if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
                 {
-                    Some(bytes.iter().fold(0u32, |acc, byte| {
-                        (acc << 8) | u32::from(*byte)
-                    }))
+                    Some(
+                        bytes
+                            .iter()
+                            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
+                    )
                 }
                 _ => None,
             }
@@ -513,11 +513,10 @@ fn decode_event_enrollment_event_parameters(
         let time_delay_seconds = decode_unsigned(&fields[0], 0).ok_or_else(invalid)?;
         let decode_states = |node: &BacnetCreatorNode, tag: u32| -> Option<Vec<u32>> {
             let children = match node {
-                BacnetCreatorNode::Constructed { tag_number, children }
-                    if *tag_number == tag && children.len() <= 256 =>
-                {
-                    children
-                }
+                BacnetCreatorNode::Constructed {
+                    tag_number,
+                    children,
+                } if *tag_number == tag && children.len() <= 256 => children,
                 _ => return None,
             };
             children
@@ -530,12 +529,13 @@ fn decode_event_enrollment_event_parameters(
                 })
                 .collect()
         };
-        let list_of_life_safety_alarm_values =
-            decode_states(&fields[1], 1).ok_or_else(invalid)?;
+        let list_of_life_safety_alarm_values = decode_states(&fields[1], 1).ok_or_else(invalid)?;
         let list_of_alarm_values = decode_states(&fields[2], 2).ok_or_else(invalid)?;
         let reference_fields = match &fields[3] {
-            BacnetCreatorNode::Constructed { tag_number: 3, children }
-                if (2..=4).contains(&children.len()) => children.as_slice(),
+            BacnetCreatorNode::Constructed {
+                tag_number: 3,
+                children,
+            } if (2..=4).contains(&children.len()) => children.as_slice(),
             _ => return Err(invalid()),
         };
         let context_unsigned = |node: &BacnetCreatorNode, tag: u32| -> Option<u32> {
@@ -543,9 +543,11 @@ fn decode_event_enrollment_event_parameters(
                 BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
                     if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
                 {
-                    Some(bytes.iter().fold(0u32, |acc, byte| {
-                        (acc << 8) | u32::from(*byte)
-                    }))
+                    Some(
+                        bytes
+                            .iter()
+                            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
+                    )
                 }
                 _ => None,
             }
@@ -562,11 +564,13 @@ fn decode_event_enrollment_event_parameters(
             object_type: (packed_object >> 22) as u16,
             instance: packed_object & 0x003f_ffff,
         };
-        let property_identifier =
-            context_unsigned(&reference_fields[1], 1).ok_or_else(invalid)?;
+        let property_identifier = context_unsigned(&reference_fields[1], 1).ok_or_else(invalid)?;
         let mut cursor = 2usize;
         let array_index = if reference_fields.get(cursor).is_some_and(|node| {
-            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
+            matches!(
+                node,
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. })
+            )
         }) {
             let value = context_unsigned(&reference_fields[cursor], 2).ok_or_else(invalid)?;
             cursor += 1;
@@ -575,7 +579,10 @@ fn decode_event_enrollment_event_parameters(
             None
         };
         let device_instance = if reference_fields.get(cursor).is_some_and(|node| {
-            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
+            matches!(
+                node,
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. })
+            )
         }) {
             let packed = context_unsigned(&reference_fields[cursor], 3).ok_or_else(invalid)?;
             if !matches!(
@@ -624,9 +631,11 @@ fn decode_event_enrollment_event_parameters(
                 BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
                     if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
                 {
-                    Some(bytes.iter().fold(0u32, |acc, byte| {
-                        (acc << 8) | u32::from(*byte)
-                    }))
+                    Some(
+                        bytes
+                            .iter()
+                            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
+                    )
                 }
                 _ => None,
             }
@@ -652,17 +661,17 @@ fn decode_event_enrollment_event_parameters(
                 BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
                     if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
                 {
-                    Some(bytes.iter().fold(0u32, |acc, byte| {
-                        (acc << 8) | u32::from(*byte)
-                    }))
+                    Some(
+                        bytes
+                            .iter()
+                            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
+                    )
                 }
                 _ => None,
             }
         };
-        let notification_threshold =
-            decode_unsigned(&fields[0], 0).ok_or_else(invalid)?;
-        let previous_notification_count =
-            decode_unsigned(&fields[1], 1).ok_or_else(invalid)?;
+        let notification_threshold = decode_unsigned(&fields[0], 0).ok_or_else(invalid)?;
+        let previous_notification_count = decode_unsigned(&fields[1], 1).ok_or_else(invalid)?;
         let parameters = BacnetEventParameters::BufferReady {
             notification_threshold,
             previous_notification_count,
@@ -678,16 +687,19 @@ fn decode_event_enrollment_event_parameters(
             return Err(invalid());
         }
         let time_delay_seconds = match &fields[0] {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
-                if !bytes.is_empty() && bytes.len() <= 4 =>
-            {
-                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
-            }
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 0,
+                bytes,
+            }) if !bytes.is_empty() && bytes.len() <= 4 => bytes
+                .iter()
+                .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
             _ => return Err(invalid()),
         };
         let reference_fields = match &fields[1] {
-            BacnetCreatorNode::Constructed { tag_number: 1, children }
-                if (2..=4).contains(&children.len()) => children.as_slice(),
+            BacnetCreatorNode::Constructed {
+                tag_number: 1,
+                children,
+            } if (2..=4).contains(&children.len()) => children.as_slice(),
             _ => return Err(invalid()),
         };
         let context_unsigned = |node: &BacnetCreatorNode, tag: u32| -> Option<u32> {
@@ -695,9 +707,11 @@ fn decode_event_enrollment_event_parameters(
                 BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
                     if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
                 {
-                    Some(bytes.iter().fold(0u32, |acc, byte| {
-                        (acc << 8) | u32::from(*byte)
-                    }))
+                    Some(
+                        bytes
+                            .iter()
+                            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
+                    )
                 }
                 _ => None,
             }
@@ -715,12 +729,12 @@ fn decode_event_enrollment_event_parameters(
             instance: packed_object & 0x003f_ffff,
         };
         if object.instance > 4_194_302
-            || object.object_type > avic_engineering_core::bacnet_server_events::BACNET_MAX_OBJECT_TYPE
+            || object.object_type
+                > avic_engineering_core::bacnet_server_events::BACNET_MAX_OBJECT_TYPE
         {
             return Err(invalid());
         }
-        let property_identifier =
-            context_unsigned(&reference_fields[1], 1).ok_or_else(invalid)?;
+        let property_identifier = context_unsigned(&reference_fields[1], 1).ok_or_else(invalid)?;
         if property_identifier
             > avic_engineering_core::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER
         {
@@ -728,7 +742,10 @@ fn decode_event_enrollment_event_parameters(
         }
         let mut cursor = 2usize;
         let array_index = if reference_fields.get(cursor).is_some_and(|node| {
-            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
+            matches!(
+                node,
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. })
+            )
         }) {
             let value = context_unsigned(&reference_fields[cursor], 2).ok_or_else(invalid)?;
             cursor += 1;
@@ -737,7 +754,10 @@ fn decode_event_enrollment_event_parameters(
             None
         };
         let device_instance = if reference_fields.get(cursor).is_some_and(|node| {
-            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
+            matches!(
+                node,
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. })
+            )
         }) {
             let packed = context_unsigned(&reference_fields[cursor], 3).ok_or_else(invalid)?;
             if !matches!(
@@ -776,16 +796,19 @@ fn decode_event_enrollment_event_parameters(
             return Err(invalid());
         }
         let time_delay_seconds = match &fields[0] {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
-                if !bytes.is_empty() && bytes.len() <= 4 =>
-            {
-                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
-            }
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 0,
+                bytes,
+            }) if !bytes.is_empty() && bytes.len() <= 4 => bytes
+                .iter()
+                .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
             _ => return Err(invalid()),
         };
         let alarm_nodes = match &fields[1] {
-            BacnetCreatorNode::Constructed { tag_number: 1, children }
-                if children.len() <= 256 => children,
+            BacnetCreatorNode::Constructed {
+                tag_number: 1,
+                children,
+            } if children.len() <= 256 => children,
             _ => return Err(invalid()),
         };
         let mut alarm_values = Vec::with_capacity(alarm_nodes.len());
@@ -817,17 +840,19 @@ fn decode_event_enrollment_event_parameters(
             return Err(invalid());
         }
         let time_delay_seconds = match &fields[0] {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
-                if !bytes.is_empty() && bytes.len() <= 4 =>
-            {
-                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
-            }
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 0,
+                bytes,
+            }) if !bytes.is_empty() && bytes.len() <= 4 => bytes
+                .iter()
+                .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
             _ => return Err(invalid()),
         };
         let selected_flags = match &fields[1] {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, bytes })
-                if bytes.len() == 2 && bytes[0] == 4 && bytes[1] & 0x0f == 0 =>
-            {
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 1,
+                bytes,
+            }) if bytes.len() == 2 && bytes[0] == 4 && bytes[1] & 0x0f == 0 => {
                 BacnetEventBitStringValue {
                     unused_bits: bytes[0],
                     bytes: bytes[1..].to_vec(),
@@ -850,28 +875,28 @@ fn decode_event_enrollment_event_parameters(
             return Err(invalid());
         }
         let time_delay_seconds = match &fields[0] {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
-                if !bytes.is_empty() && bytes.len() <= 4 =>
-            {
-                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
-            }
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 0,
+                bytes,
+            }) if !bytes.is_empty() && bytes.len() <= 4 => bytes
+                .iter()
+                .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
             _ => return Err(invalid()),
         };
-        let decode_bitstring = |node: &BacnetCreatorNode| {
-            match node {
-                BacnetCreatorNode::Value(Value::BitString { unused_bits, bytes })
-                    if *unused_bits <= 7 && (!bytes.is_empty() || *unused_bits == 0) =>
-                {
-                    Some((*unused_bits, bytes.clone()))
-                }
-                _ => None,
+        let decode_bitstring = |node: &BacnetCreatorNode| match node {
+            BacnetCreatorNode::Value(Value::BitString { unused_bits, bytes })
+                if *unused_bits <= 7 && (!bytes.is_empty() || *unused_bits == 0) =>
+            {
+                Some((*unused_bits, bytes.clone()))
             }
+            _ => None,
         };
-        let (bitmask_unused_bits, bitmask) =
-            decode_bitstring(&fields[1]).ok_or_else(invalid)?;
+        let (bitmask_unused_bits, bitmask) = decode_bitstring(&fields[1]).ok_or_else(invalid)?;
         let list_nodes = match &fields[2] {
-            BacnetCreatorNode::Constructed { tag_number: 2, children }
-                if children.len() <= 256 => children,
+            BacnetCreatorNode::Constructed {
+                tag_number: 2,
+                children,
+            } if children.len() <= 256 => children,
             _ => return Err(invalid()),
         };
         let mut list_of_bitstring_values = Vec::with_capacity(list_nodes.len());
@@ -896,23 +921,29 @@ fn decode_event_enrollment_event_parameters(
             return Err(invalid());
         }
         let time_delay_seconds = match &fields[0] {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
-                if !bytes.is_empty() && bytes.len() <= 4 =>
-            {
-                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
-            }
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 0,
+                bytes,
+            }) if !bytes.is_empty() && bytes.len() <= 4 => bytes
+                .iter()
+                .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
             _ => return Err(invalid()),
         };
         let state_nodes = match &fields[1] {
-            BacnetCreatorNode::Constructed { tag_number: 1, children }
-                if children.len() <= 256 => children,
+            BacnetCreatorNode::Constructed {
+                tag_number: 1,
+                children,
+            } if children.len() <= 256 => children,
             _ => return Err(invalid()),
         };
         let mut property_states = Vec::with_capacity(state_nodes.len());
         for state in state_nodes {
             let (choice, bytes) = match state {
                 BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
-                    if *tag_number <= 40 => (*tag_number, bytes.as_slice()),
+                    if *tag_number <= 40 =>
+                {
+                    (*tag_number, bytes.as_slice())
+                }
                 _ => return Err(invalid()),
             };
             let value = if choice == 0 {
@@ -925,7 +956,9 @@ fn decode_event_enrollment_event_parameters(
                 if bytes.is_empty() || bytes.len() > 4 {
                     return Err(invalid());
                 }
-                let raw = bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
+                let raw = bytes
+                    .iter()
+                    .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
                 if choice == 11 {
                     BacnetEventPropertyStateValue::Unsigned(u64::from(raw))
                 } else {
@@ -947,24 +980,28 @@ fn decode_event_enrollment_event_parameters(
             return Err(invalid());
         }
         let time_delay = match &fields[0] {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
-                if !bytes.is_empty() && bytes.len() <= 4 =>
-            {
-                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
-            }
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 0,
+                bytes,
+            }) if !bytes.is_empty() && bytes.len() <= 4 => bytes
+                .iter()
+                .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)),
             _ => return Err(invalid()),
         };
         let criterion = match &fields[1] {
-            BacnetCreatorNode::Constructed { tag_number: 1, children }
-                if children.len() == 1 => &children[0],
+            BacnetCreatorNode::Constructed {
+                tag_number: 1,
+                children,
+            } if children.len() == 1 => &children[0],
             _ => return Err(invalid()),
         };
         let parameters = match criterion {
             // Niagara COV criterion 0 is a BACnet BitString (unused-bits
             // octet followed by packed bits); criterion 1 is a context REAL.
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
-                if !bytes.is_empty() =>
-            {
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 0,
+                bytes,
+            }) if !bytes.is_empty() => {
                 let unused_bits = bytes[0];
                 if unused_bits > 7 {
                     return Err(invalid());
@@ -975,9 +1012,10 @@ fn decode_event_enrollment_event_parameters(
                     bitmask: bytes[1..].to_vec(),
                 }
             }
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, bytes })
-                if bytes.len() == 4 =>
-            {
+            BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 1,
+                bytes,
+            }) if bytes.len() == 4 => {
                 let raw: [u8; 4] = bytes.as_slice().try_into().map_err(|_| invalid())?;
                 let increment = f64::from(f32::from_bits(u32::from_be_bytes(raw)));
                 BacnetEventParameters::ChangeOfValue {
@@ -1022,11 +1060,15 @@ fn decode_event_enrollment_event_parameters(
         if fields.len() != 5 {
             return Err(invalid());
         }
-        let time_delay_seconds =
-            unsigned(primitive_bytes(&fields[0], 0, element_number)?, element_number)?;
+        let time_delay_seconds = unsigned(
+            primitive_bytes(&fields[0], 0, element_number)?,
+            element_number,
+        )?;
         let reference_fields = match &fields[1] {
-            BacnetCreatorNode::Constructed { tag_number: 1, children }
-                if (2..=4).contains(&children.len()) => children.as_slice(),
+            BacnetCreatorNode::Constructed {
+                tag_number: 1,
+                children,
+            } if (2..=4).contains(&children.len()) => children.as_slice(),
             _ => return Err(invalid()),
         };
         let object_bytes = primitive_bytes(&reference_fields[0], 0, element_number)?;
@@ -1050,7 +1092,10 @@ fn decode_event_enrollment_event_parameters(
         }
         let mut reference_cursor = 2usize;
         let array_index = if reference_fields.get(reference_cursor).is_some_and(|node| {
-            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
+            matches!(
+                node,
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. })
+            )
         }) {
             let decoded = unsigned(
                 primitive_bytes(&reference_fields[reference_cursor], 2, element_number)?,
@@ -1062,7 +1107,10 @@ fn decode_event_enrollment_event_parameters(
             None
         };
         let device_instance = if reference_fields.get(reference_cursor).is_some_and(|node| {
-            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
+            matches!(
+                node,
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. })
+            )
         }) {
             let bytes = primitive_bytes(&reference_fields[reference_cursor], 3, element_number)?;
             if bytes.len() != 4 {
@@ -1128,7 +1176,9 @@ fn decode_event_enrollment_event_parameters(
                 first_failed_element_number: element_number,
             });
         }
-        Ok(bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)))
+        Ok(bytes
+            .iter()
+            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)))
     }
     fn signed(bytes: &[u8], element_number: u32) -> Result<i32, BacnetObjectCreateFailure> {
         if bytes.is_empty() || bytes.len() > 4 {
@@ -1137,7 +1187,9 @@ fn decode_event_enrollment_event_parameters(
                 first_failed_element_number: element_number,
             });
         }
-        let mut raw = bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
+        let mut raw = bytes
+            .iter()
+            .fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
         if bytes[0] & 0x80 != 0 && bytes.len() < 4 {
             raw |= u32::MAX << (bytes.len() * 8);
         }
@@ -1162,7 +1214,10 @@ fn decode_event_enrollment_event_parameters(
     // Niagara BBacnetEventParameter.readAsn reads all four alternatives in
     // this order: timeDelay, lowLimit, highLimit, deadband. The numeric
     // encoding depends on the CHOICE arm: REAL64, signed integer, or unsigned.
-    let time_delay_seconds = unsigned(primitive_bytes(&fields[0], 0, element_number)?, element_number)?;
+    let time_delay_seconds = unsigned(
+        primitive_bytes(&fields[0], 0, element_number)?,
+        element_number,
+    )?;
     let low_bytes = primitive_bytes(&fields[1], 1, element_number)?;
     let high_bytes = primitive_bytes(&fields[2], 2, element_number)?;
     let deadband_bytes = primitive_bytes(&fields[3], 3, element_number)?;
@@ -1197,7 +1252,8 @@ fn decode_event_enrollment_event_parameters(
 fn decode_event_enrollment_event_type(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
-) -> Result<avic_engineering_core::bacnet_server_events::BacnetEventType, BacnetObjectCreateFailure> {
+) -> Result<avic_engineering_core::bacnet_server_events::BacnetEventType, BacnetObjectCreateFailure>
+{
     use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
     use avic_engineering_core::bacnet_server_events::BacnetEventType as EventType;
 
@@ -1239,7 +1295,8 @@ fn decode_event_enrollment_event_type(
 fn decode_event_enrollment_notify_type(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
-) -> Result<avic_engineering_core::bacnet_server_events::BacnetNotifyType, BacnetObjectCreateFailure> {
+) -> Result<avic_engineering_core::bacnet_server_events::BacnetNotifyType, BacnetObjectCreateFailure>
+{
     use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
     use avic_engineering_core::bacnet_server_events::BacnetNotifyType;
 
@@ -1274,7 +1331,11 @@ fn decode_event_enrollment_transition_mask(
     if value.array_index.is_some() || value.priority.is_some() {
         return Err(invalid());
     }
-    let [Value::BitString { unused_bits: 5, bytes }] = value.values.as_slice() else {
+    let [Value::BitString {
+        unused_bits: 5,
+        bytes,
+    }] = value.values.as_slice()
+    else {
         return Err(invalid());
     };
     if bytes.len() != 1 || bytes[0] & 0x1f != 0 {
@@ -1298,8 +1359,10 @@ fn decode_event_enrollment_notification_class(
     if value.array_index.is_some() || value.priority.is_some() {
         return Err(invalid());
     }
-    let [Value::ObjectIdentifier { object_type: 15, instance }] =
-        value.values.as_slice()
+    let [Value::ObjectIdentifier {
+        object_type: 15,
+        instance,
+    }] = value.values.as_slice()
     else {
         return Err(invalid());
     };
@@ -1370,7 +1433,9 @@ fn decode_event_enrollment_object_property_reference(
         }
     }
     let decode_unsigned = |bytes: &[u8]| -> u32 {
-        bytes.iter().fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
+        bytes
+            .iter()
+            .fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
     };
     let object_bytes = context_bytes(&fields[0], 0, element_number)?;
     if object_bytes.len() != 4 {
@@ -1393,7 +1458,10 @@ fn decode_event_enrollment_object_property_reference(
 
     let mut cursor = 2usize;
     let array_index = if fields.get(cursor).is_some_and(|node| {
-        matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
+        matches!(
+            node,
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. })
+        )
     }) {
         let bytes = context_bytes(&fields[cursor], 2, element_number)?;
         cursor += 1;
@@ -1402,7 +1470,10 @@ fn decode_event_enrollment_object_property_reference(
         None
     };
     if fields.get(cursor).is_some_and(|node| {
-        matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
+        matches!(
+            node,
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. })
+        )
     }) {
         let bytes = context_bytes(&fields[cursor], 3, element_number)?;
         if bytes.len() != 4 {
@@ -1460,7 +1531,10 @@ fn decode_notification_class_priorities(
 fn decode_notification_class_recipients(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
-) -> Result<Vec<avic_engineering_core::bacnet_server_events::BacnetNotificationRecipient>, BacnetObjectCreateFailure> {
+) -> Result<
+    Vec<avic_engineering_core::bacnet_server_events::BacnetNotificationRecipient>,
+    BacnetObjectCreateFailure,
+> {
     use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
     use avic_engineering_core::bacnet_server_events::BacnetNotificationRecipient;
     use std::collections::BTreeSet;
@@ -1478,10 +1552,14 @@ fn decode_notification_class_recipients(
         // The property decoder retains the outer BACnet Recipient_List
         // context wrapper (tag 0). Niagara's sequence-of reader consumes its
         // children; an empty wrapper is therefore a valid empty list.
-        BacnetCreatorNode::Constructed { tag_number: 0, children }
-        | BacnetCreatorNode::Constructed { tag_number: u32::MAX, children } => {
-            children.as_slice()
+        BacnetCreatorNode::Constructed {
+            tag_number: 0,
+            children,
         }
+        | BacnetCreatorNode::Constructed {
+            tag_number: u32::MAX,
+            children,
+        } => children.as_slice(),
         _ => std::slice::from_ref(&root),
     };
     // Niagara encodes Recipient_List as a sequence of BBacnetDestination
@@ -1501,25 +1579,34 @@ fn decode_notification_class_recipients(
             .iter()
             .map(|node| node.as_primitive().map_err(|_| invalid()))
             .collect::<Result<Vec<_>, _>>()?;
-        let [
-            Value::BitString { unused_bits: 1, bytes: days },
-            Value::Time([start_hour, start_minute, start_second, start_hundredth]),
-            Value::Time([end_hour, end_minute, end_second, end_hundredth]),
-            Value::ObjectIdentifier { object_type: 8, instance: device_instance },
-            Value::Unsigned(process_identifier),
-            Value::Boolean(issue_confirmed_notifications),
-            Value::BitString { unused_bits: 5, bytes: transitions },
-        ] = decoded_fields.as_slice()
+        let [Value::BitString {
+            unused_bits: 1,
+            bytes: days,
+        }, Value::Time([start_hour, start_minute, start_second, start_hundredth]), Value::Time([end_hour, end_minute, end_second, end_hundredth]), Value::ObjectIdentifier {
+            object_type: 8,
+            instance: device_instance,
+        }, Value::Unsigned(process_identifier), Value::Boolean(issue_confirmed_notifications), Value::BitString {
+            unused_bits: 5,
+            bytes: transitions,
+        }] = decoded_fields.as_slice()
         else {
             // Niagara also permits the address CHOICE. The current Station
             // recipient model is device-instance scoped, so address CHOICE is
             // explicitly rejected rather than rewritten or dropped.
             return Err(invalid());
         };
-        if days.len() != 1 || days[0] & 0x01 != 0 || transitions.len() != 1
+        if days.len() != 1
+            || days[0] & 0x01 != 0
+            || transitions.len() != 1
             || transitions[0] & 0x1f != 0
-            || *start_hour > 23 || *start_minute > 59 || *start_second != 0 || *start_hundredth != 0
-            || *end_hour > 23 || *end_minute > 59 || *end_second != 0 || *end_hundredth != 0
+            || *start_hour > 23
+            || *start_minute > 59
+            || *start_second != 0
+            || *start_hundredth != 0
+            || *end_hour > 23
+            || *end_minute > 59
+            || *end_second != 0
+            || *end_hundredth != 0
         {
             // Station currently stores minute precision. Preserve semantics
             // by rejecting Niagara seconds/hundredths instead of truncating.
@@ -2040,9 +2127,7 @@ impl BacnetServerRuntimeDispatcher {
     /// LEASE → ARB → VALID admission path; this callback is not a Worker grant.
     pub fn with_write_authorizer<Authorize>(mut self, authorize: Authorize) -> Self
     where
-        Authorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>
-            + Send
-            + 'static,
+        Authorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send + 'static,
     {
         self.authorize_write = Box::new(authorize);
         self
@@ -5788,7 +5873,10 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(8),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![6] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![6],
+                },
                 Value::OpeningTag(1),
                 Value::Enumerated(2),
                 Value::Enumerated(5),
@@ -5798,10 +5886,22 @@ mod tests {
                 Value::Enumerated(7),
                 Value::ClosingTag(2),
                 Value::OpeningTag(3),
-                Value::ContextPrimitive { tag_number: 0, bytes: object_identifier.to_be_bytes().to_vec() },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![81] },
-                Value::ContextPrimitive { tag_number: 2, bytes: vec![1] },
-                Value::ContextPrimitive { tag_number: 3, bytes: device_identifier.to_be_bytes().to_vec() },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: object_identifier.to_be_bytes().to_vec(),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![81],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: vec![1],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 3,
+                    bytes: device_identifier.to_be_bytes().to_vec(),
+                },
                 Value::ClosingTag(3),
                 Value::ClosingTag(8),
             ],
@@ -5817,7 +5917,10 @@ mod tests {
                 list_of_life_safety_alarm_values: vec![2, 5],
                 list_of_alarm_values: vec![0, 7],
                 mode_property_reference: BacnetEventDeviceObjectPropertyReference {
-                    object: BacnetObjectId { object_type: 0, instance: 7 },
+                    object: BacnetObjectId {
+                        object_type: 0,
+                        instance: 7
+                    },
                     property_identifier: 81,
                     array_index: Some(1),
                     device_instance: Some(1001),
@@ -5829,9 +5932,7 @@ mod tests {
     #[test]
     fn event_enrollment_unsigned_range_preserves_unsigned_bounds() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventType,
-        };
+        use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
@@ -5839,18 +5940,23 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(11),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![4] },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![1, 0] },
-                Value::ContextPrimitive { tag_number: 2, bytes: vec![2, 0] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![4],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![1, 0],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: vec![2, 0],
+                },
                 Value::ClosingTag(11),
             ],
         };
         assert_eq!(
-            decode_event_enrollment_event_parameters(
-                &initial,
-                BacnetEventType::UnsignedRange,
-                18,
-            ),
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::UnsignedRange, 18,),
             Ok(BacnetEventParameters::UnsignedRange {
                 time_delay_seconds: 4,
                 low_limit: 256,
@@ -5862,9 +5968,7 @@ mod tests {
     #[test]
     fn event_enrollment_buffer_ready_decodes_niagara_counters() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventType,
-        };
+        use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
@@ -5872,17 +5976,19 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(10),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![32] },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![32],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![7],
+                },
                 Value::ClosingTag(10),
             ],
         };
         assert_eq!(
-            decode_event_enrollment_event_parameters(
-                &initial,
-                BacnetEventType::BufferReady,
-                17,
-            ),
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::BufferReady, 17,),
             Ok(BacnetEventParameters::BufferReady {
                 notification_threshold: 32,
                 previous_notification_count: 7,
@@ -5905,26 +6011,40 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(3),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![5] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![5],
+                },
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: object_identifier.to_be_bytes().to_vec() },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
-                Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
-                Value::ContextPrimitive { tag_number: 3, bytes: device_identifier.to_be_bytes().to_vec() },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: object_identifier.to_be_bytes().to_vec(),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![85],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: vec![3],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 3,
+                    bytes: device_identifier.to_be_bytes().to_vec(),
+                },
                 Value::ClosingTag(1),
                 Value::ClosingTag(3),
             ],
         };
         assert_eq!(
-            decode_event_enrollment_event_parameters(
-                &initial,
-                BacnetEventType::CommandFailure,
-                16,
-            ),
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::CommandFailure, 16,),
             Ok(BacnetEventParameters::CommandFailure {
                 time_delay_seconds: 5,
                 feedback_property_reference: BacnetEventDeviceObjectPropertyReference {
-                    object: BacnetObjectId { object_type: 0, instance: 7 },
+                    object: BacnetObjectId {
+                        object_type: 0,
+                        instance: 7
+                    },
                     property_identifier: 85,
                     array_index: Some(3),
                     device_instance: Some(1001),
@@ -5946,10 +6066,19 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(17),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![9] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![9],
+                },
                 Value::OpeningTag(1),
-                Value::CharacterString { encoding: 0, bytes: b"ALARM".to_vec() },
-                Value::CharacterString { encoding: 5, bytes: vec![0xc2, 0xb0] },
+                Value::CharacterString {
+                    encoding: 0,
+                    bytes: b"ALARM".to_vec(),
+                },
+                Value::CharacterString {
+                    encoding: 5,
+                    bytes: vec![0xc2, 0xb0],
+                },
                 Value::ClosingTag(1),
                 Value::ClosingTag(17),
             ],
@@ -5989,8 +6118,14 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(18),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![7] },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![4, 0xa0] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![7],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![4, 0xa0],
+                },
                 Value::ClosingTag(18),
             ],
         };
@@ -6013,9 +6148,7 @@ mod tests {
     #[test]
     fn event_enrollment_change_of_bitstring_accepts_empty_niagara_sequences() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventType,
-        };
+        use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
@@ -6023,8 +6156,14 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(0),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![0] },
-                Value::BitString { unused_bits: 0, bytes: vec![] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![0],
+                },
+                Value::BitString {
+                    unused_bits: 0,
+                    bytes: vec![],
+                },
                 Value::OpeningTag(2),
                 Value::ClosingTag(2),
                 Value::ClosingTag(0),
@@ -6058,11 +6197,23 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(0),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![12] },
-                Value::BitString { unused_bits: 3, bytes: vec![0xa0] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![12],
+                },
+                Value::BitString {
+                    unused_bits: 3,
+                    bytes: vec![0xa0],
+                },
                 Value::OpeningTag(2),
-                Value::BitString { unused_bits: 2, bytes: vec![0xc0] },
-                Value::BitString { unused_bits: 0, bytes: vec![0x55] },
+                Value::BitString {
+                    unused_bits: 2,
+                    bytes: vec![0xc0],
+                },
+                Value::BitString {
+                    unused_bits: 0,
+                    bytes: vec![0x55],
+                },
                 Value::ClosingTag(2),
                 Value::ClosingTag(0),
             ],
@@ -6105,11 +6256,23 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![30] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![30],
+                },
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![2] },
-                Value::ContextPrimitive { tag_number: 11, bytes: vec![0x01, 0x2c] },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![2],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 11,
+                    bytes: vec![0x01, 0x2c],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![7],
+                },
                 Value::ClosingTag(1),
                 Value::ClosingTag(1),
             ],
@@ -6151,11 +6314,14 @@ mod tests {
             priority: None,
             values: avic_engineering_core::bacnet_application_value::decode_application_values_hex(
                 "1e09011e091f1f",
-            ).unwrap(),
+            )
+            .unwrap(),
         };
         assert_eq!(
             decode_event_enrollment_event_parameters(
-                &boolean_state, BacnetEventType::ChangeOfState, 1
+                &boolean_state,
+                BacnetEventType::ChangeOfState,
+                1
             ),
             Ok(BacnetEventParameters::ChangeOfState {
                 time_delay_seconds: 1,
@@ -6172,17 +6338,29 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![1],
+                },
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![2] },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![3] },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![2],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![3],
+                },
                 Value::ClosingTag(1),
                 Value::ClosingTag(1),
             ],
         };
         assert!(decode_event_enrollment_event_parameters(
-            &duplicate, BacnetEventType::ChangeOfState, 2
-        ).is_err());
+            &duplicate,
+            BacnetEventType::ChangeOfState,
+            2
+        )
+        .is_err());
     }
 
     #[test]
@@ -6196,7 +6374,10 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(2),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![45] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![45],
+                },
                 Value::OpeningTag(1),
                 Value::ContextPrimitive {
                     tag_number: 1,
@@ -6215,9 +6396,7 @@ mod tests {
     #[test]
     fn event_enrollment_cov_parameters_preserve_niagara_time_delay_and_increment() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventType,
-        };
+        use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
         let increment = 0.75f32;
         let initial = BacnetDecodedCreateObjectInitialValue {
@@ -6226,7 +6405,10 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(2),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![45] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![45],
+                },
                 Value::OpeningTag(1),
                 Value::ContextPrimitive {
                     tag_number: 1,
@@ -6237,11 +6419,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            decode_event_enrollment_event_parameters(
-                &initial,
-                BacnetEventType::ChangeOfValue,
-                6,
-            ),
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::ChangeOfValue, 6,),
             Ok(BacnetEventParameters::ChangeOfValue {
                 time_delay_seconds: 45,
                 increment: 0.75,
@@ -6252,9 +6430,7 @@ mod tests {
     #[test]
     fn event_enrollment_cov_bitmask_criterion_preserves_unused_bits_and_payload() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventType,
-        };
+        use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
@@ -6262,19 +6438,21 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(2),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![20] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![20],
+                },
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![3, 0xa0] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![3, 0xa0],
+                },
                 Value::ClosingTag(1),
                 Value::ClosingTag(2),
             ],
         };
         assert_eq!(
-            decode_event_enrollment_event_parameters(
-                &initial,
-                BacnetEventType::ChangeOfValue,
-                10,
-            ),
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::ChangeOfValue, 10,),
             Ok(BacnetEventParameters::ChangeOfValueBitmask {
                 time_delay_seconds: 20,
                 unused_bits: 3,
@@ -6285,9 +6463,7 @@ mod tests {
 
     #[test]
     fn event_enrollment_cov_bitmask_decodes_real_niagara_wire_sequence() {
-        use avic_engineering_core::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventType,
-        };
+        use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
@@ -6295,14 +6471,11 @@ mod tests {
             priority: None,
             values: avic_engineering_core::bacnet_application_value::decode_application_values_hex(
                 "2e09141e0a03a01f2f",
-            ).unwrap(),
+            )
+            .unwrap(),
         };
         assert_eq!(
-            decode_event_enrollment_event_parameters(
-                &initial,
-                BacnetEventType::ChangeOfValue,
-                11,
-            ),
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::ChangeOfValue, 11,),
             Ok(BacnetEventParameters::ChangeOfValueBitmask {
                 time_delay_seconds: 20,
                 unused_bits: 3,
@@ -6322,9 +6495,15 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(2),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![1],
+                },
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: criterion_tag, bytes: increment },
+                Value::ContextPrimitive {
+                    tag_number: criterion_tag,
+                    bytes: increment,
+                },
                 Value::ClosingTag(1),
                 Value::ClosingTag(2),
             ],
@@ -6333,12 +6512,14 @@ mod tests {
             &initial(0, vec![0x80]),
             BacnetEventType::ChangeOfValue,
             1,
-        ).is_err());
+        )
+        .is_err());
         assert!(decode_event_enrollment_event_parameters(
             &initial(1, f32::NAN.to_bits().to_be_bytes().to_vec()),
             BacnetEventType::ChangeOfValue,
             2,
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]
@@ -6357,29 +6538,52 @@ mod tests {
             priority: None,
             values: vec![
                 Value::OpeningTag(4),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![15] },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![15],
+                },
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: packed_object.to_be_bytes().to_vec() },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
-                Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
-                Value::ContextPrimitive { tag_number: 3, bytes: packed_device.to_be_bytes().to_vec() },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: packed_object.to_be_bytes().to_vec(),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![85],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: vec![3],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 3,
+                    bytes: packed_device.to_be_bytes().to_vec(),
+                },
                 Value::ClosingTag(1),
-                Value::ContextPrimitive { tag_number: 2, bytes: real(1.25) },
-                Value::ContextPrimitive { tag_number: 3, bytes: real(2.5) },
-                Value::ContextPrimitive { tag_number: 4, bytes: real(0.25) },
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: real(1.25),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 3,
+                    bytes: real(2.5),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 4,
+                    bytes: real(0.25),
+                },
                 Value::ClosingTag(4),
             ],
         };
         assert_eq!(
-            decode_event_enrollment_event_parameters(
-                &initial,
-                BacnetEventType::FloatingLimit,
-                12,
-            ),
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::FloatingLimit, 12,),
             Ok(BacnetEventParameters::FloatingLimitSetpoint {
                 time_delay_seconds: 15,
                 setpoint_reference: BacnetEventDeviceObjectPropertyReference {
-                    object: BacnetObjectId { object_type: 0, instance: 12 },
+                    object: BacnetObjectId {
+                        object_type: 0,
+                        instance: 12
+                    },
                     property_identifier: 85,
                     array_index: Some(3),
                     device_instance: Some(123),
@@ -6394,9 +6598,7 @@ mod tests {
     #[test]
     fn event_enrollment_out_of_range_parameters_preserve_niagara_time_delay_and_numeric_kind() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventType,
-        };
+        use avic_engineering_core::bacnet_server_events::{BacnetEventParameters, BacnetEventType};
 
         let make = |choice, low: Vec<u8>, high: Vec<u8>, deadband: Vec<u8>| {
             BacnetDecodedCreateObjectInitialValue {
@@ -6405,62 +6607,95 @@ mod tests {
                 priority: None,
                 values: vec![
                     Value::OpeningTag(choice),
-                    Value::ContextPrimitive { tag_number: 0, bytes: vec![30] },
-                    Value::ContextPrimitive { tag_number: 1, bytes: low },
-                    Value::ContextPrimitive { tag_number: 2, bytes: high },
-                    Value::ContextPrimitive { tag_number: 3, bytes: deadband },
+                    Value::ContextPrimitive {
+                        tag_number: 0,
+                        bytes: vec![30],
+                    },
+                    Value::ContextPrimitive {
+                        tag_number: 1,
+                        bytes: low,
+                    },
+                    Value::ContextPrimitive {
+                        tag_number: 2,
+                        bytes: high,
+                    },
+                    Value::ContextPrimitive {
+                        tag_number: 3,
+                        bytes: deadband,
+                    },
                     Value::ClosingTag(choice),
                 ],
             }
         };
         let double_bytes = |value: f64| value.to_bits().to_be_bytes().to_vec();
         let decoded = decode_event_enrollment_event_parameters(
-            &make(5, double_bytes(-10.5), double_bytes(90.5), double_bytes(1.25)),
+            &make(
+                5,
+                double_bytes(-10.5),
+                double_bytes(90.5),
+                double_bytes(1.25),
+            ),
             BacnetEventType::OutOfRange,
             7,
-        ).unwrap();
-        assert_eq!(decoded, BacnetEventParameters::OutOfRange {
-            time_delay_seconds: 30,
-            low_limit: -10.5,
-            high_limit: 90.5,
-            deadband: 1.25,
-        });
+        )
+        .unwrap();
+        assert_eq!(
+            decoded,
+            BacnetEventParameters::OutOfRange {
+                time_delay_seconds: 30,
+                low_limit: -10.5,
+                high_limit: 90.5,
+                deadband: 1.25,
+            }
+        );
 
         let double_out_of_range = decode_event_enrollment_event_parameters(
             &make(14, double_bytes(-5.0), double_bytes(5.0), double_bytes(0.5)),
             BacnetEventType::DoubleOutOfRange,
             8,
-        ).unwrap();
-        assert_eq!(double_out_of_range, BacnetEventParameters::OutOfRange {
-            time_delay_seconds: 30,
-            low_limit: -5.0,
-            high_limit: 5.0,
-            deadband: 0.5,
-        });
+        )
+        .unwrap();
+        assert_eq!(
+            double_out_of_range,
+            BacnetEventParameters::OutOfRange {
+                time_delay_seconds: 30,
+                low_limit: -5.0,
+                high_limit: 5.0,
+                deadband: 0.5,
+            }
+        );
 
         let signed_decoded = decode_event_enrollment_event_parameters(
             &make(15, vec![0xf6], vec![0x64], vec![0x02]),
             BacnetEventType::SignedOutOfRange,
             8,
-        ).unwrap();
-        assert_eq!(signed_decoded, BacnetEventParameters::OutOfRange {
-            time_delay_seconds: 30,
-            low_limit: -10.0,
-            high_limit: 100.0,
-            deadband: 2.0,
-        });
+        )
+        .unwrap();
+        assert_eq!(
+            signed_decoded,
+            BacnetEventParameters::OutOfRange {
+                time_delay_seconds: 30,
+                low_limit: -10.0,
+                high_limit: 100.0,
+                deadband: 2.0,
+            }
+        );
 
         let unsigned_decoded = decode_event_enrollment_event_parameters(
             &make(16, vec![0x01, 0x00], vec![0x02, 0x00], vec![0x00, 0x05]),
             BacnetEventType::UnsignedOutOfRange,
             9,
-        ).unwrap();
-        assert_eq!(unsigned_decoded, BacnetEventParameters::OutOfRange {
-            time_delay_seconds: 30,
-            low_limit: 256.0,
-            high_limit: 512.0,
-            deadband: 5.0,
-        });
+        )
+        .unwrap();
+        assert_eq!(
+            unsigned_decoded,
+            BacnetEventParameters::OutOfRange {
+                time_delay_seconds: 30,
+                low_limit: 256.0,
+                high_limit: 512.0,
+                deadband: 5.0,
+            }
+        );
     }
 
     #[test]
@@ -6477,29 +6712,56 @@ mod tests {
         };
         let valid_prefix = vec![
             Value::OpeningTag(5),
-            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+            Value::ContextPrimitive {
+                tag_number: 0,
+                bytes: vec![1],
+            },
         ];
         let mut wrong_order = valid_prefix.clone();
         wrong_order.extend([
-            Value::ContextPrimitive { tag_number: 2, bytes: double_bytes(10.0) },
-            Value::ContextPrimitive { tag_number: 1, bytes: double_bytes(0.0) },
-            Value::ContextPrimitive { tag_number: 3, bytes: double_bytes(1.0) },
+            Value::ContextPrimitive {
+                tag_number: 2,
+                bytes: double_bytes(10.0),
+            },
+            Value::ContextPrimitive {
+                tag_number: 1,
+                bytes: double_bytes(0.0),
+            },
+            Value::ContextPrimitive {
+                tag_number: 3,
+                bytes: double_bytes(1.0),
+            },
             Value::ClosingTag(5),
         ]);
         assert!(decode_event_enrollment_event_parameters(
-            &make(wrong_order), BacnetEventType::OutOfRange, 2
-        ).is_err());
+            &make(wrong_order),
+            BacnetEventType::OutOfRange,
+            2
+        )
+        .is_err());
 
         let mut nan_value = valid_prefix;
         nan_value.extend([
-            Value::ContextPrimitive { tag_number: 1, bytes: double_bytes(f64::NAN) },
-            Value::ContextPrimitive { tag_number: 2, bytes: double_bytes(10.0) },
-            Value::ContextPrimitive { tag_number: 3, bytes: double_bytes(1.0) },
+            Value::ContextPrimitive {
+                tag_number: 1,
+                bytes: double_bytes(f64::NAN),
+            },
+            Value::ContextPrimitive {
+                tag_number: 2,
+                bytes: double_bytes(10.0),
+            },
+            Value::ContextPrimitive {
+                tag_number: 3,
+                bytes: double_bytes(1.0),
+            },
             Value::ClosingTag(5),
         ]);
         assert!(decode_event_enrollment_event_parameters(
-            &make(nan_value), BacnetEventType::OutOfRange, 3
-        ).is_err());
+            &make(nan_value),
+            BacnetEventType::OutOfRange,
+            3
+        )
+        .is_err());
     }
 
     #[test]
@@ -6545,44 +6807,77 @@ mod tests {
             decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(16)]), 1),
             Ok(BacnetEventType::UnsignedOutOfRange)
         );
-        let command_failure = initial(83, vec![
-            Value::OpeningTag(3),
-            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
-            Value::OpeningTag(1),
-            Value::ContextPrimitive { tag_number: 0, bytes: 0x0000_0007u32.to_be_bytes().to_vec() },
-            Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
-            Value::ClosingTag(1),
-            Value::ClosingTag(3),
-        ]);
+        let command_failure = initial(
+            83,
+            vec![
+                Value::OpeningTag(3),
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![1],
+                },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: 0x0000_0007u32.to_be_bytes().to_vec(),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![85],
+                },
+                Value::ClosingTag(1),
+                Value::ClosingTag(3),
+            ],
+        );
         assert_eq!(
             decode_event_enrollment_parameter_type(&command_failure, 4),
             Ok(BacnetEventType::CommandFailure)
         );
-        let life_safety = initial(83, vec![
-            Value::OpeningTag(8),
-            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
-            Value::OpeningTag(1),
-            Value::Enumerated(2),
-            Value::ClosingTag(1),
-            Value::OpeningTag(2),
-            Value::Enumerated(0),
-            Value::ClosingTag(2),
-            Value::OpeningTag(3),
-            Value::ContextPrimitive { tag_number: 0, bytes: 0x0000_0007u32.to_be_bytes().to_vec() },
-            Value::ContextPrimitive { tag_number: 1, bytes: vec![81] },
-            Value::ClosingTag(3),
-            Value::ClosingTag(8),
-        ]);
+        let life_safety = initial(
+            83,
+            vec![
+                Value::OpeningTag(8),
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![1],
+                },
+                Value::OpeningTag(1),
+                Value::Enumerated(2),
+                Value::ClosingTag(1),
+                Value::OpeningTag(2),
+                Value::Enumerated(0),
+                Value::ClosingTag(2),
+                Value::OpeningTag(3),
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: 0x0000_0007u32.to_be_bytes().to_vec(),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![81],
+                },
+                Value::ClosingTag(3),
+                Value::ClosingTag(8),
+            ],
+        );
         assert_eq!(
             decode_event_enrollment_parameter_type(&life_safety, 5),
             Ok(BacnetEventType::ChangeOfLifeSafety)
         );
-        let deprecated_buffer_ready = initial(83, vec![
-            Value::OpeningTag(7),
-            Value::ContextPrimitive { tag_number: 0, bytes: vec![32] },
-            Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
-            Value::ClosingTag(7),
-        ]);
+        let deprecated_buffer_ready = initial(
+            83,
+            vec![
+                Value::OpeningTag(7),
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![32],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![7],
+                },
+                Value::ClosingTag(7),
+            ],
+        );
         assert_eq!(
             decode_event_enrollment_parameter_type(&deprecated_buffer_ready, 5),
             Ok(BacnetEventType::BufferReady)
@@ -6598,23 +6893,44 @@ mod tests {
                 previous_notification_count: 7,
             })
         );
-        let buffer_ready = initial(83, vec![
-            Value::OpeningTag(10),
-            Value::ContextPrimitive { tag_number: 0, bytes: vec![32] },
-            Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
-            Value::ClosingTag(10),
-        ]);
+        let buffer_ready = initial(
+            83,
+            vec![
+                Value::OpeningTag(10),
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![32],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![7],
+                },
+                Value::ClosingTag(10),
+            ],
+        );
         assert_eq!(
             decode_event_enrollment_parameter_type(&buffer_ready, 5),
             Ok(BacnetEventType::BufferReady)
         );
-        let unsigned_range = initial(83, vec![
-            Value::OpeningTag(11),
-            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
-            Value::ContextPrimitive { tag_number: 1, bytes: vec![2] },
-            Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
-            Value::ClosingTag(11),
-        ]);
+        let unsigned_range = initial(
+            83,
+            vec![
+                Value::OpeningTag(11),
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![1],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![2],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: vec![3],
+                },
+                Value::ClosingTag(11),
+            ],
+        );
         assert_eq!(
             decode_event_enrollment_parameter_type(&unsigned_range, 6),
             Ok(BacnetEventType::UnsignedRange)
@@ -6625,17 +6941,32 @@ mod tests {
         );
         assert_eq!(
             decode_event_enrollment_transition_mask(
-                &initial(35, vec![Value::BitString { unused_bits: 5, bytes: vec![0xa0] }]),
+                &initial(
+                    35,
+                    vec![Value::BitString {
+                        unused_bits: 5,
+                        bytes: vec![0xa0]
+                    }]
+                ),
                 3
             ),
             Ok(0b101)
         );
         assert_eq!(
             decode_event_enrollment_notification_class(
-                &initial(17, vec![Value::ObjectIdentifier { object_type: 15, instance: 9 }]),
+                &initial(
+                    17,
+                    vec![Value::ObjectIdentifier {
+                        object_type: 15,
+                        instance: 9
+                    }]
+                ),
                 5
             ),
-            Ok(BacnetObjectId { object_type: 15, instance: 9 })
+            Ok(BacnetObjectId {
+                object_type: 15,
+                instance: 9
+            })
         );
     }
 
@@ -6649,18 +6980,36 @@ mod tests {
             priority: None,
             values,
         };
-        assert!(decode_event_enrollment_event_type(
-            &initial(37, vec![Value::Enumerated(19)]), 1
-        ).is_err());
-        assert!(decode_event_enrollment_notify_type(
-            &initial(72, vec![Value::Enumerated(3)]), 2
-        ).is_err());
+        assert!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(19)]), 1)
+                .is_err()
+        );
+        assert!(
+            decode_event_enrollment_notify_type(&initial(72, vec![Value::Enumerated(3)]), 2)
+                .is_err()
+        );
         assert!(decode_event_enrollment_transition_mask(
-            &initial(35, vec![Value::BitString { unused_bits: 5, bytes: vec![0xa1] }]), 3
-        ).is_err());
+            &initial(
+                35,
+                vec![Value::BitString {
+                    unused_bits: 5,
+                    bytes: vec![0xa1]
+                }]
+            ),
+            3
+        )
+        .is_err());
         assert!(decode_event_enrollment_notification_class(
-            &initial(17, vec![Value::ObjectIdentifier { object_type: 8, instance: 9 }]), 5
-        ).is_err());
+            &initial(
+                17,
+                vec![Value::ObjectIdentifier {
+                    object_type: 8,
+                    instance: 9
+                }]
+            ),
+            5
+        )
+        .is_err());
     }
 
     #[test]
@@ -6673,15 +7022,33 @@ mod tests {
             array_index: None,
             priority: None,
             values: vec![
-                Value::ContextPrimitive { tag_number: 0, bytes: 12u32.to_be_bytes().to_vec() },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
-                Value::ContextPrimitive { tag_number: 2, bytes: vec![2] },
-                Value::ContextPrimitive { tag_number: 3, bytes: packed_device.to_be_bytes().to_vec() },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: 12u32.to_be_bytes().to_vec(),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![85],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: vec![2],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 3,
+                    bytes: packed_device.to_be_bytes().to_vec(),
+                },
             ],
         };
         let (object, property) =
             decode_event_enrollment_object_property_reference(&initial, 123, 3).unwrap();
-        assert_eq!(object, BacnetObjectId { object_type: 0, instance: 12 });
+        assert_eq!(
+            object,
+            BacnetObjectId {
+                object_type: 0,
+                instance: 12
+            }
+        );
         assert_eq!(property.property_identifier, 85);
         assert_eq!(property.array_index, Some(2));
     }
@@ -6696,9 +7063,18 @@ mod tests {
             array_index: None,
             priority: None,
             values: vec![
-                Value::ContextPrimitive { tag_number: 0, bytes: 12u32.to_be_bytes().to_vec() },
-                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
-                Value::ContextPrimitive { tag_number: 3, bytes: packed_other_device.to_be_bytes().to_vec() },
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: 12u32.to_be_bytes().to_vec(),
+                },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![85],
+                },
+                Value::ContextPrimitive {
+                    tag_number: 3,
+                    bytes: packed_other_device.to_be_bytes().to_vec(),
+                },
             ],
         };
         assert!(decode_event_enrollment_object_property_reference(&initial, 123, 4).is_err());
@@ -6716,13 +7092,22 @@ mod tests {
             array_index: None,
             priority: None,
             values: vec![
-                Value::BitString { unused_bits: 1, bytes: vec![0x80] },
+                Value::BitString {
+                    unused_bits: 1,
+                    bytes: vec![0x80],
+                },
                 Value::Time([8, 0, 0, 0]),
                 Value::Time([17, 0, 0, 0]),
-                Value::ObjectIdentifier { object_type: 8, instance: 123 },
+                Value::ObjectIdentifier {
+                    object_type: 8,
+                    instance: 123,
+                },
                 Value::Unsigned(9),
                 Value::Boolean(true),
-                Value::BitString { unused_bits: 5, bytes: vec![0xe0] },
+                Value::BitString {
+                    unused_bits: 5,
+                    bytes: vec![0xe0],
+                },
             ],
         };
         let recipients = decode_notification_class_recipients(&initial, 4).unwrap();
@@ -6745,19 +7130,31 @@ mod tests {
             array_index: None,
             priority: None,
             values: vec![
-                Value::BitString { unused_bits: 1, bytes: vec![0x80] },
+                Value::BitString {
+                    unused_bits: 1,
+                    bytes: vec![0x80],
+                },
                 Value::Time([8, 0, 1, 0]),
                 Value::Time([17, 0, 0, 0]),
-                Value::ObjectIdentifier { object_type: 8, instance: 123 },
+                Value::ObjectIdentifier {
+                    object_type: 8,
+                    instance: 123,
+                },
                 Value::Unsigned(9),
                 Value::Boolean(true),
-                Value::BitString { unused_bits: 5, bytes: vec![0xe0] },
+                Value::BitString {
+                    unused_bits: 5,
+                    bytes: vec![0xe0],
+                },
             ],
         };
         assert!(decode_notification_class_recipients(&initial, 4).is_err());
 
         initial.values[1] = Value::Time([8, 0, 0, 0]);
-        initial.values[3] = Value::ObjectIdentifier { object_type: 0, instance: 123 };
+        initial.values[3] = Value::ObjectIdentifier {
+            object_type: 0,
+            instance: 123,
+        };
         assert!(decode_notification_class_recipients(&initial, 4).is_err());
 
         initial.values.truncate(6);
@@ -6840,7 +7237,6 @@ mod tests {
             }
         );
     }
-
 
     #[test]
     fn create_object_initial_values_decode_as_typed_bacnet_values() {

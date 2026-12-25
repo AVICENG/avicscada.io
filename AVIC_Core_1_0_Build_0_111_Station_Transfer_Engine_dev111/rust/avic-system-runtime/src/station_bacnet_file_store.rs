@@ -251,8 +251,7 @@ impl StationBacnetFileStore {
         let candidate_bytes = candidate.snapshot.stream_data.as_ref();
         if !plan_revision_matches
             || candidate.snapshot.records.is_some()
-            || expected_content_revision.checked_add(1)
-                != Some(candidate.snapshot.content_revision)
+            || expected_content_revision.checked_add(1) != Some(candidate.snapshot.content_revision)
             || candidate.snapshot.binding != *binding
             || candidate.descriptor.file != *binding
             || candidate.descriptor.id != object
@@ -262,8 +261,7 @@ impl StationBacnetFileStore {
             || candidate.descriptor.validate().is_err()
             || candidate_bytes.is_none_or(|bytes| {
                 bytes.len() > MAX_STATION_FILE_CONTENT_BYTES
-                    || u64::try_from(bytes.len()).ok()
-                        != Some(candidate.descriptor.file_size)
+                    || u64::try_from(bytes.len()).ok() != Some(candidate.descriptor.file_size)
             })
         {
             return Err(StationBacnetFileStoreError::InvalidCommit);
@@ -1637,13 +1635,7 @@ mod tests {
             .commit_atomic_write(&principal, object, 1, &plan, candidate.clone())
             .unwrap();
         resources
-            .replace_content(
-                "station-atomic",
-                "backup/main",
-                9,
-                1,
-                b"abXYZf".to_vec(),
-            )
+            .replace_content("station-atomic", "backup/main", 9, 1, b"abXYZf".to_vec())
             .unwrap();
 
         let unauthorized = BacnetWritePrincipal {
@@ -1654,7 +1646,12 @@ mod tests {
         };
         assert_eq!(
             store.commit_atomic_write_with_station_resource(
-                &resources, &unauthorized, object, 1, &plan, candidate.clone(),
+                &resources,
+                &unauthorized,
+                object,
+                1,
+                &plan,
+                candidate.clone(),
             ),
             Err(StationBacnetFileStoreError::InvalidIdentity)
         );
@@ -1668,9 +1665,11 @@ mod tests {
         assert_eq!(canonical.revision, 2);
         assert_eq!(canonical.content, b"abXYZf");
         assert_eq!(retried.snapshot.content_revision, 2);
-        assert_eq!(retried.snapshot.stream_data.as_deref(), Some(&b"abXYZf"[..]));
+        assert_eq!(
+            retried.snapshot.stream_data.as_deref(),
+            Some(&b"abXYZf"[..])
+        );
         assert_eq!(store.audit_history(&descriptor.file).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
-
 }

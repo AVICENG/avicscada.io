@@ -2638,9 +2638,8 @@ fn parse_signed_bacnet_network_ports(
             "invalid_bacnet_network_port_count",
         ));
     }
-    let network = dispatch_bacnet_network(&ports).map_err(|_| {
-        ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports")
-    })?;
+    let network = dispatch_bacnet_network(&ports)
+        .map_err(|_| ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports"))?;
     let ip_count = network
         .ports
         .iter()
@@ -2843,7 +2842,11 @@ pub fn parse_and_validate_station_manifest_v1(
             "source_id",
             "point_bindings",
         ],
-        &["serial_config", "fbd_input_bindings", "bacnet_network_ports"],
+        &[
+            "serial_config",
+            "fbd_input_bindings",
+            "bacnet_network_ports",
+        ],
     )?;
 
     if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {

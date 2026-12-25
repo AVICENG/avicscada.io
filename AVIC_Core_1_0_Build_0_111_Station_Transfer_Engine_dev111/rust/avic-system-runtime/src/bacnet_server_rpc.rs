@@ -196,9 +196,7 @@ impl BacnetServerRpcRequest {
     /// MS/TP has no UDP port, so keep its canonical network/MAC key intact.
     pub fn peer_id(&self) -> String {
         match self.transport {
-            BacnetServerRpcTransport::BacnetIp if self.source_port == 0 => {
-                self.source.clone()
-            }
+            BacnetServerRpcTransport::BacnetIp if self.source_port == 0 => self.source.clone(),
             BacnetServerRpcTransport::BacnetIp => {
                 format!("{}:{}", self.source, self.source_port)
             }
@@ -216,8 +214,7 @@ impl BacnetServerRpcRequest {
         let valid_source = self.source.len() <= BACNET_SERVER_RPC_MAX_SOURCE_BYTES
             && match self.transport {
                 BacnetServerRpcTransport::BacnetIp => {
-                    (self.source_port != 0
-                        && self.source.parse::<std::net::IpAddr>().is_ok())
+                    (self.source_port != 0 && self.source.parse::<std::net::IpAddr>().is_ok())
                         || (self.source_port == 0 && valid_routed_ip_source(&self.source))
                 }
                 BacnetServerRpcTransport::BacnetMstp => {
