@@ -1355,6 +1355,7 @@ impl TransactionalEngineeringStore {
                                     )
                                 })?,
                             notify_type: descriptor.notify_type,
+                            event_detection_enable: descriptor.event_detection_enable,
                             event_enable_mask: descriptor.event_enable_mask,
                             folder_id: descriptor.folder_id.clone(),
                             descriptor: payload,
