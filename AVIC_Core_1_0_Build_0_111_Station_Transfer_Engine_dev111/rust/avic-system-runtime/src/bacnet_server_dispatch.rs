@@ -1867,8 +1867,8 @@ impl BacnetServerRuntimeDispatcher {
     /// This adapter materializes Calendar, EventEnrollment and
     /// NotificationClass Creator requests. EventEnrollment is accepted only
     /// for Event_Parameter CHOICEs whose complete payload is represented by
-    /// the Station descriptor (ChangeOfState typed PropertyStates, COV
-    /// referenced-property increment, and the supported OutOfRange family).
+    /// the Station descriptor (ChangeOfState typed PropertyStates, both
+    /// Niagara COV criteria, and the supported OutOfRange family).
     /// Ambiguous context-BOOLEAN PropertyStates, unsupported CHOICEs, lossy
     /// recipient forms and malformed references remain fail-closed.
     ///
