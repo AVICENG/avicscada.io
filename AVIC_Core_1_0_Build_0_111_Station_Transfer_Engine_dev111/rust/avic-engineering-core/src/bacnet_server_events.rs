@@ -649,6 +649,62 @@ mod tests {
     }
 
     #[test]
+    fn change_of_state_preserves_property_state_choice_and_legacy_snapshots() {
+        let legacy: BacnetEventParameters =
+            serde_json::from_str(r#"{"kind":"change_of_state","monitored_states":[1,2]}"#)
+                .unwrap();
+        assert_eq!(legacy, BacnetEventParameters::ChangeOfState {
+            time_delay_seconds: 0,
+            monitored_states: vec![1, 2],
+            property_states: Vec::new(),
+        });
+        let typed = BacnetEventParameters::ChangeOfState {
+            time_delay_seconds: 12,
+            monitored_states: Vec::new(),
+            property_states: vec![
+                BacnetEventPropertyState {
+                    choice: 1,
+                    value: BacnetEventPropertyStateValue::Enumerated(0),
+                },
+                BacnetEventPropertyState {
+                    choice: 1,
+                    value: BacnetEventPropertyStateValue::Enumerated(1),
+                },
+                BacnetEventPropertyState {
+                    choice: 11,
+                    value: BacnetEventPropertyStateValue::Unsigned(7),
+                },
+                BacnetEventPropertyState {
+                    choice: 0,
+                    value: BacnetEventPropertyStateValue::Boolean(true),
+                },
+            ],
+        };
+        assert_eq!(typed.validate_for(BacnetEventType::ChangeOfState), Ok(()));
+        let encoded = serde_json::to_string(&typed).unwrap();
+        assert_eq!(serde_json::from_str::<BacnetEventParameters>(&encoded).unwrap(), typed);
+
+        let duplicate = BacnetEventParameters::ChangeOfState {
+            time_delay_seconds: 0,
+            monitored_states: Vec::new(),
+            property_states: vec![
+                BacnetEventPropertyState {
+                    choice: 1,
+                    value: BacnetEventPropertyStateValue::Enumerated(1),
+                },
+                BacnetEventPropertyState {
+                    choice: 1,
+                    value: BacnetEventPropertyStateValue::Enumerated(1),
+                },
+            ],
+        };
+        assert_eq!(
+            duplicate.validate_for(BacnetEventType::ChangeOfState),
+            Err(BacnetEventError::EventParameterMismatch)
+        );
+    }
+
+    #[test]
     fn notification_class_preserves_priority_ack_and_recipient_policy() {
         let descriptor = notification_class(3);
         assert_eq!(descriptor.descriptor_slot_name(), "notificationClass_3");
