@@ -1190,6 +1190,18 @@ pub fn validate_station_document(
                     != Some(enrollment.revision)
                 || enrollment.descriptor.get("folder_id")
                     != Some(&serde_json::to_value(&enrollment.folder_id).unwrap_or(serde_json::Value::Null))
+                || enrollment.descriptor.get("component")
+                    .and_then(|component| component.get("station_id"))
+                    .and_then(serde_json::Value::as_str)
+                    != Some(station.id.as_str())
+                || enrollment.descriptor.get("component")
+                    .and_then(|component| component.get("component_id"))
+                    .and_then(serde_json::Value::as_str)
+                    != Some(enrollment.id.as_str())
+                || enrollment.descriptor.get("component")
+                    .and_then(|component| component.get("generation"))
+                    .and_then(serde_json::Value::as_u64)
+                    .is_none_or(|generation| generation == 0)
                 || enrollment.descriptor.get("monitored_object")
                     != serde_json::to_value(enrollment.monitored_object).ok().as_ref()
                 || enrollment.descriptor.get("monitored_property")
@@ -2087,6 +2099,11 @@ mod tests {
                     "description": "Supply air high event",
                     "revision": 1,
                     "folder_id": null,
+                    "component": {
+                        "station_id": "station-a",
+                        "component_id": "event_enrollment_3",
+                        "generation": 1
+                    },
                     "notification_class": {"object_type": 15, "instance": 7},
                     "event_enable_mask": 7,
                     "event_detection_enable": true,
@@ -2152,6 +2169,15 @@ mod tests {
             .monitored_property.property_identifier = 111;
         assert!(matches!(
             validate_station_document(&unresolved_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
+        let mut mismatched_descriptor_component = document.clone();
+        mismatched_descriptor_component.stations[0].bacnet_event_enrollments[0]
+            .descriptor["component"]["station_id"] = serde_json::json!("another-station");
+        assert!(matches!(
+            validate_station_document(&mismatched_descriptor_component),
             Err(StationModelError::InvalidBacnetServerObject(id))
                 if id == "event_enrollment_3"
         ));
