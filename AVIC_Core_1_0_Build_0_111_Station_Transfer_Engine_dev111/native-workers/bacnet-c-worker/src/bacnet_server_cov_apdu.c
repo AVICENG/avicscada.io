@@ -29,13 +29,11 @@ static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
     size_t apdu_size,
     avic_bacnet_cov_subscribe_kind_t kind,
     int *has_confirmed_notifications,
-    int *has_lifetime,
-    size_t *lifetime_offset)
+    int *has_lifetime)
 {
     size_t offset = 0;
     if (has_confirmed_notifications) *has_confirmed_notifications = 0;
     if (has_lifetime) *has_lifetime = 0;
-    if (lifetime_offset) *lifetime_offset = 0u;
     int length;
     BACNET_UNSIGNED_INTEGER unsigned_value = 0;
     BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
@@ -65,7 +63,6 @@ static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
         offset += (size_t)length;
     }
 
-    if (lifetime_offset) *lifetime_offset = offset;
     if (next_is_context_tag(apdu, apdu_size, offset, 3u)) {
         length = bacnet_unsigned_context_decode(
             apdu + offset, (uint32_t)(apdu_size - offset), 3, &unsigned_value);
@@ -126,10 +123,6 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     int consumed;
     int has_confirmed_notifications = 0;
     int has_lifetime = 0;
-    size_t lifetime_offset = 0u;
-    uint8_t *normalized_request = NULL;
-    const uint8_t *decode_request = service_request;
-    size_t decode_length = service_length;
     uint8_t *normalized_request = NULL;
     const uint8_t *decode_request = service_request;
     size_t decode_length = service_length;
@@ -149,7 +142,7 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     {
         avic_bacnet_cov_apdu_status_t width_status =
             validate_cov_integer_widths(service_request, service_length, kind,
-                &has_confirmed_notifications, &has_lifetime, &lifetime_offset);
+                &has_confirmed_notifications, &has_lifetime);
         if (width_status != AVIC_BACNET_COV_APDU_OK) return width_status;
     }
 
