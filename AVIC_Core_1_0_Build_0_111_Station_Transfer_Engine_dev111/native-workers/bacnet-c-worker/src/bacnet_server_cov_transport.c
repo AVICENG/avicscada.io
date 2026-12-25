@@ -35,19 +35,23 @@ static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
         return 0;
     }
 
+    /* A direct BACnet/IP peer may be represented by its resolved link
+     * address on send and by the datalink source MAC on reply. Match an exact
+     * link address first. A routed reply carries the previous-hop router MAC,
+     * so it cannot match the remote peer's resolved link address. */
+    if (left->mac_len != 0u && left->mac_len == right->mac_len &&
+        memcmp(left->mac, right->mac, left->mac_len) == 0) {
+        return 1;
+    }
     /* For routed peers the NPDU source is SNET/SADR while the datalink MAC
-     * identifies the previous-hop router. Correlate by the routed address,
-     * not by that router's MAC. Direct peers still match their link MAC. */
+     * identifies the previous-hop router. Correlate by routed identity when
+     * link addresses differ; never equate a routed identity with a direct
+     * link-layer address. */
     if (left->len != 0u && right->len != 0u) {
         return left->len == right->len
             && memcmp(left->adr, right->adr, left->len) == 0;
     }
-    /* Never equate a routed network address with a direct link-layer MAC.
-     * If only one side carries SNET/SADR, the peer identity is ambiguous and
-     * the ACK must not settle this delivery. */
-    if ((left->len == 0u) != (right->len == 0u)) return 0;
-    return left->mac_len == right->mac_len
-        && memcmp(left->mac, right->mac, left->mac_len) == 0;
+    return 0;
 }
 
 static size_t pending_count(void)
