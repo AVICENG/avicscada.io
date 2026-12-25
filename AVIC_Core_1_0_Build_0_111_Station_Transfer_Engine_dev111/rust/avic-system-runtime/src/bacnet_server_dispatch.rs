@@ -63,6 +63,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use zeroize::Zeroize;
@@ -1784,6 +1785,14 @@ fn cov_monotonic_now_ms() -> u64 {
 /// Server-side callbacks. Implementations must consult the live security
 /// authority and durable Station store; none of these callbacks are fed by
 /// principal or role data from the BACnet APDU.
+struct CommandAuthorityPreflightGateReset(Arc<AtomicBool>);
+
+impl Drop for CommandAuthorityPreflightGateReset {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 pub struct BacnetServerRuntimeDispatcher {
     device: BacnetServerDevice,
     resolve_principal: PrincipalResolver,
@@ -1808,6 +1817,9 @@ pub struct BacnetServerRuntimeDispatcher {
     durable_point_write_commit: Option<ContextualDurableWriteCommit>,
     durable_point_write_replay_lookup: Option<ContextualDurableWriteReplayLookup>,
     pending_point_writes: BTreeMap<String, PendingPointWriteCommit>,
+    /// Set only around a dispatcher call whose Station command-authority
+    /// preflight has succeeded. Direct dispatch remains fail-closed.
+    command_authority_preflight_gate: Option<Arc<AtomicBool>>,
 }
 
 fn resolve_wpm_committed_prefix<F>(
@@ -1964,6 +1976,7 @@ impl BacnetServerRuntimeDispatcher {
             durable_point_write_commit: None,
             durable_point_write_replay_lookup: None,
             pending_point_writes: BTreeMap::new(),
+            command_authority_preflight_gate: None,
         }
     }
 
@@ -2032,6 +2045,23 @@ impl BacnetServerRuntimeDispatcher {
             + 'static,
     {
         self.authorize_write = Box::new(authorize);
+        self
+    }
+
+    /// Permit the ordinary Server WriteProperty validator only while the
+    /// Station owner is executing a command-authority-preflighted dispatch.
+    /// Calling dispatch() directly never opens this gate.
+    pub fn with_command_authority_preflight_write_gate(mut self) -> Self {
+        let gate = Arc::new(AtomicBool::new(false));
+        let authorize_gate = Arc::clone(&gate);
+        self.authorize_write = Box::new(move |_authorization| {
+            if authorize_gate.load(Ordering::Acquire) {
+                Ok(())
+            } else {
+                Err("bacnet_server_command_authority_preflight_required".to_owned())
+            }
+        });
+        self.command_authority_preflight_gate = Some(gate);
         self
     }
 
@@ -4305,6 +4335,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             {
                 return BacnetServerRpcDispatch::Complete(abort());
             }
+            let Some(gate) = self.command_authority_preflight_gate.as_ref().cloned() else {
+                return BacnetServerRpcDispatch::Complete(abort());
+            };
+            gate.store(true, Ordering::Release);
+            let _gate_reset = CommandAuthorityPreflightGateReset(gate);
             return self.begin_host_point_write(runtime, request, binding, now_ns);
         }
         BacnetServerRpcDispatch::Complete(
@@ -4631,6 +4666,26 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 };
             }
         }
+        let _gate_reset = if matches!(
+            request.service,
+            BacnetServerRpcService::WriteProperty | BacnetServerRpcService::WritePropertyMultiple
+        ) {
+            let Some(gate) = self.command_authority_preflight_gate.as_ref().cloned() else {
+                return BacnetServerRpcResponse {
+                    schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    invoke_id: request.invoke_id,
+                    service: request.service,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+                };
+            };
+            gate.store(true, Ordering::Release);
+            Some(CommandAuthorityPreflightGateReset(gate))
+        } else {
+            None
+        };
         self.dispatch(runtime, request, binding)
     }
 }
