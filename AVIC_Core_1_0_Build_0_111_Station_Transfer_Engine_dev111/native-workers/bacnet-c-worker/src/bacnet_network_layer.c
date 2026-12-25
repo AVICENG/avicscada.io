@@ -807,28 +807,6 @@ static avic_bacnet_network_result learn_router_table(
                     break;
                 }
             }
-        } else {
-            forget_route_discovery(layer, network_number);
-            /* A zero Port ID withdraws this route. Keep any already queued
-             * application NPDUs and immediately restart discovery; otherwise
-             * the queue can sit until its retry timer despite the router
-             * explicitly telling us that the route is gone. */
-            int has_pending = 0;
-            uint16_t source_network = 0u;
-            for (size_t pending_index = 0u;
-                 pending_index < layer->pending_count; ++pending_index) {
-                if (layer->pending[pending_index].used != 0u &&
-                    layer->pending[pending_index].destination_network ==
-                        network_number) {
-                    has_pending = 1;
-                    source_network =
-                        layer->pending[pending_index].source_network;
-                    break;
-                }
-            }
-            if (has_pending)
-                (void)request_router_for_network(
-                    layer, network_number, source_network);
         }
         offset = (uint16_t)(offset + 4u + info_length);
     }
@@ -1478,8 +1456,36 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             avic_bacnet_network_result status = learn_router_table(
                 layer, router_network, &router_address, table, payload_length);
             if (status != AVIC_BACNET_NETWORK_OK) return status;
-            return reply_init_routing_table_ack(
+            /* Acknowledge the complete routing-table update before emitting
+             * any follow-up discovery traffic. Niagara treats the table ACK
+             * as the response to this request; a withdrawn DNET then triggers
+             * a fresh Who-Is-Router while queued application traffic remains. */
+            status = reply_init_routing_table_ack(
                 layer, router_network, &router_address, 0);
+            if (status != AVIC_BACNET_NETWORK_OK) return status;
+            uint16_t cursor = 1u;
+            for (uint16_t i = 0u; i < table[0]; ++i) {
+                uint16_t network_number = (uint16_t)(
+                    ((uint16_t)table[cursor] << 8) | table[cursor + 1u]);
+                uint8_t remote_port_id = table[cursor + 2u];
+                uint8_t info_length = table[cursor + 3u];
+                if (remote_port_id == 0u) {
+                    forget_route_discovery(layer, network_number);
+                    for (size_t pending_index = 0u;
+                         pending_index < layer->pending_count; ++pending_index) {
+                        avic_bacnet_pending_npdu *pending =
+                            &layer->pending[pending_index];
+                        if (pending->used != 0u &&
+                            pending->destination_network == network_number) {
+                            (void)request_router_for_network(
+                                layer, network_number, pending->source_network);
+                            break;
+                        }
+                    }
+                }
+                cursor = (uint16_t)(cursor + 4u + info_length);
+            }
+            return AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_INIT_RT_TABLE_ACK) {
