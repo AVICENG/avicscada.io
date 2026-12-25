@@ -5991,6 +5991,10 @@ mod tests {
                     tag_number: 0,
                     bytes: vec![32],
                 },
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![7],
+                },
                 Value::ClosingTag(10),
             ],
         };
@@ -6275,10 +6279,6 @@ mod tests {
                 Value::ContextPrimitive {
                     tag_number: 11,
                     bytes: vec![0x01, 0x2c],
-                },
-                Value::ContextPrimitive {
-                    tag_number: 1,
-                    bytes: vec![7],
                 },
                 Value::ClosingTag(1),
                 Value::ClosingTag(1),

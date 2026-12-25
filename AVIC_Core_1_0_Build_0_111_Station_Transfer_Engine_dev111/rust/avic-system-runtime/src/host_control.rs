@@ -8499,10 +8499,10 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
-            "bacnet_cov_subscription"
-                if version == HOST_CONTROL_MUTATION_VERSION
-                    && (14..=17).contains(&payload.len())
-                    && [
+            "bacnet_cov_subscription" if version == HOST_CONTROL_MUTATION_VERSION =>
+            {
+                if !(14..=17).contains(&payload.len())
+                    || ![
                         "installation_id",
                         "project_id",
                         "station_id",
@@ -8520,8 +8520,8 @@ impl HostControlRequest {
                     ]
                     .iter()
                     .all(|key| payload.contains_key(*key))
-                    && payload.keys().all(|key| {
-                        matches!(
+                    || payload.keys().any(|key| {
+                        !matches!(
                             key.as_str(),
                             "installation_id"
                                 | "project_id"
@@ -8541,8 +8541,10 @@ impl HostControlRequest {
                                 | "lifetime_seconds"
                                 | "timeout_ms"
                         )
-                    }) =>
-            {
+                    })
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 let identifier = |key: &str| {
                     payload
                         .get(key)
@@ -16477,7 +16479,7 @@ mod bacnet_cov_host_control_tests {
         invalid["operation"] = Value::from("cancel");
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
-            Err(HostControlError::UnknownOperation)
+            Err(HostControlError::InvalidPayload)
         );
 
         let mut invalid = valid_payload();
@@ -16499,7 +16501,7 @@ mod bacnet_cov_host_control_tests {
         invalid["lifetime_seconds"] = Value::from(300);
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
-            Err(HostControlError::UnknownOperation)
+            Err(HostControlError::InvalidPayload)
         );
     }
 }
