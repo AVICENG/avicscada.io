@@ -353,6 +353,22 @@ static avic_bacnet_network_route *find_route(
     return NULL;
 }
 
+/* Niagara's Station-originated sendRequest uses a learned router even while
+ * it advertises Router-Busy. Busy is a transit-forwarding rejection state,
+ * not a reason for a local Station to discard the known next hop. */
+static avic_bacnet_network_route *find_station_send_route(
+    avic_bacnet_network_layer *layer, uint16_t destination_network)
+{
+    avic_bacnet_network_route *route =
+        find_route_any(layer, destination_network);
+    if (route == NULL || route->enabled == 0u ||
+        route->router_status == AVIC_BACNET_ROUTER_UNAVAILABLE ||
+        route->router_status == AVIC_BACNET_ROUTER_NOT_CONNECTED ||
+        find_port(layer, route->egress_network) == NULL)
+        return NULL;
+    return route;
+}
+
 static void purge_expired_pending(
     avic_bacnet_network_layer *layer)
 {
@@ -1846,7 +1862,7 @@ int avic_bacnet_network_layer_send(
             local_destination.net = 0u;
             local_destination.len = 0u;
         } else {
-            route = find_route(layer, destination->net);
+            route = find_station_send_route(layer, destination->net);
             if (route != NULL) {
                 egress = find_port(layer, route->egress_network);
                 link_destination = route->next_hop;
