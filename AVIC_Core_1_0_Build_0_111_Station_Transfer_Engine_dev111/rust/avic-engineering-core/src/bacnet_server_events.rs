@@ -1834,6 +1834,43 @@ mod tests {
     }
 
     #[test]
+    fn event_notification_outbox_filters_retries_and_round_trips() {
+        let mut class = notification_class(5);
+        class.priorities = [4, 9, 15];
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(class.clone()).unwrap();
+        let mut runtime = BacnetEventRuntimeState::default();
+        let intent = runtime
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 100)
+            .unwrap()
+            .unwrap();
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let ids = outbox.enqueue_transition(intent, &class, 0, 720).unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(outbox.pending_len(), 1);
+        let first = outbox.claim_next(1_000, 50).unwrap().unwrap();
+        assert_eq!(first.attempt, 1);
+        assert!(outbox.claim_next(1_025, 50).unwrap().is_none());
+        let retry = outbox.claim_next(1_051, 50).unwrap().unwrap();
+        assert_eq!(retry.delivery_id, first.delivery_id);
+        assert_eq!(retry.attempt, 2);
+        outbox.complete(retry.delivery_id, 1_052).unwrap();
+        assert_eq!(outbox.pending_len(), 0);
+        outbox.validate().unwrap();
+        let encoded = serde_json::to_vec(&outbox).unwrap();
+        let recovered: BacnetEventNotificationOutbox =
+            serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(recovered, outbox);
+    }
+    #[test]
     fn event_runtime_applies_niagara_time_delay_and_separates_detection_from_notification() {
         let mut classes = BacnetNotificationClassTable::default();
         let mut class = notification_class(5);
