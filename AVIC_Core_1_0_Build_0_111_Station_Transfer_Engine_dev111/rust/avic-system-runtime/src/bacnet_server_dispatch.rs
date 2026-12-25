@@ -6994,6 +6994,16 @@ mod tests {
                 instance: 9
             })
         );
+        // Niagara property 353 is an independent Boolean, not Event_Enable (35).
+        assert_eq!(
+            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Boolean(true)]), 6),
+            Ok(true)
+        );
+        assert_eq!(
+            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Boolean(false)]), 7),
+            Ok(false)
+        );
+        assert!(decode_event_enrollment_detection_enable(&initial(353, vec![Value::Unsigned(1)]), 8).is_err());
     }
 
     #[test]
