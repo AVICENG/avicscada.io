@@ -1221,10 +1221,53 @@ pub fn validate_station_document(
 
         let mut event_enrollment_objects = BTreeSet::new();
         for enrollment in &station.bacnet_event_enrollments {
-            let event_parameters_valid = serde_json::from_value::<
+            let event_parameters = serde_json::from_value::<
                 crate::bacnet_server_events::BacnetEventParameters,
             >(enrollment.event_parameters.clone())
-            .is_ok_and(|parameters| parameters.validate_for(enrollment.event_type).is_ok());
+            .ok();
+            let event_parameters_valid = event_parameters.as_ref().is_some_and(|parameters| {
+                parameters.validate_for(enrollment.event_type).is_ok()
+            });
+            // Niagara FloatingLimit uses a second DeviceObjectPropertyReference
+            // for its setpoint. Resolve it against the same canonical Point
+            // Manager index as the monitored Object_Property_Reference; never
+            // persist a merely syntactic reference that has no Station point.
+            let floating_setpoint_reference_valid = match event_parameters.as_ref() {
+                Some(
+                    crate::bacnet_server_events::BacnetEventParameters::FloatingLimitSetpoint {
+                        setpoint_reference,
+                        ..
+                    },
+                ) => {
+                    setpoint_reference
+                        .device_instance
+                        .is_none_or(|instance| instance == enrollment.device_instance)
+                        && station.points.iter().any(|point| {
+                            let belongs_to_enrollment_device = matches!(
+                                &point.owner,
+                                PointOwner::Physical {
+                                    driver_id,
+                                    device_id,
+                                    ..
+                                } if driver_id == &enrollment.driver_id
+                                    && device_id == &enrollment.device_id
+                            );
+                            belongs_to_enrollment_device
+                                && point.bacnet_proxy.as_ref().is_some_and(|proxy| {
+                                    proxy.device_instance == enrollment.device_instance
+                                        && proxy.object_type
+                                            == u32::from(setpoint_reference.object.object_type)
+                                        && proxy.object_instance
+                                            == setpoint_reference.object.instance
+                                        && proxy.property_id
+                                            == setpoint_reference.property_identifier
+                                        && proxy.array_index
+                                            == setpoint_reference.array_index
+                                })
+                        })
+                }
+                _ => true,
+            };
             validate_identity(
                 &mut ids,
                 &enrollment.id,
@@ -1315,6 +1358,7 @@ pub fn validate_station_document(
                 || enrollment.descriptor.get("notify_type")
                     != serde_json::to_value(enrollment.notify_type).ok().as_ref()
                 || !event_parameters_valid
+                || !floating_setpoint_reference_valid
                 || enrollment
                     .folder_id
                     .as_ref()
