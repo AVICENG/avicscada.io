@@ -1664,14 +1664,17 @@ static void test_explicit_route_withdrawal_restarts_pending_discovery(void)
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 1u);
-    assert(first.sends == 1u && second.sends == 1u);
+    /* A known Busy router is not rediscovered; keep the APDU queued until
+     * that route is explicitly withdrawn. */
+    assert(first.sends == 0u && second.sends == 0u);
 
     assert(avic_bacnet_network_layer_remove_route(
         &layer, 300u) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 0u);
     assert(layer.pending_count == 1u);
     assert(layer.discovery_count == 1u);
-    assert(first.sends == 2u && second.sends == 2u);
+    /* Withdrawal starts one Who-Is-Router discovery on each live network. */
+    assert(first.sends == 1u && second.sends == 1u);
 
     int offset = bacnet_npdu_decode(first.npdu, first.npdu_length,
         &decoded_destination, &decoded_source, &decoded_data);
