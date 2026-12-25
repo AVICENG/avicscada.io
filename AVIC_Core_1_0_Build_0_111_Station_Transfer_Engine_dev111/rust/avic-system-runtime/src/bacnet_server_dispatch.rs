@@ -391,6 +391,119 @@ pub struct BacnetObjectCreateFailure {
 /// Decode the raw BACnet application values after the Object Identifier and
 /// registered Creator have been resolved. Property allow-list checks remain
 /// in the CreateObject handler after the Creator has staged its export object.
+/// Decode Niagara BBacnetDeviceObjectPropertyReference (EventEnrollment
+/// property 78). Its ASN.1 sequence is context 0 ObjectIdentifier, context 1
+/// property enumerated, optional context 2 array index, optional context 3
+/// Device ObjectIdentifier. Niagara writes these fields in that order.
+fn decode_event_enrollment_object_property_reference(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    expected_device_instance: u32,
+    element_number: u32,
+) -> Result<
+    (
+        BacnetObjectId,
+        avic_engineering_core::bacnet_server_events::BacnetEventPropertyReference,
+    ),
+    BacnetObjectCreateFailure,
+> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+    use avic_engineering_core::bacnet_server_events::{
+        BacnetEventPropertyReference, BACNET_MAX_PROPERTY_IDENTIFIER,
+    };
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
+        .map_err(|_| invalid())?;
+    let fields = match &root {
+        BacnetCreatorNode::Constructed {
+            tag_number: u32::MAX,
+            children,
+        } => children.as_slice(),
+        _ => return Err(invalid()),
+    };
+    if !(2..=4).contains(&fields.len()) {
+        return Err(invalid());
+    }
+
+    let context_bytes = |node: &BacnetCreatorNode, tag: u32| -> Result<&[u8], BacnetObjectCreateFailure> {
+        match node {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
+                if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
+            {
+                Ok(bytes)
+            }
+            _ => Err(invalid()),
+        }
+    };
+    let decode_unsigned = |bytes: &[u8]| -> u32 {
+        bytes.iter().fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
+    };
+    let object_bytes = context_bytes(&fields[0], 0)?;
+    if object_bytes.len() != 4 {
+        return Err(invalid());
+    }
+    let packed_object = decode_unsigned(object_bytes);
+    let monitored_object = BacnetObjectId {
+        object_type: (packed_object >> 22) as u16,
+        instance: packed_object & 0x003f_ffff,
+    };
+    if monitored_object.instance > 4_194_302 {
+        return Err(invalid());
+    }
+
+    let property_bytes = context_bytes(&fields[1], 1)?;
+    let property_identifier = decode_unsigned(property_bytes);
+    if property_identifier > BACNET_MAX_PROPERTY_IDENTIFIER {
+        return Err(invalid());
+    }
+
+    let mut cursor = 2usize;
+    let array_index = if fields.get(cursor).is_some_and(|node| {
+        matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
+    }) {
+        let bytes = context_bytes(&fields[cursor], 2)?;
+        cursor += 1;
+        Some(decode_unsigned(bytes))
+    } else {
+        None
+    };
+    if fields.get(cursor).is_some_and(|node| {
+        matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
+    }) {
+        let bytes = context_bytes(&fields[cursor], 3)?;
+        if bytes.len() != 4 {
+            return Err(invalid());
+        }
+        let packed_device = decode_unsigned(bytes);
+        let device_type = (packed_device >> 22) as u16;
+        let device_instance = packed_device & 0x003f_ffff;
+        // Device_Object_Property_Reference may carry an explicit Device
+        // identifier. It must agree with the owning Niagara Device; silently
+        // dropping a cross-device reference would change its meaning.
+        if device_type != 8 || device_instance != expected_device_instance {
+            return Err(invalid());
+        }
+        cursor += 1;
+    }
+    if cursor != fields.len() {
+        return Err(invalid());
+    }
+
+    Ok((
+        monitored_object,
+        BacnetEventPropertyReference {
+            property_identifier,
+            array_index,
+        },
+    ))
+}
+
 fn decode_notification_class_priorities(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
@@ -4535,6 +4648,50 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_property_reference_decodes_niagara_device_object_property_reference() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let packed_device = (8u32 << 22) | 123;
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 78,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::ContextPrimitive { tag_number: 0, bytes: 12u32.to_be_bytes().to_vec() },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
+                Value::ContextPrimitive { tag_number: 2, bytes: vec![2] },
+                Value::ContextPrimitive { tag_number: 3, bytes: packed_device.to_be_bytes().to_vec() },
+            ],
+        };
+        let (object, property) =
+            decode_event_enrollment_object_property_reference(&initial, 123, 3).unwrap();
+        assert_eq!(object, BacnetObjectId { object_type: 0, instance: 12 });
+        assert_eq!(property.property_identifier, 85);
+        assert_eq!(property.array_index, Some(2));
+    }
+
+    #[test]
+    fn event_enrollment_property_reference_rejects_wrong_device_or_tag_order() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let packed_other_device = (8u32 << 22) | 124;
+        let mut initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 78,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::ContextPrimitive { tag_number: 0, bytes: 12u32.to_be_bytes().to_vec() },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
+                Value::ContextPrimitive { tag_number: 3, bytes: packed_other_device.to_be_bytes().to_vec() },
+            ],
+        };
+        assert!(decode_event_enrollment_object_property_reference(&initial, 123, 4).is_err());
+
+        initial.values.swap(0, 1);
+        assert!(decode_event_enrollment_object_property_reference(&initial, 123, 4).is_err());
+    }
 
     #[test]
     fn notification_class_recipient_list_decodes_niagara_device_destination() {
