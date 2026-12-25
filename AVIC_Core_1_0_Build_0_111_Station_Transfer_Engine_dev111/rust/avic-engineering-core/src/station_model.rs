@@ -1381,7 +1381,7 @@ pub fn validate_station_document(
                     belongs_to_enrollment_device
                         && point.bacnet_proxy.as_ref().is_some_and(|proxy| {
                             proxy.device_instance == enrollment.device_instance
-                                && proxy.object_type == enrollment.monitored_object.object_type
+                                && proxy.object_type == u32::from(enrollment.monitored_object.object_type)
                                 && proxy.object_instance == enrollment.monitored_object.instance
                                 && proxy.property_id
                                     == enrollment.monitored_property.property_identifier
