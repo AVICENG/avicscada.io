@@ -8499,8 +8499,7 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
-            "bacnet_cov_subscription" if version == HOST_CONTROL_MUTATION_VERSION =>
-            {
+            "bacnet_cov_subscription" if version == HOST_CONTROL_MUTATION_VERSION => {
                 if !(14..=17).contains(&payload.len())
                     || ![
                         "installation_id",

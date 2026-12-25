@@ -103,6 +103,7 @@ fn required_value(name: &str) -> Result<String, Box<dyn Error>> {
     Ok(value)
 }
 
+#[cfg(target_os = "linux")]
 fn required_number<T>(name: &str) -> Result<T, Box<dyn Error>>
 where
     T: std::str::FromStr,
