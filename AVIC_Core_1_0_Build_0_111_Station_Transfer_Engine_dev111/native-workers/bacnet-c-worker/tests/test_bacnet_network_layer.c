@@ -551,7 +551,7 @@ static void test_transit_unknown_dnet_requests_router_discovery(void)
         &layer, 100u, &source, packet, length) ==
         AVIC_BACNET_NETWORK_OK);
     assert(layer.pending_count == 2u);
-    assert(ingress.sends == 1u && egress.sends == 1u);
+    assert(ingress.sends == 0u && egress.sends == 1u);
 
     uint16_t one_hop_length = make_npdu(
         packet, sizeof(packet), 300u, 0x09u, 1u, apdu, sizeof(apdu));
