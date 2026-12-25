@@ -1023,53 +1023,29 @@ fn run_dispatcher_with_watchdog<F>(
             break 'dispatcher;
         }
 
-        // The Station Runtime owns PollList timing and DIBS priority. This
-        // Host-owner pump is the only bridge to physical I/O: it resolves each
-        // complete list against one ACTIVE signed manifest before touching a
-        // Worker. No network operation is performed by the Station thread.
+        // One bounded BACnet PollList dispatcher owns the Host-side bridge.
+        // Station remains the sole owner of Niagara DIBS timing; this owner
+        // turn only drains, resolves the active signed Artifact and dispatches
+        // through the fenced BACnet Worker. Never dispatch from an API thread.
         if let Some(deps) = provisioning_deps.as_ref() {
-            match deps.runtime_client.take_due_bacnet_poll_lists(8) {
-                Ok(due_lists) => {
-                    for (frequency, list) in due_lists {
-                        let started = Instant::now();
-                        let dispatch_result = crate::host_control::dispatch_bacnet_poll_list(
-                            &mut supervisor,
-                            instance_table,
-                            deps.runtime_client.as_ref(),
-                            &list,
-                        );
-                        if let Some(frequency) = frequency {
-                            let duration_ms =
-                                u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                            if let Err(error) = deps
-                                .runtime_client
-                                .record_bacnet_poll_duration(frequency, duration_ms)
-                            {
-                                eprintln!(
-                                    "AVIC Station could not record BACnet poll duration: {error}"
-                                );
-                            }
-                        }
-                        if let Err(error) = dispatch_result {
-                            eprintln!("AVIC BACnet PollList dispatch failed: {error}");
-                            if bacnet_poll_dispatch_error_is_retryable(error) {
-                                if let Err(requeue_error) =
-                                    deps.runtime_client.requeue_bacnet_poll_list(list)
-                                {
-                                    eprintln!(
-                                        "AVIC BACnet PollList could not be returned to Station queue: {requeue_error}"
-                                    );
-                                    if let Some(signal) = shutdown_signal.as_ref() {
-                                        signal.store(true, Ordering::Release);
-                                    }
-                                    break 'dispatcher;
-                                }
-                            }
-                        }
+            match crate::host_control::dispatch_due_bacnet_poll_lists(
+                &mut supervisor,
+                instance_table,
+                deps.runtime_client.as_ref(),
+                8,
+            ) {
+                Ok(summary) => {
+                    if summary
+                        .get("due_count")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0)
+                        > 0
+                    {
+                        eprintln!("AVIC BACnet PollList Host turn: {summary}");
                     }
                 }
                 Err(error) => {
-                    eprintln!("AVIC Station BACnet PollList drain failed: {error}");
+                    eprintln!("AVIC BACnet PollList Host turn deferred: {error}");
                 }
             }
         }
