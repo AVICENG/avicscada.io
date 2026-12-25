@@ -587,6 +587,7 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     avic_bacnet_network_layer_set_time(&layer, 1000u);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, UINT64_MAX - 100u);
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
@@ -795,6 +796,8 @@ static void test_router_busy_available_propagates_to_peer_ports(void)
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, packet,
         (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
+    assert(layer.routes[0].busy_until_ms == UINT64_MAX);
     assert(peer.sends == 1u);
     offset = bacnet_npdu_decode(peer.npdu, peer.npdu_length,
         &decoded_destination, &decoded_source, &decoded_data);
