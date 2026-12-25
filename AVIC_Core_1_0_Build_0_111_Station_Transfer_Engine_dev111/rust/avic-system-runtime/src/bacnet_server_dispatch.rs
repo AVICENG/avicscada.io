@@ -5199,9 +5199,12 @@ mod tests {
     #[test]
     fn event_enrollment_change_of_state_decodes_boolean_and_rejects_duplicate_values() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_server_events::BacnetEventType;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventPropertyState, BacnetEventPropertyStateValue,
+            BacnetEventType,
+        };
 
-        let ambiguous_boolean = BacnetDecodedCreateObjectInitialValue {
+        let boolean_state = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
             array_index: None,
             priority: None,
@@ -5216,7 +5219,7 @@ mod tests {
         };
         assert_eq!(
             decode_event_enrollment_event_parameters(
-                &ambiguous_boolean, BacnetEventType::ChangeOfState, 1
+                &boolean_state, BacnetEventType::ChangeOfState, 1
             ),
             Ok(BacnetEventParameters::ChangeOfState {
                 time_delay_seconds: 1,
