@@ -1814,7 +1814,7 @@ static int network_layer_encode_or_copy_pdu(
         return 0;
     /* APDU PDU types use the high nibble; 0x01 is the BACnet NPDU version. */
     if (pdu_length >= 2u && pdu[0] == 0x01u &&
-        (pdu[1] & 0x03u) == 0u) {
+        (pdu[1] & 0xd0u) == 0u) {
         if (pdu_length > packet_capacity)
             return 0;
         memcpy(packet, pdu, pdu_length);
