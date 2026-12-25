@@ -794,6 +794,32 @@ mod tests {
     }
 
     #[test]
+    fn queue_validation_rejects_delivery_for_renewed_subscription_revision() {
+        let subscription = subscription(None, true);
+        let key = subscription.key();
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        subscriptions.insert(subscription).unwrap();
+        let candidate = evaluate_cov_change(
+            &subscriptions,
+            &BacnetCovPublisherStateTable::default(),
+            &source(1, BacnetServerValue::Real(20.0)),
+            4,
+            2_000,
+        )
+        .unwrap()
+        .remove(0);
+        let mut queue = BacnetCovDeliveryQueue::default();
+        queue.enqueue(candidate).unwrap();
+        assert!(queue.validate_against(&subscriptions).is_ok());
+
+        subscriptions.get_mut(&key).unwrap().revision += 1;
+        assert_eq!(
+            queue.validate_against(&subscriptions),
+            Err(BacnetCovQueueError::StaleCandidate)
+        );
+    }
+
+    #[test]
     fn first_snapshot_creates_candidate_without_advancing_delivery_state() {
         let mut subscriptions = BacnetCovSubscriptionTable::default();
         let item = subscription(None, true);
