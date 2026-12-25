@@ -391,6 +391,133 @@ pub struct BacnetObjectCreateFailure {
 /// Decode the raw BACnet application values after the Object Identifier and
 /// registered Creator have been resolved. Property allow-list checks remain
 /// in the CreateObject handler after the Creator has staged its export object.
+fn decode_event_enrollment_event_parameters(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    event_type: avic_engineering_core::bacnet_server_events::BacnetEventType,
+    element_number: u32,
+) -> Result<
+    avic_engineering_core::bacnet_server_events::BacnetEventParameters,
+    BacnetObjectCreateFailure,
+> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+    use avic_engineering_core::bacnet_server_events::{
+        BacnetEventParameters, BacnetEventType,
+    };
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let expected_choice = match event_type {
+        BacnetEventType::OutOfRange => 5,
+        BacnetEventType::DoubleOutOfRange => 14,
+        BacnetEventType::SignedOutOfRange => 15,
+        BacnetEventType::UnsignedOutOfRange => 16,
+        _ => return Err(invalid()),
+    };
+    let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
+        .map_err(|_| invalid())?;
+    let fields = match &root {
+        BacnetCreatorNode::Constructed { tag_number, children }
+            if *tag_number == expected_choice => children.as_slice(),
+        _ => return Err(invalid()),
+    };
+    if fields.len() != 4 {
+        return Err(invalid());
+    }
+    fn primitive_bytes<'a>(
+        node: &'a BacnetCreatorNode,
+        tag: u32,
+        element_number: u32,
+    ) -> Result<&'a [u8], BacnetObjectCreateFailure> {
+        match node {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
+                if *tag_number == tag =>
+            {
+                Ok(bytes)
+            }
+            _ => Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                first_failed_element_number: element_number,
+            }),
+        }
+    }
+    fn unsigned(bytes: &[u8], element_number: u32) -> Result<u32, BacnetObjectCreateFailure> {
+        if bytes.is_empty() || bytes.len() > 4 {
+            return Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                first_failed_element_number: element_number,
+            });
+        }
+        Ok(bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte)))
+    }
+    fn signed(bytes: &[u8], element_number: u32) -> Result<i32, BacnetObjectCreateFailure> {
+        if bytes.is_empty() || bytes.len() > 4 {
+            return Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                first_failed_element_number: element_number,
+            });
+        }
+        let mut raw = bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
+        if bytes[0] & 0x80 != 0 && bytes.len() < 4 {
+            raw |= u32::MAX << (bytes.len() * 8);
+        }
+        Ok(raw as i32)
+    }
+    fn double(bytes: &[u8], element_number: u32) -> Result<f64, BacnetObjectCreateFailure> {
+        let raw: [u8; 8] = bytes.try_into().map_err(|_| BacnetObjectCreateFailure {
+            error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+            first_failed_element_number: element_number,
+        })?;
+        let decoded = f64::from_bits(u64::from_be_bytes(raw));
+        if decoded.is_finite() {
+            Ok(decoded)
+        } else {
+            Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                first_failed_element_number: element_number,
+            })
+        }
+    }
+
+    // Niagara BBacnetEventParameter.readAsn reads all four alternatives in
+    // this order: timeDelay, lowLimit, highLimit, deadband. The numeric
+    // encoding depends on the CHOICE arm: REAL64, signed integer, or unsigned.
+    let time_delay_seconds = unsigned(primitive_bytes(&fields[0], 0, element_number)?, element_number)?;
+    let low_bytes = primitive_bytes(&fields[1], 1, element_number)?;
+    let high_bytes = primitive_bytes(&fields[2], 2, element_number)?;
+    let deadband_bytes = primitive_bytes(&fields[3], 3, element_number)?;
+    let (low_limit, high_limit, deadband) = match event_type {
+        BacnetEventType::OutOfRange | BacnetEventType::DoubleOutOfRange => (
+            double(low_bytes, element_number)?,
+            double(high_bytes, element_number)?,
+            double(deadband_bytes, element_number)?,
+        ),
+        BacnetEventType::SignedOutOfRange => (
+            f64::from(signed(low_bytes, element_number)?),
+            f64::from(signed(high_bytes, element_number)?),
+            f64::from(signed(deadband_bytes, element_number)?),
+        ),
+        BacnetEventType::UnsignedOutOfRange => (
+            f64::from(unsigned(low_bytes, element_number)?),
+            f64::from(unsigned(high_bytes, element_number)?),
+            f64::from(unsigned(deadband_bytes, element_number)?),
+        ),
+        _ => return Err(invalid()),
+    };
+    let parameters = BacnetEventParameters::OutOfRange {
+        time_delay_seconds,
+        low_limit,
+        high_limit,
+        deadband,
+    };
+    parameters.validate_for(event_type).map_err(|_| invalid())?;
+    Ok(parameters)
+}
+
 fn decode_event_enrollment_event_type(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
@@ -4788,6 +4915,105 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_out_of_range_parameters_preserve_niagara_time_delay_and_numeric_kind() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventType,
+        };
+
+        let make = |choice, low: Vec<u8>, high: Vec<u8>, deadband: Vec<u8>| {
+            BacnetDecodedCreateObjectInitialValue {
+                property_id: 83,
+                array_index: None,
+                priority: None,
+                values: vec![
+                    Value::OpeningTag(choice),
+                    Value::ContextPrimitive { tag_number: 0, bytes: vec![30] },
+                    Value::ContextPrimitive { tag_number: 1, bytes: low },
+                    Value::ContextPrimitive { tag_number: 2, bytes: high },
+                    Value::ContextPrimitive { tag_number: 3, bytes: deadband },
+                    Value::ClosingTag(choice),
+                ],
+            }
+        };
+        let double_bytes = |value: f64| value.to_bits().to_be_bytes().to_vec();
+        let decoded = decode_event_enrollment_event_parameters(
+            &make(5, double_bytes(-10.5), double_bytes(90.5), double_bytes(1.25)),
+            BacnetEventType::OutOfRange,
+            7,
+        ).unwrap();
+        assert_eq!(decoded, BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 30,
+            low_limit: -10.5,
+            high_limit: 90.5,
+            deadband: 1.25,
+        });
+
+        let signed_decoded = decode_event_enrollment_event_parameters(
+            &make(15, vec![0xf6], vec![0x64], vec![0x02]),
+            BacnetEventType::SignedOutOfRange,
+            8,
+        ).unwrap();
+        assert_eq!(signed_decoded, BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 30,
+            low_limit: -10.0,
+            high_limit: 100.0,
+            deadband: 2.0,
+        });
+
+        let unsigned_decoded = decode_event_enrollment_event_parameters(
+            &make(16, vec![0x01, 0x00], vec![0x02, 0x00], vec![0x00, 0x05]),
+            BacnetEventType::UnsignedOutOfRange,
+            9,
+        ).unwrap();
+        assert_eq!(unsigned_decoded, BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 30,
+            low_limit: 256.0,
+            high_limit: 512.0,
+            deadband: 5.0,
+        });
+    }
+
+    #[test]
+    fn event_enrollment_out_of_range_parameters_reject_bad_tags_nan_and_invalid_ranges() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::BacnetEventType;
+
+        let double_bytes = |value: f64| value.to_bits().to_be_bytes().to_vec();
+        let make = |fields: Vec<Value>| BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: fields,
+        };
+        let valid_prefix = vec![
+            Value::OpeningTag(5),
+            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+        ];
+        let mut wrong_order = valid_prefix.clone();
+        wrong_order.extend([
+            Value::ContextPrimitive { tag_number: 2, bytes: double_bytes(10.0) },
+            Value::ContextPrimitive { tag_number: 1, bytes: double_bytes(0.0) },
+            Value::ContextPrimitive { tag_number: 3, bytes: double_bytes(1.0) },
+            Value::ClosingTag(5),
+        ]);
+        assert!(decode_event_enrollment_event_parameters(
+            &make(wrong_order), BacnetEventType::OutOfRange, 2
+        ).is_err());
+
+        let mut nan_value = valid_prefix;
+        nan_value.extend([
+            Value::ContextPrimitive { tag_number: 1, bytes: double_bytes(f64::NAN) },
+            Value::ContextPrimitive { tag_number: 2, bytes: double_bytes(10.0) },
+            Value::ContextPrimitive { tag_number: 3, bytes: double_bytes(1.0) },
+            Value::ClosingTag(5),
+        ]);
+        assert!(decode_event_enrollment_event_parameters(
+            &make(nan_value), BacnetEventType::OutOfRange, 3
+        ).is_err());
+    }
 
     #[test]
     fn event_enrollment_scalar_properties_decode_niagara_enumerations_and_masks() {
