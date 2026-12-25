@@ -409,23 +409,17 @@ fn decode_event_enrollment_event_type(
         return Err(invalid());
     };
     match *event_type {
-        0 => Ok(EventType::ChangeOfBitstring),
+        // Only these four Event_Parameter alternatives currently have a
+        // lossless typed representation in the Station model:
+        // 1 ChangeOfState, 2 ChangeOfValue, 4 FloatingLimit, 5 OutOfRange.
+        // Other Niagara EventEnrollment types carry additional ASN.1 fields
+        // (bit masks, status flags, lists, references or proprietary payloads)
+        // that the current descriptor cannot preserve. Do not map them to
+        // BacnetEventParameters::None or silently discard those fields.
         1 => Ok(EventType::ChangeOfState),
         2 => Ok(EventType::ChangeOfValue),
-        3 => Ok(EventType::CommandFailure),
         4 => Ok(EventType::FloatingLimit),
         5 => Ok(EventType::OutOfRange),
-        10 => Ok(EventType::BufferReady),
-        11 => Ok(EventType::UnsignedRange),
-        13 => Ok(EventType::AccessEvent),
-        14 => Ok(EventType::DoubleOutOfRange),
-        15 => Ok(EventType::SignedOutOfRange),
-        16 => Ok(EventType::UnsignedOutOfRange),
-        17 => Ok(EventType::ChangeOfCharacterString),
-        18 => Ok(EventType::ChangeOfStatusFlags),
-        // Niagara supports proprietary and additional standard event types;
-        // the current Station event parameter model does not preserve them.
-        // Reject rather than coercing them into a different event.
         _ => Err(invalid()),
     }
 }
