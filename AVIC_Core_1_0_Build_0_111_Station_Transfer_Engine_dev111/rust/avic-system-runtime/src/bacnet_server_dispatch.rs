@@ -310,6 +310,8 @@ pub struct BacnetCreateObjectInitialValueDecodeFailure {
     pub error: avic_engineering_core::bacnet_application_value::BacnetApplicationValueDecodeError,
 }
 
+const BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES: usize = 64;
+
 impl BacnetCreateObjectApduRequest {
     /// Return the one-based index of a repeated PropertyValue target.
     ///
@@ -340,6 +342,16 @@ impl BacnetCreateObjectApduRequest {
         Vec<BacnetDecodedCreateObjectInitialValue>,
         BacnetCreateObjectInitialValueDecodeFailure,
     > {
+        // The Niagara Creator property decoder caps a constructed initial-property
+        // set at 64 entries. Enforce the same bound before allocating/decoding each
+        // value, and preserve BACnet's one-based failed-element numbering.
+        if self.initial_values.len() > BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES {
+            return Err(BacnetCreateObjectInitialValueDecodeFailure {
+                element_number: u32::try_from(BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES + 1)
+                    .unwrap_or(u32::MAX),
+                error: avic_engineering_core::bacnet_application_value::BacnetApplicationValueDecodeError::TooManyValues,
+            });
+        }
         self.initial_values
             .iter()
             .enumerate()
