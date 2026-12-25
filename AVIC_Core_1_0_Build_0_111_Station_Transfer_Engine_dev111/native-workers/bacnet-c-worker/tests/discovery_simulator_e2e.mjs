@@ -336,6 +336,23 @@ try {
     throw new Error("Who-Has did not correlate the simulator I-Have with Device/Object identity and source address");
   }
 
+  // BACnet Device Instance is a 22-bit inclusive range. Niagara accepts
+  // 4,194,303 as both the lower and upper Who-Has device bound.
+  response = await request("who_has", {
+    object_identifier: { object_type: 0, object_instance: 1000 },
+    object_name: null,
+    low_device_instance: 4194303,
+    high_device_instance: 4194303,
+    response_window_ms: 100
+  }, 6, 3000);
+  if (response.kind !== "who_has_result"
+      || !Array.isArray(response.payload?.results)
+      || response.payload?.results.length !== 0
+      || response.payload?.truncated !== false) {
+    throw new Error("Niagara Who-Has rejected the inclusive maximum Device Instance bound: "
+      + JSON.stringify(response));
+  }
+
   const expectedObjectCount = discovered.properties.object_list_count?.value;
   if (!Number.isInteger(expectedObjectCount) || expectedObjectCount < 100) {
     throw new Error("120-object Learn fixture did not expose at least 100 Object_List entries");
