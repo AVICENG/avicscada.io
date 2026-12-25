@@ -1877,7 +1877,7 @@ impl BacnetServerRuntimeDispatcher {
                 }
                 let default_name = match request.object_type {
                     6 => format!("calendar_{}", object_id.instance),
-                    9 => format!("eventEnrollment{}", object_id.instance),
+                    9 => format!("EventEnrollment_{}", object_id.instance),
                     15 => format!("notificationClass_{}", object_id.instance),
                     _ => unreachable!("object type was checked above"),
                 };
