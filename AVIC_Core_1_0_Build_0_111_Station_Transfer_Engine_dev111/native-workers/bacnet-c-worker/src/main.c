@@ -2637,7 +2637,7 @@ static void who_has_i_have_handler(
     uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src)
 {
     BACNET_I_HAVE_DATA response = { 0 };
-    if (!who_has_active || !src || src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN ||
+    if (!who_has_active || !avic_bacnet_source_address_is_unicast(src) ||
         ihave_decode_service_request(service_request, service_len, &response) <= 0 ||
         response.device_id.type != OBJECT_DEVICE ||
         response.device_id.instance >= BACNET_MAX_INSTANCE ||
