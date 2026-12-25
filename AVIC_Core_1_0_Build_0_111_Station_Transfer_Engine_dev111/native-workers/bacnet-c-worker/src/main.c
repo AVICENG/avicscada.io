@@ -32,6 +32,7 @@
 #include "bacnet/bacaddr.h"
 #include "bacnet/npdu.h"
 #include "bacnet/bacdcode.h"
+#include "bacnet_source_address.h"
 #include "bacnet/cov.h"
 #include "bacnet/basic/service/h_ccov.h"
 #include "bacnet/basic/service/h_ucov.h"
@@ -567,17 +568,6 @@ static void cov_client_tick(uint64_t now_ms)
     }
 }
 
-/* A routed remote source is represented by SNET/SADR and may have no
- * local link-layer MAC. Local datalink sources use MAC without SNET. */
-static int valid_bacnet_unicast_source(const BACNET_ADDRESS *source)
-{
-    if (!source || source->len > MAX_MAC_LEN ||
-        source->mac_len > MAX_MAC_LEN ||
-        source->net == BACNET_BROADCAST_NETWORK) return 0;
-    if (source->net != 0u) return source->len != 0u;
-    return source->mac_len != 0u;
-}
-
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
         a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
@@ -600,7 +590,7 @@ static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_le
             &device_instance, &max_apdu, &segmentation, &vendor_id) <= 0 ||
         device_instance > BACNET_MAX_INSTANCE ||
         device_instance < discovery_low || device_instance > discovery_high ||
-        !valid_bacnet_unicast_source(src)) return;
+        !avic_bacnet_source_address_is_unicast(src)) return;
 
     for (unsigned i = 0; i < discovery_count; ++i) {
         discovery_entry_t *entry = &discovery_entries[i];
