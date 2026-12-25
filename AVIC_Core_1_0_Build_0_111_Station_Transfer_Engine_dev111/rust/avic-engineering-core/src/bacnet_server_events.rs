@@ -849,6 +849,147 @@ pub enum BacnetEventError {
     UnsupportedSchemaVersion,
 }
 
+
+/// Current Event_State maintained by the Station-owned BACnet event evaluator.
+/// This is intentionally separate from Event_Enable: detection updates state
+/// even when a particular transition is not configured for notification.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BacnetEventState {
+    #[default]
+    Normal,
+    Offnormal,
+    Fault,
+}
+
+/// A transition accepted by the Station event evaluator. Transport delivery
+/// and durable outbox settlement are deliberately handled by the runtime owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BacnetEventTransitionIntent {
+    pub enrollment_instance: u32,
+    pub notification_class_instance: u32,
+    pub state: BacnetEventState,
+    pub transition: BacnetEventTransition,
+    pub priority: u8,
+    pub acknowledgement_required: bool,
+    pub notify_type: BacnetNotifyType,
+    pub observed_monotonic_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingBacnetEventTransition {
+    state: BacnetEventState,
+    since_monotonic_ms: u64,
+}
+
+/// Deterministic Niagara EventEnrollment transition kernel. It consumes a
+/// condition already evaluated by the Station Point Runtime; it never reads
+/// the network or dispatches notifications itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BacnetEventRuntimeState {
+    states: BTreeMap<u32, BacnetEventState>,
+    pending: BTreeMap<u32, PendingBacnetEventTransition>,
+}
+
+impl BacnetEventRuntimeState {
+    pub fn state(&self, enrollment_instance: u32) -> BacnetEventState {
+        self.states
+            .get(&enrollment_instance)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn observe(
+        &mut self,
+        enrollment: &BacnetEventEnrollmentDescriptor,
+        notification_classes: &BacnetNotificationClassTable,
+        desired_state: BacnetEventState,
+        now_monotonic_ms: u64,
+    ) -> Result<Option<BacnetEventTransitionIntent>, BacnetEventError> {
+        enrollment.validate()?;
+        if !enrollment.detection_enabled() {
+            self.pending.remove(&enrollment.id.instance);
+            return Ok(None);
+        }
+
+        let current = self.state(enrollment.id.instance);
+        if desired_state == current {
+            self.pending.remove(&enrollment.id.instance);
+            return Ok(None);
+        }
+
+        let since = match self.pending.get(&enrollment.id.instance) {
+            Some(pending) if pending.state == desired_state => pending.since_monotonic_ms,
+            _ => {
+                self.pending.insert(
+                    enrollment.id.instance,
+                    PendingBacnetEventTransition {
+                        state: desired_state,
+                        since_monotonic_ms: now_monotonic_ms,
+                    },
+                );
+                now_monotonic_ms
+            }
+        };
+
+        let delay_seconds = enrollment.event_parameters.time_delay_seconds();
+        let delay_ms = u64::from(delay_seconds).saturating_mul(1_000);
+        if now_monotonic_ms.saturating_sub(since) < delay_ms {
+            return Ok(None);
+        }
+
+        self.pending.remove(&enrollment.id.instance);
+        self.states.insert(enrollment.id.instance, desired_state);
+        let transition = match desired_state {
+            BacnetEventState::Normal => BacnetEventTransition::ToNormal,
+            BacnetEventState::Offnormal => BacnetEventTransition::ToOffnormal,
+            BacnetEventState::Fault => BacnetEventTransition::ToFault,
+        };
+
+        // Event_Enable filters notification generation, not Event_State updates.
+        if !enrollment.notification_enabled_for(transition) {
+            return Ok(None);
+        }
+        let notification_class = notification_classes
+            .descriptors
+            .get(&enrollment.notification_class.instance)
+            .ok_or(BacnetEventError::MissingNotificationClass)?;
+        notification_class.validate()?;
+
+        Ok(Some(BacnetEventTransitionIntent {
+            enrollment_instance: enrollment.id.instance,
+            notification_class_instance: notification_class.id.instance,
+            state: desired_state,
+            transition,
+            priority: notification_class.priority_for(transition),
+            acknowledgement_required: notification_class
+                .acknowledgement_required_for(transition),
+            notify_type: enrollment.notify_type,
+            observed_monotonic_ms: now_monotonic_ms,
+        }))
+    }
+}
+
+impl BacnetEventParameters {
+    /// Niagara Event_Parameter timeDelay, in seconds. Choices without a
+    /// timeDelay field (including BufferReady) are immediate.
+    pub const fn time_delay_seconds(&self) -> u32 {
+        match self {
+            Self::ChangeOfBitstring { time_delay_seconds, .. }
+            | Self::CommandFailure { time_delay_seconds, .. }
+            | Self::UnsignedRange { time_delay_seconds, .. }
+            | Self::ChangeOfLifeSafety { time_delay_seconds, .. }
+            | Self::ChangeOfValue { time_delay_seconds, .. }
+            | Self::ChangeOfCharacterString { time_delay_seconds, .. }
+            | Self::ChangeOfStatusFlags { time_delay_seconds, .. }
+            | Self::ChangeOfValueBitmask { time_delay_seconds, .. }
+            | Self::ChangeOfState { time_delay_seconds, .. }
+            | Self::OutOfRange { time_delay_seconds, .. }
+            | Self::FloatingLimitSetpoint { time_delay_seconds, .. } => *time_delay_seconds,
+            Self::None | Self::BufferReady { .. } | Self::FloatingLimit { .. } => 0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
