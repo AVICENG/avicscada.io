@@ -241,10 +241,18 @@ impl StationBacnetFileStore {
         {
             return Err(StationBacnetFileStoreError::InvalidIdentity);
         }
-        if !matches!(plan, BacnetFileWritePlan::Stream { .. })
-            || candidate.snapshot.stream_data.is_none()
+        let plan_revision_matches = matches!(
+            plan,
+            BacnetFileWritePlan::Stream {
+                expected_content_revision: plan_revision,
+                ..
+            } if *plan_revision == expected_content_revision
+        );
+        let candidate_bytes = candidate.snapshot.stream_data.as_ref();
+        if !plan_revision_matches
             || candidate.snapshot.records.is_some()
-            || candidate.snapshot.content_revision != expected_content_revision.saturating_add(1)
+            || expected_content_revision.checked_add(1)
+                != Some(candidate.snapshot.content_revision)
             || candidate.snapshot.binding != *binding
             || candidate.descriptor.file != *binding
             || candidate.descriptor.id != object
@@ -252,6 +260,11 @@ impl StationBacnetFileStore {
             || candidate.descriptor.access_method != BacnetServerFileAccessMethod::Stream
             || candidate.descriptor.read_only
             || candidate.descriptor.validate().is_err()
+            || candidate_bytes.is_none_or(|bytes| {
+                bytes.len() > MAX_STATION_FILE_CONTENT_BYTES
+                    || u64::try_from(bytes.len()).ok()
+                        != Some(candidate.descriptor.file_size)
+            })
         {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
