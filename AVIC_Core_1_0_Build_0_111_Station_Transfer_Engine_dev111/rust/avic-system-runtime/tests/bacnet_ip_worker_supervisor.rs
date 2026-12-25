@@ -923,6 +923,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     let apdu_offset = 6;
     assert_eq!(packet[apdu_offset] & 0xf0, 0x00, "Confirmed Request APDU");
     let invoke_id = packet[apdu_offset + 2];
+    eprintln!("COV UDP confirmed packet ({} bytes): {:02x?}", packet_len, &packet[..packet_len]);
     let service_choice = packet[apdu_offset + 3];
     assert_eq!(
         service_choice, 1,
@@ -1628,6 +1629,7 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         0,
         "Confirmed COV Notification must carry a nonzero Invoke-ID"
     );
+    eprintln!("COV crash-recovery packet ({} bytes): {:02x?}", packet_len, &packet[..packet_len]);
     assert_eq!(
         packet[apdu_offset + 3],
         1,
