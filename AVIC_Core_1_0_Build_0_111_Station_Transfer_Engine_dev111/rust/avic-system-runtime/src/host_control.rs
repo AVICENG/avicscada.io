@@ -12507,6 +12507,20 @@ mod bacnet_worker_timeout_tests {
             Duration::from_secs(105)
         );
         assert_eq!(
+            bacnet_worker_command_timeout(
+                "who_has",
+                &serde_json::json!({ "response_window_ms": 30_000 })
+            ),
+            Duration::from_secs(35)
+        );
+        assert_eq!(
+            bacnet_worker_command_timeout(
+                "who_has",
+                &serde_json::json!({ "response_window_ms": 1_500 })
+            ),
+            Duration::from_secs(17)
+        );
+        assert_eq!(
             bacnet_worker_command_timeout("read", &serde_json::json!({})),
             Duration::from_secs(17)
         );
