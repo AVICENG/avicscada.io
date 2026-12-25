@@ -5420,6 +5420,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn event_enrollment_change_of_state_preserves_typed_niagara_property_states() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_server_events::{
