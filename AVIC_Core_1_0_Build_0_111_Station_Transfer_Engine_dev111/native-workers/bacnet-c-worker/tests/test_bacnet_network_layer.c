@@ -2879,6 +2879,17 @@ static void test_reply_uses_ingress_port_station_identity(void)
 
     assert(avic_bacnet_network_layer_send_from_network(
         &layer, 300u, &destination, &data, apdu, sizeof(apdu)) == 0);
+
+    /* A disabled ingress port must not originate a response or leave its
+     * source identity installed for subsequent Station-originated traffic. */
+    assert(avic_bacnet_network_layer_set_port_enabled(
+        &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send_from_network(
+        &layer, 200u, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(mstp_capture.sends == 1u);
+    assert(layer.local_source_address_set != 0u);
+    assert(layer.local_source_address.net == 100u);
+    assert(memcmp(layer.local_source_address.adr, ip_source.adr, 6u) == 0);
 }
 
 static void test_local_source_address_requires_matching_link_identity(void)
