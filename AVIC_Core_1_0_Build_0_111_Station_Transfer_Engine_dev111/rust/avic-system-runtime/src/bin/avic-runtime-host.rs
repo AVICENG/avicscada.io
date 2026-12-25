@@ -600,6 +600,13 @@ fn build_linux_station_provisioning(
                     )
                 })?,
             ))
+            // WriteProperty reaches this gate only after the Station owner has
+            // run preflight_station_command_authority (lease, point scope,
+            // generation, fencing, priority, value and interlocks). The same
+            // dispatch then re-checks the live peer binding above and routes
+            // the physical write through Host Control; this callback is not
+            // itself a grant or an alternate write path.
+            .with_write_authorizer(|_authorization| Ok(()))
             .with_station_generation_guard(engineering_store, station_generation),
         ) as Box<dyn avic_system_runtime::station_control_service::BacnetServerRpcDispatcher>)
     } else {
