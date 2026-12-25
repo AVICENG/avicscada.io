@@ -869,11 +869,15 @@ static void test_i_could_be_router_marks_not_connected_until_i_am(void)
     assert(layer.routes[0].router_status ==
         AVIC_BACNET_ROUTER_NOT_CONNECTED);
 
-    /* A candidate router is not used as a live route. */
+    /* Niagara sendRequest uses the learned next hop even before I-Am-Router
+     * changes the candidate status to OK. This is Station-originated traffic,
+     * not transit forwarding through receiveRemoteTraffic. */
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
-    assert(layer.pending_count == 1u);
-    assert(port.sends == 1u); /* Who-Is-Router only */
+    assert(layer.pending_count == 0u);
+    assert(port.sends == 1u);
+    assert(port.destination.mac_len == router.mac_len);
+    assert(port.destination.mac[0] == router.mac[0]);
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
@@ -887,7 +891,7 @@ static void test_i_could_be_router_marks_not_connected_until_i_am(void)
         (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 2u); /* queued APDU replayed */
+    assert(port.sends == 1u);
 }
 
 static void test_i_could_be_router_rejects_malformed_networks_atomically(void)
