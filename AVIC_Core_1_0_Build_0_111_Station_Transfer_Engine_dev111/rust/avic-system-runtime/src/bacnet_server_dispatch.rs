@@ -6245,6 +6245,14 @@ mod tests {
             Ok(BacnetEventType::CommandFailure)
         );
         assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(10)]), 1),
+            Ok(BacnetEventType::BufferReady)
+        );
+        assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(11)]), 1),
+            Ok(BacnetEventType::UnsignedRange)
+        );
+        assert_eq!(
             decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(5)]), 1),
             Ok(BacnetEventType::OutOfRange)
         );
@@ -6272,6 +6280,27 @@ mod tests {
         assert_eq!(
             decode_event_enrollment_parameter_type(&command_failure, 4),
             Ok(BacnetEventType::CommandFailure)
+        );
+        let buffer_ready = initial(83, vec![
+            Value::OpeningTag(10),
+            Value::ContextPrimitive { tag_number: 0, bytes: vec![32] },
+            Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
+            Value::ClosingTag(10),
+        ]);
+        assert_eq!(
+            decode_event_enrollment_parameter_type(&buffer_ready, 5),
+            Ok(BacnetEventType::BufferReady)
+        );
+        let unsigned_range = initial(83, vec![
+            Value::OpeningTag(11),
+            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+            Value::ContextPrimitive { tag_number: 1, bytes: vec![2] },
+            Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
+            Value::ClosingTag(11),
+        ]);
+        assert_eq!(
+            decode_event_enrollment_parameter_type(&unsigned_range, 6),
+            Ok(BacnetEventType::UnsignedRange)
         );
         assert_eq!(
             decode_event_enrollment_notify_type(&initial(72, vec![Value::Enumerated(2)]), 2),
