@@ -129,7 +129,7 @@ static void test_subscribe_cov_property_cancellation_round_trip(void)
     assert(output.lifetime_seconds == 0u);
 }
 
-static void test_property_subscription_lifetime_without_confirmed_flag_is_not_cancel(void)
+static void test_property_subscription_lifetime_without_confirmed_flag_is_rejected(void)
 {
     BACNET_SUBSCRIBE_COV_DATA input;
     avic_bacnet_cov_subscribe_request_t output;
@@ -164,12 +164,11 @@ static void test_property_subscription_lifetime_without_confirmed_flag_is_not_ca
         (size_t)length - flag_offset - 2u);
     length -= 2;
 
+    /* Niagara requires [2] for a non-cancellation request that supplies
+     * lifetime [3]; do not silently reinterpret this wire form. */
     assert(avic_bacnet_cov_decode_subscribe(
         AVIC_BACNET_COV_SUBSCRIBE_PROPERTY, apdu, (size_t)length, &output)
-        == AVIC_BACNET_COV_APDU_OK);
-    assert(output.cancellation == 0);
-    assert(output.lifetime_seconds == 120u);
-    assert(output.confirmed_notifications == 0);
+        == AVIC_BACNET_COV_APDU_INVALID_ENCODING);
 }
 
 static void test_cov_notification_apdu_encode_round_trip(void)
