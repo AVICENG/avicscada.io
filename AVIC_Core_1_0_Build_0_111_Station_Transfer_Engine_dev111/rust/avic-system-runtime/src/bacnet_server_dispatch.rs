@@ -426,6 +426,8 @@ fn decode_event_enrollment_parameter_type(
         14 => Ok(BacnetEventType::DoubleOutOfRange),
         15 => Ok(BacnetEventType::SignedOutOfRange),
         16 => Ok(BacnetEventType::UnsignedOutOfRange),
+        17 => Ok(BacnetEventType::ChangeOfCharacterString),
+        18 => Ok(BacnetEventType::ChangeOfStatusFlags),
         _ => Err(BacnetObjectCreateFailure {
             error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
             first_failed_element_number: element_number,
@@ -465,6 +467,8 @@ fn decode_event_enrollment_event_parameters(
         BacnetEventType::DoubleOutOfRange => 14,
         BacnetEventType::SignedOutOfRange => 15,
         BacnetEventType::UnsignedOutOfRange => 16,
+        BacnetEventType::ChangeOfCharacterString => 17,
+        BacnetEventType::ChangeOfStatusFlags => 18,
         _ => return Err(invalid()),
     };
     let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
@@ -474,6 +478,80 @@ fn decode_event_enrollment_event_parameters(
             if *tag_number == expected_choice => children.as_slice(),
         _ => return Err(invalid()),
     };
+    if event_type == BacnetEventType::ChangeOfCharacterString {
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventCharacterStringValue, BacnetEventParameters,
+        };
+        if fields.len() != 2 {
+            return Err(invalid());
+        }
+        let time_delay_seconds = match &fields[0] {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if !bytes.is_empty() && bytes.len() <= 4 =>
+            {
+                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
+            }
+            _ => return Err(invalid()),
+        };
+        let alarm_nodes = match &fields[1] {
+            BacnetCreatorNode::Constructed { tag_number: 1, children }
+                if !children.is_empty() && children.len() <= 256 => children,
+            _ => return Err(invalid()),
+        };
+        let mut alarm_values = Vec::with_capacity(alarm_nodes.len());
+        for node in alarm_nodes {
+            match node {
+                BacnetCreatorNode::Value(Value::CharacterString { encoding, bytes })
+                    if bytes.len() <= 4096 =>
+                {
+                    alarm_values.push(BacnetEventCharacterStringValue {
+                        encoding: *encoding,
+                        bytes: bytes.clone(),
+                    });
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        let parameters = BacnetEventParameters::ChangeOfCharacterString {
+            time_delay_seconds,
+            alarm_values,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
+    if event_type == BacnetEventType::ChangeOfStatusFlags {
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventBitStringValue, BacnetEventParameters,
+        };
+        if fields.len() != 2 {
+            return Err(invalid());
+        }
+        let time_delay_seconds = match &fields[0] {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if !bytes.is_empty() && bytes.len() <= 4 =>
+            {
+                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
+            }
+            _ => return Err(invalid()),
+        };
+        let selected_flags = match &fields[1] {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, bytes })
+                if bytes.len() == 2 && bytes[0] == 4 && bytes[1] & 0x0f == 0 =>
+            {
+                BacnetEventBitStringValue {
+                    unused_bits: bytes[0],
+                    bytes: bytes[1..].to_vec(),
+                }
+            }
+            _ => return Err(invalid()),
+        };
+        let parameters = BacnetEventParameters::ChangeOfStatusFlags {
+            time_delay_seconds,
+            selected_flags,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
     if event_type == BacnetEventType::ChangeOfBitstring {
         use avic_engineering_core::bacnet_server_events::{
             BacnetEventBitStringValue, BacnetEventParameters,
@@ -859,6 +937,8 @@ fn decode_event_enrollment_event_type(
         14 => Ok(EventType::DoubleOutOfRange),
         15 => Ok(EventType::SignedOutOfRange),
         16 => Ok(EventType::UnsignedOutOfRange),
+        17 => Ok(EventType::ChangeOfCharacterString),
+        18 => Ok(EventType::ChangeOfStatusFlags),
         _ => Err(invalid()),
     }
 }
