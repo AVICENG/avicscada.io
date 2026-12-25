@@ -227,7 +227,8 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                     "schedule.discover",
                     "schedule.details.read",
                     "schedule.calendar.read",
-                    "diagnostics.read"
+                    "diagnostics.read",
+                    "cov.client.subscription"
                 ]
             },
             "restart": {
