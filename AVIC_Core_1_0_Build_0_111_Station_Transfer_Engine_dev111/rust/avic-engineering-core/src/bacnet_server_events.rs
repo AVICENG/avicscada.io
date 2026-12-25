@@ -1668,4 +1668,70 @@ mod tests {
         assert!(recipient.accepts_at(2, 0, BacnetEventTransition::ToOffnormal));
         assert!(!recipient.accepts_at(2, 7 * 60 + 59, BacnetEventTransition::ToOffnormal));
     }
+
+    #[test]
+    fn event_runtime_applies_niagara_time_delay_and_separates_detection_from_notification() {
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(notification_class(5)).unwrap();
+
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 5,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+
+        let mut runtime = BacnetEventRuntimeState::default();
+        assert_eq!(
+            runtime
+                .observe(&enrollment, &classes, BacnetEventState::Offnormal, 1_000)
+                .unwrap(),
+            None
+        );
+        assert_eq!(runtime.state(1), BacnetEventState::Normal);
+        assert_eq!(
+            runtime
+                .observe(&enrollment, &classes, BacnetEventState::Offnormal, 5_999)
+                .unwrap(),
+            None
+        );
+        let intent = runtime
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 6_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(intent.transition, BacnetEventTransition::ToOffnormal);
+        assert_eq!(intent.priority, 4);
+        assert!(intent.acknowledgement_required);
+        assert_eq!(runtime.state(1), BacnetEventState::Offnormal);
+
+        // Detection disabled freezes Event_State and clears a pending candidate.
+        enrollment.event_detection_enable = false;
+        assert_eq!(
+            runtime
+                .observe(&enrollment, &classes, BacnetEventState::Fault, 7_000)
+                .unwrap(),
+            None
+        );
+        assert_eq!(runtime.state(1), BacnetEventState::Offnormal);
+
+        // Event_Enable suppresses notification only; the state transition remains.
+        enrollment.event_detection_enable = true;
+        enrollment.event_enable_mask = BacnetEventTransition::ToOffnormal.mask();
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        assert_eq!(
+            runtime
+                .observe(&enrollment, &classes, BacnetEventState::Normal, 8_000)
+                .unwrap(),
+            None
+        );
+        assert_eq!(runtime.state(1), BacnetEventState::Normal);
+    }
+
 }
