@@ -26,18 +26,28 @@ static avic_bacnet_cov_transport_event_t events[COV_TRANSPORT_MAX_TRACKED];
 static size_t event_head;
 static size_t event_count;
 
+static int direct_ip_network_matches(
+    const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
+{
+    /* A plain IPv4 subscriber address has no BACnet network qualifier
+     * (net=0). The Worker resolves it onto its configured IP port when
+     * sending; the receive path annotates the peer with that port's
+     * non-zero ingress network. The exact IPv4+UDP endpoint identifies
+     * this unqualified subscriber. Explicitly qualified peers stay strict. */
+    return left->net == right->net || left->net == 0u || right->net == 0u;
+}
+
 static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
 {
     if (!left || !right || left->len > MAX_MAC_LEN || right->len > MAX_MAC_LEN ||
-        left->mac_len > MAX_MAC_LEN || right->mac_len > MAX_MAC_LEN ||
-        left->net != right->net) {
+        left->mac_len > MAX_MAC_LEN || right->mac_len > MAX_MAC_LEN) {
         return 0;
     }
 
     /* Routed identities are SNET/SADR. They must match each other; a
      * previous-hop router MAC must never alias the remote device address. */
     if (left->len != 0u && right->len != 0u) {
-        return left->len == right->len
+        return left->net == right->net && left->len == right->len
             && memcmp(left->adr, right->adr, left->len) == 0;
     }
 
@@ -46,13 +56,15 @@ static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
      * source has the ingress network plus only the link MAC (len=0).
      * Match that canonical direct-link form without weakening routed
      * SNET/SADR matching above. */
-    if (left->len == 1u && left->mac_len == 1u &&
+    if (left->net == right->net &&
+        left->len == 1u && left->mac_len == 1u &&
         right->len == 0u && right->mac_len == 1u &&
         left->adr[0] == left->mac[0] &&
         left->mac[0] == right->mac[0]) {
         return 1;
     }
-    if (right->len == 1u && right->mac_len == 1u &&
+    if (right->net == left->net &&
+        right->len == 1u && right->mac_len == 1u &&
         left->len == 0u && left->mac_len == 1u &&
         right->adr[0] == right->mac[0] &&
         right->mac[0] == left->mac[0]) {
@@ -62,13 +74,15 @@ static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
     /* BACnet/IP's direct six-octet address is represented in both adr[] and
      * mac[] on the resolved destination, while the receive-side datalink
      * source carries only mac[]. Permit this one canonical direct-IP shape. */
-    if (left->len == 6u && left->mac_len == 6u && right->len == 0u &&
+    if (direct_ip_network_matches(left, right) &&
+        left->len == 6u && left->mac_len == 6u && right->len == 0u &&
         right->mac_len == 6u &&
         memcmp(left->adr, left->mac, 6u) == 0 &&
         memcmp(left->mac, right->mac, 6u) == 0) {
         return 1;
     }
-    if (right->len == 6u && right->mac_len == 6u && left->len == 0u &&
+    if (direct_ip_network_matches(left, right) &&
+        right->len == 6u && right->mac_len == 6u && left->len == 0u &&
         left->mac_len == 6u &&
         memcmp(right->adr, right->mac, 6u) == 0 &&
         memcmp(right->mac, left->mac, 6u) == 0) {
@@ -78,7 +92,8 @@ static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
     /* Direct peers (including MS/TP) match on link MAC only when neither
      * address carries a routed SNET/SADR identity. */
     if (left->len == 0u && right->len == 0u &&
-        left->mac_len != 0u && left->mac_len == right->mac_len) {
+        left->mac_len == 6u && right->mac_len == 6u &&
+        direct_ip_network_matches(left, right)) {
         return memcmp(left->mac, right->mac, left->mac_len) == 0;
     }
     return 0;

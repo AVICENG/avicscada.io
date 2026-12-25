@@ -27,7 +27,7 @@ static BACNET_ADDRESS make_address(uint8_t mac0, uint8_t mac1, uint16_t network)
 
 static void test_ack_requires_exact_source_and_invoke_id(void)
 {
-    BACNET_ADDRESS destination = make_address(0xc0u, 0x00u, 0u);
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x00u, 3001u);
     BACNET_ADDRESS wrong_mac = make_address(0xc0u, 0x01u, 0u);
     BACNET_ADDRESS wrong_network = make_address(0xc0u, 0x00u, 7u);
     avic_bacnet_cov_transport_event_t event;
@@ -152,6 +152,39 @@ static void test_routed_ack_rejects_direct_mac_alias(void)
     avic_bacnet_cov_transport_simple_ack(&routed_source, 22u);
     assert(avic_bacnet_cov_transport_take_event(&event));
     assert(event.delivery_id == 7006u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+}
+
+static void test_unqualified_ip_ack_matches_resolved_ingress_network(void)
+{
+    BACNET_ADDRESS lease_destination = { 0 };
+    BACNET_ADDRESS ingress_source = { 0 };
+    avic_bacnet_cov_transport_event_t event;
+
+    /* Station stores an ordinary IPv4 subscriber as address+UDP port, with
+     * no BACnet network qualifier. The Worker resolves it onto network 3001;
+     * the received ACK is annotated with that port's ingress network. */
+    lease_destination.net = 0u;
+    lease_destination.mac_len = 6u;
+    lease_destination.mac[0] = 192u;
+    lease_destination.mac[1] = 0u;
+    lease_destination.mac[2] = 2u;
+    lease_destination.mac[3] = 10u;
+    lease_destination.mac[4] = 0xbau;
+    lease_destination.mac[5] = 0xc0u;
+
+    ingress_source.net = 3001u;
+    ingress_source.mac_len = 6u;
+    memcpy(ingress_source.mac, lease_destination.mac, 6u);
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(
+        &lease_destination, 23u, 7007u));
+    avic_bacnet_cov_transport_simple_ack(&ingress_source, 23u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 7007u);
+    assert(event.invoke_id == 23u);
     assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
     assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
 }
@@ -354,6 +387,7 @@ int main(void)
     test_routed_mstp_ack_matches_original_sadr_not_router_mac();
     test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac();
     test_routed_ack_rejects_direct_mac_alias();
+    test_unqualified_ip_ack_matches_resolved_ingress_network();
     test_direct_peer_ack_matches_network_address_and_link_mac();
     test_failure_requires_exact_source_and_preserves_reason();
     test_error_reject_abort_and_timeout_reasons_are_preserved();
