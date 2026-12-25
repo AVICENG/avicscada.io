@@ -241,6 +241,150 @@ impl BacnetScheduleWireDailyProgram {
     }
 }
 
+/// Full-precision weekly program as received from BACnet Weekly_Schedule.
+/// The array order is Monday through Sunday, matching BACnet's day indexes 1..7.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleWireWeeklyProgram {
+    pub days: [BacnetScheduleWireDailyProgram; 7],
+}
+
+impl BacnetScheduleWireWeeklyProgram {
+    pub fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
+        for day in &self.days {
+            day.validate(expected)?;
+        }
+        Ok(())
+    }
+
+    /// Build the Station's minute-resolution projection only if every
+    /// TimeValue in all seven days is exactly representable.
+    pub fn exact_minute_projection(
+        &self,
+        expected: ScheduleValueType,
+    ) -> Result<[ScheduleDailyProgram; 7], ScheduleError> {
+        self.validate(expected)?;
+        let mut projected = Vec::with_capacity(7);
+        for day in &self.days {
+            projected.push(day.exact_minute_projection(expected)?);
+        }
+        projected
+            .try_into()
+            .map_err(|_| ScheduleError::InvalidTime)
+    }
+}
+
+/// Full-precision exception event. Calendar date choice and event priority
+/// are preserved independently of its DailySchedule payload.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleWireException {
+    pub dates: Vec<ScheduleExceptionDate>,
+    pub daily_program: BacnetScheduleWireDailyProgram,
+    pub event_priority: u8,
+}
+
+impl BacnetScheduleWireException {
+    fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
+        if self.dates.is_empty() || self.dates.len() > 256 {
+            return Err(ScheduleError::InvalidExceptionDates);
+        }
+        if !(1..=16).contains(&self.event_priority) {
+            return Err(ScheduleError::InvalidPriority);
+        }
+        for date in &self.dates {
+            date.validate()?;
+        }
+        self.daily_program.validate(expected)
+    }
+}
+
+/// Lossless Schedule Creator payload. This type intentionally keeps BACnet
+/// TimeValue precision until a Station schema capable of persisting it is used.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleWireProgram {
+    pub value_type: ScheduleValueType,
+    pub effective_period: ScheduleDateRange,
+    pub weekly_schedule: BacnetScheduleWireWeeklyProgram,
+    pub exception_schedule: Vec<BacnetScheduleWireException>,
+    pub schedule_default: ScheduleValue,
+    pub list_of_object_property_references: Vec<ScheduleObjectPropertyReference>,
+    pub priority_for_writing: u8,
+    pub calendar_reference: Option<u32>,
+}
+
+impl BacnetScheduleWireProgram {
+    pub fn validate(&self) -> Result<(), ScheduleError> {
+        self.effective_period.validate()?;
+        if !self.schedule_default.valid() {
+            return Err(ScheduleError::NonFiniteReal);
+        }
+        if !self.schedule_default.matches(self.value_type) {
+            return Err(ScheduleError::ValueTypeMismatch);
+        }
+        self.weekly_schedule.validate(self.value_type)?;
+        if self.exception_schedule.len() > BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES {
+            return Err(ScheduleError::TooManyExceptions);
+        }
+        for exception in &self.exception_schedule {
+            exception.validate(self.value_type)?;
+        }
+        if !(1..=16).contains(&self.priority_for_writing) {
+            return Err(ScheduleError::InvalidPriority);
+        }
+        if self.list_of_object_property_references.is_empty()
+            || self.list_of_object_property_references.len() > 256
+        {
+            return Err(ScheduleError::InvalidTargetReferences);
+        }
+        let mut references = BTreeSet::new();
+        for reference in &self.list_of_object_property_references {
+            reference.validate()?;
+            if !references.insert(*reference) {
+                return Err(ScheduleError::DuplicateTargetReference);
+            }
+        }
+        if self.calendar_reference.is_some_and(|instance| instance > BACNET_SCHEDULE_MAX_INSTANCE) {
+            return Err(ScheduleError::ObjectInstanceOutOfRange);
+        }
+        Ok(())
+    }
+
+    /// Legacy Station projection is deliberately explicit and rejects any
+    /// seconds/hundredths that the existing evaluator cannot persist.
+    pub fn exact_minute_projection(&self) -> Result<BacnetScheduleProgram, ScheduleError> {
+        self.validate()?;
+        let weekly_schedule = self
+            .weekly_schedule
+            .exact_minute_projection(self.value_type)?;
+        let mut exceptions = Vec::with_capacity(self.exception_schedule.len());
+        for exception in &self.exception_schedule {
+            exceptions.push(ScheduleException {
+                dates: exception.dates.clone(),
+                daily_program: exception
+                    .daily_program
+                    .exact_minute_projection(self.value_type)?,
+                event_priority: exception.event_priority,
+            });
+        }
+        let projected = BacnetScheduleProgram {
+            value_type: self.value_type,
+            effective_period: self.effective_period.clone(),
+            weekly_schedule,
+            exception_schedule: exceptions,
+            schedule_default: self.schedule_default.clone(),
+            list_of_object_property_references: self
+                .list_of_object_property_references
+                .clone(),
+            priority_for_writing: self.priority_for_writing,
+            calendar_reference: self.calendar_reference,
+        };
+        projected.validate()?;
+        Ok(projected)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleTimeValue {
@@ -651,6 +795,78 @@ mod tests {
             }],
         };
         assert_eq!(unspecified.validate(ScheduleValueType::Boolean), Err(ScheduleError::InvalidTime));
+    }
+
+    fn wire_day(hour: u8, second: u8, hundredths: u8) -> BacnetScheduleWireDailyProgram {
+        BacnetScheduleWireDailyProgram {
+            entries: vec![BacnetScheduleWireTimeValue {
+                time: BacnetScheduleTime {
+                    hour,
+                    minute: 0,
+                    second,
+                    hundredths,
+                    unspecified: false,
+                },
+                value: ScheduleValue::Boolean(true),
+            }],
+        }
+    }
+
+    #[test]
+    fn wire_weekly_program_keeps_all_seven_days_and_exact_precision() {
+        let wire = BacnetScheduleWireWeeklyProgram {
+            days: std::array::from_fn(|day| wire_day(6 + day as u8, 1, 25)),
+        };
+        assert_eq!(wire.validate(ScheduleValueType::Boolean), Ok(()));
+        assert_eq!(
+            wire.exact_minute_projection(ScheduleValueType::Boolean),
+            Err(ScheduleError::TimePrecisionNotRepresentable)
+        );
+
+        let minute_aligned = BacnetScheduleWireWeeklyProgram {
+            days: std::array::from_fn(|day| wire_day(6 + day as u8, 0, 0)),
+        };
+        let projected = minute_aligned
+            .exact_minute_projection(ScheduleValueType::Boolean)
+            .unwrap();
+        assert_eq!(projected.len(), 7);
+        assert_eq!(projected[6].entries[0].minute_of_day, 12 * 60);
+    }
+
+    #[test]
+    fn wire_schedule_program_validates_exception_and_reference_as_one_descriptor() {
+        let program = BacnetScheduleWireProgram {
+            value_type: ScheduleValueType::Boolean,
+            effective_period: ScheduleDateRange {
+                start: ScheduleDate { year: 2026, month: 1, day: 1 },
+                end: ScheduleDate { year: 2026, month: 12, day: 31 },
+            },
+            weekly_schedule: BacnetScheduleWireWeeklyProgram {
+                days: std::array::from_fn(|day| wire_day(6 + day as u8, 0, 0)),
+            },
+            exception_schedule: vec![BacnetScheduleWireException {
+                dates: vec![ScheduleExceptionDate::CalendarReference { instance: 42 }],
+                daily_program: wire_day(7, 0, 0),
+                event_priority: 2,
+            }],
+            schedule_default: ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![ScheduleObjectPropertyReference {
+                object_type: 2,
+                object_instance: 10,
+                property_id: 85,
+                array_index: None,
+            }],
+            priority_for_writing: 16,
+            calendar_reference: Some(42),
+        };
+        assert_eq!(program.validate(), Ok(()));
+        let projected = program.exact_minute_projection().unwrap();
+        assert_eq!(projected.exception_schedule[0].event_priority, 2);
+        assert_eq!(projected.weekly_schedule.len(), 7);
+
+        let mut invalid = program;
+        invalid.exception_schedule[0].event_priority = 17;
+        assert_eq!(invalid.validate(), Err(ScheduleError::InvalidPriority));
     }
 
     #[test]
