@@ -378,10 +378,7 @@ impl BacnetCovSubscriptionTable {
                 subscription.renewed_at_monotonic_ms,
                 subscription.lifetime_seconds,
             )?;
-            let expiry_is_valid = match (
-                maximum_expiry,
-                subscription.expires_at_monotonic_ms,
-            ) {
+            let expiry_is_valid = match (maximum_expiry, subscription.expires_at_monotonic_ms) {
                 (None, None) => true,
                 (Some(maximum), Some(actual)) => {
                     actual >= subscription.renewed_at_monotonic_ms && actual <= maximum
