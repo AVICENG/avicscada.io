@@ -63,6 +63,7 @@ fn confirmed_apdu_offset(packet: &[u8], packet_len: usize) -> usize {
         offset += 1;
     }
     offset
+}
 
 #[test]
 fn confirmed_apdu_offset_handles_bacnet_npdu_destination_and_source_specifiers() {
