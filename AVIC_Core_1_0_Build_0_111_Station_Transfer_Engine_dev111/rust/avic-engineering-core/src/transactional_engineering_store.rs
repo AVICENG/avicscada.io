@@ -936,6 +936,10 @@ impl TransactionalEngineeringStore {
                                                     | ExportObjectType::MultiStateValue
                                             )
                                         }
+                                        ScheduleDataType::String => matches!(
+                                            exported.object_type,
+                                            ExportObjectType::CharacterStringValue
+                                        ),
                                         ScheduleDataType::Null => false,
                                     }
                                 })
@@ -958,6 +962,7 @@ impl TransactionalEngineeringStore {
                         | ScheduleDataType::Signed
                         | ScheduleDataType::Real => BacnetScheduleValueKind::Numeric,
                         ScheduleDataType::Enumerated => BacnetScheduleValueKind::Enumerated,
+                        ScheduleDataType::String => BacnetScheduleValueKind::String,
                         ScheduleDataType::Null => BacnetScheduleValueKind::Unknown,
                     };
                     let schedule_default = program.map(|program| {
@@ -976,6 +981,9 @@ impl TransactionalEngineeringStore {
                             }
                             crate::bacnet_server_schedule::ScheduleValue::Enumerated(value) => {
                                 ("enumerated", serde_json::json!(value))
+                            }
+                            crate::bacnet_server_schedule::ScheduleValue::String(value) => {
+                                ("string", serde_json::json!(value))
                             }
                         };
                         serde_json::json!({"value_type":value_type,"value":value})
