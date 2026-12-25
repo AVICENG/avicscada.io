@@ -2274,6 +2274,15 @@ mod tests {
         // behavior while still rejecting a present, conflicting value.
         validate_station_document(&missing_descriptor_detection_enable).unwrap();
 
+        let mut mismatched_descriptor_detection_enable = document.clone();
+        mismatched_descriptor_detection_enable.stations[0].bacnet_event_enrollments[0]
+            .descriptor["event_detection_enable"] = serde_json::json!(false);
+        assert!(matches!(
+            validate_station_document(&mismatched_descriptor_detection_enable),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
         let mut mismatched_descriptor_event_enable = document.clone();
         mismatched_descriptor_event_enable.stations[0].bacnet_event_enrollments[0]
             .descriptor["event_enable_mask"] = serde_json::json!(0);
