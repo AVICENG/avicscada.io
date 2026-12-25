@@ -2747,6 +2747,12 @@ static void test_rejects_oversized_npdu_address_fields(void)
         &layer, 100u, &invalid_source, oversized_destination,
         (uint16_t)sizeof(oversized_destination)) ==
         AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    invalid_source = source;
+    invalid_source.mac_len = (uint8_t)(MAX_MAC_LEN + 1u);
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &invalid_source, oversized_destination,
+        (uint16_t)sizeof(oversized_destination)) ==
+        AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
     assert(delivered.deliveries == 0u);
     assert(ingress.sends == 0u);
 }
