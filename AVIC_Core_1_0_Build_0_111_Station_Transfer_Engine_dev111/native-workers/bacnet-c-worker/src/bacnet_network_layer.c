@@ -185,7 +185,6 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
                                 (void)request_router_for_network(
                                     layer, destination_network,
                         layer->pending[pending_index].source_network);
-                                break;
                             }
                         }
                     } else {
@@ -235,7 +234,6 @@ size_t avic_bacnet_network_layer_purge_expired(
                         expired_network) {
                     (void)request_router_for_network(layer, expired_network,
                         layer->pending[pending_index].source_network);
-                    break;
                 }
             }
         } else {
@@ -332,7 +330,6 @@ avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
                     (void)request_router_for_network(
                         layer, destination_network,
                         layer->pending[pending_index].source_network);
-                    break;
                 }
             }
             return AVIC_BACNET_NETWORK_OK;
