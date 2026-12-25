@@ -47,8 +47,6 @@
 #include "bacnet_rpm_plan.h"
 
 extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
-extern void datalink_set_send_callback(
-    int (*callback)(BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned));
 
 #include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
