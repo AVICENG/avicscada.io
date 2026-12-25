@@ -82,7 +82,6 @@ pub struct BacnetForeignDeviceSettings {
     pub registration_ttl_seconds: u32,
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DriverProtocolConfigError {
     InvalidProtocolId,
@@ -162,7 +161,6 @@ fn validate_bacnet_ip(settings: &BacnetIpSettings) -> Result<(), DriverProtocolC
     }
     Ok(())
 }
-
 
 fn validate_ipv4(address: &str) -> Result<(), DriverProtocolConfigError> {
     if address.len() > MAX_PROTOCOL_HOST_BYTES || address.parse::<Ipv4Addr>().is_err() {
