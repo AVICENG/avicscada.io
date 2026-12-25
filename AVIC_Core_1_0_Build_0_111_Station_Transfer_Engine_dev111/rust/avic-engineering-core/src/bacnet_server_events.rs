@@ -846,6 +846,10 @@ pub enum BacnetEventError {
     UnknownObject,
     MissingNotificationClass,
     NotificationClassInUse,
+    DeliveryIdExhausted,
+    DeliveryAttemptExhausted,
+    UnknownDelivery,
+    DeliveryLeaseExpired,
     UnsupportedSchemaVersion,
 }
 
@@ -853,7 +857,8 @@ pub enum BacnetEventError {
 /// Current Event_State maintained by the Station-owned BACnet event evaluator.
 /// This is intentionally separate from Event_Enable: detection updates state
 /// even when a particular transition is not configured for notification.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BacnetEventState {
     #[default]
     Normal,
@@ -863,7 +868,8 @@ pub enum BacnetEventState {
 
 /// A transition accepted by the Station event evaluator. Transport delivery
 /// and durable outbox settlement are deliberately handled by the runtime owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetEventTransitionIntent {
     pub enrollment_instance: u32,
     pub notification_class_instance: u32,
@@ -873,6 +879,164 @@ pub struct BacnetEventTransitionIntent {
     pub acknowledgement_required: bool,
     pub notify_type: BacnetNotifyType,
     pub observed_monotonic_ms: u64,
+}
+
+
+/// A single NotificationClass recipient delivery. This is serializable so the
+/// Station owner can persist the queue in its event journal before dispatch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventNotificationDelivery {
+    pub delivery_id: u64,
+    pub intent: BacnetEventTransitionIntent,
+    pub recipient: BacnetNotificationRecipient,
+    pub attempt: u32,
+    pub lease_until_monotonic_ms: Option<u64>,
+    pub completed: bool,
+}
+
+/// Station-owned notification queue projection. A worker may claim a lease,
+/// but only the authenticated Station owner may settle it. Serialize this
+/// value as part of the Station event journal/snapshot; it is not an in-memory
+/// transport queue.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventNotificationOutbox {
+    next_delivery_id: u64,
+    deliveries: BTreeMap<u64, BacnetEventNotificationDelivery>,
+}
+
+impl BacnetEventNotificationOutbox {
+    pub fn enqueue_transition(
+        &mut self,
+        intent: BacnetEventTransitionIntent,
+        notification_class: &BacnetNotificationClassDescriptor,
+        weekday_index: u8,
+        minute_of_day: u16,
+    ) -> Result<Vec<u64>, BacnetEventError> {
+        notification_class.validate()?;
+        if intent.notification_class_instance != notification_class.id.instance {
+            return Err(BacnetEventError::MissingNotificationClass);
+        }
+        let recipients = notification_class.recipients_for_transition_at(
+            weekday_index,
+            minute_of_day,
+            intent.transition,
+        );
+        let mut ids = Vec::with_capacity(recipients.len());
+        for recipient in recipients {
+            self.next_delivery_id = self
+                .next_delivery_id
+                .checked_add(1)
+                .ok_or(BacnetEventError::DeliveryIdExhausted)?;
+            let id = self.next_delivery_id;
+            self.deliveries.insert(
+                id,
+                BacnetEventNotificationDelivery {
+                    delivery_id: id,
+                    intent,
+                    recipient: recipient.clone(),
+                    attempt: 0,
+                    lease_until_monotonic_ms: None,
+                    completed: false,
+                },
+            );
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
+    /// Claim the oldest eligible delivery. Expired leases are reclaimed with
+    /// an incremented attempt counter, allowing a replacement Worker to retry.
+    pub fn claim_next(
+        &mut self,
+        now_monotonic_ms: u64,
+        lease_ms: u64,
+    ) -> Result<Option<BacnetEventNotificationDelivery>, BacnetEventError> {
+        if lease_ms == 0 || lease_ms > 60_000 {
+            return Err(BacnetEventError::InvalidDescriptor);
+        }
+        let Some(id) = self.deliveries.iter().find_map(|(id, item)| {
+            (!item.completed
+                && item
+                    .lease_until_monotonic_ms
+                    .is_none_or(|deadline| deadline <= now_monotonic_ms))
+            .then_some(*id)
+        }) else {
+            return Ok(None);
+        };
+        let item = self.deliveries.get_mut(&id).expect("selected delivery exists");
+        item.attempt = item
+            .attempt
+            .checked_add(1)
+            .ok_or(BacnetEventError::DeliveryAttemptExhausted)?;
+        item.lease_until_monotonic_ms =
+            Some(now_monotonic_ms.saturating_add(lease_ms));
+        Ok(Some(item.clone()))
+    }
+
+    pub fn complete(
+        &mut self,
+        delivery_id: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<(), BacnetEventError> {
+        let item = self
+            .deliveries
+            .get_mut(&delivery_id)
+            .ok_or(BacnetEventError::UnknownDelivery)?;
+        if item.completed {
+            return Ok(());
+        }
+        if item
+            .lease_until_monotonic_ms
+            .is_none_or(|deadline| deadline < now_monotonic_ms)
+        {
+            return Err(BacnetEventError::DeliveryLeaseExpired);
+        }
+        item.completed = true;
+        item.lease_until_monotonic_ms = None;
+        Ok(())
+    }
+
+    pub fn fail(
+        &mut self,
+        delivery_id: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<(), BacnetEventError> {
+        let item = self
+            .deliveries
+            .get_mut(&delivery_id)
+            .ok_or(BacnetEventError::UnknownDelivery)?;
+        if item.completed {
+            return Ok(());
+        }
+        if item
+            .lease_until_monotonic_ms
+            .is_none_or(|deadline| deadline < now_monotonic_ms)
+        {
+            return Err(BacnetEventError::DeliveryLeaseExpired);
+        }
+        item.lease_until_monotonic_ms = None;
+        Ok(())
+    }
+
+    pub fn pending_len(&self) -> usize {
+        self.deliveries.values().filter(|item| !item.completed).count()
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetEventError> {
+        if self.deliveries.iter().any(|(id, item)| {
+            *id == 0
+                || *id != item.delivery_id
+                || item.attempt == 0 && item.lease_until_monotonic_ms.is_some()
+        }) {
+            return Err(BacnetEventError::InvalidDescriptor);
+        }
+        if self.next_delivery_id < self.deliveries.keys().next_back().copied().unwrap_or(0) {
+            return Err(BacnetEventError::InvalidDescriptor);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
