@@ -456,6 +456,7 @@ fn decode_event_enrollment_event_parameters(
     let expected_choice = match event_type {
         BacnetEventType::ChangeOfState => 1,
         BacnetEventType::ChangeOfValue => 2,
+        BacnetEventType::FloatingLimit => 4,
         BacnetEventType::OutOfRange => 5,
         BacnetEventType::DoubleOutOfRange => 14,
         BacnetEventType::SignedOutOfRange => 15,
@@ -594,6 +595,113 @@ fn decode_event_enrollment_event_parameters(
                 first_failed_element_number: element_number,
             }),
         }
+    }
+    if event_type == BacnetEventType::FloatingLimit {
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventDeviceObjectPropertyReference, BacnetEventParameters,
+            BACNET_MAX_OBJECT_INSTANCE, BACNET_MAX_PROPERTY_IDENTIFIER,
+        };
+        if fields.len() != 5 {
+            return Err(invalid());
+        }
+        let time_delay_seconds =
+            unsigned(primitive_bytes(&fields[0], 0, element_number)?, element_number)?;
+        let reference_fields = match &fields[1] {
+            BacnetCreatorNode::Constructed { tag_number: 1, children }
+                if (2..=4).contains(&children.len()) => children.as_slice(),
+            _ => return Err(invalid()),
+        };
+        let object_bytes = primitive_bytes(&reference_fields[0], 0, element_number)?;
+        if object_bytes.len() != 4 {
+            return Err(invalid());
+        }
+        let packed_object = unsigned(object_bytes, element_number)?;
+        let object = BacnetObjectId {
+            object_type: (packed_object >> 22) as u16,
+            instance: packed_object & 0x003f_ffff,
+        };
+        if object.instance > BACNET_MAX_OBJECT_INSTANCE {
+            return Err(invalid());
+        }
+        let property_identifier = unsigned(
+            primitive_bytes(&reference_fields[1], 1, element_number)?,
+            element_number,
+        )?;
+        if property_identifier > BACNET_MAX_PROPERTY_IDENTIFIER {
+            return Err(invalid());
+        }
+        let mut reference_cursor = 2usize;
+        let array_index = if reference_fields.get(reference_cursor).is_some_and(|node| {
+            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. }))
+        }) {
+            let decoded = unsigned(
+                primitive_bytes(&reference_fields[reference_cursor], 2, element_number)?,
+                element_number,
+            )?;
+            reference_cursor += 1;
+            Some(decoded)
+        } else {
+            None
+        };
+        let device_instance = if reference_fields.get(reference_cursor).is_some_and(|node| {
+            matches!(node, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 3, .. }))
+        }) {
+            let bytes = primitive_bytes(&reference_fields[reference_cursor], 3, element_number)?;
+            if bytes.len() != 4 {
+                return Err(invalid());
+            }
+            let packed_device = unsigned(bytes, element_number)?;
+            let device_type = (packed_device >> 22) as u16;
+            let instance = packed_device & 0x003f_ffff;
+            if device_type != 8 || instance > BACNET_MAX_OBJECT_INSTANCE {
+                return Err(invalid());
+            }
+            reference_cursor += 1;
+            Some(instance)
+        } else {
+            None
+        };
+        if reference_cursor != reference_fields.len() {
+            return Err(invalid());
+        }
+        fn real32(bytes: &[u8], element_number: u32) -> Result<f64, BacnetObjectCreateFailure> {
+            let raw: [u8; 4] = bytes.try_into().map_err(|_| BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                first_failed_element_number: element_number,
+            })?;
+            let value = f64::from(f32::from_bits(u32::from_be_bytes(raw)));
+            if value.is_finite() {
+                Ok(value)
+            } else {
+                Err(BacnetObjectCreateFailure {
+                    error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                    first_failed_element_number: element_number,
+                })
+            }
+        }
+        let parameters = BacnetEventParameters::FloatingLimitSetpoint {
+            time_delay_seconds,
+            setpoint_reference: BacnetEventDeviceObjectPropertyReference {
+                object,
+                property_identifier,
+                array_index,
+                device_instance,
+            },
+            low_diff_limit: real32(
+                primitive_bytes(&fields[2], 2, element_number)?,
+                element_number,
+            )?,
+            high_diff_limit: real32(
+                primitive_bytes(&fields[3], 3, element_number)?,
+                element_number,
+            )?,
+            deadband: real32(
+                primitive_bytes(&fields[4], 4, element_number)?,
+                element_number,
+            )?,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
     }
     fn unsigned(bytes: &[u8], element_number: u32) -> Result<u32, BacnetObjectCreateFailure> {
         if bytes.is_empty() || bytes.len() > 4 {
@@ -5464,6 +5572,56 @@ mod tests {
             BacnetEventType::ChangeOfValue,
             2,
         ).is_err());
+    }
+
+    #[test]
+    fn event_enrollment_floating_limit_preserves_setpoint_reference_and_differences() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventDeviceObjectPropertyReference, BacnetEventParameters, BacnetEventType,
+        };
+
+        let packed_object = 12u32;
+        let packed_device = (8u32 << 22) | 123;
+        let real = |value: f32| value.to_bits().to_be_bytes().to_vec();
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(4),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![15] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 0, bytes: packed_object.to_be_bytes().to_vec() },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
+                Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
+                Value::ContextPrimitive { tag_number: 3, bytes: packed_device.to_be_bytes().to_vec() },
+                Value::ClosingTag(1),
+                Value::ContextPrimitive { tag_number: 2, bytes: real(1.25) },
+                Value::ContextPrimitive { tag_number: 3, bytes: real(2.5) },
+                Value::ContextPrimitive { tag_number: 4, bytes: real(0.25) },
+                Value::ClosingTag(4),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::FloatingLimit,
+                12,
+            ),
+            Ok(BacnetEventParameters::FloatingLimitSetpoint {
+                time_delay_seconds: 15,
+                setpoint_reference: BacnetEventDeviceObjectPropertyReference {
+                    object: BacnetObjectId { object_type: 0, instance: 12 },
+                    property_identifier: 85,
+                    array_index: Some(3),
+                    device_instance: Some(123),
+                },
+                low_diff_limit: 1.25,
+                high_diff_limit: 2.5,
+                deadband: 0.25,
+            })
+        );
     }
 
     #[test]
