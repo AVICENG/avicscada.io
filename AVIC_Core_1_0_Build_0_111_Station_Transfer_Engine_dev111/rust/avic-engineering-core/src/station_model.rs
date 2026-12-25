@@ -2400,6 +2400,43 @@ mod tests {
                 if id == "event_enrollment_3"
         ));
 
+        // ChangeOfLifeSafety's modePropertyReference must resolve through
+        // the same Point Manager index as FloatingLimit and CommandFailure.
+        let mut life_safety = document.clone();
+        let life_safety_parameters = serde_json::json!({
+            "kind": "change_of_life_safety",
+            "time_delay_seconds": 6,
+            "list_of_life_safety_alarm_values": [2, 5],
+            "list_of_alarm_values": [0, 7],
+            "mode_property_reference": {
+                "object": { "object_type": 0, "instance": 1 },
+                "property_identifier": 85,
+                "array_index": null,
+                "device_instance": 1001
+            }
+        });
+        life_safety.stations[0].bacnet_event_enrollments[0].event_type =
+            crate::bacnet_server_events::BacnetEventType::ChangeOfLifeSafety;
+        life_safety.stations[0].bacnet_event_enrollments[0].event_parameters =
+            life_safety_parameters.clone();
+        life_safety.stations[0].bacnet_event_enrollments[0].descriptor["event_type"] =
+            serde_json::json!("change_of_life_safety");
+        life_safety.stations[0].bacnet_event_enrollments[0].descriptor["event_parameters"] =
+            life_safety_parameters;
+        validate_station_document(&life_safety).unwrap();
+
+        let mut unresolved_life_safety = life_safety.clone();
+        unresolved_life_safety.stations[0].bacnet_event_enrollments[0].event_parameters
+            ["mode_property_reference"]["object"]["instance"] = serde_json::json!(999);
+        unresolved_life_safety.stations[0].bacnet_event_enrollments[0].descriptor
+            ["event_parameters"]["mode_property_reference"]["object"]["instance"] =
+            serde_json::json!(999);
+        assert!(matches!(
+            validate_station_document(&unresolved_life_safety),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
         let mut invalid_property_reference = document.clone();
         invalid_property_reference.stations[0].bacnet_event_enrollments[0]
             .monitored_property
