@@ -691,6 +691,30 @@ mod tests {
     }
 
     #[test]
+    fn commit_write_enforces_read_only_for_directly_constructed_plan() {
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, true);
+        let descriptor = file_descriptor(&device, object).unwrap().clone();
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 0,
+            file_data: b"overwrite".to_vec(),
+            expected_content_revision: snapshot.content_revision,
+        };
+        assert_eq!(
+            commit_write_file(
+                &descriptor,
+                &snapshot,
+                plan,
+                BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+                BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+            ),
+            Err(BacnetFileTransferError::ReadOnly)
+        );
+        assert_eq!(snapshot.stream_data.as_deref(), Some(&b"abcdefghij"[..]));
+    }
+
+    #[test]
     fn commit_write_rejects_stale_revision_and_binding_without_mutation() {
         let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
         let descriptor = file_descriptor(&device, object).unwrap().clone();
