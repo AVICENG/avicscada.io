@@ -1206,6 +1206,8 @@ pub fn validate_station_document(
             )?;
             if enrollment.device_instance > 4_194_302
                 || enrollment.object_instance > 4_194_302
+                || enrollment.monitored_object.object_type
+                    > crate::bacnet_server_events::BACNET_MAX_OBJECT_TYPE
                 || enrollment.monitored_object.instance > 4_194_302
                 || enrollment.monitored_property.property_identifier
                     > crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER
