@@ -321,9 +321,7 @@ impl BacnetEventParameters {
                     ..
                 },
             ) => {
-                !list_of_life_safety_alarm_values.is_empty()
-                    && !list_of_alarm_values.is_empty()
-                    && list_of_life_safety_alarm_values.len() <= MAX_STATE_VALUES
+                list_of_life_safety_alarm_values.len() <= MAX_STATE_VALUES
                     && list_of_alarm_values.len() <= MAX_STATE_VALUES
                     && list_of_life_safety_alarm_values.iter().all(|value| *value <= 65_535)
                     && list_of_alarm_values.iter().all(|value| *value <= 65_535)
@@ -357,8 +355,7 @@ impl BacnetEventParameters {
                 BacnetEventType::ChangeOfCharacterString,
                 Self::ChangeOfCharacterString { alarm_values, .. },
             ) => {
-                !alarm_values.is_empty()
-                    && alarm_values.len() <= MAX_STATE_VALUES
+                alarm_values.len() <= MAX_STATE_VALUES
                     && alarm_values.iter().all(|value| value.bytes.len() <= 4096)
             }
             (
@@ -380,11 +377,13 @@ impl BacnetEventParameters {
             ) => {
                 let valid_bits = |unused_bits: u8, bytes: &[u8]| {
                     unused_bits <= 7
-                        && !bytes.is_empty()
-                        && (unused_bits == 0
-                            || bytes.last().is_some_and(|last| {
-                                last & ((1u8 << unused_bits) - 1) == 0
-                            }))
+                        && (bytes.is_empty()
+                            && unused_bits == 0
+                            || !bytes.is_empty()
+                                && (unused_bits == 0
+                                    || bytes.last().is_some_and(|last| {
+                                        last & ((1u8 << unused_bits) - 1) == 0
+                                    })))
                 };
                 valid_bits(*bitmask_unused_bits, bitmask)
                     && !list_of_bitstring_values.is_empty()
