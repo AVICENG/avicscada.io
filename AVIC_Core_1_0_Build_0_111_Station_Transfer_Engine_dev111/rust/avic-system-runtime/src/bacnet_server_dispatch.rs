@@ -429,6 +429,7 @@ fn decode_event_enrollment_parameter_type(
         17 => Ok(BacnetEventType::ChangeOfCharacterString),
         3 => Ok(BacnetEventType::CommandFailure),
         10 => Ok(BacnetEventType::BufferReady),
+        11 => Ok(BacnetEventType::UnsignedRange),
         18 => Ok(BacnetEventType::ChangeOfStatusFlags),
         _ => Err(BacnetObjectCreateFailure {
             error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
@@ -467,6 +468,7 @@ fn decode_event_enrollment_event_parameters(
         BacnetEventType::CommandFailure => 3,
         BacnetEventType::FloatingLimit => 4,
         BacnetEventType::BufferReady => 10,
+        BacnetEventType::UnsignedRange => 11,
         BacnetEventType::OutOfRange => 5,
         BacnetEventType::DoubleOutOfRange => 14,
         BacnetEventType::SignedOutOfRange => 15,
@@ -482,6 +484,34 @@ fn decode_event_enrollment_event_parameters(
             if *tag_number == expected_choice => children.as_slice(),
         _ => return Err(invalid()),
     };
+    if event_type == BacnetEventType::UnsignedRange {
+        use avic_engineering_core::bacnet_server_events::BacnetEventParameters;
+        if fields.len() != 3 {
+            return Err(invalid());
+        }
+        let decode_unsigned = |node: &BacnetCreatorNode, tag: u32| -> Option<u32> {
+            match node {
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
+                    if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
+                {
+                    Some(bytes.iter().fold(0u32, |acc, byte| {
+                        (acc << 8) | u32::from(*byte)
+                    }))
+                }
+                _ => None,
+            }
+        };
+        let time_delay_seconds = decode_unsigned(&fields[0], 0).ok_or_else(invalid)?;
+        let low_limit = decode_unsigned(&fields[1], 1).ok_or_else(invalid)?;
+        let high_limit = decode_unsigned(&fields[2], 2).ok_or_else(invalid)?;
+        let parameters = BacnetEventParameters::UnsignedRange {
+            time_delay_seconds,
+            low_limit,
+            high_limit,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
     if event_type == BacnetEventType::BufferReady {
         use avic_engineering_core::bacnet_server_events::BacnetEventParameters;
         if fields.len() != 2 {
@@ -1061,6 +1091,7 @@ fn decode_event_enrollment_event_type(
         3 => Ok(EventType::CommandFailure),
         4 => Ok(EventType::FloatingLimit),
         10 => Ok(EventType::BufferReady),
+        11 => Ok(EventType::UnsignedRange),
         5 => Ok(EventType::OutOfRange),
         // Niagara serializes these three as the same four-field
         // timeDelay/lowLimit/highLimit/deadband shape as OutOfRange.
@@ -5556,6 +5587,39 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_unsigned_range_preserves_unsigned_bounds() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(11),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![4] },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![1, 0] },
+                Value::ContextPrimitive { tag_number: 2, bytes: vec![2, 0] },
+                Value::ClosingTag(11),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::UnsignedRange,
+                18,
+            ),
+            Ok(BacnetEventParameters::UnsignedRange {
+                time_delay_seconds: 4,
+                low_limit: 256,
+                high_limit: 512,
+            })
+        );
+    }
 
     #[test]
     fn event_enrollment_buffer_ready_decodes_niagara_counters() {
