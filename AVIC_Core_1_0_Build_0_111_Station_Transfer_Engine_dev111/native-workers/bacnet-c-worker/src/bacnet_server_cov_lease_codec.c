@@ -84,7 +84,7 @@ static int subscriber_address(json_t *subscriber, BACNET_ADDRESS *address)
         const char *mac_text = end + 1u;
         if (!*mac_text) return 0;
         unsigned long mac = strtoul(mac_text, &end, 10);
-        if (end == mac_text || *end != '\0' || mac > 127u)
+        if (end == mac_text || *end != '\0' || mac > 254u)
             return 0;
         address->net = (uint16_t)network;
         address->len = 1u;
