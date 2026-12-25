@@ -83,7 +83,7 @@ int main(void)
     }
 #endif
     CHECK_STATUS("serial handle index limit",
-        avic_mstp_serial_parse_inherited_handle_at(32u, &parsed_handle),
+        avic_mstp_serial_parse_inherited_handle_at(255u, &parsed_handle),
         AVIC_MSTP_SERIAL_INVALID_ARGUMENT);
     CHECK_STATUS("null config",
                  avic_mstp_serial_configure_inherited((intptr_t)-1, NULL),
