@@ -326,9 +326,19 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(layer.route_count == 1u);
     assert(layer.discovery_count == 0u);
     assert(layer.pending_count == 0u);
-    assert(ip.sends == 4u && mstp.sends == 1u);
+    /* The three queued application NPDUs are replayed on the learned
+     * IP route. Niagara also propagates the I-Am-Router announcement to
+     * peer networks, so the MS/TP port observes the router advertisement. */
+    assert(ip.sends == 4u && mstp.sends == 2u);
     assert(ip.destination.mac_len == 1u &&
         ip.destination.mac[0] == router_source.mac[0]);
+    offset = bacnet_npdu_decode(mstp.npdu, mstp.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK);
+    assert(mstp.npdu[offset] == 0x01u &&
+        mstp.npdu[offset + 1u] == 0x2cu);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
     assert(ip.sends == 5u && mstp.sends == 1u);
