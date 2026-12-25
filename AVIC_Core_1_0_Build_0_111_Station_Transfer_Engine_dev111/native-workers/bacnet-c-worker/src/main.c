@@ -567,6 +567,17 @@ static void cov_client_tick(uint64_t now_ms)
     }
 }
 
+/* A routed remote source is represented by SNET/SADR and may have no
+ * local link-layer MAC. Local datalink sources use MAC without SNET. */
+static int valid_bacnet_unicast_source(const BACNET_ADDRESS *source)
+{
+    if (!source || source->len > MAX_MAC_LEN ||
+        source->mac_len > MAX_MAC_LEN ||
+        source->net == BACNET_BROADCAST_NETWORK) return 0;
+    if (source->net != 0u) return source->len != 0u;
+    return source->mac_len != 0u;
+}
+
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
         a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
@@ -589,7 +600,7 @@ static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_le
             &device_instance, &max_apdu, &segmentation, &vendor_id) <= 0 ||
         device_instance > BACNET_MAX_INSTANCE ||
         device_instance < discovery_low || device_instance > discovery_high ||
-        src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN) return;
+        !valid_bacnet_unicast_source(src)) return;
 
     for (unsigned i = 0; i < discovery_count; ++i) {
         discovery_entry_t *entry = &discovery_entries[i];
@@ -1733,8 +1744,8 @@ static int read_object_property_raw(
     if (raw_length) *raw_length = 0u;
     if (!entry || !raw_output || !raw_length ||
         entry->device_instance > BACNET_MAX_INSTANCE ||
-        entry->source.mac_len == 0u || entry->source.mac_len > MAX_MAC_LEN ||
-        entry->source.len > MAX_MAC_LEN || timeout_ms < 100u || timeout_ms > 30000u) {
+        !valid_bacnet_unicast_source(&entry->source) ||
+        timeout_ms < 100u || timeout_ms > 30000u) {
         return 0;
     }
     read_target = entry->source;
@@ -3053,9 +3064,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
         for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
-        json_t *properties = entry->source.mac_len != 0u &&
-            entry->source.mac_len <= MAX_MAC_LEN &&
-            entry->source.len <= MAX_MAC_LEN
+        json_t *properties = valid_bacnet_unicast_source(&entry->source)
             ? discover_device_properties(entry, (unsigned)timeout) : NULL;
         json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
             "device_instance", (int)entry->device_instance,
@@ -4230,8 +4239,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             entry = &discovery_entries[i];
         }
     }
-    if (!entry || entry->address_conflict || entry->source.mac_len == 0u ||
-        entry->source.mac_len > MAX_MAC_LEN || entry->source.len > MAX_MAC_LEN) {
+    if (!entry || entry->address_conflict ||
+        !valid_bacnet_unicast_source(&entry->source)) {
         *kind = "write_error";
         return error_payload("DEVICE_NOT_UNIQUE",
             "WriteProperty requires a previously discovered, unambiguous BACnet device");
@@ -6157,7 +6166,7 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         for (unsigned j = 0; j < discovery_count; ++j) {
             if (discovery_entries[j].device_instance == old_id &&
                 !discovery_entries[j].address_conflict &&
-                discovery_entries[j].source.mac_len > 0u) {
+                valid_bacnet_unicast_source(&discovery_entries[j].source)) {
                 if (entries[i]) {
                     *kind = "change_device_ids_error";
                     return error_payload("AMBIGUOUS_SOURCE_DEVICE",
