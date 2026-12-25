@@ -320,6 +320,24 @@ static size_t append_exception_calendar_reference(uint8_t *raw, size_t offset,
     return offset + (size_t)encoded;
 }
 
+static void test_exception_schedule_enforces_station_event_limit(void)
+{
+    uint8_t raw[65536];
+    size_t length = 0u;
+    for (size_t i = 0u; i < 256u; ++i)
+        length = append_exception_calendar_date(raw, length, 1u, 8u);
+
+    json_t *decoded = avic_bacnet_decode_exception_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
+    assert(decoded);
+    assert(json_integer_value(json_object_get(decoded, "event_count")) == 256);
+    json_decref(decoded);
+
+    length = append_exception_calendar_date(raw, length, 1u, 9u);
+    assert(avic_bacnet_decode_exception_schedule(
+        raw, length, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
+}
+
 static void test_exception_schedule_calendar_period_and_priority(void)
 {
     uint8_t raw[64];
@@ -492,6 +510,7 @@ int main(void)
     test_null_and_empty_daily_schedules();
     test_accepts_fully_unspecified_time();
     test_rejects_malformed_and_incompatible_values();
+    test_exception_schedule_enforces_station_event_limit();
     test_exception_schedule_calendar_period_and_priority();
     test_exception_schedule_rejects_invalid_priority();
     test_calendar_date_list_choices();
