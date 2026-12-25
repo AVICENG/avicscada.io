@@ -256,7 +256,7 @@ json_t *avic_bacnet_decode_weekly_schedule(
     avic_bacnet_schedule_kind_t schedule_kind)
 {
     const char *kind_name = schedule_kind_name(schedule_kind);
-    if ((!raw && raw_length != 0u) ||
+    if (!raw || raw_length == 0u ||
         raw_length > AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES ||
         raw_length > UINT32_MAX || !kind_name) {
         return NULL;
