@@ -589,6 +589,22 @@ mod tests {
     }
 
     #[test]
+    fn event_detection_enable_round_trips_and_old_snapshots_default_disabled() {
+        let enabled = enrollment(1, 5);
+        assert!(enabled.event_detection_enable);
+        let encoded = serde_json::to_value(&enabled).unwrap();
+        let decoded: BacnetEventEnrollmentDescriptor =
+            serde_json::from_value(encoded.clone()).unwrap();
+        assert!(decoded.event_detection_enable);
+
+        let mut legacy = encoded;
+        legacy.as_object_mut().unwrap().remove("event_detection_enable");
+        let decoded_legacy: BacnetEventEnrollmentDescriptor =
+            serde_json::from_value(legacy).unwrap();
+        assert!(!decoded_legacy.event_detection_enable);
+    }
+
+    #[test]
     fn event_enrollment_requires_a_real_notification_class() {
         let classes = BacnetNotificationClassTable::default();
         let mut events = BacnetEventEnrollmentTable::default();
