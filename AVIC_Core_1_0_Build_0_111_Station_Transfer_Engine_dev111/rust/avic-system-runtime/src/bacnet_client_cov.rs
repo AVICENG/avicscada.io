@@ -812,7 +812,7 @@ mod tests {
             object_type: 0,
             object_instance: 9,
             process_identifier: 1,
-            property_identifier: Some(85),
+            property_identifier: None,
             array_index: None,
         }
     }
@@ -821,8 +821,10 @@ mod tests {
     fn cov_increment_round_trips_through_desired_state_and_legacy_wal_defaults_to_none() {
         let increment = CovIncrement::new(0.25).unwrap();
         let mut registry = CovRegistry::default();
+        let mut monitored_key = key();
+        monitored_key.property_identifier = Some(85);
         let command = registry
-            .subscribe_with_increment(key(), true, 300, Some(increment), 0, 7, 3)
+            .subscribe_with_increment(monitored_key, true, 300, Some(increment), 0, 7, 3)
             .unwrap();
         assert_eq!(command.cov_increment, Some(increment));
         let desired = registry.desired_subscriptions();
