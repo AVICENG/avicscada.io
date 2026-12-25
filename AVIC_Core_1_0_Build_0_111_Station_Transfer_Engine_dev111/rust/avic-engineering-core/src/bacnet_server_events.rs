@@ -195,6 +195,13 @@ pub enum BacnetEventParameters {
         time_delay_seconds: u32,
         increment: f64,
     },
+    /// Niagara COV criterion 0: selected bit changes instead of a REAL increment.
+    ChangeOfValueBitmask {
+        #[serde(default)]
+        time_delay_seconds: u32,
+        unused_bits: u8,
+        bitmask: Vec<u8>,
+    },
     ChangeOfState {
         /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
         #[serde(default)]
@@ -227,6 +234,22 @@ impl BacnetEventParameters {
         let valid = match (event_type, self) {
             (BacnetEventType::ChangeOfValue, Self::ChangeOfValue { increment, .. }) => {
                 increment.is_finite() && *increment >= 0.0
+            }
+            (
+                BacnetEventType::ChangeOfValue,
+                Self::ChangeOfValueBitmask {
+                    unused_bits,
+                    bitmask,
+                    ..
+                },
+            ) => {
+                *unused_bits <= 7
+                    && !bitmask.is_empty()
+                    && bitmask.len() <= 32
+                    && (*unused_bits == 0
+                        || bitmask.last().is_some_and(|last| {
+                            last & ((1u8 << *unused_bits) - 1) == 0
+                        }))
             }
             (
                 BacnetEventType::ChangeOfState,
