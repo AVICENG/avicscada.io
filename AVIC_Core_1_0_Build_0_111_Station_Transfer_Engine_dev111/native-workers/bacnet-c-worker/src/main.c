@@ -334,19 +334,22 @@ static void dispatch_bacnet_network_npdu(
         npdu_handler(source, npdu, npdu_length);
         return;
     }
-    uint16_t ingress_network = active_receive_network != 0u
-        ? active_receive_network
-        : (active_network_worker->ip_datalink_started
+    uint16_t ingress_network = active_receive_network;
+    if (ingress_network == 0u) {
+        ingress_network = active_network_worker->ip_datalink_started
             ? (uint16_t)active_network_worker->network_number
             : (active_network_worker->mstp_port_count != 0u
                 ? active_network_worker->mstp_ports[0].network_number
-                : (uint16_t)active_network_worker->network_number));
+                : (uint16_t)active_network_worker->network_number);
+    }
     /*
-     * The port-aware Network Layer handler owns ingress context for the
-     * complete receive/delivery callback. Do not set/reset the global here:
-     * nested dispatch must preserve the previous port context, and MS/TP
-     * source normalization is performed once by the port-aware handler.
+     * worker_datalink_receive() records the ingress network for this one
+     * received frame. Consume that hint before entering the callback: the
+     * port-aware handler scopes it around npdu_handler() and restores the
+     * previous value. Leaving the receive hint installed here would make the
+     * next Station-originated request use the last peer's ingress port.
      */
+    active_receive_network = 0u;
     dispatch_bacnet_network_npdu_on_port(
         active_network_worker, ingress_network, source, npdu, npdu_length);
 }
