@@ -172,6 +172,10 @@ pub enum BacnetEventParameters {
         monitored_states: Vec<u32>,
     },
     OutOfRange {
+        /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
+        /// Older Station snapshots omitted this field and default to zero.
+        #[serde(default)]
+        time_delay_seconds: u32,
         low_limit: f64,
         high_limit: f64,
         deadband: f64,
@@ -205,6 +209,7 @@ impl BacnetEventParameters {
                 | BacnetEventType::SignedOutOfRange
                 | BacnetEventType::UnsignedOutOfRange,
                 Self::OutOfRange {
+                    time_delay_seconds: _,
                     low_limit,
                     high_limit,
                     deadband,
@@ -674,6 +679,7 @@ mod tests {
     fn event_parameter_shape_must_match_event_type() {
         let mut descriptor = enrollment(1, 5);
         descriptor.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
             low_limit: 0.0,
             high_limit: 100.0,
             deadband: 1.0,
