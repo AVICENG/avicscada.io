@@ -428,6 +428,7 @@ fn decode_event_enrollment_parameter_type(
         16 => Ok(BacnetEventType::UnsignedOutOfRange),
         17 => Ok(BacnetEventType::ChangeOfCharacterString),
         3 => Ok(BacnetEventType::CommandFailure),
+        10 => Ok(BacnetEventType::BufferReady),
         18 => Ok(BacnetEventType::ChangeOfStatusFlags),
         _ => Err(BacnetObjectCreateFailure {
             error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
@@ -465,6 +466,7 @@ fn decode_event_enrollment_event_parameters(
         BacnetEventType::ChangeOfValue => 2,
         BacnetEventType::CommandFailure => 3,
         BacnetEventType::FloatingLimit => 4,
+        BacnetEventType::BufferReady => 10,
         BacnetEventType::OutOfRange => 5,
         BacnetEventType::DoubleOutOfRange => 14,
         BacnetEventType::SignedOutOfRange => 15,
@@ -480,6 +482,34 @@ fn decode_event_enrollment_event_parameters(
             if *tag_number == expected_choice => children.as_slice(),
         _ => return Err(invalid()),
     };
+    if event_type == BacnetEventType::BufferReady {
+        use avic_engineering_core::bacnet_server_events::BacnetEventParameters;
+        if fields.len() != 2 {
+            return Err(invalid());
+        }
+        let decode_unsigned = |node: &BacnetCreatorNode, tag: u32| -> Option<u32> {
+            match node {
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
+                    if *tag_number == tag && !bytes.is_empty() && bytes.len() <= 4 =>
+                {
+                    Some(bytes.iter().fold(0u32, |acc, byte| {
+                        (acc << 8) | u32::from(*byte)
+                    }))
+                }
+                _ => None,
+            }
+        };
+        let notification_threshold =
+            decode_unsigned(&fields[0], 0).ok_or_else(invalid)?;
+        let previous_notification_count =
+            decode_unsigned(&fields[1], 1).ok_or_else(invalid)?;
+        let parameters = BacnetEventParameters::BufferReady {
+            notification_threshold,
+            previous_notification_count,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
     if event_type == BacnetEventType::CommandFailure {
         use avic_engineering_core::bacnet_server_events::{
             BacnetEventDeviceObjectPropertyReference, BacnetEventParameters,
@@ -1030,6 +1060,7 @@ fn decode_event_enrollment_event_type(
         2 => Ok(EventType::ChangeOfValue),
         3 => Ok(EventType::CommandFailure),
         4 => Ok(EventType::FloatingLimit),
+        10 => Ok(EventType::BufferReady),
         5 => Ok(EventType::OutOfRange),
         // Niagara serializes these three as the same four-field
         // timeDelay/lowLimit/highLimit/deadband shape as OutOfRange.
@@ -5525,6 +5556,37 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_buffer_ready_decodes_niagara_counters() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(10),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![32] },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
+                Value::ClosingTag(10),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::BufferReady,
+                17,
+            ),
+            Ok(BacnetEventParameters::BufferReady {
+                notification_threshold: 32,
+                previous_notification_count: 7,
+            })
+        );
+    }
 
     #[test]
     fn event_enrollment_command_failure_decodes_feedback_reference_losslessly() {
