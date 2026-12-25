@@ -92,6 +92,16 @@ static void test_daily_schedule_enforces_station_entry_limit(void)
         raw, length, 1u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
 }
 
+static void test_weekly_schedule_requires_complete_wire_payload(void)
+{
+    assert(avic_bacnet_decode_weekly_schedule(
+        NULL, 0u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
+
+    const uint8_t unused = 0u;
+    assert(avic_bacnet_decode_weekly_schedule(
+        &unused, 0u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
+}
+
 static void test_seven_day_boolean_schedule(void)
 {
     uint8_t raw[7u * 8u];
@@ -505,6 +515,7 @@ static void test_accepts_fully_unspecified_time(void)
 int main(void)
 {
     test_daily_schedule_enforces_station_entry_limit();
+    test_weekly_schedule_requires_complete_wire_payload();
     test_seven_day_boolean_schedule();
     test_single_indexed_daily_schedule_decoder();
     test_boolean_schedule_accepts_binary_enumerated();
