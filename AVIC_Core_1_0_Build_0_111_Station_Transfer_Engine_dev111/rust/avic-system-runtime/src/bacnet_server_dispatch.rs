@@ -418,6 +418,7 @@ fn decode_event_enrollment_parameter_type(
         });
     };
     match tag_number {
+        0 => Ok(BacnetEventType::ChangeOfBitstring),
         1 => Ok(BacnetEventType::ChangeOfState),
         2 => Ok(BacnetEventType::ChangeOfValue),
         4 => Ok(BacnetEventType::FloatingLimit),
@@ -456,6 +457,7 @@ fn decode_event_enrollment_event_parameters(
         return Err(invalid());
     }
     let expected_choice = match event_type {
+        BacnetEventType::ChangeOfBitstring => 0,
         BacnetEventType::ChangeOfState => 1,
         BacnetEventType::ChangeOfValue => 2,
         BacnetEventType::FloatingLimit => 4,
@@ -472,6 +474,52 @@ fn decode_event_enrollment_event_parameters(
             if *tag_number == expected_choice => children.as_slice(),
         _ => return Err(invalid()),
     };
+    if event_type == BacnetEventType::ChangeOfBitstring {
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventBitStringValue, BacnetEventParameters,
+        };
+        if fields.len() != 3 {
+            return Err(invalid());
+        }
+        let time_delay_seconds = match &fields[0] {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if !bytes.is_empty() && bytes.len() <= 4 =>
+            {
+                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
+            }
+            _ => return Err(invalid()),
+        };
+        let decode_bitstring = |node: &BacnetCreatorNode| {
+            match node {
+                BacnetCreatorNode::Value(Value::BitString { unused_bits, bytes })
+                    if *unused_bits <= 7 && !bytes.is_empty() =>
+                {
+                    Some((*unused_bits, bytes.clone()))
+                }
+                _ => None,
+            }
+        };
+        let (bitmask_unused_bits, bitmask) =
+            decode_bitstring(&fields[1]).ok_or_else(invalid)?;
+        let list_nodes = match &fields[2] {
+            BacnetCreatorNode::Constructed { tag_number: 2, children }
+                if !children.is_empty() && children.len() <= 256 => children,
+            _ => return Err(invalid()),
+        };
+        let mut list_of_bitstring_values = Vec::with_capacity(list_nodes.len());
+        for node in list_nodes {
+            let (unused_bits, bytes) = decode_bitstring(node).ok_or_else(invalid)?;
+            list_of_bitstring_values.push(BacnetEventBitStringValue { unused_bits, bytes });
+        }
+        let parameters = BacnetEventParameters::ChangeOfBitstring {
+            time_delay_seconds,
+            bitmask_unused_bits,
+            bitmask,
+            list_of_bitstring_values,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
     if event_type == BacnetEventType::ChangeOfState {
         use avic_engineering_core::bacnet_server_events::{
             BacnetEventPropertyState, BacnetEventPropertyStateValue,
@@ -5328,6 +5376,52 @@ mod tests {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
+    #[test]
+    fn event_enrollment_change_of_bitstring_decodes_niagara_parameter_shape() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventBitStringValue, BacnetEventParameters, BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(0),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![12] },
+                Value::BitString { unused_bits: 3, bytes: vec![0xa0] },
+                Value::OpeningTag(2),
+                Value::BitString { unused_bits: 2, bytes: vec![0xc0] },
+                Value::BitString { unused_bits: 0, bytes: vec![0x55] },
+                Value::ClosingTag(2),
+                Value::ClosingTag(0),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::ChangeOfBitstring,
+                13,
+            ),
+            Ok(BacnetEventParameters::ChangeOfBitstring {
+                time_delay_seconds: 12,
+                bitmask_unused_bits: 3,
+                bitmask: vec![0xa0],
+                list_of_bitstring_values: vec![
+                    BacnetEventBitStringValue {
+                        unused_bits: 2,
+                        bytes: vec![0xc0],
+                    },
+                    BacnetEventBitStringValue {
+                        unused_bits: 0,
+                        bytes: vec![0x55],
+                    },
+                ],
+            })
+        );
+    }
+
     fn event_enrollment_change_of_state_preserves_typed_niagara_property_states() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_server_events::{
