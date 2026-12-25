@@ -5208,14 +5208,9 @@ mod tests {
             property_id: 83,
             array_index: None,
             priority: None,
-            values: vec![
-                Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
-                Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
-                Value::ClosingTag(1),
-                Value::ClosingTag(1),
-            ],
+            values: avic_engineering_core::bacnet_application_value::decode_application_values_hex(
+                "1e09011e091f1f",
+            ).unwrap(),
         };
         assert_eq!(
             decode_event_enrollment_event_parameters(
