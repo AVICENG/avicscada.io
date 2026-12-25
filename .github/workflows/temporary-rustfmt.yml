@@ -1,0 +1,33 @@
+name: Temporary Rust workspace formatter
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    if: github.event.pull_request.head.ref == 'work/bacnet-single-line-2026-12-20' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.event.pull_request.head.ref }}
+          persist-credentials: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format complete Rust workspace and commit the formatter output
+        env:
+          BRANCH: \${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          rm .github/workflows/temporary-rustfmt.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          git commit -m "style(rust): format complete workspace"
+          git push origin "HEAD:\${BRANCH}"
