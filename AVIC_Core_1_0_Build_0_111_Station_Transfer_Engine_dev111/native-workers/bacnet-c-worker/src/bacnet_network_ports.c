@@ -124,7 +124,7 @@ size_t avic_bacnet_network_ports_enabled_count(
     return count;
 }
 
-avic_bacnet_ports_status avic_bacnet_network_ports_validate_ip_runtime(
+avic_bacnet_ports_status avic_bacnet_network_ports_validate_runtime_topology(
     const avic_bacnet_network_ports *ports)
 {
     size_t enabled_ports = 0u;
