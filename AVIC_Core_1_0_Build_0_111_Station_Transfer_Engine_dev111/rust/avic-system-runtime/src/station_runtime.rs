@@ -1642,6 +1642,8 @@ impl StationRuntime {
         )
     }
 
+    // The method deliberately carries the complete COV operation and worker fence.
+    #[allow(clippy::too_many_arguments)]
     pub fn begin_bacnet_client_cov_with_increment(
         &mut self,
         key: CovKey,
