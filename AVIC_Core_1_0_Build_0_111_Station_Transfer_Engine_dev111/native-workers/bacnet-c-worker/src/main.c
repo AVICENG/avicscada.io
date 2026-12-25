@@ -1476,8 +1476,12 @@ static int start_stack(worker_t *w) {
         if (ip_port != NULL) return 0;
         ip_port = candidate;
     }
+    /* Disabled configured ports remain in the Station registry but must not
+     * be counted as live datalinks. Niagara keeps disabled network ports in
+     * the network configuration without starting their transport. */
     if ((ip_port == NULL && w->mstp_port_count == 0u) ||
-        w->network_ports.count != w->mstp_port_count + (ip_port != NULL ? 1u : 0u))
+        avic_bacnet_network_ports_enabled_count(&w->network_ports) !=
+            w->mstp_port_count + (ip_port != NULL ? 1u : 0u))
         return 0;
     if (ip_port != NULL) {
         snprintf(local_port, sizeof(local_port), "%u", w->local_port);
