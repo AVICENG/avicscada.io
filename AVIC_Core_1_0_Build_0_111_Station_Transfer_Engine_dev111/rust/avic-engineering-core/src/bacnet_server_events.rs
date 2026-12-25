@@ -1091,7 +1091,7 @@ impl BacnetEventNotificationOutbox {
             *id == 0
                 || *id != item.delivery_id
                 || item.attempt == 0 && (item.lease_generation != 0 || item.lease_until_monotonic_ms.is_some())
-                || item.attempt != item.lease_generation
+                || u64::from(item.attempt) != item.lease_generation
                 || item.recipient.validate().is_err()
                 || !(1..=16).contains(&item.intent.priority)
                 || !matches!(
