@@ -22,6 +22,8 @@
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/datalink/datalink.h"
+#include "bacnet/datalink/bip.h"
+#include "bacnet/npdu.h"
 #include "bacnet/datalink/dlenv.h"
 
 #define TEST_TIMEOUT_MS 1500
@@ -290,6 +292,26 @@ static void test_network_layer_callback_receives_apdu_only(void)
     avic_bacnet_cov_transport_reset();
 }
 
+static int send_udp_npdu(
+    BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
+    uint8_t *apdu, unsigned apdu_length)
+{
+    uint8_t packet[4096];
+    int header_length;
+    if (destination == NULL || npdu_data == NULL || apdu == NULL)
+        return -1;
+    header_length = npdu_encode_pdu(packet, destination, NULL, npdu_data);
+    if (header_length <= 0 || (size_t)header_length > sizeof(packet) ||
+        apdu_length > sizeof(packet) - (size_t)header_length)
+        return -1;
+    memcpy(packet + header_length, apdu, apdu_length);
+    /* datalink_send_pdu is below the NPDU encoder. The Worker callback
+     * normally performs this encoding through the shared BACnet Network
+     * Layer; this loopback adapter mirrors that path before BIP UDP send. */
+    return bip_send_pdu(destination, npdu_data, packet,
+        (unsigned)header_length + apdu_length);
+}
+
 static void test_unconfirmed_udp_delivery(void)
 {
     avic_bacnet_cov_transport_event_t event;
@@ -362,10 +384,13 @@ int main(void)
 {
     initialize_stack();
     test_network_layer_callback_receives_apdu_only();
+    /* Restore the production Network Layer boundary for UDP loopback. */
+    datalink_set_send_callback(send_udp_npdu);
     test_unconfirmed_udp_delivery();
     test_confirmed_simple_ack_udp_round_trip();
     test_confirmed_error_reject_abort_udp_round_trips();
     test_confirmed_timeout_uses_real_tsm_timer();
+    datalink_set_send_callback(NULL);
     avic_bacnet_cov_transport_reset();
     datalink_cleanup();
     close(receiver_socket);
