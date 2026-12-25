@@ -268,10 +268,7 @@ pub fn commit_write_file(
             if descriptor.access_method != BacnetServerFileAccessMethod::Stream {
                 return Err(BacnetFileTransferError::AccessMethodMismatch);
             }
-            if descriptor.read_only {
-                return Err(BacnetFileTransferError::ReadOnly);
-            }
-            // Enforce Read_Only again at the state-transition boundary;
+            // Enforce Read_Only at the state-transition boundary;
             // callers constructing a plan directly cannot bypass preparation.
             if descriptor.read_only {
                 return Err(BacnetFileTransferError::ReadOnly);
