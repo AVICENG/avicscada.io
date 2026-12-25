@@ -165,6 +165,14 @@ pub enum BacnetNotifyType {
     AckNotification,
 }
 
+/// A BACnet CharacterString retained with its encoding selector and bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventCharacterStringValue {
+    pub encoding: u8,
+    pub bytes: Vec<u8>,
+}
+
 /// One BACnet BitString in Niagara ChangeOfBitstring's value list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,6 +218,18 @@ pub enum BacnetEventParameters {
         #[serde(default)]
         time_delay_seconds: u32,
         increment: f64,
+    },
+    /// Niagara Event_Parameter CHOICE 17: ChangeOfCharacterString.
+    ChangeOfCharacterString {
+        #[serde(default)]
+        time_delay_seconds: u32,
+        alarm_values: Vec<BacnetEventCharacterStringValue>,
+    },
+    /// Niagara Event_Parameter CHOICE 18: ChangeOfStatusFlags.
+    ChangeOfStatusFlags {
+        #[serde(default)]
+        time_delay_seconds: u32,
+        selected_flags: BacnetEventBitStringValue,
     },
     /// Niagara COV criterion 0: selected bit changes instead of a REAL increment.
     ChangeOfValueBitmask {
@@ -257,6 +277,22 @@ pub enum BacnetEventParameters {
 impl BacnetEventParameters {
     pub fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
         let valid = match (event_type, self) {
+            (
+                BacnetEventType::ChangeOfCharacterString,
+                Self::ChangeOfCharacterString { alarm_values, .. },
+            ) => {
+                !alarm_values.is_empty()
+                    && alarm_values.len() <= MAX_STATE_VALUES
+                    && alarm_values.iter().all(|value| value.bytes.len() <= 4096)
+            }
+            (
+                BacnetEventType::ChangeOfStatusFlags,
+                Self::ChangeOfStatusFlags { selected_flags, .. },
+            ) => {
+                selected_flags.unused_bits == 4
+                    && selected_flags.bytes.len() == 1
+                    && selected_flags.bytes[0] & 0x0f == 0
+            }
             (
                 BacnetEventType::ChangeOfBitstring,
                 Self::ChangeOfBitstring {
@@ -385,9 +421,7 @@ impl BacnetEventParameters {
             (
                 BacnetEventType::CommandFailure
                 | BacnetEventType::BufferReady
-                | BacnetEventType::AccessEvent
-                | BacnetEventType::ChangeOfCharacterString
-                | BacnetEventType::ChangeOfStatusFlags,
+                | BacnetEventType::AccessEvent,
                 Self::None,
             ) => true,
             _ => false,
