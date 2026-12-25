@@ -41,6 +41,24 @@ static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
             && memcmp(left->adr, right->adr, left->len) == 0;
     }
 
+    /* A direct MS/TP subscriber is stored by the lease codec with its
+     * network-qualified one-octet DADR (len=1). The receive-side Station
+     * source has the ingress network plus only the link MAC (len=0).
+     * Match that canonical direct-link form without weakening routed
+     * SNET/SADR matching above. */
+    if (left->len == 1u && left->mac_len == 1u &&
+        right->len == 0u && right->mac_len == 1u &&
+        left->adr[0] == left->mac[0] &&
+        left->mac[0] == right->mac[0]) {
+        return 1;
+    }
+    if (right->len == 1u && right->mac_len == 1u &&
+        left->len == 0u && left->mac_len == 1u &&
+        right->adr[0] == right->mac[0] &&
+        right->mac[0] == left->mac[0]) {
+        return 1;
+    }
+
     /* BACnet/IP's direct six-octet address is represented in both adr[] and
      * mac[] on the resolved destination, while the receive-side datalink
      * source carries only mac[]. Permit this one canonical direct-IP shape. */

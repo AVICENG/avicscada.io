@@ -165,9 +165,12 @@ static void test_direct_peer_ack_matches_network_address_and_link_mac(void)
     avic_bacnet_cov_transport_event_t event;
 
     mstp_destination.net = 2001u;
-    /* Direct MS/TP peers are identified by link MAC, not SNET/SADR. */
+    /* The COV lease codec retains the network-qualified one-octet DADR. */
+    mstp_destination.len = 1u;
+    mstp_destination.adr[0] = 42u;
     mstp_destination.mac_len = 1u;
     mstp_destination.mac[0] = 42u;
+    /* The receive-side direct peer has only the ingress network + link MAC. */
     mstp_source.net = 2001u;
     mstp_source.mac_len = 1u;
     mstp_source.mac[0] = 42u;
