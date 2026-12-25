@@ -141,6 +141,7 @@ pub enum BacnetEventType {
     ChangeOfBitstring,
     ChangeOfState,
     ChangeOfValue,
+    ChangeOfLifeSafety,
     CommandFailure,
     FloatingLimit,
     OutOfRange,
@@ -225,6 +226,14 @@ pub enum BacnetEventParameters {
         low_limit: u32,
         high_limit: u32,
     },
+    /// Niagara Event_Parameter CHOICE 8: ChangeOfLifeSafety.
+    ChangeOfLifeSafety {
+        #[serde(default)]
+        time_delay_seconds: u32,
+        list_of_life_safety_alarm_values: Vec<u32>,
+        list_of_alarm_values: Vec<u32>,
+        mode_property_reference: BacnetEventDeviceObjectPropertyReference,
+    },
     /// Niagara Event_Parameter CHOICE 10: BufferReady.
     BufferReady {
         notification_threshold: u32,
@@ -303,6 +312,28 @@ impl BacnetEventParameters {
                     ..
                 },
             ) => low_limit <= high_limit,
+            (
+                BacnetEventType::ChangeOfLifeSafety,
+                Self::ChangeOfLifeSafety {
+                    list_of_life_safety_alarm_values,
+                    list_of_alarm_values,
+                    mode_property_reference,
+                    ..
+                },
+            ) => {
+                !list_of_life_safety_alarm_values.is_empty()
+                    && !list_of_alarm_values.is_empty()
+                    && list_of_life_safety_alarm_values.len() <= MAX_STATE_VALUES
+                    && list_of_alarm_values.len() <= MAX_STATE_VALUES
+                    && list_of_life_safety_alarm_values.iter().all(|value| *value <= 65_535)
+                    && list_of_alarm_values.iter().all(|value| *value <= 65_535)
+                    && mode_property_reference.object.instance <= BACNET_MAX_OBJECT_INSTANCE
+                    && mode_property_reference.object.object_type <= BACNET_MAX_OBJECT_TYPE
+                    && mode_property_reference.property_identifier <= BACNET_MAX_PROPERTY_IDENTIFIER
+                    && mode_property_reference.device_instance.is_none_or(|instance| {
+                        instance <= BACNET_MAX_OBJECT_INSTANCE
+                    })
+            }
             (
                 BacnetEventType::BufferReady,
                 Self::BufferReady { .. },
