@@ -8,7 +8,7 @@
 use crate::command_admission::{AdmittedCommand, CommandValue};
 use crate::command_channel::{
     read_device_result_frame, write_command_frame, BacnetWriteValue, CommandChannelError,
-    CommandDeviceResult, CommandDispatchFrame, ModbusWriteValue, ProtocolWrite,
+    CommandDeviceResult, CommandDispatchFrame, ProtocolWrite,
     TrustedCommandBinding,
 };
 use crate::control_sync::ProcessIdentity;
@@ -289,22 +289,6 @@ impl CommandUdsServer {
 
 fn admitted_value_matches_protocol(value: CommandValue, operation: &ProtocolWrite) -> bool {
     match (value, operation) {
-        (
-            CommandValue::Boolean(expected),
-            ProtocolWrite::Modbus {
-                value: ModbusWriteValue::Coil(actual),
-                function_code: 5,
-                ..
-            },
-        ) => expected == *actual,
-        (
-            CommandValue::Unsigned(expected),
-            ProtocolWrite::Modbus {
-                value: ModbusWriteValue::Register(actual),
-                function_code: 6,
-                ..
-            },
-        ) => expected <= u16::MAX as u64 && expected as u16 == *actual,
         (
             CommandValue::Boolean(expected),
             ProtocolWrite::BacnetWriteProperty {
