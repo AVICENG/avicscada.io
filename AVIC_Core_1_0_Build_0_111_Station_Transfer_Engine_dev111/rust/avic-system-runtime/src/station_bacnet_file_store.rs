@@ -228,10 +228,30 @@ impl StationBacnetFileStore {
             BacnetFileWritePlan::Stream { binding, .. }
             | BacnetFileWritePlan::Record { binding, .. } => binding,
         };
+        // Recovery is still a privileged write operation. Validate the
+        // trusted principal and generation fence before either idempotent
+        // success path below; otherwise a caller could replay a known
+        // candidate and bypass the checks in commit_atomic_write().
+        if principal.principal_id.trim().is_empty()
+            || principal.station_id.trim().is_empty()
+            || principal.lease_epoch == 0
+            || principal.expected_station_generation == 0
+            || binding.station_id != principal.station_id
+            || binding.generation != principal.expected_station_generation
+        {
+            return Err(StationBacnetFileStoreError::InvalidIdentity);
+        }
         if !matches!(plan, BacnetFileWritePlan::Stream { .. })
             || candidate.snapshot.stream_data.is_none()
             || candidate.snapshot.records.is_some()
             || candidate.snapshot.content_revision != expected_content_revision.saturating_add(1)
+            || candidate.snapshot.binding != *binding
+            || candidate.descriptor.file != *binding
+            || candidate.descriptor.id != object
+            || candidate.descriptor.content_revision != candidate.snapshot.content_revision
+            || candidate.descriptor.access_method != BacnetServerFileAccessMethod::Stream
+            || candidate.descriptor.read_only
+            || candidate.descriptor.validate().is_err()
         {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
