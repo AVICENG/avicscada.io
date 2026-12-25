@@ -413,11 +413,15 @@ impl BacnetCovDeliveryJournalStore {
         if let Err(error) = queue.validate_against(subscriptions) {
             #[cfg(test)]
             eprintln!("COV journal queue validation failed: {error:?}");
+            #[cfg(not(test))]
+            let _ = error;
             return Err(BacnetCovDeliveryStoreError::QueueInvalid);
         }
         if let Err(error) = subscriptions.validate() {
             #[cfg(test)]
             eprintln!("COV journal subscription validation failed: {error:?}");
+            #[cfg(not(test))]
+            let _ = error;
             return Err(BacnetCovDeliveryStoreError::QueueInvalid);
         }
         if !publisher_state_matches_subscriptions(publisher_state, subscriptions) {
