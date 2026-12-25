@@ -429,7 +429,7 @@ fn decode_event_enrollment_parameter_type(
         16 => Ok(BacnetEventType::UnsignedOutOfRange),
         17 => Ok(BacnetEventType::ChangeOfCharacterString),
         3 => Ok(BacnetEventType::CommandFailure),
-        10 => Ok(BacnetEventType::BufferReady),
+        7 | 10 => Ok(BacnetEventType::BufferReady),
         11 => Ok(BacnetEventType::UnsignedRange),
         18 => Ok(BacnetEventType::ChangeOfStatusFlags),
         _ => Err(BacnetObjectCreateFailure {
@@ -483,7 +483,11 @@ fn decode_event_enrollment_event_parameters(
         .map_err(|_| invalid())?;
     let fields = match &root {
         BacnetCreatorNode::Constructed { tag_number, children }
-            if *tag_number == expected_choice => children.as_slice(),
+            if *tag_number == expected_choice
+                || (event_type == BacnetEventType::BufferReady && *tag_number == 7) =>
+        {
+            children.as_slice()
+        },
         _ => return Err(invalid()),
     };
     if event_type == BacnetEventType::ChangeOfLifeSafety {
@@ -6482,6 +6486,27 @@ mod tests {
         assert_eq!(
             decode_event_enrollment_parameter_type(&life_safety, 5),
             Ok(BacnetEventType::ChangeOfLifeSafety)
+        );
+        let deprecated_buffer_ready = initial(83, vec![
+            Value::OpeningTag(7),
+            Value::ContextPrimitive { tag_number: 0, bytes: vec![32] },
+            Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
+            Value::ClosingTag(7),
+        ]);
+        assert_eq!(
+            decode_event_enrollment_parameter_type(&deprecated_buffer_ready, 5),
+            Ok(BacnetEventType::BufferReady)
+        );
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &deprecated_buffer_ready,
+                BacnetEventType::BufferReady,
+                5,
+            ),
+            Ok(BacnetEventParameters::BufferReady {
+                notification_threshold: 32,
+                previous_notification_count: 7,
+            })
         );
         let buffer_ready = initial(83, vec![
             Value::OpeningTag(10),
