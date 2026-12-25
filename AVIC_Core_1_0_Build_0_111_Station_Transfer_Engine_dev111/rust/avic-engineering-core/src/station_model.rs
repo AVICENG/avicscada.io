@@ -1123,7 +1123,10 @@ pub fn validate_station_document(
             if class.device_instance > 4_194_302
                 || class.object_instance > 4_194_302
                 || class.ack_required_mask & !0x07 != 0
-                || class.priorities.iter().any(|priority| !(1..=16).contains(priority))
+                || class
+                    .priorities
+                    .iter()
+                    .any(|priority| !(1..=16).contains(priority))
                 || class.description.len() > 4096
                 || class.description.chars().any(char::is_control)
                 || class.recipients.len() > 256
@@ -1139,29 +1142,53 @@ pub fn validate_station_document(
                     class.object_instance,
                 ))
                 || !class.descriptor.is_object()
-                || class.descriptor.get("object_name").and_then(serde_json::Value::as_str)
+                || class
+                    .descriptor
+                    .get("object_name")
+                    .and_then(serde_json::Value::as_str)
                     != Some(class.name.as_str())
-                || class.descriptor.get("description").and_then(serde_json::Value::as_str)
+                || class
+                    .descriptor
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
                     != Some(class.description.as_str())
-                || class.descriptor.get("revision").and_then(serde_json::Value::as_u64)
+                || class
+                    .descriptor
+                    .get("revision")
+                    .and_then(serde_json::Value::as_u64)
                     != Some(class.revision)
                 || class.descriptor.get("priorities")
-                    != Some(&serde_json::to_value(class.priorities).unwrap_or(serde_json::Value::Null))
-                || class.descriptor.get("ack_required_mask").and_then(serde_json::Value::as_u64)
+                    != Some(
+                        &serde_json::to_value(class.priorities).unwrap_or(serde_json::Value::Null),
+                    )
+                || class
+                    .descriptor
+                    .get("ack_required_mask")
+                    .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(class.ack_required_mask))
                 || class.descriptor.get("recipients")
-                    != Some(&serde_json::to_value(&class.recipients).unwrap_or(serde_json::Value::Null))
+                    != Some(
+                        &serde_json::to_value(&class.recipients).unwrap_or(serde_json::Value::Null),
+                    )
                 || class.descriptor.get("folder_id")
-                    != Some(&serde_json::to_value(&class.folder_id).unwrap_or(serde_json::Value::Null))
-                || class.descriptor.get("component")
+                    != Some(
+                        &serde_json::to_value(&class.folder_id).unwrap_or(serde_json::Value::Null),
+                    )
+                || class
+                    .descriptor
+                    .get("component")
                     .and_then(|component| component.get("station_id"))
                     .and_then(serde_json::Value::as_str)
                     != Some(station.id.as_str())
-                || class.descriptor.get("component")
+                || class
+                    .descriptor
+                    .get("component")
                     .and_then(|component| component.get("component_id"))
                     .and_then(serde_json::Value::as_str)
                     != Some(class.id.as_str())
-                || class.descriptor.get("component")
+                || class
+                    .descriptor
+                    .get("component")
                     .and_then(|component| component.get("generation"))
                     .and_then(serde_json::Value::as_u64)
                     .is_none_or(|generation| generation == 0)
@@ -1212,43 +1239,76 @@ pub fn validate_station_document(
                 || enrollment.monitored_property.property_identifier
                     > crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER
                 || enrollment.event_enable_mask & !0x07 != 0
-                || enrollment.descriptor.get("event_detection_enable").and_then(serde_json::Value::as_bool).unwrap_or(false) != enrollment.event_detection_enable
-                || enrollment.descriptor.get("object_name").and_then(serde_json::Value::as_str)
+                || enrollment
+                    .descriptor
+                    .get("event_detection_enable")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+                    != enrollment.event_detection_enable
+                || enrollment
+                    .descriptor
+                    .get("object_name")
+                    .and_then(serde_json::Value::as_str)
                     != Some(enrollment.name.as_str())
-                || enrollment.descriptor.get("description").and_then(serde_json::Value::as_str)
+                || enrollment
+                    .descriptor
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
                     != Some(enrollment.description.as_str())
-                || enrollment.descriptor.get("revision").and_then(serde_json::Value::as_u64)
+                || enrollment
+                    .descriptor
+                    .get("revision")
+                    .and_then(serde_json::Value::as_u64)
                     != Some(enrollment.revision)
                 || enrollment.descriptor.get("folder_id")
-                    != Some(&serde_json::to_value(&enrollment.folder_id).unwrap_or(serde_json::Value::Null))
-                || enrollment.descriptor.get("component")
+                    != Some(
+                        &serde_json::to_value(&enrollment.folder_id)
+                            .unwrap_or(serde_json::Value::Null),
+                    )
+                || enrollment
+                    .descriptor
+                    .get("component")
                     .and_then(|component| component.get("station_id"))
                     .and_then(serde_json::Value::as_str)
                     != Some(station.id.as_str())
-                || enrollment.descriptor.get("component")
+                || enrollment
+                    .descriptor
+                    .get("component")
                     .and_then(|component| component.get("component_id"))
                     .and_then(serde_json::Value::as_str)
                     != Some(enrollment.id.as_str())
-                || enrollment.descriptor.get("component")
+                || enrollment
+                    .descriptor
+                    .get("component")
                     .and_then(|component| component.get("generation"))
                     .and_then(serde_json::Value::as_u64)
                     .is_none_or(|generation| generation == 0)
                 || enrollment.descriptor.get("monitored_object")
-                    != serde_json::to_value(enrollment.monitored_object).ok().as_ref()
+                    != serde_json::to_value(enrollment.monitored_object)
+                        .ok()
+                        .as_ref()
                 || enrollment.descriptor.get("monitored_property")
-                    != serde_json::to_value(enrollment.monitored_property).ok().as_ref()
+                    != serde_json::to_value(enrollment.monitored_property)
+                        .ok()
+                        .as_ref()
                 || enrollment.descriptor.get("event_type")
                     != serde_json::to_value(enrollment.event_type).ok().as_ref()
                 || enrollment.descriptor.get("event_parameters")
                     != Some(&enrollment.event_parameters)
-                || enrollment.descriptor.get("event_enable_mask")
+                || enrollment
+                    .descriptor
+                    .get("event_enable_mask")
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(enrollment.event_enable_mask))
-                || enrollment.descriptor.get("notification_class")
+                || enrollment
+                    .descriptor
+                    .get("notification_class")
                     .and_then(|class| class.get("instance"))
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(enrollment.notification_class_instance))
-                || enrollment.descriptor.get("notification_class")
+                || enrollment
+                    .descriptor
+                    .get("notification_class")
                     .and_then(|class| class.get("object_type"))
                     .and_then(serde_json::Value::as_u64)
                     != Some(15)
@@ -2064,10 +2124,9 @@ mod tests {
         validate_station_document(&document).unwrap();
 
         let mut invalid_class_priority_low = document.clone();
-        invalid_class_priority_low.stations[0].bacnet_notification_classes[0]
-            .priorities[0] = 0;
-        invalid_class_priority_low.stations[0].bacnet_notification_classes[0]
-            .descriptor["priorities"] = serde_json::json!([0, 2, 3]);
+        invalid_class_priority_low.stations[0].bacnet_notification_classes[0].priorities[0] = 0;
+        invalid_class_priority_low.stations[0].bacnet_notification_classes[0].descriptor
+            ["priorities"] = serde_json::json!([0, 2, 3]);
         assert!(matches!(
             validate_station_document(&invalid_class_priority_low),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2075,10 +2134,9 @@ mod tests {
         ));
 
         let mut invalid_class_priority_high = document.clone();
-        invalid_class_priority_high.stations[0].bacnet_notification_classes[0]
-            .priorities[1] = 17;
-        invalid_class_priority_high.stations[0].bacnet_notification_classes[0]
-            .descriptor["priorities"] = serde_json::json!([1, 17, 3]);
+        invalid_class_priority_high.stations[0].bacnet_notification_classes[0].priorities[1] = 17;
+        invalid_class_priority_high.stations[0].bacnet_notification_classes[0].descriptor
+            ["priorities"] = serde_json::json!([1, 17, 3]);
         assert!(matches!(
             validate_station_document(&invalid_class_priority_high),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2086,8 +2144,8 @@ mod tests {
         ));
 
         let mut mismatched_class_descriptor = document.clone();
-        mismatched_class_descriptor.stations[0].bacnet_notification_classes[0]
-            .descriptor["ack_required_mask"] = serde_json::json!(0);
+        mismatched_class_descriptor.stations[0].bacnet_notification_classes[0].descriptor
+            ["ack_required_mask"] = serde_json::json!(0);
         assert!(matches!(
             validate_station_document(&mismatched_class_descriptor),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2095,8 +2153,8 @@ mod tests {
         ));
 
         let mut foreign_class_component = document.clone();
-        foreign_class_component.stations[0].bacnet_notification_classes[0]
-            .descriptor["component"]["station_id"] = serde_json::json!("another-station");
+        foreign_class_component.stations[0].bacnet_notification_classes[0].descriptor
+            ["component"]["station_id"] = serde_json::json!("another-station");
         assert!(matches!(
             validate_station_document(&foreign_class_component),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2247,8 +2305,8 @@ mod tests {
 
         let mut invalid_property_reference = document.clone();
         invalid_property_reference.stations[0].bacnet_event_enrollments[0]
-            .monitored_property.property_identifier =
-            crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER + 1;
+            .monitored_property
+            .property_identifier = crate::bacnet_server_events::BACNET_MAX_PROPERTY_IDENTIFIER + 1;
         assert!(matches!(
             validate_station_document(&invalid_property_reference),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2257,8 +2315,8 @@ mod tests {
 
         let mut invalid_monitored_object_type = document.clone();
         invalid_monitored_object_type.stations[0].bacnet_event_enrollments[0]
-            .monitored_object.object_type =
-            crate::bacnet_server_events::BACNET_MAX_OBJECT_TYPE + 1;
+            .monitored_object
+            .object_type = crate::bacnet_server_events::BACNET_MAX_OBJECT_TYPE + 1;
         assert!(matches!(
             validate_station_document(&invalid_monitored_object_type),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2269,7 +2327,8 @@ mod tests {
         // Station Point's BACnet ProxyExt binding.
         let mut unresolved_reference = document.clone();
         unresolved_reference.stations[0].bacnet_event_enrollments[0]
-            .monitored_property.property_identifier = 111;
+            .monitored_property
+            .property_identifier = 111;
         assert!(matches!(
             validate_station_document(&unresolved_reference),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2280,15 +2339,18 @@ mod tests {
         missing_descriptor_detection_enable.stations[0].bacnet_event_enrollments[0]
             .event_detection_enable = false;
         missing_descriptor_detection_enable.stations[0].bacnet_event_enrollments[0]
-            .descriptor.as_object_mut().unwrap().remove("event_detection_enable");
+            .descriptor
+            .as_object_mut()
+            .unwrap()
+            .remove("event_detection_enable");
         // Legacy Station snapshots predate property 353 in the typed
         // descriptor. Serde defaults it to false; preserve that migration
         // behavior while still rejecting a present, conflicting value.
         validate_station_document(&missing_descriptor_detection_enable).unwrap();
 
         let mut mismatched_descriptor_detection_enable = document.clone();
-        mismatched_descriptor_detection_enable.stations[0].bacnet_event_enrollments[0]
-            .descriptor["event_detection_enable"] = serde_json::json!(false);
+        mismatched_descriptor_detection_enable.stations[0].bacnet_event_enrollments[0].descriptor
+            ["event_detection_enable"] = serde_json::json!(false);
         assert!(matches!(
             validate_station_document(&mismatched_descriptor_detection_enable),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2296,8 +2358,8 @@ mod tests {
         ));
 
         let mut mismatched_descriptor_event_enable = document.clone();
-        mismatched_descriptor_event_enable.stations[0].bacnet_event_enrollments[0]
-            .descriptor["event_enable_mask"] = serde_json::json!(0);
+        mismatched_descriptor_event_enable.stations[0].bacnet_event_enrollments[0].descriptor
+            ["event_enable_mask"] = serde_json::json!(0);
         assert!(matches!(
             validate_station_document(&mismatched_descriptor_event_enable),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2314,8 +2376,8 @@ mod tests {
         ));
 
         let mut mismatched_descriptor_component = document.clone();
-        mismatched_descriptor_component.stations[0].bacnet_event_enrollments[0]
-            .descriptor["component"]["station_id"] = serde_json::json!("another-station");
+        mismatched_descriptor_component.stations[0].bacnet_event_enrollments[0].descriptor
+            ["component"]["station_id"] = serde_json::json!("another-station");
         assert!(matches!(
             validate_station_document(&mismatched_descriptor_component),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2323,8 +2385,8 @@ mod tests {
         ));
 
         let mut mismatched_descriptor_name = document.clone();
-        mismatched_descriptor_name.stations[0].bacnet_event_enrollments[0]
-            .descriptor["object_name"] = serde_json::json!("Different Event");
+        mismatched_descriptor_name.stations[0].bacnet_event_enrollments[0].descriptor
+            ["object_name"] = serde_json::json!("Different Event");
         assert!(matches!(
             validate_station_document(&mismatched_descriptor_name),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2332,8 +2394,8 @@ mod tests {
         ));
 
         let mut mismatched_descriptor_revision = document.clone();
-        mismatched_descriptor_revision.stations[0].bacnet_event_enrollments[0]
-            .descriptor["revision"] = serde_json::json!(2);
+        mismatched_descriptor_revision.stations[0].bacnet_event_enrollments[0].descriptor
+            ["revision"] = serde_json::json!(2);
         assert!(matches!(
             validate_station_document(&mismatched_descriptor_revision),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2341,8 +2403,8 @@ mod tests {
         ));
 
         let mut mismatched_descriptor_reference = document.clone();
-        mismatched_descriptor_reference.stations[0].bacnet_event_enrollments[0]
-            .descriptor["monitored_property"]["property_identifier"] = serde_json::json!(111);
+        mismatched_descriptor_reference.stations[0].bacnet_event_enrollments[0].descriptor
+            ["monitored_property"]["property_identifier"] = serde_json::json!(111);
         assert!(matches!(
             validate_station_document(&mismatched_descriptor_reference),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2350,8 +2412,8 @@ mod tests {
         ));
 
         let mut mismatched_descriptor_event = document.clone();
-        mismatched_descriptor_event.stations[0].bacnet_event_enrollments[0]
-            .descriptor["notify_type"] = serde_json::json!("ack_notification");
+        mismatched_descriptor_event.stations[0].bacnet_event_enrollments[0].descriptor
+            ["notify_type"] = serde_json::json!("ack_notification");
         assert!(matches!(
             validate_station_document(&mismatched_descriptor_event),
             Err(StationModelError::InvalidBacnetServerObject(id))
@@ -2361,8 +2423,7 @@ mod tests {
         // A matching BACnet address on a point owned by another Station
         // Device/Driver must not satisfy Niagara Object_Property_Reference.
         let mut wrong_owner = document.clone();
-        if let PointOwner::Physical { device_id, .. } =
-            &mut wrong_owner.stations[0].points[0].owner
+        if let PointOwner::Physical { device_id, .. } = &mut wrong_owner.stations[0].points[0].owner
         {
             *device_id = "different-device".into();
         }
@@ -2375,8 +2436,8 @@ mod tests {
         // The compact Station projection and retained Niagara descriptor must
         // agree on Event_Detection_Enable (property 353).
         let mut inconsistent = document.clone();
-        inconsistent.stations[0].bacnet_event_enrollments[0]
-            .descriptor["event_detection_enable"] = serde_json::json!(false);
+        inconsistent.stations[0].bacnet_event_enrollments[0].descriptor["event_detection_enable"] =
+            serde_json::json!(false);
         assert!(matches!(
             validate_station_document(&inconsistent),
             Err(StationModelError::InvalidBacnetServerObject(id))
