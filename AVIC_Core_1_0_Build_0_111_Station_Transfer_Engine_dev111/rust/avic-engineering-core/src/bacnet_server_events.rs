@@ -218,6 +218,11 @@ pub enum BacnetEventParameters {
         time_delay_seconds: u32,
         feedback_property_reference: BacnetEventDeviceObjectPropertyReference,
     },
+    /// Niagara Event_Parameter CHOICE 10: BufferReady.
+    BufferReady {
+        notification_threshold: u32,
+        previous_notification_count: u32,
+    },
     ChangeOfValue {
         /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
         /// Older Station snapshots omitted this field and default to zero.
@@ -283,6 +288,10 @@ pub enum BacnetEventParameters {
 impl BacnetEventParameters {
     pub fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
         let valid = match (event_type, self) {
+            (
+                BacnetEventType::BufferReady,
+                Self::BufferReady { .. },
+            ) => true,
             (
                 BacnetEventType::CommandFailure,
                 Self::CommandFailure {
@@ -439,10 +448,7 @@ impl BacnetEventParameters {
                     && *high_diff_limit >= 0.0
                     && *deadband >= 0.0
             }
-            (
-                BacnetEventType::BufferReady | BacnetEventType::AccessEvent,
-                Self::None,
-            ) => true,
+            (BacnetEventType::AccessEvent, Self::None) => true,
             _ => false,
         };
         if valid {
