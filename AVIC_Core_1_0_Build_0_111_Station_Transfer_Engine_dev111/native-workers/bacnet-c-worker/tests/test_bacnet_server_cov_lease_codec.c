@@ -130,13 +130,14 @@ static void test_station_lease_to_mstp_slave_cov_notification(void)
 {
     json_t *lease = parse(
         "{\\"delivery_id\\":46,\\"candidate\\":{"
-        "\\"subscriber\\":{\\"address\\":\\"mstp://2001/200\\",\\"port\\":0,\\"process_id\\":80},"
-        "\\"monitored_object\\":{\\"object_type\\":0,\\"instance\\":15},"
-        "\\"monitored_property\\":{\\"property_id\\":85,\\"array_index\\":null},"
-        "\\"confirmed_notifications\\":true,"
-        "\\"time_remaining_seconds\\":30,"
-        "\\"source_revision\\":12,"
-        "\\"value\\":{\\"Real\\":24.5}}}");
+        "{\"delivery_id\":46,\"candidate\":{"
+        "\"subscriber\":{\"address\":\"mstp://2001/200\",\"port\":0,\"process_id\":80},"
+        "\"monitored_object\":{\"object_type\":0,\"instance\":15},"
+        "\"monitored_property\":{\"property_id\":85,\"array_index\":null},"
+        "\"confirmed_notifications\":true,"
+        "\"time_remaining_seconds\":30,"
+        "\"source_revision\":12,"
+        "\"value\":{\"Real\":24.5}}}");
     BACNET_ADDRESS destination;
     BACNET_COV_DATA notification;
     BACNET_PROPERTY_VALUE property_value;
