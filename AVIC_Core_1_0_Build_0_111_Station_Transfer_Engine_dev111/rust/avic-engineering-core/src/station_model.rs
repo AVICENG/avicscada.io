@@ -1235,14 +1235,24 @@ pub fn validate_station_document(
                 // to an actual Station Point/ProxyExt, not merely a syntactically
                 // valid remote BACnet object identifier.
                 || !station.points.iter().any(|point| {
-                    point.bacnet_proxy.as_ref().is_some_and(|proxy| {
-                        proxy.device_instance == enrollment.device_instance
-                            && proxy.object_type == enrollment.monitored_object.object_type
-                            && proxy.object_instance == enrollment.monitored_object.instance
-                            && proxy.property_id
-                                == enrollment.monitored_property.property_identifier
-                            && proxy.array_index == enrollment.monitored_property.array_index
-                    })
+                    let belongs_to_enrollment_device = matches!(
+                        &point.owner,
+                        PointOwner::Physical {
+                            driver_id,
+                            device_id,
+                            ..
+                        } if driver_id == &enrollment.driver_id
+                            && device_id == &enrollment.device_id
+                    );
+                    belongs_to_enrollment_device
+                        && point.bacnet_proxy.as_ref().is_some_and(|proxy| {
+                            proxy.device_instance == enrollment.device_instance
+                                && proxy.object_type == enrollment.monitored_object.object_type
+                                && proxy.object_instance == enrollment.monitored_object.instance
+                                && proxy.property_id
+                                    == enrollment.monitored_property.property_identifier
+                                && proxy.array_index == enrollment.monitored_property.array_index
+                        })
                 })
             {
                 return Err(StationModelError::InvalidBacnetServerObject(
@@ -2098,6 +2108,20 @@ mod tests {
             .monitored_property.property_identifier = 111;
         assert!(matches!(
             validate_station_document(&unresolved_reference),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event_enrollment_3"
+        ));
+
+        // A matching BACnet address on a point owned by another Station
+        // Device/Driver must not satisfy Niagara Object_Property_Reference.
+        let mut wrong_owner = document.clone();
+        if let PointOwner::Physical { device_id, .. } =
+            &mut wrong_owner.stations[0].points[0].owner
+        {
+            *device_id = "different-device".into();
+        }
+        assert!(matches!(
+            validate_station_document(&wrong_owner),
             Err(StationModelError::InvalidBacnetServerObject(id))
                 if id == "event_enrollment_3"
         ));
