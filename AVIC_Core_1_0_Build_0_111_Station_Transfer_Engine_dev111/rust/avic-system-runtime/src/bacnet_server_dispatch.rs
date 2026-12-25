@@ -1889,6 +1889,22 @@ impl BacnetServerRuntimeDispatcher {
                 let mut notification_recipients = Vec::new();
                 let mut calendar_date_list = Vec::new();
                 let mut event_type = None;
+                if request.object_type == 9 {
+                    for (index, value) in decoded.iter().enumerate() {
+                        if value.property_id == 37 {
+                            let element_number =
+                                u32::try_from(index + 1).unwrap_or(u32::MAX);
+                            if event_type.replace(
+                                decode_event_enrollment_event_type(value, element_number)?,
+                            ).is_some() {
+                                return Err(BacnetObjectCreateFailure {
+                                    error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                                    first_failed_element_number: element_number,
+                                });
+                            }
+                        }
+                    }
+                }
                 let mut event_parameters = None;
                 let mut monitored_reference = None;
                 let mut notification_class = None;
@@ -1969,16 +1985,7 @@ impl BacnetServerRuntimeDispatcher {
                             notification_recipients =
                                 decode_notification_class_recipients(value, element_number)?;
                         }
-                        37 if request.object_type == 9 => {
-                            if event_type.replace(
-                                decode_event_enrollment_event_type(value, element_number)?,
-                            ).is_some() {
-                                return Err(BacnetObjectCreateFailure {
-                                    error: descriptor_error,
-                                    first_failed_element_number: element_number,
-                                });
-                            }
-                        }
+                        37 if request.object_type == 9 => {}
                         83 if request.object_type == 9 => {
                             let Some(kind) = event_type else {
                                 return Err(BacnetObjectCreateFailure {
