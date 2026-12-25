@@ -1247,7 +1247,7 @@ mod tests {
 
     #[test]
     fn event_enrollment_keeps_detection_and_notification_gates_independent() {
-        let mut descriptor = event_enrollment(12);
+        let mut descriptor = enrollment(12, 3);
         descriptor.event_detection_enable = false;
         descriptor.event_enable_mask = BacnetEventTransition::ToFault.mask();
 
