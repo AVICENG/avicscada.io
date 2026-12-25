@@ -166,6 +166,10 @@ pub enum BacnetNotifyType {
 pub enum BacnetEventParameters {
     None,
     ChangeOfValue {
+        /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
+        /// Older Station snapshots omitted this field and default to zero.
+        #[serde(default)]
+        time_delay_seconds: u32,
         increment: f64,
     },
     ChangeOfState {
@@ -190,7 +194,7 @@ pub enum BacnetEventParameters {
 impl BacnetEventParameters {
     pub fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
         let valid = match (event_type, self) {
-            (BacnetEventType::ChangeOfValue, Self::ChangeOfValue { increment }) => {
+            (BacnetEventType::ChangeOfValue, Self::ChangeOfValue { increment, .. }) => {
                 increment.is_finite() && *increment >= 0.0
             }
             (BacnetEventType::ChangeOfState, Self::ChangeOfState { monitored_states }) => {
