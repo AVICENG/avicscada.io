@@ -11,6 +11,14 @@ import { chromium } from "playwright";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "..");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitForCondition(predicate, message, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await delay(20);
+  }
+  throw new Error(message);
+}
 async function loginAndOpenProject(page, projectId) {
   await page.locator("#login-username").fill("test-engineer");
   await page.locator("#login-password").fill("test-password");
@@ -566,7 +574,7 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
     await expand("Applications");
     await expand("Simulation App");
     await expand("Modbus Simulator Station");
-    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Runtime snapshot получен"));
+    await waitForCondition(() => runtimeReads === 1, "Selecting a Station must request its Runtime snapshot");
     assert.equal(runtimeReads, 1, "selecting a Station must load its Runtime snapshot automatically");
     await expand("Networks");
     await expand("Modbus TCP Network");
@@ -630,7 +638,11 @@ async function expectText(locator, pattern) {
 
 
 test("BACnet Device Manager reuses the authenticated Rust discovery inbox route", async () => {
-  const networkId = "application/app-1/station/station-1/networks/network/network-1";
+  const applicationId = "application/app-1";
+  const stationId = `${applicationId}/station/station-1`;
+  const networksFolderId = `${stationId}/networks`;
+  const networkId = `${networksFolderId}/network/network-1`;
+  const applicationsFolderId = "project/site-a/applications";
   const manager = {
     node_id: networkId + "/manager/bacnet-device-manager",
     parent_id: networkId,
@@ -672,24 +684,31 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     }
     if (url.pathname === "/api/v1/projects/site-a/tree/children") {
       const parentId = url.searchParams.get("parent_id");
+      let nodes = [];
       if (parentId === "project/site-a") {
-        send(200, { parent_id: parentId, offset: 0, limit: 100, total: 1, nodes: [manager] });
+        nodes = [{ node_id: applicationsFolderId, parent_id: parentId, kind: "applications_folder", display_name: "Applications", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === applicationsFolderId) {
+        nodes = [{ node_id: applicationId, parent_id: applicationsFolderId, kind: "application", display_name: "Application", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === applicationId) {
+        nodes = [{ node_id: stationId, parent_id: applicationId, kind: "station", display_name: "Station", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === stationId) {
+        nodes = [{ node_id: networksFolderId, parent_id: stationId, kind: "networks_folder", display_name: "Networks", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === networksFolderId) {
+        nodes = [{ node_id: networkId, parent_id: networksFolderId, kind: "network", display_name: "BACnet Network", has_children: true, object_revision: 2, project_revision: 7, config_state: "configured", capabilities: ["select", "inspect", "open"] }];
       } else if (parentId === networkId) {
-        send(200, {
-          parent_id: parentId, offset: 0, limit: 100, total: 1,
-          nodes: [{
-            node_id: networkId + "/driver/bacnet-1",
-            parent_id: networkId,
-            kind: "driver_instance",
-            display_name: "BACnet/IP",
-            has_children: false,
-            object_revision: 2,
-            project_revision: 7,
-            config_state: "configured",
-            capabilities: ["select", "inspect", "open"],
-          }],
-        });
-      } else send(200, { parent_id: parentId, offset: 0, limit: 100, total: 0, nodes: [] });
+        nodes = [manager, {
+          node_id: networkId + "/driver/bacnet-1",
+          parent_id: networkId,
+          kind: "driver_instance",
+          display_name: "BACnet/IP",
+          has_children: false,
+          object_revision: 2,
+          project_revision: 7,
+          config_state: "configured",
+          capabilities: ["select", "inspect", "open"],
+        }];
+      }
+      send(200, { parent_id: parentId, offset: 0, limit: 100, total: nodes.length, nodes });
       return;
     }
     if (url.pathname === "/api/v1/projects/site-a/applications/app-1/stations/station-1/networks/network-1/drivers/bacnet-1") {
