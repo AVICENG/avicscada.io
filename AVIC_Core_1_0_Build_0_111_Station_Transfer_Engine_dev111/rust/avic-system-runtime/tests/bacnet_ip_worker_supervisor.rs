@@ -498,7 +498,8 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             length
         );
         assert_eq!(response[4], 0x01);
-        response[6..length].to_vec()
+        let apdu_offset = confirmed_apdu_offset(&response, length);
+        response[apdu_offset..length].to_vec()
     }
 
     fn read_present_value(client: &UdpSocket, target: SocketAddr, invoke_id: u8) -> f32 {

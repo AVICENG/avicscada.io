@@ -103,7 +103,6 @@ fn required_value(name: &str) -> Result<String, Box<dyn Error>> {
     Ok(value)
 }
 
-
 fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     let value = env::var_os(name).ok_or_else(|| {
         IoError::new(
