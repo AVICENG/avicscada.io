@@ -1136,6 +1136,32 @@ pub fn validate_station_document(
                     class.object_instance,
                 ))
                 || !class.descriptor.is_object()
+                || class.descriptor.get("object_name").and_then(serde_json::Value::as_str)
+                    != Some(class.name.as_str())
+                || class.descriptor.get("description").and_then(serde_json::Value::as_str)
+                    != Some(class.description.as_str())
+                || class.descriptor.get("revision").and_then(serde_json::Value::as_u64)
+                    != Some(class.revision)
+                || class.descriptor.get("priorities")
+                    != Some(&serde_json::to_value(class.priorities).unwrap_or(serde_json::Value::Null))
+                || class.descriptor.get("ack_required_mask").and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(class.ack_required_mask))
+                || class.descriptor.get("recipients")
+                    != Some(&serde_json::to_value(&class.recipients).unwrap_or(serde_json::Value::Null))
+                || class.descriptor.get("folder_id")
+                    != Some(&serde_json::to_value(&class.folder_id).unwrap_or(serde_json::Value::Null))
+                || class.descriptor.get("component")
+                    .and_then(|component| component.get("station_id"))
+                    .and_then(serde_json::Value::as_str)
+                    != Some(station.id.as_str())
+                || class.descriptor.get("component")
+                    .and_then(|component| component.get("component_id"))
+                    .and_then(serde_json::Value::as_str)
+                    != Some(class.id.as_str())
+                || class.descriptor.get("component")
+                    .and_then(|component| component.get("generation"))
+                    .and_then(serde_json::Value::as_u64)
+                    .is_none_or(|generation| generation == 0)
                 || serde_json::to_vec(&class.descriptor)
                     .map_or(true, |bytes| bytes.len() > 1_048_576)
             {
@@ -2058,9 +2084,38 @@ mod tests {
                 folder_id: None,
                 descriptor: serde_json::json!({
                     "id": {"object_type": 15, "instance": 7},
-                    "object_name": "Plant Alarms"
+                    "object_name": "Plant Alarms",
+                    "description": "Alarm class",
+                    "revision": 1,
+                    "priorities": [1, 2, 3],
+                    "ack_required_mask": 7,
+                    "recipients": [],
+                    "folder_id": null,
+                    "component": {
+                        "station_id": "station-a",
+                        "component_id": "notification_class_7",
+                        "generation": 1
+                    }
                 }),
             });
+        let mut mismatched_class_descriptor = document.clone();
+        mismatched_class_descriptor.stations[0].bacnet_notification_classes[0]
+            .descriptor["ack_required_mask"] = serde_json::json!(0);
+        assert!(matches!(
+            validate_station_document(&mismatched_class_descriptor),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "notification_class_7"
+        ));
+
+        let mut foreign_class_component = document.clone();
+        foreign_class_component.stations[0].bacnet_notification_classes[0]
+            .descriptor["component"]["station_id"] = serde_json::json!("another-station");
+        assert!(matches!(
+            validate_station_document(&foreign_class_component),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "notification_class_7"
+        ));
+
         station
             .bacnet_event_enrollments
             .push(BacnetEventEnrollment {
