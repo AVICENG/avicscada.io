@@ -166,7 +166,7 @@ pub enum BacnetNotifyType {
 }
 
 /// A BACnet PropertyStates CHOICE value carried by Niagara ChangeOfState.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum BacnetEventPropertyStateValue {
     Boolean(bool),
@@ -242,7 +242,11 @@ impl BacnetEventParameters {
                         == monitored_states.len();
                 let typed_valid = !property_states.is_empty()
                     && property_states.len() <= MAX_STATE_VALUES
-                    && property_states.iter().map(|state| state.choice).collect::<BTreeSet<_>>().len()
+                    && property_states
+                        .iter()
+                        .map(|state| (state.choice, state.value.clone()))
+                        .collect::<BTreeSet<_>>()
+                        .len()
                         == property_states.len()
                     && property_states.iter().all(|state| match (&state.choice, &state.value) {
                         (0, BacnetEventPropertyStateValue::Boolean(_)) => true,
