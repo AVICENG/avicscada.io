@@ -138,7 +138,7 @@ typedef struct {
     int started;
 } mstp_runtime_port_t;
 
-#define AVIC_BACNET_WORKER_MAX_MSTP_PORTS (AVIC_BACNET_MAX_NETWORK_PORTS - 1u)
+#define AVIC_BACNET_WORKER_MAX_MSTP_PORTS AVIC_BACNET_MAX_NETWORK_PORTS
 
 typedef struct {
     char installation_id[129], project_id[129], station_id[129];
@@ -181,6 +181,16 @@ static int worker_age_router_table(worker_t *worker)
 uint16_t avic_bacnet_worker_active_receive_network(void)
 {
     return active_receive_network;
+}
+
+static void worker_datalink_maintenance_timer(void)
+{
+    /* The BACnet/IP datalink owns UDP maintenance; MS/TP sessions are
+     * advanced by their per-port pollers and do not require an IP socket. */
+    if (active_network_worker == NULL ||
+        active_network_worker->ip_datalink_started) {
+        datalink_maintenance_timer(1u);
+    }
 }
 
 static void worker_disable_faulted_mstp_port(
@@ -1720,7 +1730,7 @@ static int read_object_property_raw(
                 (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -2050,7 +2060,7 @@ static json_t *read_object_values_rpm_group(
                 (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -2776,7 +2786,7 @@ static json_t *do_who_has(
         avic_bacnet_cov_transport_tick();
         maintenance_ms += delta_ms;
         while (maintenance_ms >= 1000u) {
-            datalink_maintenance_timer(1u);
+            worker_datalink_maintenance_timer();
             maintenance_ms -= 1000u;
         }
         previous_ms = now_ms;
@@ -2959,7 +2969,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         avic_bacnet_cov_transport_tick();
         maintenance_ms += delta_ms;
         while (maintenance_ms >= 1000u) {
-            datalink_maintenance_timer(1u);
+            worker_datalink_maintenance_timer();
             maintenance_ms -= 1000u;
         }
         previous_ms = now_ms;
@@ -4241,7 +4251,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
                 (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -5316,7 +5326,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
             tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -5902,7 +5912,7 @@ static int change_device_id_probe(
             (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
         maintenance_ms += delta_ms;
         while (maintenance_ms >= 1000u) {
-            datalink_maintenance_timer(1u);
+            worker_datalink_maintenance_timer();
             maintenance_ms -= 1000u;
         }
         previous_ms = now_ms;
@@ -5991,7 +6001,7 @@ static int change_device_id_write(
                 (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -6868,7 +6878,7 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
                 w->router_entry_lifetime_ms != 0u ?
                     w->router_entry_lifetime_ms :
                     AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
-            datalink_maintenance_timer(1u);
+            worker_datalink_maintenance_timer();
         }
         /* DCC duration is a Station-issued mirror and continues while the
          * Worker is stopped, so a finite disable cannot become permanent. */
