@@ -23,6 +23,24 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+fn confirmed_apdu_offset(packet: &[u8], packet_len: usize) -> usize {
+    assert!(packet_len >= 6, "BACnet/IP packet must contain BVLC and NPDU headers");
+    assert_eq!(packet[4], 0x01, "BACnet NPDU version");
+    let control = packet[5];
+    assert_eq!(control & 0xc0, 0, "unicast NPDU must not carry DNET or network-message flags");
+    assert_eq!(control & 0x03, 0, "reserved NPDU control bits");
+    let mut offset = 6usize;
+    if control & 0x20 != 0 {
+        assert!(packet_len >= offset + 3, "SNET/SLEN source specifier is truncated");
+        let source_network = u16::from_be_bytes([packet[offset], packet[offset + 1]]);
+        let source_length = packet[offset + 2] as usize;
+        assert_eq!(source_network, 1, "Station source network identity");
+        assert_eq!(source_length, 6, "BACnet/IP source MAC is IPv4 plus UDP port");
+        assert!(packet_len >= offset + 3 + source_length, "SADR source address is truncated");
+        offset += 3 + source_length;
+    }
+    offset
+}
 fn host_request(operation: &str, payload: Value, request_id: &str) -> HostControlRequest {
     let bytes = serde_json::to_vec(&json!({
         "contract": HOST_CONTROL_CONTRACT,
@@ -913,17 +931,9 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         u16::from_be_bytes([packet[2], packet[3]]) as usize,
         packet_len
     );
-    assert_eq!(packet[4], 0x01, "BACnet NPDU version");
-    assert_eq!(
-        packet[5] & 0xc0,
-        0,
-        "unicast NPDU must not carry DNET/SNET routing fields"
-    );
-    assert_eq!(packet[5] & 0x03, 0, "reserved NPDU control bits");
-    let apdu_offset = 6;
+    let apdu_offset = confirmed_apdu_offset(&packet, packet_len);
     assert_eq!(packet[apdu_offset] & 0xf0, 0x00, "Confirmed Request APDU");
     let invoke_id = packet[apdu_offset + 2];
-    eprintln!("COV UDP confirmed packet ({} bytes): {:02x?}", packet_len, &packet[..packet_len]);
     let service_choice = packet[apdu_offset + 3];
     assert_eq!(
         service_choice, 1,
@@ -1615,21 +1625,13 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         u16::from_be_bytes([packet[2], packet[3]]) as usize,
         packet_len
     );
-    assert_eq!(packet[4], 0x01, "BACnet NPDU version");
-    assert_eq!(
-        packet[5] & 0xc0,
-        0,
-        "unicast NPDU must not carry DNET/SNET routing fields"
-    );
-    assert_eq!(packet[5] & 0x03, 0, "reserved NPDU control bits");
-    let apdu_offset = 6;
+    let apdu_offset = confirmed_apdu_offset(&packet, packet_len);
     assert_eq!(packet[apdu_offset] & 0xf0, 0x00, "Confirmed Request APDU");
     assert_ne!(
         packet[apdu_offset + 2],
         0,
         "Confirmed COV Notification must carry a nonzero Invoke-ID"
     );
-    eprintln!("COV crash-recovery packet ({} bytes): {:02x?}", packet_len, &packet[..packet_len]);
     assert_eq!(
         packet[apdu_offset + 3],
         1,
