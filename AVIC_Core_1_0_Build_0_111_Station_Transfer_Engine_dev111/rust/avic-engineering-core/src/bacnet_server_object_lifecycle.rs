@@ -1454,6 +1454,7 @@ mod tests {
                 instance: class_instance,
             },
             notify_type: BacnetNotifyType::Alarm,
+            event_detection_enable: true,
             event_enable_mask: 0x07,
             folder_id: None,
             revision: 1,
