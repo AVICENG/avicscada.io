@@ -5887,6 +5887,13 @@ pub(crate) fn dispatch_bacnet_poll_list(
         .iter()
         .map(|entry| entry.point_id.clone())
         .collect::<Vec<_>>();
+    // A PollList is a set of distinct Station Points. Reject duplicates before
+    // resolving Artifact bindings or issuing network I/O; otherwise one Point
+    // could be read twice and make the response cease to be a bijection.
+    let unique_point_ids = point_ids.iter().collect::<std::collections::BTreeSet<_>>();
+    if unique_point_ids.len() != point_ids.len() {
+        return Err("bacnet_poll_list_duplicate_point");
+    }
     let Some((installation_id, project_id, station_id, driver_instance_id, driver_id, items)) =
         table.resolve_bacnet_poll_target(u64::from(list.device_instance), &point_ids)?
     else {
