@@ -1968,7 +1968,6 @@ int avic_bacnet_network_layer_send_local_broadcast_all_ports(
     unsigned apdu_length)
 {
     uint8_t packet[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
-    const BACNET_ADDRESS *source_address;
     int header_length;
     uint16_t packet_length;
     unsigned sent = 0u;
@@ -1976,12 +1975,10 @@ int avic_bacnet_network_layer_send_local_broadcast_all_ports(
         (apdu_length != 0u && apdu == NULL) ||
         apdu_length > sizeof(packet) - 16u)
         return 0;
-    source_address = layer->local_source_address_set != 0u ?
-        &layer->local_source_address : NULL;
-    if (source_address != NULL &&
-        find_port(layer, source_address->net) == NULL)
-        return 0;
-    header_length = npdu_encode_pdu(packet, NULL, source_address, npdu_data);
+    /* This is a Station-originated local broadcast on each enabled link.
+     * SNET/SADR identify a routed source, not the local source identity of
+     * whichever port happens to be configured as the Station default. */
+    header_length = npdu_encode_pdu(packet, NULL, NULL, npdu_data);
     if (header_length <= 0 ||
         (unsigned)header_length + apdu_length > sizeof(packet))
         return 0;
