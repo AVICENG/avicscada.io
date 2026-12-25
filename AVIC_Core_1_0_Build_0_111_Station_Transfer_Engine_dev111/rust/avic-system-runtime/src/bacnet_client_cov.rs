@@ -533,17 +533,17 @@ impl CovRegistry {
         generation: u64,
         epoch: u64,
     ) -> Vec<CovCommand> {
-        let expired: Vec<(u8, u64, u64)> = self
+        let expired: Vec<(u8, u64, u64, CovKey)> = self
             .pending
             .iter()
             .filter_map(|(id, p)| {
                 (p.key.driver_instance_id == driver_instance_id && p.deadline_ms <= now)
-                    .then_some((*id, p.generation, p.epoch))
+                    .then_some((*id, p.generation, p.epoch, p.key.clone()))
             })
             .collect();
         // Expire against the request's own fence so stale pending IDs are released;
         // fail() updates a snapshot only if it still carries that same fence.
-        for (id, request_generation, request_epoch) in expired {
+        for (id, request_generation, request_epoch, expired_key) in expired {
             // A request from an older Station/worker fence can no longer complete.
             // Retire its invoke ID at timeout, but do not mutate the newer snapshot.
             let snapshot_is_current = self.pending.get(&id).is_some_and(|pending| {
@@ -565,18 +565,10 @@ impl CovRegistry {
                 request_generation,
                 request_epoch,
             ).is_ok() {
-                if let Some(pending) = self.subscriptions.keys().find(|key| {
-                    self.subscriptions.get(*key).is_some_and(|snapshot| {
-                        snapshot.state == CovState::Failed
-                            && snapshot.station_generation == request_generation
-                            && snapshot.worker_epoch == request_epoch
-                    })
-                }).cloned() {
-                    self.retry_after_ms.insert(
-                        pending,
-                        now.saturating_add(COV_RETRY_BACKOFF_MS),
-                    );
-                }
+                self.retry_after_ms.insert(
+                    expired_key,
+                    now.saturating_add(COV_RETRY_BACKOFF_MS),
+                );
             }
         }
         let due: Vec<CovKey> = self
