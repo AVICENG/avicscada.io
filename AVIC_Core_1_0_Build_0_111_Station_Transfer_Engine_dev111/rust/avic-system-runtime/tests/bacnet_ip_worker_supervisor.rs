@@ -887,7 +887,8 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         }
         assert!(
             Instant::now() < running_deadline,
-            "C Worker failed CONFIGURE/START"
+            "C Worker failed CONFIGURE/START: worker_status={:?}",
+            supervisor.status(worker_id)
         );
         thread::sleep(Duration::from_millis(5));
     }
@@ -1586,7 +1587,8 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         }
         assert!(
             Instant::now() < running_deadline,
-            "C Worker failed CONFIGURE/START"
+            "C Worker failed CONFIGURE/START: worker_status={:?}",
+            supervisor.status(worker_id)
         );
         thread::sleep(Duration::from_millis(5));
     }
