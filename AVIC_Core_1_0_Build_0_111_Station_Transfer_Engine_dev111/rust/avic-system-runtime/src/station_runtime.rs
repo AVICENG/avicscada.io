@@ -4950,7 +4950,7 @@ mod tests {
         let changed = runtime
             .mark_worker_points_comm_lost(
                 "worker:hvac-01",
-                &vec!["zone.temperature".to_owned()],
+                &["zone.temperature".to_owned()],
                 2_000,
                 2_000,
             )

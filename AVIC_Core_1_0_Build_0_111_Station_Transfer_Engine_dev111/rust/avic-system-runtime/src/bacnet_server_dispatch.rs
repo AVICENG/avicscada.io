@@ -5876,7 +5876,7 @@ mod tests {
             BacnetEventDeviceObjectPropertyReference, BacnetEventParameters, BacnetEventType,
         };
 
-        let object_identifier = (0u32 << 22) | 7;
+        let object_identifier = 7;
         let device_identifier = (8u32 << 22) | 1001;
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
@@ -6014,7 +6014,7 @@ mod tests {
             BacnetEventDeviceObjectPropertyReference, BacnetEventParameters, BacnetEventType,
         };
 
-        let object_identifier = (0u32 << 22) | 7;
+        let object_identifier = 7;
         let device_identifier = (8u32 << 22) | 1001;
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
