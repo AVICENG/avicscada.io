@@ -412,6 +412,7 @@ fn decode_event_enrollment_event_parameters(
         return Err(invalid());
     }
     let expected_choice = match event_type {
+        BacnetEventType::ChangeOfState => 1,
         BacnetEventType::ChangeOfValue => 2,
         BacnetEventType::OutOfRange => 5,
         BacnetEventType::DoubleOutOfRange => 14,
@@ -426,6 +427,56 @@ fn decode_event_enrollment_event_parameters(
             if *tag_number == expected_choice => children.as_slice(),
         _ => return Err(invalid()),
     };
+    if event_type == BacnetEventType::ChangeOfState {
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventPropertyState, BacnetEventPropertyStateValue,
+        };
+        if fields.len() != 2 {
+            return Err(invalid());
+        }
+        let time_delay_seconds = match &fields[0] {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if !bytes.is_empty() && bytes.len() <= 4 =>
+            {
+                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
+            }
+            _ => return Err(invalid()),
+        };
+        let state_nodes = match &fields[1] {
+            BacnetCreatorNode::Constructed { tag_number: 1, children }
+                if !children.is_empty() && children.len() <= 256 => children,
+            _ => return Err(invalid()),
+        };
+        let mut property_states = Vec::with_capacity(state_nodes.len());
+        for state in state_nodes {
+            let (choice, bytes) = match state {
+                BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
+                    if *tag_number <= 40 => (*tag_number, bytes.as_slice()),
+                _ => return Err(invalid()),
+            };
+            // BACnet PropertyStates choice 0 is a context BOOLEAN encoded in
+            // the tag's LVT, which the generic application-value layer cannot
+            // disambiguate from an empty/one-byte context primitive. Reject it
+            // here rather than risk consuming the following list element.
+            if choice == 0 || bytes.is_empty() || bytes.len() > 4 {
+                return Err(invalid());
+            }
+            let raw = bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
+            let value = if choice == 11 {
+                BacnetEventPropertyStateValue::Unsigned(u64::from(raw))
+            } else {
+                BacnetEventPropertyStateValue::Enumerated(raw)
+            };
+            property_states.push(BacnetEventPropertyState { choice, value });
+        }
+        let parameters = BacnetEventParameters::ChangeOfState {
+            time_delay_seconds,
+            monitored_states: Vec::new(),
+            property_states,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
     if event_type == BacnetEventType::ChangeOfValue {
         if fields.len() != 2 {
             return Err(invalid());
@@ -4968,6 +5019,99 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_change_of_state_preserves_typed_niagara_property_states() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventPropertyState, BacnetEventPropertyStateValue,
+            BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![30] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![2] },
+                Value::ContextPrimitive { tag_number: 11, bytes: vec![0x01, 0x2c] },
+                Value::ContextPrimitive { tag_number: 2, bytes: vec![7] },
+                Value::ClosingTag(1),
+                Value::ClosingTag(1),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(&initial, BacnetEventType::ChangeOfState, 5),
+            Ok(BacnetEventParameters::ChangeOfState {
+                time_delay_seconds: 30,
+                monitored_states: Vec::new(),
+                property_states: vec![
+                    BacnetEventPropertyState {
+                        choice: 1,
+                        value: BacnetEventPropertyStateValue::Enumerated(2),
+                    },
+                    BacnetEventPropertyState {
+                        choice: 11,
+                        value: BacnetEventPropertyStateValue::Unsigned(300),
+                    },
+                    BacnetEventPropertyState {
+                        choice: 2,
+                        value: BacnetEventPropertyStateValue::Enumerated(7),
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn event_enrollment_change_of_state_rejects_ambiguous_boolean_and_duplicate_choices() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::BacnetEventType;
+
+        let initial = |states: Vec<Value>| BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+                Value::OpeningTag(1),
+                states.into_iter().fold(Vec::new(), |mut all, state| {
+                    all.push(state);
+                    all
+                }).into_iter().next().unwrap_or(Value::Null),
+                Value::ClosingTag(1),
+                Value::ClosingTag(1),
+            ],
+        };
+        let ambiguous_boolean = initial(vec![
+            Value::ContextPrimitive { tag_number: 0, bytes: Vec::new() },
+        ]);
+        assert!(decode_event_enrollment_event_parameters(
+            &ambiguous_boolean, BacnetEventType::ChangeOfState, 1
+        ).is_err());
+        let duplicate = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![2] },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![3] },
+                Value::ClosingTag(1),
+                Value::ClosingTag(1),
+            ],
+        };
+        assert!(decode_event_enrollment_event_parameters(
+            &duplicate, BacnetEventType::ChangeOfState, 2
+        ).is_err());
+        let _ = initial;
+    }
 
     #[test]
     fn event_enrollment_cov_parameters_preserve_niagara_time_delay_and_increment() {
