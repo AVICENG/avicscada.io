@@ -15497,6 +15497,50 @@ mod bacnet_mstp_serial_manifest_tests {
     }
 
     #[test]
+    fn canonical_mstp_only_dispatch_removes_template_ip_uplink_and_keeps_serial_lease() {
+        use avic_engineering_core::bacnet_port_contract::{
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend,
+            MstpNodeRole, MstpPortConfig, Rs485DirectionControl,
+        };
+        let dispatches = vec![BacnetPortDispatch {
+            network_id: "network-A".to_owned(),
+            port_id: "mstp-only".to_owned(),
+            network_number: 200,
+            transport: BacnetPortTransport::Mstp,
+            mstp: Some(MstpPortConfig {
+                serial_port: "/dev/ttyS4".to_owned(),
+                baud_rate: 38400,
+                node_role: MstpNodeRole::Slave,
+                station_mac: 200,
+                max_master: 127,
+                max_info_frames: 1,
+                direction_control: Rs485DirectionControl::None,
+            }),
+            backend: BacnetPortWorkerBackend::BacnetCWorker,
+        }];
+        let mut config = serde_json::Map::new();
+        config.insert("host".to_owned(), Value::String("0.0.0.0".to_owned()));
+        config.insert("port".to_owned(), Value::from(47808));
+        config.insert("local_port".to_owned(), Value::from(47808));
+        config.insert("network_number".to_owned(), Value::from(100));
+        config.insert("ip_port_id".to_owned(), Value::String("ip/default".to_owned()));
+
+        let endpoints =
+            merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
+
+        assert_eq!(endpoints, vec!["/dev/ttyS4".to_owned()]);
+        assert!(!config.contains_key("host"));
+        assert!(!config.contains_key("port"));
+        assert!(!config.contains_key("local_port"));
+        assert!(!config.contains_key("network_number"));
+        assert!(!config.contains_key("ip_port_id"));
+        assert_eq!(config["ports"].as_array().unwrap().len(), 1);
+        assert_eq!(config["ports"][0]["network_number"], 200);
+        assert_eq!(config["ports"][0]["station_mac"], 200);
+        assert_eq!(config["station_mac"], 200);
+    }
+
+    #[test]
     fn niagara_router_entry_lifetime_defaults_in_worker_and_clamps_to_five_minutes() {
         let mut default_config = serde_json::Map::new();
         normalize_bacnet_router_entry_lifetime(&mut default_config).unwrap();
