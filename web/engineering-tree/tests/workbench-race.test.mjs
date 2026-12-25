@@ -642,10 +642,11 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
   const stationId = `${applicationId}/station/station-1`;
   const networksFolderId = `${stationId}/networks`;
   const networkId = `${networksFolderId}/network/network-1`;
+  const driverId = `${networkId}/driver/bacnet-1`;
   const applicationsFolderId = "project/site-a/applications";
   const manager = {
-    node_id: networkId + "/manager/bacnet-device-manager",
-    parent_id: networkId,
+    node_id: driverId + "/manager/bacnet-device-manager",
+    parent_id: driverId,
     kind: "bacnet_manager",
     display_name: "Device Manager",
     has_children: false,
@@ -696,17 +697,19 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
       } else if (parentId === networksFolderId) {
         nodes = [{ node_id: networkId, parent_id: networksFolderId, kind: "network", display_name: "BACnet Network", has_children: true, object_revision: 2, project_revision: 7, config_state: "configured", capabilities: ["select", "inspect", "open"] }];
       } else if (parentId === networkId) {
-        nodes = [manager, {
-          node_id: networkId + "/driver/bacnet-1",
+        nodes = [{
+          node_id: driverId,
           parent_id: networkId,
           kind: "driver_instance",
           display_name: "BACnet/IP",
-          has_children: false,
+          has_children: true,
           object_revision: 2,
           project_revision: 7,
           config_state: "configured",
           capabilities: ["select", "inspect", "open"],
         }];
+      } else if (parentId === driverId) {
+        nodes = [manager];
       }
       send(200, { parent_id: parentId, offset: 0, limit: 100, total: nodes.length, nodes });
       return;
@@ -758,7 +761,7 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=site-a`);
     await loginAndOpenProject(page, "site-a");
     const revealManager = async () => {
-      for (const label of ["Applications", "Application", "Station", "Networks", "BACnet Network"]) {
+      for (const label of ["Applications", "Application", "Station", "Networks", "BACnet Network", "BACnet/IP"]) {
         await page.locator(".tree-row").filter({ hasText: label }).first().click();
       }
     };
