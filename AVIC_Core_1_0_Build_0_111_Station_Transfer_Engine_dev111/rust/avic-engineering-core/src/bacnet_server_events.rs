@@ -150,11 +150,11 @@ pub enum BacnetEventType {
     ChangeOfStatusFlags,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 /// Highest value representable by the 10-bit BACnet Object_Identifier type field.
 pub const BACNET_MAX_OBJECT_TYPE: u16 = 1_023;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BacnetNotifyType {
     Alarm,
     Event,
