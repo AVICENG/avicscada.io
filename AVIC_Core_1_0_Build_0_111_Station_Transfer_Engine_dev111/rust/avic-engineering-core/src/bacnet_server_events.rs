@@ -1368,8 +1368,10 @@ mod tests {
 
     #[test]
     fn event_enrollment_rejects_invalid_notification_class_table() {
-        let mut classes = BacnetNotificationClassTable::default();
-        classes.schema_version = BACNET_EVENT_SCHEMA_VERSION + 1;
+        let classes = BacnetNotificationClassTable {
+            schema_version: BACNET_EVENT_SCHEMA_VERSION + 1,
+            ..BacnetNotificationClassTable::default()
+        };
         let mut events = BacnetEventEnrollmentTable::default();
 
         assert_eq!(
@@ -2338,8 +2340,10 @@ mod tests {
             Err(BacnetEventError::InvalidTransitionIntent)
         );
 
-        let mut corrupt = BacnetEventNotificationOutbox::default();
-        corrupt.next_delivery_id = 1;
+        let mut corrupt = BacnetEventNotificationOutbox {
+            next_delivery_id: 1,
+            ..BacnetEventNotificationOutbox::default()
+        };
         corrupt.deliveries.insert(
             1,
             BacnetEventNotificationDelivery {

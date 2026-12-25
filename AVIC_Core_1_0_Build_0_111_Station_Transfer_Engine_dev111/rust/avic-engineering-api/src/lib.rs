@@ -3553,7 +3553,7 @@ async fn time_synchronize_bacnet_device(
                 "Time Synchronization is available only for BACnet drivers",
             ));
         }
-        let probe = serde_json::to_value(&request).map_err(|_| ApiError::Internal)?;
+        let probe = serde_json::to_value(request).map_err(|_| ApiError::Internal)?;
         let result = request_supervisor_bacnet_point_command_with_timeout(
             client,
             installation_id,
