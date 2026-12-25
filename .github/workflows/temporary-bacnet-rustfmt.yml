@@ -19,15 +19,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: Format Rust workspace and remove one-shot workflow
+      - name: Format only Rust files changed by the BACnet branch
         run: |
           set -euo pipefail
-          git fetch origin "${GITHUB_REF}"
-          git reset --hard FETCH_HEAD
-          cargo fmt --manifest-path AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/Cargo.toml --all
+          git fetch origin refs/heads/work/bacnet-manager-contracts:refs/remotes/origin/work/bacnet-manager-contracts
+          mapfile -t rust_files < <(git diff --name-only origin/work/bacnet-manager-contracts...HEAD -- '*.rs' | sed 's#^AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/##')
+          if [ "${#rust_files[@]}" -gt 0 ]; then
+            cd AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust
+            rustfmt --edition 2021 --skip-children "${rust_files[@]}"
+            cd "${GITHUB_WORKSPACE}"
+          fi
           rm .github/workflows/temporary-bacnet-rustfmt.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -u
-          git commit -m "style(rust): format BACnet branch workspace [skip rustfmt]"
+          git commit -m "style(rust): format BACnet branch files [skip rustfmt]"
           git push origin "HEAD:${GITHUB_REF}"
