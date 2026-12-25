@@ -427,7 +427,10 @@ fn decode_notification_class_recipients(
     // Niagara encodes Recipient_List as a sequence of BBacnetDestination
     // values. Each destination has seven ordered fields; malformed sequences
     // must not be silently converted into an empty recipient list.
-    if nodes.is_empty() || nodes.len() % 7 != 0 || nodes.len() / 7 > 256 {
+    // Niagara's Recipient_List writer accepts an empty list: its
+    // destination loop simply performs zero iterations. Preserve that
+    // valid configuration instead of treating it as a malformed descriptor.
+    if nodes.len() % 7 != 0 || nodes.len() / 7 > 256 {
         return Err(invalid());
     }
 
@@ -4816,6 +4819,21 @@ mod tests {
             ..out_of_range
         };
         assert!(decode_notification_class_priorities(&wrong_shape, 3).is_err());
+    }
+
+    #[test]
+    fn notification_class_recipient_list_accepts_empty_niagara_list() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        // An empty BACnet SEQUENCE OF is represented by an empty constructed
+        // value. Niagara's BBacnetDestination reader returns an empty list.
+        let value = BacnetDecodedCreateObjectInitialValue {
+            property_id: 102,
+            array_index: None,
+            priority: None,
+            values: vec![Value::OpeningTag(0), Value::ClosingTag(0)],
+        };
+        assert_eq!(decode_notification_class_recipients(&value, 1), Ok(vec![]));
     }
 
     #[test]
