@@ -587,8 +587,6 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     avic_bacnet_network_layer_set_time(&layer, 1000u);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
-    /* Keep this ordinary Busy-timer case at 1 s; overflow is tested below. */
-    avic_bacnet_network_layer_set_time(&layer, 1000u);
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
