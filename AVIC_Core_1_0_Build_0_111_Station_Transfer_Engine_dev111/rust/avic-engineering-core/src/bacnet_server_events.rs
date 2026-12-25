@@ -165,6 +165,14 @@ pub enum BacnetNotifyType {
     AckNotification,
 }
 
+/// One BACnet BitString in Niagara ChangeOfBitstring's value list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventBitStringValue {
+    pub unused_bits: u8,
+    pub bytes: Vec<u8>,
+}
+
 /// A BACnet PropertyStates CHOICE value carried by Niagara ChangeOfState.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
@@ -188,6 +196,14 @@ pub struct BacnetEventPropertyState {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetEventParameters {
     None,
+    /// Niagara Event_Parameter CHOICE 0: ChangeOfBitstring.
+    ChangeOfBitstring {
+        #[serde(default)]
+        time_delay_seconds: u32,
+        bitmask_unused_bits: u8,
+        bitmask: Vec<u8>,
+        list_of_bitstring_values: Vec<BacnetEventBitStringValue>,
+    },
     ChangeOfValue {
         /// Niagara/BACnet Event_Parameter timeDelay, in seconds.
         /// Older Station snapshots omitted this field and default to zero.
@@ -241,6 +257,30 @@ pub enum BacnetEventParameters {
 impl BacnetEventParameters {
     pub fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
         let valid = match (event_type, self) {
+            (
+                BacnetEventType::ChangeOfBitstring,
+                Self::ChangeOfBitstring {
+                    bitmask_unused_bits,
+                    bitmask,
+                    list_of_bitstring_values,
+                    ..
+                },
+            ) => {
+                let valid_bits = |unused_bits: u8, bytes: &[u8]| {
+                    unused_bits <= 7
+                        && !bytes.is_empty()
+                        && (unused_bits == 0
+                            || bytes.last().is_some_and(|last| {
+                                last & ((1u8 << unused_bits) - 1) == 0
+                            }))
+                };
+                valid_bits(*bitmask_unused_bits, bitmask)
+                    && !list_of_bitstring_values.is_empty()
+                    && list_of_bitstring_values.len() <= MAX_STATE_VALUES
+                    && list_of_bitstring_values.iter().all(|value| {
+                        valid_bits(value.unused_bits, &value.bytes)
+                    })
+            }
             (BacnetEventType::ChangeOfValue, Self::ChangeOfValue { increment, .. }) => {
                 increment.is_finite() && *increment >= 0.0
             }
@@ -346,7 +386,6 @@ impl BacnetEventParameters {
                 BacnetEventType::CommandFailure
                 | BacnetEventType::BufferReady
                 | BacnetEventType::AccessEvent
-                | BacnetEventType::ChangeOfBitstring
                 | BacnetEventType::ChangeOfCharacterString
                 | BacnetEventType::ChangeOfStatusFlags,
                 Self::None,
