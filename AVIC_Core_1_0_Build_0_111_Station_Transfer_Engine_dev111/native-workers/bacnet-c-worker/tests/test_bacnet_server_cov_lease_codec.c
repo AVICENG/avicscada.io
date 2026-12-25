@@ -159,6 +159,66 @@ static void test_station_lease_to_mstp_slave_cov_notification(void)
     json_decref(lease);
 }
 
+static void test_mstp_slave_cov_mac_boundary_values(void)
+{
+    const unsigned accepted_macs[] = {128u, 254u};
+    for (size_t index = 0u;
+         index < sizeof(accepted_macs) / sizeof(accepted_macs[0]);
+         ++index) {
+        char lease_json[768];
+        const unsigned mac = accepted_macs[index];
+        const int length = snprintf(
+            lease_json, sizeof(lease_json),
+            "{\\"delivery_id\\":%u,\\"candidate\\":{"
+            "\\"subscriber\\":{\\"address\\":\\"mstp://2001/%u\\",\\"port\\":0,\\"process_id\\":81},"
+            "\\"monitored_object\\":{\\"object_type\\":0,\\"instance\\":16},"
+            "\\"monitored_property\\":{\\"property_id\\":85,\\"array_index\\":null},"
+            "\\"confirmed_notifications\\":true,"
+            "\\"time_remaining_seconds\\":30,"
+            "\\"source_revision\\":13,"
+            "\\"value\\":{\\"Real\\":25.5}}}",
+            47u + (unsigned)index, mac);
+        assert(length > 0 && (size_t)length < sizeof(lease_json));
+        json_t *lease = parse(lease_json);
+        BACNET_ADDRESS destination;
+        BACNET_COV_DATA notification;
+        BACNET_PROPERTY_VALUE property_value;
+        int confirmed = 0;
+        uint64_t delivery_id = 0u;
+
+        assert(avic_bacnet_cov_decode_lease(
+            lease, 1234u, &destination, &notification, &property_value,
+            &confirmed, &delivery_id) == 1);
+        assert(destination.net == 2001u);
+        assert(destination.len == 1u && destination.adr[0] == mac);
+        assert(destination.mac_len == 1u && destination.mac[0] == mac);
+        assert(confirmed == 1);
+        assert(delivery_id == 47u + (uint64_t)index);
+        json_decref(lease);
+    }
+
+    json_t *reserved = parse(
+        "{\\"delivery_id\\":49,\\"candidate\\":{"
+        "\\"subscriber\\":{\\"address\\":\\"mstp://2001/255\\",\\"port\\":0,\\"process_id\\":82},"
+        "\\"monitored_object\\":{\\"object_type\\":0,\\"instance\\":17},"
+        "\\"monitored_property\\":{\\"property_id\\":85,\\"array_index\\":null},"
+        "\\"confirmed_notifications\\":true,"
+        "\\"time_remaining_seconds\\":30,"
+        "\\"source_revision\\":14,"
+        "\\"value\\":{\\"Real\\":26.5}}}");
+    BACNET_ADDRESS destination;
+    BACNET_COV_DATA notification;
+    BACNET_PROPERTY_VALUE property_value;
+    int confirmed = 0;
+    uint64_t delivery_id = 0u;
+
+    assert(avic_bacnet_cov_decode_lease(
+        reserved, 1234u, &destination, &notification, &property_value,
+        &confirmed, &delivery_id) == 0);
+    assert(delivery_id == 49u);
+    json_decref(reserved);
+}
+
 static void test_malformed_lease_preserves_delivery_id_for_failure(void)
 {
     json_t *lease = parse(
@@ -232,6 +292,7 @@ int main(void)
     test_station_lease_to_confirmed_cov_notification();
     test_station_lease_to_mstp_cov_notification();
     test_station_lease_to_mstp_slave_cov_notification();
+    test_mstp_slave_cov_mac_boundary_values();
     test_station_lease_to_routed_bacnet_ip_cov_notification();
     test_malformed_lease_preserves_delivery_id_for_failure();
     test_all_canonical_rust_tagged_value_kinds();
