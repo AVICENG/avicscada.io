@@ -870,7 +870,7 @@ fn decode_event_enrollment_event_parameters(
             decode_bitstring(&fields[1]).ok_or_else(invalid)?;
         let list_nodes = match &fields[2] {
             BacnetCreatorNode::Constructed { tag_number: 2, children }
-                if !children.is_empty() && children.len() <= 256 => children,
+                if children.len() <= 256 => children,
             _ => return Err(invalid()),
         };
         let mut list_of_bitstring_values = Vec::with_capacity(list_nodes.len());
