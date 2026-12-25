@@ -74,6 +74,24 @@ static size_t append_empty_day(uint8_t *raw, size_t offset)
     return offset;
 }
 
+static void test_daily_schedule_enforces_station_entry_limit(void)
+{
+    uint8_t raw[49u * 8u];
+    size_t length = 0u;
+    for (size_t i = 0u; i < 48u; ++i)
+        length = append_day_boolean(raw, length, (uint8_t)(i % 24u), 1);
+
+    json_t *decoded = avic_bacnet_decode_daily_schedule(
+        raw, length, 1u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
+    assert(decoded);
+    assert(json_integer_value(json_object_get(decoded, "time_value_count")) == 48);
+    json_decref(decoded);
+
+    length = append_day_boolean(raw, length, 0u, 0);
+    assert(avic_bacnet_decode_daily_schedule(
+        raw, length, 1u, AVIC_BACNET_SCHEDULE_KIND_BOOLEAN) == NULL);
+}
+
 static void test_seven_day_boolean_schedule(void)
 {
     uint8_t raw[7u * 8u];
