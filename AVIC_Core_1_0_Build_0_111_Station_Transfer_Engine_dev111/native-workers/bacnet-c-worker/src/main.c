@@ -568,13 +568,9 @@ static void cov_client_tick(uint64_t now_ms)
     }
 }
 
-static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
-    if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
-        a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
-    return a->net == b->net && a->len == b->len &&
-        a->mac_len == b->mac_len &&
-        memcmp(a->adr, b->adr, a->len) == 0 &&
-        memcmp(a->mac, b->mac, a->mac_len) == 0;
+static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b)
+{
+    return avic_bacnet_source_address_same(a, b);
 }
 
 static void who_has_i_have_handler(
