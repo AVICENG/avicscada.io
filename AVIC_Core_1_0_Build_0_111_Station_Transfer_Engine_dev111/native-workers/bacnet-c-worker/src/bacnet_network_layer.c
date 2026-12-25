@@ -399,7 +399,8 @@ static void request_route_connection(
         (uint8_t)(route->destination_network >> 8);
     packet[header_length + 1u] =
         (uint8_t)route->destination_network;
-    packet[header_length + 2u] = 120u;
+    packet[header_length + 2u] =
+        AVIC_BACNET_NETWORK_LAYER_DEFAULT_TERMINATION_SECONDS;
     (void)egress->send(egress->context, &route->next_hop, packet,
         (uint16_t)(header_length + 3u));
 }
