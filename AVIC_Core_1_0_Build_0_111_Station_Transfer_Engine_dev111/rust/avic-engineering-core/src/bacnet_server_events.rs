@@ -868,6 +868,38 @@ mod tests {
     }
 
     #[test]
+    fn buffer_ready_and_unsigned_range_parameters_validate_and_round_trip() {
+        let buffer_ready = BacnetEventParameters::BufferReady {
+            notification_threshold: 32,
+            previous_notification_count: 7,
+        };
+        assert_eq!(buffer_ready.validate_for(BacnetEventType::BufferReady), Ok(()));
+        assert_eq!(
+            serde_json::from_str::<BacnetEventParameters>(
+                &serde_json::to_string(&buffer_ready).unwrap()
+            )
+            .unwrap(),
+            buffer_ready
+        );
+
+        let unsigned_range = BacnetEventParameters::UnsignedRange {
+            time_delay_seconds: 4,
+            low_limit: 256,
+            high_limit: 512,
+        };
+        assert_eq!(unsigned_range.validate_for(BacnetEventType::UnsignedRange), Ok(()));
+        let invalid = BacnetEventParameters::UnsignedRange {
+            time_delay_seconds: 4,
+            low_limit: 513,
+            high_limit: 512,
+        };
+        assert_eq!(
+            invalid.validate_for(BacnetEventType::UnsignedRange),
+            Err(BacnetEventError::EventParameterMismatch)
+        );
+    }
+
+    #[test]
     fn character_string_and_status_flags_parameters_validate_losslessly() {
         let character_strings = BacnetEventParameters::ChangeOfCharacterString {
             time_delay_seconds: 9,
