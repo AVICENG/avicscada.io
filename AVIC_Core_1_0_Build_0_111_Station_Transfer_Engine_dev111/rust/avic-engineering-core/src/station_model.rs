@@ -1232,14 +1232,9 @@ pub fn validate_station_document(
             // for its setpoint. Resolve it against the same canonical Point
             // Manager index as the monitored Object_Property_Reference; never
             // persist a merely syntactic reference that has no Station point.
-            let floating_setpoint_reference_valid = match event_parameters.as_ref() {
-                Some(
-                    crate::bacnet_server_events::BacnetEventParameters::FloatingLimitSetpoint {
-                        setpoint_reference,
-                        ..
-                    },
-                ) => {
-                    setpoint_reference
+            let referenced_point_is_valid =
+                |reference: &crate::bacnet_server_events::BacnetEventDeviceObjectPropertyReference| {
+                    reference
                         .device_instance
                         .is_none_or(|instance| instance == enrollment.device_instance)
                         && station.points.iter().any(|point| {
@@ -1256,16 +1251,30 @@ pub fn validate_station_document(
                                 && point.bacnet_proxy.as_ref().is_some_and(|proxy| {
                                     proxy.device_instance == enrollment.device_instance
                                         && proxy.object_type
-                                            == u32::from(setpoint_reference.object.object_type)
-                                        && proxy.object_instance
-                                            == setpoint_reference.object.instance
-                                        && proxy.property_id
-                                            == setpoint_reference.property_identifier
-                                        && proxy.array_index
-                                            == setpoint_reference.array_index
+                                            == u32::from(reference.object.object_type)
+                                        && proxy.object_instance == reference.object.instance
+                                        && proxy.property_id == reference.property_identifier
+                                        && proxy.array_index == reference.array_index
                                 })
                         })
-                }
+                };
+            // Niagara uses DeviceObjectPropertyReference both for
+            // FloatingLimit setpoints and CommandFailure feedback. Resolve
+            // either against the same Station Point Manager index; do not
+            // accept syntactically valid but unbound references.
+            let event_reference_valid = match event_parameters.as_ref() {
+                Some(
+                    crate::bacnet_server_events::BacnetEventParameters::FloatingLimitSetpoint {
+                        setpoint_reference,
+                        ..
+                    },
+                ) => referenced_point_is_valid(setpoint_reference),
+                Some(
+                    crate::bacnet_server_events::BacnetEventParameters::CommandFailure {
+                        feedback_property_reference,
+                        ..
+                    },
+                ) => referenced_point_is_valid(feedback_property_reference),
                 _ => true,
             };
             validate_identity(
@@ -1358,7 +1367,7 @@ pub fn validate_station_document(
                 || enrollment.descriptor.get("notify_type")
                     != serde_json::to_value(enrollment.notify_type).ok().as_ref()
                 || !event_parameters_valid
-                || !floating_setpoint_reference_valid
+                || !event_reference_valid
                 || enrollment
                     .folder_id
                     .as_ref()
