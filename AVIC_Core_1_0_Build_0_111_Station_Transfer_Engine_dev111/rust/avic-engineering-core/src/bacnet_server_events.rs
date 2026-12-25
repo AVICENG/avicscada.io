@@ -1920,8 +1920,24 @@ mod tests {
     fn event_notification_outbox_enqueue_is_atomic_on_id_exhaustion_and_rejects_bad_time() {
         let mut class = notification_class(5);
         class.recipients = vec![
-            recipient(1, 100, true),
-            recipient(2, 101, true),
+            BacnetNotificationRecipient {
+                device_instance: 100,
+                process_identifier: 1,
+                valid_days_mask: 0x7f,
+                from_minutes: 0,
+                to_minutes: 1_439,
+                transitions_mask: 0x07,
+                issue_confirmed_notifications: true,
+            },
+            BacnetNotificationRecipient {
+                device_instance: 101,
+                process_identifier: 2,
+                valid_days_mask: 0x7f,
+                from_minutes: 0,
+                to_minutes: 1_439,
+                transitions_mask: 0x07,
+                issue_confirmed_notifications: true,
+            },
         ];
         let intent = BacnetEventTransitionIntent {
             enrollment_instance: 1,
@@ -1976,11 +1992,11 @@ mod tests {
         // claim_next considers deadline == now expired; settlement must use
         // the same half-open lease interval [start, deadline).
         assert_eq!(
-            outbox.complete(id, 150),
+            outbox.complete(id, first.lease_generation, 150),
             Err(BacnetEventError::DeliveryLeaseExpired)
         );
         assert_eq!(
-            outbox.fail(id, 150),
+            outbox.fail(id, first.lease_generation, 150),
             Err(BacnetEventError::DeliveryLeaseExpired)
         );
         let retry = outbox.claim_next(150, 50).unwrap().unwrap();
