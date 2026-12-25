@@ -5995,26 +5995,69 @@ pub(crate) fn dispatch_bacnet_poll_list(
                 capability.max_apdu,
             )?
         } else if let Some((left, right)) = niagara_split_failed_poll_list(list, 1, 0) {
-            let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left)?;
-            let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right)?;
+            // Settle both halves independently. If one half succeeds and the
+            // other fails transiently, requeue only the failed half; returning
+            // an error for the parent would poll the successful half twice.
             let mut rows = Vec::new();
-            for batch in [&left_result, &right_result] {
-                if let Some(items) = batch.get("items").and_then(Value::as_array) {
-                    rows.extend(items.iter().cloned());
+            let mut used_rpm = false;
+            let mut partial_requeued_count = 0usize;
+            let mut partial_rejected_count = 0usize;
+            let mut partial_failures = Vec::new();
+            for (child, child_result) in [
+                (left, dispatch_bacnet_poll_list(supervisor, table, runtime, &left)),
+                (right, dispatch_bacnet_poll_list(supervisor, table, runtime, &right)),
+            ] {
+                match child_result {
+                    Ok(batch) => {
+                        if let Some(items) = batch.get("items").and_then(Value::as_array) {
+                            rows.extend(items.iter().cloned());
+                        }
+                        used_rpm |= batch
+                            .get("used_rpm")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        partial_requeued_count += batch
+                            .get("partial_requeued_count")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| usize::try_from(value).ok())
+                            .unwrap_or(0);
+                        partial_rejected_count += batch
+                            .get("partial_rejected_count")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| usize::try_from(value).ok())
+                            .unwrap_or(0);
+                        if let Some(failures) =
+                            batch.get("partial_failures").and_then(Value::as_array)
+                        {
+                            partial_failures.extend(failures.iter().cloned());
+                        }
+                    }
+                    Err(reason) => {
+                        partial_failures.push(serde_json::json!({ "reason": reason }));
+                        if reason == "bacnet_poll_requeue_failed" {
+                            return Err(reason);
+                        }
+                        if crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(
+                            reason,
+                        ) {
+                            runtime
+                                .requeue_bacnet_poll_list(child)
+                                .map_err(|_| "bacnet_poll_requeue_failed")?;
+                            partial_requeued_count += 1;
+                        } else {
+                            partial_rejected_count += 1;
+                        }
+                    }
                 }
             }
             serde_json::json!({
                 "device_instance": list.device_instance,
                 "item_count": rows.len(),
-                "used_rpm": left_result
-                    .get("used_rpm")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    || right_result
-                        .get("used_rpm")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false),
-                "items": rows
+                "used_rpm": used_rpm,
+                "items": rows,
+                "partial_requeued_count": partial_requeued_count,
+                "partial_rejected_count": partial_rejected_count,
+                "partial_failures": partial_failures
             })
         } else {
             // A one-item PollList cannot be split any further. Niagara's
@@ -6081,6 +6124,8 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
     let mut dispatched = 0usize;
     let mut requeued = 0usize;
     let mut rejected = 0usize;
+    let mut partial_requeued = 0usize;
+    let mut partial_rejected = 0usize;
     let mut timing_failed = false;
     let mut requeue_failed = false;
     let mut failures = Vec::new();
@@ -6099,8 +6144,23 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
         }
 
         match result {
-            Ok(_) => dispatched += 1,
+            Ok(batch) => {
+                dispatched += 1;
+                partial_requeued += batch
+                    .get("partial_requeued_count")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(0);
+                partial_rejected += batch
+                    .get("partial_rejected_count")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(0);
+            }
             Err(reason) => {
+                if reason == "bacnet_poll_requeue_failed" {
+                    requeue_failed = true;
+                }
                 let permanent =
                     !crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(reason);
                 if permanent {
@@ -6131,6 +6191,8 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
         "dispatched_count": dispatched,
         "requeued_count": requeued,
         "rejected_count": rejected,
+        "partial_requeued_count": partial_requeued,
+        "partial_rejected_count": partial_rejected,
         "timing_record_failed": timing_failed,
         "failures": failures
     }))
