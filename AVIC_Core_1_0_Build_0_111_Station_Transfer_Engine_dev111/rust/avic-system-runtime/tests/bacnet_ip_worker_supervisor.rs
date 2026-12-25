@@ -843,6 +843,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         "host": local_ip.to_string(),
         "port": 47808,
         "local_port": local_port,
+        "network_number": 1,
         "device_instance": 1234,
         "timeout_ms": 1000,
         "data_plane": {
@@ -1543,6 +1544,7 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         "host": local_ip.to_string(),
         "port": 47808,
         "local_port": local_port,
+        "network_number": 1,
         "device_instance": 1234,
         "timeout_ms": 1000,
         "data_plane": {

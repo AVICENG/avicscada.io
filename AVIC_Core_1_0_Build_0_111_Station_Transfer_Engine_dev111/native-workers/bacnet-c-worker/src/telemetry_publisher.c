@@ -134,8 +134,12 @@ int avic_bacnet_telemetry_publisher_configure(
 #endif
     };
     static const char *const root_keys[] = {
-        "protocol", "host", "port", "local_port", "device_instance", "timeout_ms",
-        "data_plane", "point_bindings"
+        "protocol", "host", "port", "local_port", "network_number",
+        "device_instance", "timeout_ms", "data_plane", "point_bindings",
+        "ports", "ip_port_id", "router_entry_lifetime_ms",
+        "serial_port", "baud_rate", "node_role", "station_mac",
+        "max_master", "max_info_frames", "data_bits", "stop_bits",
+        "parity", "direction_control"
     };
     json_t *data_plane;
     json_t *bindings;
