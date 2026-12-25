@@ -2,6 +2,7 @@
 
 #include <limits.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bacnet/bacdef.h"
@@ -122,6 +123,9 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     int consumed;
     int has_confirmed_notifications = 0;
     int has_lifetime = 0;
+    uint8_t *normalized_request = NULL;
+    const uint8_t *decode_request = service_request;
+    size_t decode_length = service_length;
 
     if (!service_request || service_length == 0 || !request
         || service_length > UINT_MAX) {
@@ -142,14 +146,52 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
         if (width_status != AVIC_BACNET_COV_APDU_OK) return width_status;
     }
 
+    /* The upstream bacnet-stack property decoder treats an omitted
+     * Issue_Confirmed_Notifications tag as a decode failure, although the
+     * field is optional. Normalize that legal wire form to explicit FALSE
+     * for the stack decoder without changing the validated request semantics. */
+    if (kind == AVIC_BACNET_COV_SUBSCRIBE_PROPERTY &&
+        !has_confirmed_notifications && has_lifetime) {
+        BACNET_UNSIGNED_INTEGER process_id = 0;
+        BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
+        uint32_t object_instance = 0;
+        int first = bacnet_unsigned_context_decode(
+            service_request, (uint32_t)service_length, 0, &process_id);
+        int second;
+        if (first <= 0 || service_length >= UINT_MAX) {
+            return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+        }
+        second = bacnet_object_id_context_decode(
+            service_request + (size_t)first,
+            (uint32_t)(service_length - (size_t)first), 1,
+            &object_type, &object_instance);
+        if (second <= 0) {
+            return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+        }
+        size_t insert_offset = (size_t)first + (size_t)second;
+        normalized_request = malloc(service_length + 1u);
+        if (normalized_request == NULL)
+            return AVIC_BACNET_COV_APDU_INVALID_ARGUMENT;
+        memcpy(normalized_request, service_request, insert_offset);
+        normalized_request[insert_offset] = 0x28u; /* context boolean [2] FALSE */
+        memcpy(normalized_request + insert_offset + 1u,
+            service_request + insert_offset, service_length - insert_offset);
+        decode_request = normalized_request;
+        decode_length = service_length + 1u;
+        (void)process_id;
+        (void)object_type;
+        (void)object_instance;
+    }
+
     if (kind == AVIC_BACNET_COV_SUBSCRIBE_OBJECT) {
         consumed = cov_subscribe_decode_service_request(
-            service_request, (unsigned)service_length, &decoded);
+            decode_request, (unsigned)decode_length, &decoded);
     } else {
         consumed = cov_subscribe_property_decode_service_request(
-            service_request, (unsigned)service_length, &decoded);
+            decode_request, (unsigned)decode_length, &decoded);
     }
     if (consumed <= 0) {
+        free(normalized_request);
         return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
     }
     /* The upstream decoder marks Property cancellation whenever tag [2] is
@@ -159,9 +201,11 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
         decoded.cancellationRequest =
             !has_confirmed_notifications && !has_lifetime;
     }
-    if ((size_t)consumed != service_length) {
+    if ((size_t)consumed != decode_length) {
+        free(normalized_request);
         return AVIC_BACNET_COV_APDU_TRAILING_DATA;
     }
+    free(normalized_request);
     /* BACNET_SUBSCRIBE_COV_DATA stores Subscriber_Process_Identifier in
      * the BACnet stack's unsigned 32-bit field; the decoder has already
      * rejected malformed/overflowing wire encodings. */
