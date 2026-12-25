@@ -353,6 +353,19 @@ try {
       + JSON.stringify(response));
   }
 
+  response = await request("who_has", {
+    object_identifier: { object_type: 0, object_instance: 1000 },
+    object_name: null,
+    low_device_instance: 4194304,
+    high_device_instance: 4194304,
+    response_window_ms: 100
+  }, 7, 3000);
+  if (response.kind !== "who_has_error"
+      || response.payload?.code !== "INVALID_WHO_HAS") {
+    throw new Error("Who-Has accepted a Device Instance above the 22-bit maximum: "
+      + JSON.stringify(response));
+  }
+
   const expectedObjectCount = discovered.properties.object_list_count?.value;
   if (!Number.isInteger(expectedObjectCount) || expectedObjectCount < 100) {
     throw new Error("120-object Learn fixture did not expose at least 100 Object_List entries");
