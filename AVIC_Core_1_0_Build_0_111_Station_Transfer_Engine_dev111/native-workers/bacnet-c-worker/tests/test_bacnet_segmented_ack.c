@@ -179,6 +179,39 @@ static int test_service_mismatch_and_source_restart(void)
     return 0;
 }
 
+static int test_interleaved_peer_transactions(void)
+{
+    BACNET_ADDRESS source_a = test_source(7);
+    BACNET_ADDRESS source_b = test_source(8);
+    uint8_t *complete_a = NULL;
+    uint8_t *complete_b = NULL;
+    uint16_t length_a = 0;
+    uint16_t length_b = 0;
+    uint8_t service_a = 0;
+    uint8_t service_b = 0;
+    const uint8_t a0[] = { 'A' };
+    const uint8_t a1[] = { 'B' };
+    const uint8_t b0[] = { 'X' };
+    const uint8_t b1[] = { 'Y' };
+
+    reset_test_state();
+    CHECK(append_segment(&source_a, 21, 0, 2, 14, a0, 1, true,
+        &complete_a, &length_a, &service_a) == 0);
+    CHECK(append_segment(&source_b, 22, 0, 2, 14, b0, 1, true,
+        &complete_b, &length_b, &service_b) == 0);
+    CHECK(append_segment(&source_a, 21, 1, 2, 14, a1, 1, false,
+        &complete_a, &length_a, &service_a) == 1);
+    CHECK(length_a == 2 && memcmp(complete_a, "AB", 2) == 0);
+    CHECK(service_a == 14);
+    /* The completed callback consumes and releases only transaction A. */
+    avic_bacnet_segmented_ack_clear_for_test();
+    CHECK(append_segment(&source_b, 22, 1, 2, 14, b1, 1, false,
+        &complete_b, &length_b, &service_b) == 1);
+    CHECK(length_b == 2 && memcmp(complete_b, "XY", 2) == 0);
+    CHECK(service_b == 14);
+    return 0;
+}
+
 static int test_rejects_oversized_and_invalid_first_segment(void)
 {
     BACNET_ADDRESS source = test_source(5);
@@ -232,6 +265,7 @@ int main(void)
     CHECK(test_reassembles_across_ack_windows() == 0);
     CHECK(test_duplicate_and_out_of_order_segments() == 0);
     CHECK(test_service_mismatch_and_source_restart() == 0);
+    CHECK(test_interleaved_peer_transactions() == 0);
     CHECK(test_rejects_oversized_and_invalid_first_segment() == 0);
     CHECK(test_sequence_wrap_and_window_clamp() == 0);
     puts("BACnet segmented ComplexACK reassembly: PASS");
