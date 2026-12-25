@@ -177,17 +177,18 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
         if (service_length >= UINT_MAX - 1u) {
             return AVIC_BACNET_COV_APDU_INVALID_ARGUMENT;
         }
-        normalized_request = (uint8_t *)malloc(service_length + 1u);
+        normalized_request = (uint8_t *)malloc(service_length + 2u);
         if (normalized_request == NULL) {
             return AVIC_BACNET_COV_APDU_INVALID_ARGUMENT;
         }
         memcpy(normalized_request, service_request, insertion_offset);
-        normalized_request[insertion_offset] = 0x28u;
-        memcpy(normalized_request + insertion_offset + 1u,
+        normalized_request[insertion_offset] = 0x28u; /* context BOOLEAN [2] */
+        normalized_request[insertion_offset + 1u] = 0x00u; /* FALSE */
+        memcpy(normalized_request + insertion_offset + 2u,
             service_request + insertion_offset,
             service_length - insertion_offset);
         decode_request = normalized_request;
-        decode_length = service_length + 1u;
+        decode_length = service_length + 2u;
         (void)subscriber_process_id;
         (void)object_type;
         (void)object_instance;
