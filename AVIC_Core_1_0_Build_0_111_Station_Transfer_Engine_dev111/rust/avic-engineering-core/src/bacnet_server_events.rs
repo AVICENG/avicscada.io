@@ -102,6 +102,12 @@ impl BacnetNotificationClassDescriptor {
         if !valid_name(&self.object_name) || self.revision == 0 {
             return Err(BacnetEventError::InvalidDescriptor);
         }
+        // BACnet NotificationClass.Priority contains three priority
+        // levels, each constrained to the standard command priority range
+        // 1..=16. Reject zero and out-of-range values before persistence.
+        if self.priorities.iter().any(|priority| !(1..=16).contains(priority)) {
+            return Err(BacnetEventError::InvalidDescriptor);
+        }
         if self.ack_required_mask & !0x07 != 0 {
             return Err(BacnetEventError::InvalidTransitionMask);
         }
@@ -545,6 +551,19 @@ mod tests {
         assert_eq!(descriptor.validate(), Ok(()));
         assert_eq!(descriptor.priorities, [1, 2, 3]);
         assert!(descriptor.recipients[0].issue_confirmed_notifications);
+    }
+
+    #[test]
+    fn notification_class_priorities_must_be_bacnet_command_priorities() {
+        let mut descriptor = notification_class(1);
+        descriptor.priorities = [1, 16, 8];
+        assert_eq!(descriptor.validate(), Ok(()));
+
+        descriptor.priorities = [0, 2, 3];
+        assert_eq!(descriptor.validate(), Err(BacnetEventError::InvalidDescriptor));
+
+        descriptor.priorities = [1, 17, 3];
+        assert_eq!(descriptor.validate(), Err(BacnetEventError::InvalidDescriptor));
     }
 
     #[test]
