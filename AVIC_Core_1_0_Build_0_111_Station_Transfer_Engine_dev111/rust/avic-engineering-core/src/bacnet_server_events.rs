@@ -1075,6 +1075,12 @@ mod tests {
             bitmask: vec![0xa0],
         };
         assert_eq!(valid.validate_for(BacnetEventType::ChangeOfValue), Ok(()));
+        let empty = BacnetEventParameters::ChangeOfValueBitmask {
+            time_delay_seconds: 0,
+            unused_bits: 0,
+            bitmask: Vec::new(),
+        };
+        assert_eq!(empty.validate_for(BacnetEventType::ChangeOfValue), Ok(()));
 
         for invalid in [
             BacnetEventParameters::ChangeOfValueBitmask {
@@ -1086,11 +1092,6 @@ mod tests {
                 time_delay_seconds: 0,
                 unused_bits: 3,
                 bitmask: vec![0xa7],
-            },
-            BacnetEventParameters::ChangeOfValueBitmask {
-                time_delay_seconds: 0,
-                unused_bits: 0,
-                bitmask: Vec::new(),
             },
         ] {
             assert_eq!(
