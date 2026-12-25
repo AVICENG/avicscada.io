@@ -310,7 +310,8 @@ pub struct BacnetCreateObjectInitialValueDecodeFailure {
     pub error: avic_engineering_core::bacnet_application_value::BacnetApplicationValueDecodeError,
 }
 
-const BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES: usize = 64;
+const BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES: usize =
+    avic_engineering_core::bacnet_creator_decode::BACNET_CREATOR_MAX_PROPERTIES;
 
 impl BacnetCreateObjectApduRequest {
     /// Return the one-based index of a repeated PropertyValue target.
@@ -2407,8 +2408,17 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 Ok(value) => value,
                 Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
             };
-            if apdu_request.initial_values.len() > 256
-                || apdu_request.duplicate_initial_value_target().is_some()
+            if apdu_request.initial_values.len() > BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES {
+                return response(BacnetServerRpcOutcome::CreateObjectError {
+                    error_class: 2,
+                    error_code: 9,
+                    first_failed_element_number: u32::try_from(
+                        BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES + 1,
+                    )
+                    .unwrap_or(u32::MAX),
+                });
+            }
+            if apdu_request.duplicate_initial_value_target().is_some()
                 || apdu_request.initial_values.iter().any(|value| {
                     value.application_data_hex.is_empty()
                         || value.application_data_hex.len() > 8192
