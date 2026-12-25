@@ -1345,9 +1345,11 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     memset(&npdu_data, 0, sizeof(npdu_data));
     apdu_offset = bacnet_npdu_decode(
         npdu, npdu_length, &destination, &decoded_source, &npdu_data);
+    /* BACnet DADR/SADR are bounded to six octets; MAX_MAC_LEN is a
+     * link-layer storage bound and is deliberately not used for NPDU addresses. */
     if (apdu_offset <= 0 || apdu_offset > npdu_length ||
-        destination.len > MAX_MAC_LEN ||
-        decoded_source.len > MAX_MAC_LEN ||
+        destination.len > 6u ||
+        decoded_source.len > 6u ||
         (decoded_source.net != 0u && decoded_source.len == 0u) ||
         (destination.net == BACNET_BROADCAST_NETWORK &&
          destination.len != 0u))
