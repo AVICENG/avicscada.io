@@ -6119,14 +6119,16 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
         }
     }
 
-    if timing_failed {
-        return Err("bacnet_poll_timing_record_failed");
-    }
+    // Poll execution and requeue outcomes are authoritative. Timing is
+    // adaptive-scheduler telemetry only: report its failure without turning
+    // already completed dispatches into a failed drain (which could cause a
+    // caller to retry work that has already reached the Worker).
     Ok(serde_json::json!({
         "due_count": dispatched + requeued + rejected,
         "dispatched_count": dispatched,
         "requeued_count": requeued,
         "rejected_count": rejected,
+        "timing_record_failed": timing_failed,
         "failures": failures
     }))
 }
