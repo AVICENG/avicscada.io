@@ -6115,6 +6115,10 @@ mod tests {
             values,
         };
         assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(3)]), 1),
+            Ok(BacnetEventType::CommandFailure)
+        );
+        assert_eq!(
             decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(5)]), 1),
             Ok(BacnetEventType::OutOfRange)
         );
@@ -6129,6 +6133,19 @@ mod tests {
         assert_eq!(
             decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(16)]), 1),
             Ok(BacnetEventType::UnsignedOutOfRange)
+        );
+        let command_failure = initial(83, vec![
+            Value::OpeningTag(3),
+            Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+            Value::OpeningTag(1),
+            Value::ContextPrimitive { tag_number: 0, bytes: 0x0000_0007u32.to_be_bytes().to_vec() },
+            Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
+            Value::ClosingTag(1),
+            Value::ClosingTag(3),
+        ]);
+        assert_eq!(
+            decode_event_enrollment_parameter_type(&command_failure, 4),
+            Ok(BacnetEventType::CommandFailure)
         );
         assert_eq!(
             decode_event_enrollment_notify_type(&initial(72, vec![Value::Enumerated(2)]), 2),
