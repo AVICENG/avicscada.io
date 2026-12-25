@@ -1022,13 +1022,13 @@ fn decode_event_enrollment_event_type(
         return Err(invalid());
     };
     match *event_type {
-        // Supported Event_Parameter alternatives are deliberately limited
-        // to typed Station models: ChangeOfBitstring, ChangeOfState,
-        // ChangeOfValue, FloatingLimit and the four-field OutOfRange family.
-        // Other Niagara variants remain fail-closed; do not discard fields.
+        // Supported Event_Parameter alternatives have typed Station models
+        // and preserve their Niagara wire fields. Unsupported alternatives
+        // remain fail-closed; do not discard fields.
         0 => Ok(EventType::ChangeOfBitstring),
         1 => Ok(EventType::ChangeOfState),
         2 => Ok(EventType::ChangeOfValue),
+        3 => Ok(EventType::CommandFailure),
         4 => Ok(EventType::FloatingLimit),
         5 => Ok(EventType::OutOfRange),
         // Niagara serializes these three as the same four-field
