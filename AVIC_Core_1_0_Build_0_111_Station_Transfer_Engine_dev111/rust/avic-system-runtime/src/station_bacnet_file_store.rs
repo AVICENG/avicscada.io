@@ -1633,6 +1633,19 @@ mod tests {
             )
             .unwrap();
 
+        let unauthorized = BacnetWritePrincipal {
+            principal_id: "replayed-untrusted-caller".into(),
+            station_id: "another-station".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        assert_eq!(
+            store.commit_atomic_write_with_station_resource(
+                &resources, &unauthorized, object, 1, &plan, candidate.clone(),
+            ),
+            Err(StationBacnetFileStoreError::InvalidIdentity)
+        );
+
         let retried = store
             .commit_atomic_write_with_station_resource(
                 &resources, &principal, object, 1, &plan, candidate,
