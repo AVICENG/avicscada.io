@@ -51,6 +51,29 @@ fn remaining_lifetime_ms(
         .saturating_sub(now_wall_unix_ms.saturating_sub(saved_wall_unix_ms))
 }
 
+/// A publisher baseline is meaningful only for the exact live subscription
+/// revision/generation that produced it. Reject internally consistent-looking
+/// but cross-revision snapshots before they can suppress a required COV update.
+fn publisher_state_matches_subscriptions(
+    publisher_state: &BacnetCovPublisherStateTable,
+    subscriptions: &BacnetCovSubscriptionTable,
+) -> bool {
+    publisher_state.schema_version == BACNET_COV_SCHEMA_VERSION
+        && publisher_state.states.iter().all(|(key, state)| {
+            subscriptions.subscriptions.get(key).is_some_and(|subscription| {
+                state.subscription_revision == subscription.revision
+                    && state.station_generation == subscription.station_generation
+                    && state.station_generation != 0
+                    && state.last_source_revision != 0
+                    && !matches!(
+                        state.last_value,
+                        avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(value)
+                            if !value.is_finite()
+                    )
+            })
+        })
+}
+
 #[cfg(unix)]
 fn sync_parent_directory(path: &Path) -> Result<(), BacnetCovDeliveryStoreError> {
     let parent = path
@@ -313,7 +336,14 @@ impl BacnetCovDeliveryJournalStore {
             ))
             .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
             let digest: [u8; 32] = Sha256::digest(&payload).into();
-            if digest != record.digest || record.queue.validate().is_err() {
+            if digest != record.digest
+                || record.queue.validate().is_err()
+                || record.subscriptions.validate().is_err()
+                || !publisher_state_matches_subscriptions(
+                    &record.publisher_state,
+                    &record.subscriptions,
+                )
+            {
                 return Err(BacnetCovDeliveryStoreError::CorruptRecord);
             }
             let mut subscriptions = record.subscriptions;
@@ -378,8 +408,8 @@ impl BacnetCovDeliveryJournalStore {
         now_monotonic_ms: u64,
     ) -> Result<(), BacnetCovDeliveryStoreError> {
         if queue.validate().is_err()
-            || subscriptions.schema_version != BACNET_COV_SCHEMA_VERSION
-            || publisher_state.schema_version != BACNET_COV_SCHEMA_VERSION
+            || subscriptions.validate().is_err()
+            || !publisher_state_matches_subscriptions(publisher_state, subscriptions)
         {
             return Err(BacnetCovDeliveryStoreError::QueueInvalid);
         }
