@@ -1571,7 +1571,10 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                             pending->destination_network == network_number) {
                             (void)request_router_for_network(
                                 layer, network_number, pending->source_network);
-                            break;
+                            /* Each pending NPDU may have originated on a
+                             * different local BACnet network. Restart one
+                             * discovery per (DNET, source network), as the
+                             * Network Layer does for route withdrawal. */
                         }
                     }
                 }
