@@ -271,6 +271,11 @@ pub fn commit_write_file(
             if descriptor.read_only {
                 return Err(BacnetFileTransferError::ReadOnly);
             }
+            // Enforce Read_Only again at the state-transition boundary;
+            // callers constructing a plan directly cannot bypass preparation.
+            if descriptor.read_only {
+                return Err(BacnetFileTransferError::ReadOnly);
+            }
             if descriptor.file != binding || snapshot.binding != binding {
                 return Err(BacnetFileTransferError::StaleBinding);
             }
