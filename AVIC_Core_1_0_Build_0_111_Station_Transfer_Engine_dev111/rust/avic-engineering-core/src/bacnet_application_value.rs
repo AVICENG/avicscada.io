@@ -280,7 +280,7 @@ pub fn decode_application_values(
             return Err(BacnetApplicationValueDecodeError::TooManyValues);
         }
         let property_state_boolean =
-            constructed_tags.len() == 2 && constructed_tags[0] == 1 && constructed_tags[1] == 1;
+            !constructed_tags.is_empty() && constructed_tags[0] == 1;
         let (value, consumed) = decode_one(bytes, offset, property_state_boolean)?;
         if consumed == 0 {
             return Err(BacnetApplicationValueDecodeError::InvalidLength);
