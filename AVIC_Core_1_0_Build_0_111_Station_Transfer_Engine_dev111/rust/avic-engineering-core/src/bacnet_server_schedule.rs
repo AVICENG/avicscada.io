@@ -22,6 +22,8 @@ pub enum ScheduleValueType {
     Signed,
     Real,
     Enumerated,
+    /// Niagara's BStringSchedule / BBacnetStringScheduleDescriptor.
+    String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,6 +34,7 @@ pub enum ScheduleValue {
     Signed(i32),
     Real(f64),
     Enumerated(u32),
+    String(String),
 }
 
 impl PartialEq for ScheduleValue {
@@ -42,6 +45,7 @@ impl PartialEq for ScheduleValue {
             (Self::Signed(a), Self::Signed(b)) => a == b,
             (Self::Real(a), Self::Real(b)) => a.to_bits() == b.to_bits(),
             (Self::Enumerated(a), Self::Enumerated(b)) => a == b,
+            (Self::String(a), Self::String(b)) => a == b,
             _ => false,
         }
     }
@@ -55,7 +59,8 @@ impl ScheduleValue {
             | (Self::Unsigned(_), ScheduleValueType::Unsigned)
             | (Self::Signed(_), ScheduleValueType::Signed)
             | (Self::Real(_), ScheduleValueType::Real)
-            | (Self::Enumerated(_), ScheduleValueType::Enumerated) => self.valid(),
+            | (Self::Enumerated(_), ScheduleValueType::Enumerated)
+            | (Self::String(_), ScheduleValueType::String) => self.valid(),
             _ => false,
         }
     }
@@ -441,6 +446,29 @@ mod tests {
         p.exception_schedule[0].event_priority = 0;
         assert_eq!(p.validate(), Err(ScheduleError::InvalidPriority));
     }
+    #[test]
+    fn string_schedule_values_preserve_niagara_string_schedule_type() {
+        let mut p = program();
+        p.value_type = ScheduleValueType::String;
+        p.schedule_default = ScheduleValue::String("occupied".to_owned());
+        p.weekly_schedule[0].entries.push(ScheduleTimeValue {
+            minute_of_day: 420,
+            value: ScheduleValue::String("unoccupied".to_owned()),
+        });
+        assert_eq!(p.validate(), Ok(()));
+        assert_eq!(
+            p.evaluate_at(
+                ScheduleDate { year: 2026, month: 1, day: 5 },
+                1,
+                430,
+                &BacnetCalendarTable::default(),
+            ),
+            Ok(ScheduleValue::String("unoccupied".to_owned()))
+        );
+        p.weekly_schedule[0].entries[0].value = ScheduleValue::Boolean(true);
+        assert_eq!(p.validate(), Err(ScheduleError::ValueTypeMismatch));
+    }
+
     #[test]
     fn rejects_wrong_value_type_and_non_finite_real() {
         let mut p = program();
