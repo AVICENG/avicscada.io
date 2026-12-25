@@ -6590,9 +6590,10 @@ static int process(worker_t *w,json_t *r) {
             w->configured = 0;
             avic_bacnet_telemetry_publisher_destroy(w->telemetry);
             w->telemetry = NULL;
-            const char *proto=strval(p,"protocol");const char *host=strval(p,"host");
-            const char *ip_port_id=strval(p,"ip_port_id");
-            json_int_t port,local_port,network_number,dev,to;
+            const char *proto = strval(p, "protocol");
+            const char *host = strval(p, "host");
+            const char *ip_port_id = strval(p, "ip_port_id");
+            json_int_t port = 0, local_port = 0, network_number = 0, dev = 0, to = 0;
             json_int_t configured_router_lifetime = 0;
             json_t *router_lifetime_value =
                 json_object_get(p, "router_entry_lifetime_ms");
@@ -6612,41 +6613,61 @@ static int process(worker_t *w,json_t *r) {
             }
             int ip_port_id_invalid =
                 json_object_get(p, "ip_port_id") != NULL && ip_port_id == NULL;
+            int has_ip = json_object_get(p, "host") != NULL ||
+                json_object_get(p, "port") != NULL ||
+                json_object_get(p, "local_port") != NULL ||
+                json_object_get(p, "network_number") != NULL ||
+                json_object_get(p, "ip_port_id") != NULL;
             if (ip_port_id == NULL) ip_port_id = "ip/default";
             if (router_lifetime_invalid) {
                 out = error_payload("BACNET_ROUTER_LIFETIME_INVALID",
                     "router_entry_lifetime_ms must be a non-negative integer");
             } else if (ip_port_id_invalid) {
                 out = error_payload("BACNET_IP_PORT_ID_INVALID", "ip_port_id must be a string");
-            } else if(!valid_bacnet_ip_config_keys(p)||
-               !ip_port_id[0] || strlen(ip_port_id) > AVIC_BACNET_MAX_PORT_ID_BYTES ||
-               !proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
-               !intval(p,"port",&port)||port<1||port>65535||
-               !intval(p,"local_port",&local_port)||local_port<1||local_port>65535||
-               !intval(p,"network_number",&network_number)||network_number<1||network_number>AVIC_BACNET_MAX_NETWORK_NUMBER||
-               !intval(p,"device_instance",&dev)||dev<0||dev>BACNET_MAX_INSTANCE||
-               !intval(p,"timeout_ms",&to)||to<100||to>30000){
-                out=error_payload("INVALID_CONFIGURATION","Expected bacnet-ip, IPv4 endpoint, remote/local UDP ports, positive network_number, device_instance and timeout_ms 100..30000");
-            }else{BACNET_ADDRESS endpoint={0};
-                if (!parse_ipv4(host,(unsigned)port,&endpoint)) {
-                    out=error_payload("INVALID_CONFIGURATION","BACnet/IP host must be a valid IPv4 address");
+            } else if (!valid_bacnet_ip_config_keys(p) ||
+                !proto || strcmp(proto, "bacnet-ip") != 0 ||
+                !intval(p, "device_instance", &dev) ||
+                dev < 0 || dev > BACNET_MAX_INSTANCE ||
+                !intval(p, "timeout_ms", &to) || to < 100 || to > 30000 ||
+                (has_ip && (!ip_port_id[0] ||
+                    strlen(ip_port_id) > AVIC_BACNET_MAX_PORT_ID_BYTES ||
+                    !host || strlen(host) >= sizeof(w->host) ||
+                    !intval(p, "port", &port) || port < 1 || port > 65535 ||
+                    !intval(p, "local_port", &local_port) ||
+                    local_port < 1 || local_port > 65535 ||
+                    !intval(p, "network_number", &network_number) ||
+                    network_number < 1 ||
+                    network_number > AVIC_BACNET_MAX_NETWORK_NUMBER)) ||
+                (!has_ip && (!json_is_array(json_object_get(p, "ports")) ||
+                    json_array_size(json_object_get(p, "ports")) == 0u))) {
+                out = error_payload("INVALID_CONFIGURATION",
+                    "Expected bacnet-ip worker identity, device_instance and timeout_ms; provide either a complete IP uplink or one or more Supervisor-owned MS/TP ports");
+            } else {
+                BACNET_ADDRESS endpoint = {0};
+                if (has_ip && !parse_ipv4(host, (unsigned)port, &endpoint)) {
+                    out = error_payload("INVALID_CONFIGURATION",
+                        "BACnet/IP host must be a valid IPv4 address");
                 } else {
                     avic_bacnet_telemetry_publisher_destroy(w->telemetry);
                     w->telemetry = NULL;
-                    int telemetry_configured = avic_bacnet_telemetry_publisher_configure(
-                        &w->telemetry, p, w->worker_id, w->generation);
+                    int telemetry_configured =
+                        avic_bacnet_telemetry_publisher_configure(
+                            &w->telemetry, p, w->worker_id, w->generation);
                     if (telemetry_configured < 0) {
-                        out=error_payload("INVALID_DATA_PLANE_CONFIGURATION",
+                        out = error_payload("INVALID_DATA_PLANE_CONFIGURATION",
                             "Data Plane descriptor and point_bindings must be complete, unique and valid");
                     } else {
                         free(w->mstp_ports);
                         w->mstp_ports = NULL;
                         w->mstp_port_count = 0u;
                         avic_bacnet_network_ports_init(&w->network_ports);
-                        avic_bacnet_ports_status port_status =
-                            avic_bacnet_network_ports_add(&w->network_ports,
-                                ip_port_id, (uint16_t)network_number, AVIC_BACNET_PORT_IP,
+                        avic_bacnet_ports_status port_status = AVIC_BACNET_PORTS_OK;
+                        if (has_ip) {
+                            port_status = avic_bacnet_network_ports_add(
+                                &w->network_ports, ip_port_id,
+                                (uint16_t)network_number, AVIC_BACNET_PORT_IP,
                                 (intptr_t)-1, 1u);
+                        }
                         if (port_status != AVIC_BACNET_PORTS_OK) {
                             avic_bacnet_telemetry_publisher_destroy(w->telemetry);
                             w->telemetry = NULL;
@@ -6660,19 +6681,47 @@ static int process(worker_t *w,json_t *r) {
                             w->telemetry = NULL;
                             out = error_payload("BACNET_MSTP_PORT_CONFIGURATION_INVALID",
                                 "Each MS/TP port requires a unique port_id/network_number and a Supervisor-inherited serial handle");
+                        } else if (!has_ip && w->mstp_port_count == 0u) {
+                            avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+                            w->telemetry = NULL;
+                            out = error_payload("BACNET_NETWORK_PORT_INVALID",
+                                "At least one enabled BACnet Network Layer port is required");
                         } else {
-                            strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->network_number=(unsigned)network_number;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->router_entry_lifetime_ms=router_lifetime_ms;w->configured=1;
-                            out_kind="configured";out=json_pack("{s:b,s:s,s:b,s:i,s:I}",
-                                "configured",1,"protocol","bacnet-ip",
-                                "telemetry_enabled",telemetry_configured == 1,
-                                "registered_port_count",(json_int_t)w->network_ports.count,
-                                "router_entry_lifetime_ms",(json_int_t)w->router_entry_lifetime_ms);
+                            if (has_ip) {
+                                strcpy(w->host, host);
+                                w->port = (unsigned)port;
+                                w->local_port = (unsigned)local_port;
+                                w->network_number = (unsigned)network_number;
+                            } else {
+                                w->host[0] = '\0';
+                                w->port = 0u;
+                                w->local_port = 0u;
+                                w->network_number =
+                                    w->mstp_ports[0].network_number;
+                            }
+                            w->device_instance = (unsigned)dev;
+                            w->timeout_ms = (unsigned)to;
+                            w->router_entry_lifetime_ms = router_lifetime_ms;
+                            w->configured = 1;
+                            out_kind = "configured";
+                            out = json_pack("{s:b,s:s,s:b,s:s,s:i,s:I}",
+                                "configured", 1,
+                                "protocol", "bacnet-ip",
+                                "ip_enabled", has_ip,
+                                "network_mode", has_ip
+                                    ? (w->mstp_port_count != 0u ? "mixed" : "ip-only")
+                                    : "mstp-only",
+                                "telemetry_enabled", telemetry_configured == 1,
+                                "registered_port_count",
+                                    (json_int_t)w->network_ports.count,
+                                "router_entry_lifetime_ms",
+                                    (json_int_t)w->router_entry_lifetime_ms);
                         }
                     }
                 }
             }
         }
-    } else if(!strcmp(kind,"start")){
+} else if(!strcmp(kind,"start")){
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
         else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED",
             "BACnet Network could not start every configured IP/MS-TP port");
@@ -6842,11 +6891,14 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
     if (w->started) {
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
-        uint16_t received = avic_bacnet_network_link_receive(
-            &w->ip_network_link, &source, rx, MAX_MPDU);
-        if (received > 0u) {
-            dispatch_bacnet_network_npdu_on_port(
-                w, (uint16_t)w->network_number, &source, rx, received);
+        uint16_t received = 0u;
+        if (w->ip_datalink_started) {
+            received = avic_bacnet_network_link_receive(
+                &w->ip_network_link, &source, rx, MAX_MPDU);
+            if (received > 0u) {
+                dispatch_bacnet_network_npdu_on_port(
+                    w, (uint16_t)w->network_number, &source, rx, received);
+            }
         }
         for (size_t i = 0u; i < w->mstp_port_count; ++i) {
             mstp_runtime_port_t *port = &w->mstp_ports[i];
