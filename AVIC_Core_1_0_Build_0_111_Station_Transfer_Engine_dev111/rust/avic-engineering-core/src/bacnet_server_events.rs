@@ -1144,7 +1144,8 @@ impl BacnetEventNotificationOutbox {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PendingBacnetEventTransition {
     state: BacnetEventState,
     since_monotonic_ms: u64,
@@ -1153,13 +1154,21 @@ struct PendingBacnetEventTransition {
 /// Deterministic Niagara EventEnrollment transition kernel. It consumes a
 /// condition already evaluated by the Station Point Runtime; it never reads
 /// the network or dispatches notifications itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetEventRuntimeState {
     states: BTreeMap<u32, BacnetEventState>,
     pending: BTreeMap<u32, PendingBacnetEventTransition>,
 }
 
 impl BacnetEventRuntimeState {
+    /// Discard delay candidates after Station restart. Their monotonic
+    /// timestamps belong to the previous boot and must never be compared with
+    /// the new process clock; committed Event_State values remain authoritative.
+    pub fn recover_after_restart(&mut self) {
+        self.pending.clear();
+    }
+
     pub fn state(&self, enrollment_instance: u32) -> BacnetEventState {
         self.states
             .get(&enrollment_instance)
@@ -2347,6 +2356,41 @@ mod tests {
             .expect("the pending transition must survive the missing dependency");
         assert_eq!(intent.transition, BacnetEventTransition::ToOffnormal);
         assert_eq!(runtime.state(44), BacnetEventState::Offnormal);
+    }
+
+    #[test]
+    fn event_runtime_snapshot_recovery_discards_old_monotonic_delay_candidates() {
+        let classes = BacnetNotificationClassTable::default();
+        let mut enrollment = enrollment(44, 99);
+        enrollment.event_parameters = BacnetEventParameters::ChangeOfValue {
+            time_delay_seconds: 5,
+            increment: 0.5,
+        };
+        let mut runtime = BacnetEventRuntimeState::default();
+        assert_eq!(
+            runtime.observe(&enrollment, &classes, BacnetEventState::Offnormal, 1_000),
+            Ok(None)
+        );
+        assert_eq!(runtime.pending.get(&44).unwrap().since_monotonic_ms, 1_000);
+
+        let snapshot = serde_json::to_vec(&runtime).unwrap();
+        let mut recovered: BacnetEventRuntimeState =
+            serde_json::from_slice(&snapshot).unwrap();
+        recovered.recover_after_restart();
+
+        assert!(recovered.pending.is_empty());
+        assert_eq!(recovered.state(44), BacnetEventState::Normal);
+        // A new boot starts a fresh delay window instead of comparing its
+        // monotonic clock against the previous process's timestamp.
+        assert_eq!(
+            recovered.observe(&enrollment, &classes, BacnetEventState::Offnormal, 0),
+            Ok(None)
+        );
+        assert_eq!(recovered.pending.get(&44).unwrap().since_monotonic_ms, 0);
+        assert_eq!(
+            recovered.observe(&enrollment, &classes, BacnetEventState::Offnormal, 4_999),
+            Ok(None)
+        );
     }
 
     #[test]
