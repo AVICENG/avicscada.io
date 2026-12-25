@@ -388,6 +388,48 @@ pub struct BacnetObjectCreateFailure {
     pub first_failed_element_number: u32,
 }
 
+/// Niagara's EventEnrollment descriptor derives Event_Type from the
+/// Event_Parameters CHOICE tag when property 83 is written. Decode that tag
+/// independently of the order of initial values in CreateObject.
+fn decode_event_enrollment_parameter_type(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<
+    avic_engineering_core::bacnet_server_events::BacnetEventType,
+    BacnetObjectCreateFailure,
+> {
+    use avic_engineering_core::bacnet_server_events::BacnetEventType;
+
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(BacnetObjectCreateFailure {
+            error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+            first_failed_element_number: element_number,
+        });
+    }
+    let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
+        .map_err(|_| BacnetObjectCreateFailure {
+            error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+            first_failed_element_number: element_number,
+        })?;
+    let BacnetCreatorNode::Constructed { tag_number, .. } = root else {
+        return Err(BacnetObjectCreateFailure {
+            error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+            first_failed_element_number: element_number,
+        });
+    };
+    match tag_number {
+        2 => Ok(BacnetEventType::ChangeOfValue),
+        5 => Ok(BacnetEventType::OutOfRange),
+        14 => Ok(BacnetEventType::DoubleOutOfRange),
+        15 => Ok(BacnetEventType::SignedOutOfRange),
+        16 => Ok(BacnetEventType::UnsignedOutOfRange),
+        _ => Err(BacnetObjectCreateFailure {
+            error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+            first_failed_element_number: element_number,
+        }),
+    }
+}
+
 /// Decode the raw BACnet application values after the Object Identifier and
 /// registered Creator have been resolved. Property allow-list checks remain
 /// in the CreateObject handler after the Creator has staged its export object.
@@ -2006,14 +2048,24 @@ impl BacnetServerRuntimeDispatcher {
                         }
                         37 if request.object_type == 9 => {}
                         83 if request.object_type == 9 => {
-                            let Some(kind) = event_type else {
+                            let parameter_type =
+                                decode_event_enrollment_parameter_type(value, element_number)?;
+                            if event_type
+                                .as_ref()
+                                .is_some_and(|configured| *configured != parameter_type)
+                            {
                                 return Err(BacnetObjectCreateFailure {
                                     error: descriptor_error,
                                     first_failed_element_number: element_number,
                                 });
-                            };
+                            }
+                            event_type = Some(parameter_type);
                             if event_parameters.replace(
-                                decode_event_enrollment_event_parameters(value, kind, element_number)?,
+                                decode_event_enrollment_event_parameters(
+                                    value,
+                                    parameter_type,
+                                    element_number,
+                                )?,
                             ).is_some() {
                                 return Err(BacnetObjectCreateFailure {
                                     error: descriptor_error,
