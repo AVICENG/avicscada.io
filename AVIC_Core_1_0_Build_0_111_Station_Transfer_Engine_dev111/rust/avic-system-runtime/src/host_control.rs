@@ -6061,6 +6061,69 @@ pub(crate) fn dispatch_bacnet_poll_list(
     Ok(result)
 }
 
+/// Drain one bounded Station DIBS turn and dispatch its Niagara PollLists.
+/// This is deliberately separate from IPC request dispatch: the Host owner loop
+/// calls it on its normal scheduler turn, never from a browser/API request.
+/// Failed transient work is returned to the Station queue; malformed or
+/// cross-protocol work is rejected rather than being retried forever.
+pub(crate) fn dispatch_due_bacnet_poll_lists(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    runtime: &dyn StationRuntimeControlClient,
+    max_items: usize,
+) -> Result<Value, &'static str> {
+    if max_items == 0 || max_items > 64 {
+        return Err("bacnet_poll_drain_limit_invalid");
+    }
+    let due = runtime
+        .take_due_bacnet_poll_lists(max_items)
+        .map_err(|_| "bacnet_poll_drain_failed")?;
+    let mut dispatched = 0usize;
+    let mut requeued = 0usize;
+    let mut rejected = 0usize;
+    let mut failures = Vec::new();
+
+    for (frequency, list) in due {
+        let started = std::time::Instant::now();
+        let result = dispatch_bacnet_poll_list(supervisor, table, runtime, &list);
+        let duration_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        if let Some(frequency) = frequency {
+            runtime
+                .record_bacnet_poll_duration(frequency, duration_ms)
+                .map_err(|_| "bacnet_poll_timing_record_failed")?;
+        }
+
+        match result {
+            Ok(_) => dispatched += 1,
+            Err(reason) => {
+                let permanent = matches!(
+                    reason,
+                    "bacnet_poll_list_invalid"
+                        | "bacnet_poll_list_duplicate_point"
+                        | "bacnet_poll_driver_protocol_mismatch"
+                );
+                if permanent {
+                    rejected += 1;
+                } else {
+                    runtime
+                        .requeue_bacnet_poll_list(list)
+                        .map_err(|_| "bacnet_poll_requeue_failed")?;
+                    requeued += 1;
+                }
+                failures.push(serde_json::json!({ "reason": reason }));
+            }
+        }
+    }
+
+    Ok(serde_json::json!({
+        "due_count": dispatched + requeued + rejected,
+        "dispatched_count": dispatched,
+        "requeued_count": requeued,
+        "rejected_count": rejected,
+        "failures": failures
+    }))
+}
+
 fn bacnet_poll_failed_point_ids(
     result: &Value,
     expected_point_ids: &[String],
