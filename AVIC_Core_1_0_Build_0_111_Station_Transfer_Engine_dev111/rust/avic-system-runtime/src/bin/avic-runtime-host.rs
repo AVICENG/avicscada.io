@@ -581,24 +581,6 @@ fn build_linux_station_provisioning(
                 peer_registry_store,
                 move || dispatcher_clock.now_ms(),
             )
-            .with_write_authorizer({
-                let expected_station_id = station_id.clone();
-                move |authorization| {
-                    if authorization.principal_id.trim().is_empty()
-                        || authorization.station_id != expected_station_id
-                        || authorization.station_generation != station_generation
-                        || authorization.lease_epoch == 0
-                        || authorization.point_id.trim().is_empty()
-                    {
-                        return Err("bacnet_server_host_write_principal_invalid".to_owned());
-                    }
-                    // The live peer grant is checked by the binding-aware
-                    // registry authorizer. Actual point command authority,
-                    // Worker dispatch, ACK/readback and admission audit remain
-                    // exclusively in Host Control's LEASE → ARB → VALID path.
-                    Ok(())
-                }
-            })
             .with_station_file_store_and_peer_registry(
                 file_store,
                 station_file_resources,
