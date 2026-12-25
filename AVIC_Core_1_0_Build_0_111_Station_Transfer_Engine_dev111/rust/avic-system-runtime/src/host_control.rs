@@ -1742,10 +1742,7 @@ impl StagedStartDriverInstance {
         };
         let start_result = match serial_endpoints.as_deref() {
             Some(endpoints)
-                if matches!(
-                    protocol,
-                    DriverProtocol::BacnetIp
-                ) && endpoints.len() > 1 =>
+                if matches!(protocol, DriverProtocol::BacnetIp) && endpoints.len() > 1 =>
             {
                 supervisor.start_deferred_for_verified_artifact_with_serial_endpoints(
                     &manifest.verified_identity,
@@ -15438,7 +15435,10 @@ mod discovery_provenance_tests {
             discovery_observation_protocol_for_driver("bacnet-ip"),
             Some("bacnet")
         );
-        assert_eq!(discovery_observation_protocol_for_driver("bacnet-mstp"), None);
+        assert_eq!(
+            discovery_observation_protocol_for_driver("bacnet-mstp"),
+            None
+        );
         assert_eq!(
             discovery_observation_protocol_for_driver("unknown-driver"),
             None
