@@ -129,6 +129,50 @@ static void test_subscribe_cov_property_cancellation_round_trip(void)
     assert(output.lifetime_seconds == 0u);
 }
 
+static void test_property_subscription_lifetime_without_confirmed_flag_is_not_cancel(void)
+{
+    BACNET_SUBSCRIBE_COV_DATA input;
+    avic_bacnet_cov_subscribe_request_t output;
+    uint8_t apdu[128];
+    int length;
+    size_t flag_offset = SIZE_MAX;
+
+    memset(&input, 0, sizeof(input));
+    input.subscriberProcessIdentifier = 31u;
+    input.monitoredObjectIdentifier.type = OBJECT_ANALOG_VALUE;
+    input.monitoredObjectIdentifier.instance = 9u;
+    input.issueConfirmedNotifications = true;
+    input.lifetime = 120u;
+    input.covSubscribeToProperty = true;
+    input.monitoredProperty.property_identifier = PROP_PRESENT_VALUE;
+    input.monitoredProperty.property_array_index = BACNET_ARRAY_ALL;
+
+    length = cov_subscribe_property_service_request_encode(
+        apdu, sizeof(apdu), &input);
+    assert(length > 0);
+
+    /* Context boolean tag [2] with TRUE is encoded as the one-octet 0x29
+     * tag. Remove it while preserving lifetime [3] to model a legal request
+     * that omits Issue_Confirmed_Notifications but is not a cancellation. */
+    for (size_t i = 0u; i < (size_t)length; ++i) {
+        if (apdu[i] == 0x29u) {
+            flag_offset = i;
+            break;
+        }
+    }
+    assert(flag_offset != SIZE_MAX);
+    memmove(apdu + flag_offset, apdu + flag_offset + 1u,
+        (size_t)length - flag_offset - 1u);
+    --length;
+
+    assert(avic_bacnet_cov_decode_subscribe(
+        AVIC_BACNET_COV_SUBSCRIBE_PROPERTY, apdu, (size_t)length, &output)
+        == AVIC_BACNET_COV_APDU_OK);
+    assert(output.cancellation == 0);
+    assert(output.lifetime_seconds == 120u);
+    assert(output.confirmed_notifications == 0);
+}
+
 static void test_cov_notification_apdu_encode_round_trip(void)
 {
     BACNET_COV_DATA *input = calloc(1u, sizeof(*input));
@@ -239,6 +283,7 @@ int main(void)
     test_subscribe_cov_cancellation_round_trip();
     test_subscribe_cov_property_round_trip();
     test_subscribe_cov_property_cancellation_round_trip();
+    test_property_subscription_lifetime_without_confirmed_flag_is_not_cancel();
     test_cov_notification_apdu_encode_round_trip();
     test_rejects_trailing_data_and_invalid_arguments();
     puts("BACnet COV APDU tests: PASS");
