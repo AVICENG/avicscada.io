@@ -1054,6 +1054,8 @@ impl BacnetEventNotificationOutbox {
             *id == 0
                 || *id != item.delivery_id
                 || item.attempt == 0 && item.lease_until_monotonic_ms.is_some()
+                // A completed delivery must never retain an active lease.
+                || item.completed && item.lease_until_monotonic_ms.is_some()
         }) {
             return Err(BacnetEventError::InvalidDescriptor);
         }
@@ -1941,6 +1943,32 @@ mod tests {
         assert_eq!(retry.delivery_id, id);
         assert_eq!(retry.attempt, 2);
         outbox.complete(id, 199).unwrap();
+    }
+
+    #[test]
+    fn event_notification_outbox_rejects_completed_delivery_with_active_lease() {
+        let class = notification_class(5);
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(class.clone()).unwrap();
+        let intent = BacnetEventRuntimeState::default()
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 1)
+            .unwrap()
+            .unwrap();
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let id = outbox.enqueue_transition(intent, &class, 0, 720).unwrap()[0];
+        outbox.claim_next(100, 50).unwrap().unwrap();
+
+        let delivery = outbox.deliveries.get_mut(&id).unwrap();
+        delivery.completed = true;
+        assert_eq!(outbox.validate(), Err(BacnetEventError::InvalidDescriptor));
     }
 
     #[test]
