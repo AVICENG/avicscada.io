@@ -188,6 +188,106 @@ impl LinuxStationRuntimeOwner {
         )
     }
 
+    /// Start the complete BACnet production composition under one Station owner.
+    ///
+    /// The command ledger, BACnet COV journal, command-authority WAL and
+    /// DeviceHandler journal are all recovered before Runtime activation.
+    /// WriteProperty/WPM are gated by the Station command-authority preflight;
+    /// signed Worker admission, DeviceHandler state and BACnet dispatch share
+    /// the same owner thread and generation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_bacnet_server_command_authority_journals<Authorize, VerifyPassword>(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        mut dispatcher: BacnetServerRuntimeDispatcher,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+        cov_journal_path: impl AsRef<std::path::Path>,
+        command_authority_journal_path: impl AsRef<std::path::Path>,
+        device_handler_journal_path: impl AsRef<std::path::Path>,
+        authorize: Authorize,
+        verify_password: VerifyPassword,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)>
+    where
+        Authorize: FnMut(
+                &avic_engineering_core::bacnet_server_write::BacnetWritePrincipal,
+                &BacnetDeviceAuthorization,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+        VerifyPassword: FnMut(
+                &avic_engineering_core::bacnet_server_write::BacnetWritePrincipal,
+                Option<&str>,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        attach_command_ledger(&mut runtime, &cov_journal_path)?;
+        runtime
+            .attach_bacnet_cov_delivery_journal(&cov_journal_path, clock.now_ms())
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station BACnet COV journal recovery failed: {error:?}"
+                ))
+            })?;
+
+        let command_authority = CommandAuthorityStore::open(
+            command_authority_journal_path,
+            runtime.station_id(),
+            runtime.generation(),
+        )
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Station BACnet command-authority WAL recovery failed: {error}"
+            ))
+        })?;
+
+        let device_handler_store = BacnetDeviceHandlerJournalStore::open(
+            device_handler_journal_path,
+            runtime.station_id(),
+            runtime.generation(),
+        )
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Station BACnet DeviceHandler journal recovery failed: {error}"
+            ))
+        })?;
+        let device_handler_store = Arc::new(Mutex::new(device_handler_store));
+
+        dispatcher = dispatcher.with_command_authority_preflight_write_gate();
+        dispatcher = dispatcher
+            .with_device_handler_journal(
+                device_handler_store,
+                authorize,
+                verify_password,
+                || {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
+                        .map_err(|error| error.to_string())
+                },
+            )
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station BACnet DeviceHandler dispatcher initialization failed: {error}"
+                ))
+            })?;
+
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(Box::new(dispatcher)),
+            Some(admission_authority),
+            Some(command_authority),
+        )
+    }
+
     /// Open the durable command authority WAL before Runtime activation and
     /// place it inside the same Station Owner queue as the Runtime itself.
     pub fn start_with_command_authority_journal(
