@@ -165,8 +165,7 @@ static void test_direct_peer_ack_matches_network_address_and_link_mac(void)
     avic_bacnet_cov_transport_event_t event;
 
     mstp_destination.net = 2001u;
-    mstp_destination.len = 1u;
-    mstp_destination.adr[0] = 42u;
+    /* Direct MS/TP peers are identified by link MAC, not SNET/SADR. */
     mstp_destination.mac_len = 1u;
     mstp_destination.mac[0] = 42u;
     mstp_source.net = 2001u;
