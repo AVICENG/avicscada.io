@@ -7502,9 +7502,13 @@ fn run_bacnet_point_worker_command(
                                 })
                     })
             });
+            let requested_response_window_ms = worker_payload
+                .get("response_window_ms")
+                .and_then(Value::as_u64);
             if results.is_none()
                 || truncated.is_none()
                 || response_window_ms.is_none_or(|v| !(100..=30_000).contains(&v))
+                || response_window_ms != requested_response_window_ms
                 || !valid_rows
             {
                 return Err("bacnet_who_has_result_invalid");
