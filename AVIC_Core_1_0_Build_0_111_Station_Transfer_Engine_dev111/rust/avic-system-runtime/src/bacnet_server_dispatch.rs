@@ -412,6 +412,7 @@ fn decode_event_enrollment_event_parameters(
         return Err(invalid());
     }
     let expected_choice = match event_type {
+        BacnetEventType::ChangeOfValue => 2,
         BacnetEventType::OutOfRange => 5,
         BacnetEventType::DoubleOutOfRange => 14,
         BacnetEventType::SignedOutOfRange => 15,
@@ -425,6 +426,40 @@ fn decode_event_enrollment_event_parameters(
             if *tag_number == expected_choice => children.as_slice(),
         _ => return Err(invalid()),
     };
+    if event_type == BacnetEventType::ChangeOfValue {
+        if fields.len() != 2 {
+            return Err(invalid());
+        }
+        let time_delay = match &fields[0] {
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if !bytes.is_empty() && bytes.len() <= 4 =>
+            {
+                bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte))
+            }
+            _ => return Err(invalid()),
+        };
+        let criterion = match &fields[1] {
+            BacnetCreatorNode::Constructed { tag_number: 1, children }
+                if children.len() == 1 => &children[0],
+            _ => return Err(invalid()),
+        };
+        let increment_bytes = match criterion {
+            // Niagara writes COV criterion 1 as a context REAL (tag 1).
+            // Criterion 0 is a bitmask and cannot be represented by the
+            // current Station increment-only model, so it remains rejected.
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, bytes })
+                if bytes.len() == 4 => bytes,
+            _ => return Err(invalid()),
+        };
+        let raw: [u8; 4] = increment_bytes.as_slice().try_into().map_err(|_| invalid())?;
+        let increment = f64::from(f32::from_bits(u32::from_be_bytes(raw)));
+        let parameters = BacnetEventParameters::ChangeOfValue {
+            time_delay_seconds: time_delay,
+            increment,
+        };
+        parameters.validate_for(event_type).map_err(|_| invalid())?;
+        return Ok(parameters);
+    }
     if fields.len() != 4 {
         return Err(invalid());
     }
@@ -4915,6 +4950,73 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_cov_parameters_preserve_niagara_time_delay_and_increment() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventType,
+        };
+
+        let increment = 0.75f32;
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(2),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![45] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: increment.to_bits().to_be_bytes().to_vec(),
+                },
+                Value::ClosingTag(1),
+                Value::ClosingTag(2),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::ChangeOfValue,
+                6,
+            ),
+            Ok(BacnetEventParameters::ChangeOfValue {
+                time_delay_seconds: 45,
+                increment: 0.75,
+            })
+        );
+    }
+
+    #[test]
+    fn event_enrollment_cov_parameters_reject_bitmask_criterion_and_invalid_increment() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::BacnetEventType;
+
+        let initial = |criterion_tag, increment: Vec<u8>| BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(2),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: criterion_tag, bytes: increment },
+                Value::ClosingTag(1),
+                Value::ClosingTag(2),
+            ],
+        };
+        assert!(decode_event_enrollment_event_parameters(
+            &initial(0, vec![0x80]),
+            BacnetEventType::ChangeOfValue,
+            1,
+        ).is_err());
+        assert!(decode_event_enrollment_event_parameters(
+            &initial(1, f32::NAN.to_bits().to_be_bytes().to_vec()),
+            BacnetEventType::ChangeOfValue,
+            2,
+        ).is_err());
+    }
 
     #[test]
     fn event_enrollment_out_of_range_parameters_preserve_niagara_time_delay_and_numeric_kind() {
