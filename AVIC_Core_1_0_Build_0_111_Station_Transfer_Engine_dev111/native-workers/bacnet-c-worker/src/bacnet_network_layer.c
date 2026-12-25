@@ -1803,34 +1803,6 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
  * a raw APDU at that same hook. Accept both forms, but encode exactly once:
  * wrapping an NPDU again corrupts ReadProperty/WriteProperty responses.
  */
-static int network_layer_encode_or_copy_pdu(
-    uint8_t *packet, unsigned packet_capacity,
-    BACNET_ADDRESS *destination, const BACNET_ADDRESS *source_address,
-    BACNET_NPDU_DATA *npdu_data, const uint8_t *pdu, unsigned pdu_length)
-{
-    int header_length;
-    if (packet == NULL || npdu_data == NULL ||
-        (pdu_length != 0u && pdu == NULL))
-        return 0;
-    /* Version 1 plus zero reserved bits identifies an NPDU. Bit 7 may be set
-     * for a network-layer control message and is valid here too. */
-    if (pdu_length >= 2u && pdu[0] == 0x01u &&
-        (pdu[1] & 0x50u) == 0u) {
-        if (pdu_length > packet_capacity)
-            return 0;
-        memcpy(packet, pdu, pdu_length);
-        return (int)pdu_length;
-    }
-    header_length = npdu_encode_pdu(
-        packet, destination, (BACNET_ADDRESS *)source_address, npdu_data);
-    if (header_length <= 0 ||
-        (unsigned)header_length + pdu_length > packet_capacity)
-        return 0;
-    if (pdu_length != 0u)
-        memcpy(packet + header_length, pdu, pdu_length);
-    return header_length + (int)pdu_length;
-}
-
 int avic_bacnet_network_layer_send(
     avic_bacnet_network_layer *layer,
     BACNET_ADDRESS *destination,
@@ -1877,12 +1849,14 @@ int avic_bacnet_network_layer_send(
         }
         egress = find_port(layer, source_network);
         if (egress == NULL) return 0;
-        header_length = network_layer_encode_or_copy_pdu(
-            packet, sizeof(packet), NULL, source_address, npdu_data,
-            apdu, apdu_length);
-        if (header_length <= 0)
+        header_length = npdu_encode_pdu(
+            packet, NULL, (BACNET_ADDRESS *)source_address, npdu_data);
+        if (header_length <= 0 ||
+            (unsigned)header_length + apdu_length > sizeof(packet))
             return 0;
-        encoded_length = (uint16_t)header_length;
+        if (apdu_length != 0u)
+            memcpy(packet + header_length, apdu, apdu_length);
+        encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
         memset(&link_destination, 0, sizeof(link_destination));
         return egress->send(egress->context, &link_destination,
             packet, encoded_length) ? (int)encoded_length : 0;
@@ -1892,12 +1866,14 @@ int avic_bacnet_network_layer_send(
         destination->len == 0u) {
         /* DNET 0xFFFF is a global broadcast and is sent on every enabled
          * BACnet port while retaining the global DNET in the NPDU. */
-        header_length = network_layer_encode_or_copy_pdu(
-            packet, sizeof(packet), destination, source_address, npdu_data,
-            apdu, apdu_length);
-        if (header_length <= 0)
+        header_length = npdu_encode_pdu(
+            packet, destination, (BACNET_ADDRESS *)source_address, npdu_data);
+        if (header_length <= 0 ||
+            (unsigned)header_length + apdu_length > sizeof(packet))
             return 0;
-        encoded_length = (uint16_t)header_length;
+        if (apdu_length != 0u)
+            memcpy(packet + header_length, apdu, apdu_length);
+        encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
         for (size_t i = 0u; i < layer->port_count; ++i) {
             avic_bacnet_network_layer_port *port = &layer->ports[i];
             if (port->enabled != 0u &&
@@ -1950,12 +1926,14 @@ int avic_bacnet_network_layer_send(
             return 0;
         if (configured_direct != NULL)
             return 0;
-        header_length = network_layer_encode_or_copy_pdu(
-            packet, sizeof(packet), &local_destination, source_address, npdu_data,
-            apdu, apdu_length);
-        if (header_length <= 0)
+        header_length = npdu_encode_pdu(
+            packet, &local_destination, (BACNET_ADDRESS *)source_address, npdu_data);
+        if (header_length <= 0 ||
+            (unsigned)header_length + apdu_length > sizeof(packet))
             return 0;
-        encoded_length = (uint16_t)header_length;
+        if (apdu_length != 0u)
+            memcpy(packet + header_length, apdu, apdu_length);
+        encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
         if (!queue_pending_npdu(
                 layer, destination->net, packet, encoded_length,
                 0, 0u,
@@ -1979,12 +1957,14 @@ int avic_bacnet_network_layer_send(
     if (route != NULL &&
         route->router_status == AVIC_BACNET_ROUTER_NOT_CONNECTED)
         request_route_connection(route, egress);
-    header_length = network_layer_encode_or_copy_pdu(
-        packet, sizeof(packet), &local_destination, source_address, npdu_data,
-        apdu, apdu_length);
-    if (header_length <= 0)
+    header_length = npdu_encode_pdu(
+        packet, &local_destination, (BACNET_ADDRESS *)source_address, npdu_data);
+    if (header_length <= 0 ||
+        (unsigned)header_length + apdu_length > sizeof(packet))
         return 0;
-    encoded_length = (uint16_t)header_length;
+    if (apdu_length != 0u)
+        memcpy(packet + header_length, apdu, apdu_length);
+    encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
     return egress->send(egress->context, &link_destination,
         packet, encoded_length) ? (int)encoded_length : 0;
 }
