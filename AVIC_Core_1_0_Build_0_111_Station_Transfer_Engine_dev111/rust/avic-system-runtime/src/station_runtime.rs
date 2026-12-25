@@ -519,6 +519,83 @@ fn clamp_bacnet_server_deadline_budget_ms(
     request_budget_ms.min(u32::try_from(remaining_budget_ms).unwrap_or(u32::MAX))
 }
 
+fn build_station_bacnet_poll_lists(
+    station: &Station,
+) -> Result<Vec<NiagaraPollList>, RuntimeTransitionError> {
+    use avic_engineering_core::bacnet_manager_contract::{
+        niagara_balance_poll_order, niagara_build_poll_lists, NiagaraPollEntry,
+    };
+    use avic_engineering_core::station_model::bacnet_device_instance_from_protocol_address;
+
+    let mut entries = Vec::new();
+    let mut seen_point_ids = std::collections::BTreeSet::new();
+    for network in &station.networks {
+        for driver in &network.drivers {
+            for point in &station.points {
+                let PointOwner::Physical {
+                    network_id,
+                    driver_id,
+                    device_id,
+                    ..
+                } = &point.owner
+                else {
+                    continue;
+                };
+                if network_id != &network.id || driver_id != &driver.id {
+                    continue;
+                }
+                let Some(proxy) = point.bacnet_proxy.as_ref() else {
+                    continue;
+                };
+                let device = driver
+                    .devices
+                    .iter()
+                    .find(|device| &device.id == device_id)
+                    .ok_or(RuntimeTransitionError::StationModelMismatch)?;
+                let device_instance = bacnet_device_instance_from_protocol_address(
+                    &device.protocol_address,
+                )
+                .ok_or(RuntimeTransitionError::StationModelMismatch)?;
+                if !proxy.is_valid() || proxy.device_instance != device_instance {
+                    return Err(RuntimeTransitionError::StationModelMismatch);
+                }
+                let port_id = device
+                    .port_id
+                    .as_deref()
+                    .ok_or(RuntimeTransitionError::StationModelMismatch)?;
+                let port = driver
+                    .bacnet_ports
+                    .iter()
+                    .find(|port| {
+                        port.enabled
+                            && port.identity.network_id == network.id
+                            && port.identity.port_id == port_id
+                    })
+                    .ok_or(RuntimeTransitionError::StationModelMismatch)?;
+                if !seen_point_ids.insert(point.id.as_str()) {
+                    return Err(RuntimeTransitionError::StationModelMismatch);
+                }
+                entries.push(NiagaraPollEntry {
+                    point_id: point.id.clone(),
+                    device_instance,
+                    network_number: port.identity.network_number,
+                    // Conservative ReadAccessSpecification estimate; the Host
+                    // re-packs again against each device's negotiated APDU.
+                    estimated_data_size: 32,
+                });
+            }
+        }
+    }
+    if station.points.iter().any(|point| {
+        point.bacnet_proxy.is_some() && !seen_point_ids.contains(point.id.as_str())
+    }) {
+        return Err(RuntimeTransitionError::StationModelMismatch);
+    }
+    let lists = niagara_build_poll_lists(&entries, 1_476, 1_476)
+        .map_err(|_| RuntimeTransitionError::StationModelMismatch)?;
+    Ok(niagara_balance_poll_order(&lists))
+}
+
 impl StationRuntime {
     /// Construct a Runtime already fenced to a sealed, verified deployment.
     pub fn new_with_deployment_identity(
@@ -676,6 +753,12 @@ impl StationRuntime {
                         .collect(),
                 )
             }))?;
+        // Build the periodic PollLists from the exact signed ProxyExt bindings.
+        // Without this step the scheduler remains empty after deployment and
+        // points only update when an engineer explicitly invokes pollNow().
+        let poll_lists = build_station_bacnet_poll_lists(&station)?;
+        self.bacnet_poll_scheduler
+            .replace_bucket(NiagaraPollFrequency::Normal, poll_lists);
         self.station_model = Some(station);
         self.driver_catalog = Some(driver_catalog);
         self.bacnet_port_dispatches = bacnet_port_dispatches;
@@ -6583,6 +6666,122 @@ mod tests {
             bacnet_event_enrollments: vec![],
             bacnet_trend_logs: vec![],
         }
+    }
+
+    #[test]
+    fn station_model_proxy_ext_builds_live_niagara_poll_lists_automatically() {
+        use avic_engineering_core::bacnet_port_contract::{
+            BacnetNetworkPort, BacnetPortIdentity, BacnetPortTransport,
+        };
+        use avic_engineering_core::station_model::{
+            BacnetProxyExt, Device, DeviceOrigin, DriverInstance, DriverManifest, Network,
+            NetworkConfiguration, NetworkKind, Point, PointAccess, PointDirection, PointOwner,
+            PointValueType, ProtocolId, QualitySemantics, ScalarType, TransportBinding,
+            TransportKind, UnitDimension,
+        };
+
+        let port = BacnetNetworkPort {
+            identity: BacnetPortIdentity {
+                network_id: "network-a".into(),
+                port_id: "ip/uplink".into(),
+                network_number: 100,
+            },
+            transport: BacnetPortTransport::Ip,
+            enabled: true,
+            mstp: None,
+        };
+        let station = Station {
+            id: "station-a".into(),
+            name: "Station".into(),
+            revision: 1,
+            networks: vec![Network {
+                id: "network-a".into(),
+                name: "BACnet Network".into(),
+                revision: 1,
+                kind: NetworkKind::Bacnet,
+                configuration: Some(NetworkConfiguration::Bacnet),
+                drivers: vec![DriverInstance {
+                    id: "driver-a".into(),
+                    name: "BACnet/IP".into(),
+                    revision: 1,
+                    manifest_id: "bacnet-ip".into(),
+                    manifest_version: 1,
+                    transport: TransportBinding::Ip {
+                        host: "0.0.0.0".into(),
+                        port: 47808,
+                    },
+                    protocol_configuration: Some(
+                        avic_engineering_core::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                            protocol_id: "bacnet".into(),
+                            transport: TransportKind::Ip,
+                        },
+                    ),
+                    bacnet_ports: vec![port],
+                    devices: vec![Device {
+                        id: "device-a".into(),
+                        name: "AHU".into(),
+                        revision: 1,
+                        protocol_address: "device:1001".into(),
+                        port_id: Some("ip/uplink".into()),
+                        origin: DeviceOrigin::RealDevice,
+                        verified_identity: None,
+                    }],
+                }],
+            }],
+            points: vec![Point {
+                id: "ahu.supply_temp".into(),
+                name: "Supply Temperature".into(),
+                revision: 1,
+                value_type: PointValueType {
+                    scalar: ScalarType::F64,
+                    dimension: UnitDimension::Temperature,
+                    unit_code: "degC".into(),
+                },
+                direction: PointDirection::Input,
+                access: PointAccess::ReadOnly,
+                owner: PointOwner::Physical {
+                    network_id: "network-a".into(),
+                    driver_id: "driver-a".into(),
+                    device_id: "device-a".into(),
+                    source_binding: "analog-input:1/present-value".into(),
+                },
+                quality_semantics: QualitySemantics::ReportedBySource,
+                bacnet_proxy: Some(BacnetProxyExt {
+                    device_instance: 1001,
+                    object_type: 0,
+                    object_instance: 1,
+                    property_id: 85,
+                    array_index: None,
+                    write_priority: 16,
+                }),
+            }],
+            interlocks: vec![],
+            bacnet_schedules: vec![],
+            bacnet_calendars: vec![],
+            bacnet_notification_classes: vec![],
+            bacnet_event_enrollments: vec![],
+            bacnet_trend_logs: vec![],
+        };
+        let catalog = vec![DriverManifest {
+            id: "bacnet-ip".into(),
+            version: 1,
+            protocol: ProtocolId("bacnet".into()),
+            supported_transports: vec![TransportKind::Ip],
+        }];
+        let mut runtime = StationRuntime::new("station-a", 7).unwrap();
+        runtime
+            .bind_deployment_identity(deployment_identity("station-a", 7))
+            .unwrap();
+        runtime.install_station_model(station, catalog).unwrap();
+        runtime.start().unwrap();
+
+        let due = runtime.take_due_bacnet_poll_lists(0).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, Some(NiagaraPollFrequency::Normal));
+        assert_eq!(due[0].1.device_instance, 1001);
+        assert_eq!(due[0].1.network_number, 100);
+        assert_eq!(due[0].1.entries.len(), 1);
+        assert_eq!(due[0].1.entries[0].point_id, "ahu.supply_temp");
     }
 
     #[test]
