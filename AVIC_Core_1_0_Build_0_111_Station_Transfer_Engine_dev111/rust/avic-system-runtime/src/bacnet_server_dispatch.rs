@@ -5455,6 +5455,83 @@ mod tests {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
+    fn event_enrollment_change_of_character_string_preserves_encodings_and_alarm_values() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventCharacterStringValue, BacnetEventParameters, BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(17),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![9] },
+                Value::OpeningTag(1),
+                Value::CharacterString { encoding: 0, bytes: b"ALARM".to_vec() },
+                Value::CharacterString { encoding: 5, bytes: vec![0xc2, 0xb0] },
+                Value::ClosingTag(1),
+                Value::ClosingTag(17),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::ChangeOfCharacterString,
+                14,
+            ),
+            Ok(BacnetEventParameters::ChangeOfCharacterString {
+                time_delay_seconds: 9,
+                alarm_values: vec![
+                    BacnetEventCharacterStringValue {
+                        encoding: 0,
+                        bytes: b"ALARM".to_vec(),
+                    },
+                    BacnetEventCharacterStringValue {
+                        encoding: 5,
+                        bytes: vec![0xc2, 0xb0],
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn event_enrollment_change_of_status_flags_preserves_selected_flags() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventBitStringValue, BacnetEventParameters, BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(18),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![7] },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![4, 0xa0] },
+                Value::ClosingTag(18),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::ChangeOfStatusFlags,
+                15,
+            ),
+            Ok(BacnetEventParameters::ChangeOfStatusFlags {
+                time_delay_seconds: 7,
+                selected_flags: BacnetEventBitStringValue {
+                    unused_bits: 4,
+                    bytes: vec![0xa0],
+                },
+            })
+        );
+    }
+
+    #[test]
     fn event_enrollment_change_of_bitstring_decodes_niagara_parameter_shape() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_server_events::{
