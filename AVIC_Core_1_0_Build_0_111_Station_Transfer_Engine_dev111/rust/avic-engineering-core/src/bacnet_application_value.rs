@@ -280,7 +280,7 @@ pub fn decode_application_values(
             return Err(BacnetApplicationValueDecodeError::TooManyValues);
         }
         let property_state_boolean =
-            !constructed_tags.is_empty() && constructed_tags[0] == 1;
+            constructed_tags.len() == 2 && constructed_tags[0] == 1 && constructed_tags[1] == 1;
         let (value, consumed) = decode_one(bytes, offset, property_state_boolean)?;
         if consumed == 0 {
             return Err(BacnetApplicationValueDecodeError::InvalidLength);
@@ -380,7 +380,7 @@ mod tests {
     #[test]
     fn decodes_niagara_change_of_state_context_boolean_using_lvt_without_consuming_next_tag() {
         assert_eq!(
-            decode_application_values_hex("1e091e0919021f1f").unwrap(),
+            decode_application_values_hex("1e091e1e0919021f1f").unwrap(),
             vec![
                 BacnetApplicationValue::OpeningTag(1),
                 BacnetApplicationValue::ContextPrimitive {
