@@ -2472,8 +2472,59 @@ static void test_rejects_oversized_npdu_address_fields(void)
     assert(ingress.sends == 0u);
 }
 
+static void test_faulted_mstp_port_isolated_from_ip_and_peer_mstp(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, faulted_mstp, healthy_mstp;
+    delivery_capture_t delivered;
+    BACNET_ADDRESS broadcast, source;
+    BACNET_NPDU_DATA data;
+    uint8_t packet[16];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+
+    memset(&ip, 0, sizeof(ip));
+    memset(&faulted_mstp, 0, sizeof(faulted_mstp));
+    memset(&healthy_mstp, 0, sizeof(healthy_mstp));
+    memset(&delivered, 0, sizeof(delivered));
+    memset(&broadcast, 0, sizeof(broadcast));
+    memset(&source, 0, sizeof(source));
+    broadcast.net = BACNET_BROADCAST_NETWORK;
+    source.mac_len = 1u;
+    source.mac[0] = 7u;
+    npdu_encode_npdu_data(&data, true, MESSAGE_PRIORITY_NORMAL);
+
+    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &faulted_mstp) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 300u, capture_send, &healthy_mstp) == AVIC_BACNET_NETWORK_OK);
+
+    /* A failed serial link is withdrawn without stopping the BACnet Network. */
+    assert(avic_bacnet_network_layer_set_port_enabled(
+        &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &broadcast, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 1u);
+    assert(faulted_mstp.sends == 0u);
+    assert(healthy_mstp.sends == 1u);
+
+    /* The disabled network rejects ingress; a peer MS/TP network still serves APDUs. */
+    uint16_t length = make_npdu(
+        packet, sizeof(packet), 0u, 0u, 255u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 200u, &source, packet, length) == AVIC_BACNET_NETWORK_NO_ROUTE);
+    assert(delivered.deliveries == 0u);
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 300u, &source, packet, length) == AVIC_BACNET_NETWORK_OK);
+    assert(delivered.deliveries == 1u);
+    assert(delivered.source.net == 300u);
+}
+
 int main(void)
 {
+    test_faulted_mstp_port_isolated_from_ip_and_peer_mstp();
     test_rejects_oversized_npdu_address_fields();
     test_direct_network_forwarding_preserves_snet_sadr();
     test_direct_network_packet_is_not_reflected_to_ingress();
