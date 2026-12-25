@@ -169,14 +169,14 @@ static void test_mstp_slave_cov_mac_boundary_values(void)
         const unsigned mac = accepted_macs[index];
         const int length = snprintf(
             lease_json, sizeof(lease_json),
-            "{\\"delivery_id\\":%u,\\"candidate\\":{"
-            "\\"subscriber\\":{\\"address\\":\\"mstp://2001/%u\\",\\"port\\":0,\\"process_id\\":81},"
-            "\\"monitored_object\\":{\\"object_type\\":0,\\"instance\\":16},"
-            "\\"monitored_property\\":{\\"property_id\\":85,\\"array_index\\":null},"
-            "\\"confirmed_notifications\\":true,"
-            "\\"time_remaining_seconds\\":30,"
-            "\\"source_revision\\":13,"
-            "\\"value\\":{\\"Real\\":25.5}}}",
+            "{\"delivery_id\":%u,\"candidate\":{"
+            "\"subscriber\":{\"address\":\"mstp://2001/%u\",\"port\":0,\"process_id\":81},"
+            "\"monitored_object\":{\"object_type\":0,\"instance\":16},"
+            "\"monitored_property\":{\"property_id\":85,\"array_index\":null},"
+            "\"confirmed_notifications\":true,"
+            "\"time_remaining_seconds\":30,"
+            "\"source_revision\":13,"
+            "\"value\":{\"Real\":25.5}}}",
             47u + (unsigned)index, mac);
         assert(length > 0 && (size_t)length < sizeof(lease_json));
         json_t *lease = parse(lease_json);
@@ -198,14 +198,14 @@ static void test_mstp_slave_cov_mac_boundary_values(void)
     }
 
     json_t *reserved = parse(
-        "{\\"delivery_id\\":49,\\"candidate\\":{"
-        "\\"subscriber\\":{\\"address\\":\\"mstp://2001/255\\",\\"port\\":0,\\"process_id\\":82},"
-        "\\"monitored_object\\":{\\"object_type\\":0,\\"instance\\":17},"
-        "\\"monitored_property\\":{\\"property_id\\":85,\\"array_index\\":null},"
-        "\\"confirmed_notifications\\":true,"
-        "\\"time_remaining_seconds\\":30,"
-        "\\"source_revision\\":14,"
-        "\\"value\\":{\\"Real\\":26.5}}}");
+        "{\"delivery_id\":49,\"candidate\":{"
+        "\"subscriber\":{\"address\":\"mstp://2001/255\",\"port\":0,\"process_id\":82},"
+        "\"monitored_object\":{\"object_type\":0,\"instance\":17},"
+        "\"monitored_property\":{\"property_id\":85,\"array_index\":null},"
+        "\"confirmed_notifications\":true,"
+        "\"time_remaining_seconds\":30,"
+        "\"source_revision\":14,"
+        "\"value\":{\"Real\":26.5}}}");
     BACNET_ADDRESS destination;
     BACNET_COV_DATA notification;
     BACNET_PROPERTY_VALUE property_value;
