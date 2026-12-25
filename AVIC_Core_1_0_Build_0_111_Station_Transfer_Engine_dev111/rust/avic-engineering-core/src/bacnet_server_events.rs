@@ -615,6 +615,20 @@ impl BacnetEventEnrollmentDescriptor {
         format!("eventEnrollment{}", self.id.instance)
     }
 
+    /// Event_Detection_Enable gates evaluation of the monitored condition.
+    /// Keep it separate from Event_Enable: the latter only selects which
+    /// detected transitions are eligible to generate notifications.
+    pub const fn detection_enabled(&self) -> bool {
+        self.event_detection_enable
+    }
+
+    /// Whether a detected transition is enabled for notification by this
+    /// EventEnrollment. Detection itself may still update Event_State when
+    /// this returns false; callers must not conflate the two BACnet controls.
+    pub const fn notification_enabled_for(&self, transition: BacnetEventTransition) -> bool {
+        self.event_enable_mask & transition.mask() != 0
+    }
+
     pub fn validate(&self) -> Result<(), BacnetEventError> {
         // BACnet Object_Identifier packs a 10-bit object type and a
         // 22-bit instance. The monitored object is remote and may use any
@@ -1229,6 +1243,24 @@ mod tests {
         assert_eq!(descriptor.validate(), Ok(()));
         assert_eq!(descriptor.priorities, [1, 2, 3]);
         assert!(descriptor.recipients[0].issue_confirmed_notifications);
+    }
+
+    #[test]
+    fn event_enrollment_keeps_detection_and_notification_gates_independent() {
+        let mut descriptor = event_enrollment(12);
+        descriptor.event_detection_enable = false;
+        descriptor.event_enable_mask = BacnetEventTransition::ToFault.mask();
+
+        assert!(!descriptor.detection_enabled());
+        assert!(!descriptor.notification_enabled_for(BacnetEventTransition::ToOffnormal));
+        assert!(descriptor.notification_enabled_for(BacnetEventTransition::ToFault));
+        assert!(!descriptor.notification_enabled_for(BacnetEventTransition::ToNormal));
+
+        descriptor.event_detection_enable = true;
+        assert!(descriptor.detection_enabled());
+        // Enabling detection does not implicitly enable every notification.
+        assert!(!descriptor.notification_enabled_for(BacnetEventTransition::ToOffnormal));
+        assert!(descriptor.notification_enabled_for(BacnetEventTransition::ToFault));
     }
 
     #[test]
