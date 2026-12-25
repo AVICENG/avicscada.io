@@ -817,6 +817,10 @@ try {
       || response.payload?.property_id !== 85
       || response.payload?.priority !== 8
       || response.payload?.acknowledged !== true
+      || !Number.isInteger(response.payload?.readback_sequence)
+      || response.payload.readback_sequence <= 0
+      || !Number.isInteger(response.payload?.readback_observed_at_ns)
+      || response.payload.readback_observed_at_ns <= 0
       || writeReadback?.value_type !== "real"
       || Math.abs(Number(writeReadback?.value) - 27.5) > 0.001
       || writePrioritySlot?.value_type !== "real"
@@ -1077,6 +1081,10 @@ try {
       || response.payload?.array_index !== 4294967295
       || !Number.isInteger(response.payload?.application_data_length)
       || response.payload.application_data_length <= 0
+      || !Number.isInteger(response.payload?.readback_sequence)
+      || response.payload.readback_sequence <= 0
+      || !Number.isInteger(response.payload?.readback_observed_at_ns)
+      || response.payload.readback_observed_at_ns <= 0
       || !response.payload?.typed_value
       || typeof response.payload?.telemetry_delivery !== "string") {
     throw new Error("Niagara ProxyExt ReadProperty result mismatch: "
