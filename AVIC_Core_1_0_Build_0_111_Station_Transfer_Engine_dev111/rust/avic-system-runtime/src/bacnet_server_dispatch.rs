@@ -1807,9 +1807,10 @@ impl BacnetServerRuntimeDispatcher {
     /// This adapter materializes Calendar, EventEnrollment and
     /// NotificationClass Creator requests. EventEnrollment is accepted only
     /// for Event_Parameter CHOICEs whose complete payload is represented by
-    /// the Station descriptor (COV and the supported OutOfRange family).
-    /// Unsupported CHOICEs, lossy recipient forms and malformed references
-    /// remain fail-closed.
+    /// the Station descriptor (ChangeOfState typed PropertyStates, COV
+    /// referenced-property increment, and the supported OutOfRange family).
+    /// Ambiguous context-BOOLEAN PropertyStates, unsupported CHOICEs, lossy
+    /// recipient forms and malformed references remain fail-closed.
     ///
     /// Schedule already has a typed Station descriptor and transactional
     /// persistence path; it remains fail-closed until this APDU adapter can
@@ -5163,7 +5164,7 @@ mod tests {
                 Value::OpeningTag(1),
                 Value::ContextPrimitive { tag_number: 1, bytes: vec![2] },
                 Value::ContextPrimitive { tag_number: 11, bytes: vec![0x01, 0x2c] },
-                Value::ContextPrimitive { tag_number: 2, bytes: vec![7] },
+                Value::ContextPrimitive { tag_number: 1, bytes: vec![7] },
                 Value::ClosingTag(1),
                 Value::ClosingTag(1),
             ],
@@ -5183,7 +5184,7 @@ mod tests {
                         value: BacnetEventPropertyStateValue::Unsigned(300),
                     },
                     BacnetEventPropertyState {
-                        choice: 2,
+                        choice: 1,
                         value: BacnetEventPropertyStateValue::Enumerated(7),
                     },
                 ],
