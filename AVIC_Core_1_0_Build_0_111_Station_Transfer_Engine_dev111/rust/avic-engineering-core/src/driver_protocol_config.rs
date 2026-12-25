@@ -228,7 +228,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn typed_settings_must_match_canonical_manifest_protocol() {
         let bacnet = DriverProtocolConfiguration::BacnetIp(BacnetIpSettings {
