@@ -145,6 +145,7 @@ typedef struct {
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
     int initialized, supervisor_handshake, configured, started, stopping;
+    int ip_datalink_started;
     avic_bacnet_telemetry_publisher *telemetry;
     char host[64];
     unsigned port, local_port, network_number, device_instance, timeout_ms;
@@ -205,11 +206,13 @@ static uint16_t worker_datalink_receive(
     worker_t *worker = active_network_worker;
     if (worker == NULL)
         return datalink_receive(source, npdu, capacity, timeout_ms);
-    const size_t link_count = worker->mstp_port_count + 1u;
+    const size_t ip_offset = worker->ip_datalink_started ? 1u : 0u;
+    const size_t link_count = worker->mstp_port_count + ip_offset;
+    if (link_count == 0u) return 0u;
     for (size_t offset = 0u; offset < link_count; ++offset) {
         size_t index = (worker->receive_cursor + offset) % link_count;
         uint16_t received = 0u;
-        if (index == 0u) {
+        if (ip_offset != 0u && index == 0u) {
             received = avic_bacnet_network_link_receive(
                 &worker->ip_network_link, source, npdu, capacity);
             if (received > 0u) {
@@ -219,7 +222,9 @@ static uint16_t worker_datalink_receive(
             }
             continue;
         }
-        mstp_runtime_port_t *port = &worker->mstp_ports[index - 1u];
+        const size_t mstp_index = index - ip_offset;
+        if (mstp_index >= worker->mstp_port_count) continue;
+        mstp_runtime_port_t *port = &worker->mstp_ports[mstp_index];
         if (!port->started) continue;
         received = avic_bacnet_network_link_receive(
             &port->link, source, npdu, capacity);
@@ -230,7 +235,11 @@ static uint16_t worker_datalink_receive(
             return received;
         }
     }
-    active_receive_network = (uint16_t)worker->network_number;
+    active_receive_network = worker->ip_datalink_started
+        ? (uint16_t)worker->network_number
+        : (worker->mstp_port_count != 0u
+            ? worker->mstp_ports[0].network_number
+            : (uint16_t)worker->network_number);
     worker->receive_cursor = (worker->receive_cursor + 1u) % link_count;
     /* Every configured ingress is polled through its registered Network
      * Layer link above. Falling back to the legacy datalink receive path can
@@ -311,7 +320,11 @@ static void dispatch_bacnet_network_npdu(
     }
     uint16_t ingress_network = active_receive_network != 0u
         ? active_receive_network
-        : (uint16_t)active_network_worker->network_number;
+        : (active_network_worker->ip_datalink_started
+            ? (uint16_t)active_network_worker->network_number
+            : (active_network_worker->mstp_port_count != 0u
+                ? active_network_worker->mstp_ports[0].network_number
+                : (uint16_t)active_network_worker->network_number));
     /*
      * The port-aware Network Layer handler owns ingress context for the
      * complete receive/delivery callback. Do not set/reset the global here:
@@ -1426,23 +1439,38 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
     return 1;
 }
 
+static void worker_cleanup_ip_datalink(worker_t *worker)
+{
+    if (worker != NULL && worker->ip_datalink_started) {
+        datalink_cleanup();
+        worker->ip_datalink_started = 0;
+    }
+}
+
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
-    const avic_bacnet_network_port *ip_port =
-        avic_bacnet_network_ports_by_network(
-            &w->network_ports, (uint16_t)w->network_number);
-    if (ip_port == NULL || ip_port->transport != AVIC_BACNET_PORT_IP ||
-        w->network_ports.count != w->mstp_port_count + 1u)
+    const avic_bacnet_network_port *ip_port = NULL;
+    for (size_t i = 0u; i < w->network_ports.count; ++i) {
+        const avic_bacnet_network_port *candidate = &w->network_ports.items[i];
+        if (candidate->enabled == 0u ||
+            candidate->transport != AVIC_BACNET_PORT_IP) continue;
+        if (ip_port != NULL) return 0;
+        ip_port = candidate;
+    }
+    if ((ip_port == NULL && w->mstp_port_count == 0u) ||
+        w->network_ports.count != w->mstp_port_count + (ip_port != NULL ? 1u : 0u))
         return 0;
-    snprintf(local_port, sizeof(local_port), "%u", w->local_port);
-    snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
+    if (ip_port != NULL) {
+        snprintf(local_port, sizeof(local_port), "%u", w->local_port);
+        snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
 #ifdef _WIN32
-    if (_putenv_s("BACNET_IP_PORT", local_port) != 0 ||
-        _putenv_s("BACNET_IP_BROADCAST_PORT", broadcast_port) != 0) return 0;
+        if (_putenv_s("BACNET_IP_PORT", local_port) != 0 ||
+            _putenv_s("BACNET_IP_BROADCAST_PORT", broadcast_port) != 0) return 0;
 #else
-    if (setenv("BACNET_IP_PORT", local_port, 1) != 0 ||
-        setenv("BACNET_IP_BROADCAST_PORT", broadcast_port, 1) != 0) return 0;
+        if (setenv("BACNET_IP_PORT", local_port, 1) != 0 ||
+            setenv("BACNET_IP_BROADCAST_PORT", broadcast_port, 1) != 0) return 0;
 #endif
+    }
     Device_Set_Object_Instance_Number(w->device_instance); Device_Init(NULL); address_init();
     avic_bacnet_server_file_service_set_publisher(w->telemetry);
     avic_bacnet_server_cov_service_set_publisher(w->telemetry);
@@ -1477,34 +1505,49 @@ static int start_stack(worker_t *w) {
     apdu_set_error_handler(SERVICE_CONFIRMED_SUBSCRIBE_COV, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_COV_NOTIFICATION, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
-    dlenv_init();
     BACNET_ADDRESS local_address = {0};
-    datalink_get_my_address(&local_address);
-    if (local_address.mac_len != 6u) {
-        datalink_cleanup();
-        return 0;
+    if (ip_port != NULL) {
+        dlenv_init();
+        w->ip_datalink_started = 1;
+        datalink_get_my_address(&local_address);
+        if (local_address.mac_len != 6u) {
+            worker_cleanup_ip_datalink(w);
+            return 0;
+        }
     }
-    avic_bacnet_network_link_init_ip(&w->ip_network_link);
     avic_bacnet_network_layer_init(
         &w->network_layer, bacnet_network_deliver_to_station, w);
-    if (avic_bacnet_network_layer_add_port(
-            &w->network_layer, (uint16_t)w->network_number,
-            avic_bacnet_network_link_send,
-            &w->ip_network_link) != AVIC_BACNET_NETWORK_OK) {
-        datalink_cleanup();
-        return 0;
+    if (ip_port != NULL) {
+        avic_bacnet_network_link_init_ip(&w->ip_network_link);
+        if (avic_bacnet_network_layer_add_port(
+                &w->network_layer, ip_port->network_number,
+                avic_bacnet_network_link_send,
+                &w->ip_network_link) != AVIC_BACNET_NETWORK_OK) {
+            worker_cleanup_ip_datalink(w);
+            return 0;
+        }
     }
     BACNET_ADDRESS station_source = { 0 };
-    station_source.net = (uint16_t)w->network_number;
-    station_source.len = local_address.mac_len;
-    station_source.mac_len = local_address.mac_len;
-    memcpy(station_source.adr, local_address.mac,
-        local_address.mac_len);
-    memcpy(station_source.mac, local_address.mac,
-        local_address.mac_len);
+    if (ip_port != NULL) {
+        station_source.net = ip_port->network_number;
+        station_source.len = local_address.mac_len;
+        station_source.mac_len = local_address.mac_len;
+        memcpy(station_source.adr, local_address.mac,
+            local_address.mac_len);
+        memcpy(station_source.mac, local_address.mac,
+            local_address.mac_len);
+    } else {
+        const uint8_t station_mac = w->mstp_ports[0].session.config.station_mac;
+        if (station_mac > 127u) return 0;
+        station_source.net = w->mstp_ports[0].network_number;
+        station_source.len = 1u;
+        station_source.mac_len = 1u;
+        station_source.adr[0] = station_mac;
+        station_source.mac[0] = station_mac;
+    }
     if (avic_bacnet_network_layer_set_source_address(
             &w->network_layer, &station_source) != AVIC_BACNET_NETWORK_OK) {
-        datalink_cleanup();
+        worker_cleanup_ip_datalink(w);
         return 0;
     }
     for (size_t i = 0u; i < w->mstp_port_count; ++i) {
@@ -1518,7 +1561,7 @@ static int start_stack(worker_t *w) {
                     &w->mstp_ports[j].session, w->generation);
                 w->mstp_ports[j].started = 0;
             }
-            datalink_cleanup();
+            worker_cleanup_ip_datalink(w);
             memset(&w->network_layer, 0, sizeof(w->network_layer));
             memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
             return 0;
@@ -1535,7 +1578,7 @@ static int start_stack(worker_t *w) {
                     &w->mstp_ports[j].session, w->generation);
                 w->mstp_ports[j].started = 0;
             }
-            datalink_cleanup();
+            worker_cleanup_ip_datalink(w);
             memset(&w->network_layer, 0, sizeof(w->network_layer));
             memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
             return 0;
@@ -1552,7 +1595,7 @@ static int start_stack(worker_t *w) {
                     w->mstp_ports[j].started = 0;
                 }
             }
-            datalink_cleanup();
+            worker_cleanup_ip_datalink(w);
             memset(&w->network_layer, 0, sizeof(w->network_layer));
             memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
             return 0;
@@ -1590,7 +1633,7 @@ static void stop_stack(worker_t *w) {
     }
     memset(&w->network_layer, 0, sizeof(w->network_layer));
     memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
-    datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
+    worker_cleanup_ip_datalink(w); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
 }
 static void worker_release(worker_t *w)
 {
