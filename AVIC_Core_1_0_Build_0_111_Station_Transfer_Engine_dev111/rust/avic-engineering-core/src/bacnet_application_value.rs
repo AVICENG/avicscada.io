@@ -117,6 +117,7 @@ fn decode_signed(bytes: &[u8]) -> Result<i64, BacnetApplicationValueDecodeError>
 fn decode_one(
     bytes: &[u8],
     offset: usize,
+    property_state_boolean: bool,
 ) -> Result<(BacnetApplicationValue, usize), BacnetApplicationValueDecodeError> {
     let first = *bytes
         .get(offset)
@@ -146,6 +147,21 @@ fn decode_one(
             cursor - offset,
         ));
     }
+    // In BACnet Event_Parameter ChangeOfState, PropertyStates is a
+    // CHOICE list nested at [1][1]. Its Boolean alternative (choice 0) stores
+    // the value in LVT rather than a length-prefixed payload. Interpret that
+    // one schema-known position here; elsewhere context tag 0 remains an
+    // ordinary length-prefixed value (for example timeDelay).
+    if context && property_state_boolean && tag_number == 0 && lvt <= 1 {
+        return Ok((
+            BacnetApplicationValue::ContextPrimitive {
+                tag_number,
+                bytes: vec![lvt],
+            },
+            cursor - offset,
+        ));
+    }
+
     if !context && tag_number == 1 {
         return match lvt {
             0 => Ok((BacnetApplicationValue::Boolean(false), cursor - offset)),
@@ -257,14 +273,23 @@ pub fn decode_application_values(
         return Err(BacnetApplicationValueDecodeError::InvalidLength);
     }
     let mut values = Vec::new();
+    let mut constructed_tags = Vec::new();
     let mut offset = 0usize;
     while offset < bytes.len() {
         if values.len() >= MAX_APPLICATION_VALUES {
             return Err(BacnetApplicationValueDecodeError::TooManyValues);
         }
-        let (value, consumed) = decode_one(bytes, offset)?;
+        let property_state_boolean = constructed_tags.as_slice() == [1, 1];
+        let (value, consumed) = decode_one(bytes, offset, property_state_boolean)?;
         if consumed == 0 {
             return Err(BacnetApplicationValueDecodeError::InvalidLength);
+        }
+        match &value {
+            BacnetApplicationValue::OpeningTag(tag) => constructed_tags.push(*tag),
+            BacnetApplicationValue::ClosingTag(tag) if constructed_tags.last() == Some(tag) => {
+                constructed_tags.pop();
+            }
+            _ => {}
         }
         values.push(value);
         offset = offset
@@ -348,6 +373,48 @@ mod tests {
         assert_eq!(
             decode_application_values_hex("4400000000").unwrap(),
             vec![BacnetApplicationValue::Real(0.0)]
+        );
+    }
+
+    #[test]
+    fn decodes_niagara_change_of_state_context_boolean_using_lvt_without_consuming_next_tag() {
+        assert_eq!(
+            decode_application_values_hex("1e091e0919021f1f").unwrap(),
+            vec![
+                BacnetApplicationValue::OpeningTag(1),
+                BacnetApplicationValue::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![30],
+                },
+                BacnetApplicationValue::OpeningTag(1),
+                BacnetApplicationValue::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![1],
+                },
+                BacnetApplicationValue::ContextPrimitive {
+                    tag_number: 1,
+                    bytes: vec![2],
+                },
+                BacnetApplicationValue::ClosingTag(1),
+                BacnetApplicationValue::ClosingTag(1),
+            ]
+        );
+        assert_eq!(
+            decode_application_values_hex("1e091e081f1f").unwrap(),
+            vec![
+                BacnetApplicationValue::OpeningTag(1),
+                BacnetApplicationValue::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![30],
+                },
+                BacnetApplicationValue::OpeningTag(1),
+                BacnetApplicationValue::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![0],
+                },
+                BacnetApplicationValue::ClosingTag(1),
+                BacnetApplicationValue::ClosingTag(1),
+            ]
         );
     }
 
