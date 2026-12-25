@@ -20,6 +20,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Build native Modbus TCP simulator for browser smoke test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libmodbus-dev libjansson-dev uuid-dev
+          cmake -S AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker -B build/modbus-simulator -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/modbus-simulator --target avic-modbus-tcp-simulator --parallel 2
+          echo "AVIC_MODBUS_TCP_SIMULATOR_PATH=$PWD/build/modbus-simulator/avic-modbus-tcp-simulator" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,6 +52,14 @@ jobs:
         run: node --test web/engineering-tree/tests/bacnet-point-manager-model.test.mjs web/engineering-tree/tests/bacnet-runtime-readback.test.mjs
       - name: Run browser race regression
         run: node --test web/engineering-tree/tests/workbench-race.test.mjs
+      - name: Upload Modbus simulator Workbench screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: avic-modbus-simulator-workbench
+          path: test-results/modbus-simulator-workbench.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Check required static assets
         run: |
           test -s web/engineering-tree/index.html
