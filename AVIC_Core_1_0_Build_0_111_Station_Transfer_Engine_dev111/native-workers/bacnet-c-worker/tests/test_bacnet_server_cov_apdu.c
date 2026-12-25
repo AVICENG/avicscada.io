@@ -151,19 +151,18 @@ static void test_property_subscription_lifetime_without_confirmed_flag_is_not_ca
         apdu, sizeof(apdu), &input);
     assert(length > 0);
 
-    /* Context boolean tag [2] with TRUE is encoded as the one-octet 0x29
-     * tag. Remove it while preserving lifetime [3] to model a legal request
-     * that omits Issue_Confirmed_Notifications but is not a cancellation. */
-    for (size_t i = 0u; i < (size_t)length; ++i) {
-        if (apdu[i] == 0x29u) {
+    /* Context BOOLEAN [2] uses a tag header plus one contents octet.
+     * Remove both bytes while preserving lifetime [3]. */
+    for (size_t i = 0u; i + 1u < (size_t)length; ++i) {
+        if (apdu[i] == 0x29u && apdu[i + 1u] == 0x01u) {
             flag_offset = i;
             break;
         }
     }
     assert(flag_offset != SIZE_MAX);
-    memmove(apdu + flag_offset, apdu + flag_offset + 1u,
-        (size_t)length - flag_offset - 1u);
-    --length;
+    memmove(apdu + flag_offset, apdu + flag_offset + 2u,
+        (size_t)length - flag_offset - 2u);
+    length -= 2;
 
     assert(avic_bacnet_cov_decode_subscribe(
         AVIC_BACNET_COV_SUBSCRIBE_PROPERTY, apdu, (size_t)length, &output)
