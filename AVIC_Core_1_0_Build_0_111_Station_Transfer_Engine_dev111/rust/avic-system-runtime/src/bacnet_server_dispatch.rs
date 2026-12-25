@@ -937,6 +937,7 @@ fn decode_event_enrollment_event_parameters(
             _ => return Err(invalid()),
         };
         let mut property_states = Vec::with_capacity(state_nodes.len());
+        let mut seen_choices = std::collections::BTreeSet::new();
         for state in state_nodes {
             let (choice, bytes) = match state {
                 BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
@@ -946,6 +947,12 @@ fn decode_event_enrollment_event_parameters(
                 }
                 _ => return Err(invalid()),
             };
+            // BACnet PropertyStates is a CHOICE list. Repeating the same
+            // alternative is malformed and must not silently create an
+            // ambiguous Event_Enrollment descriptor.
+            if !seen_choices.insert(choice) {
+                return Err(invalid());
+            }
             let value = if choice == 0 {
                 match bytes {
                     [0] => BacnetEventPropertyStateValue::Boolean(false),
