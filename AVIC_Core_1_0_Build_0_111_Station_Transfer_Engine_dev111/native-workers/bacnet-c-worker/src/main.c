@@ -266,6 +266,12 @@ static int bacnet_station_network_send(
     if (active_network_worker == NULL || npdu_data == NULL ||
         !worker_age_router_table(active_network_worker))
         return 0;
+    if (active_receive_network != 0u) {
+        return avic_bacnet_network_layer_send_from_network(
+            &active_network_worker->network_layer,
+            active_receive_network, destination, npdu_data,
+            apdu, apdu_length);
+    }
     return avic_bacnet_network_layer_send(
         &active_network_worker->network_layer,
         destination, npdu_data, apdu, apdu_length);
@@ -1550,15 +1556,24 @@ static int start_stack(worker_t *w) {
         memcpy(station_source.mac, local_address.mac,
             local_address.mac_len);
     } else {
-        /* The first MS/TP port supplies the Station's local source identity.
-         * Its MAC may be in the slave range (128..254); the port parser has
-         * already validated the configured node role and reserved addresses. */
+        /* The first MS/TP port supplies the default Station-originated source.
+         * Replies use the distinct per-ingress source identity registered
+         * for each link below. */
         const uint8_t station_mac = w->mstp_ports[0].session.config.station_mac;
         station_source.net = w->mstp_ports[0].network_number;
         station_source.len = 1u;
         station_source.mac_len = 1u;
         station_source.adr[0] = station_mac;
         station_source.mac[0] = station_mac;
+    }
+    if (ip_port != NULL &&
+        avic_bacnet_network_layer_set_port_source_address(
+            &w->network_layer, ip_port->network_number,
+            &station_source) != AVIC_BACNET_NETWORK_OK) {
+        worker_cleanup_ip_datalink(w);
+        memset(&w->network_layer, 0, sizeof(w->network_layer));
+        memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+        return 0;
     }
     for (size_t i = 0u; i < w->mstp_port_count; ++i) {
         mstp_runtime_port_t *port = &w->mstp_ports[i];
@@ -1583,6 +1598,25 @@ static int start_stack(worker_t *w) {
                 &w->network_layer, port->network_number,
                 avic_bacnet_network_link_send, &port->link) !=
                 AVIC_BACNET_NETWORK_OK) {
+            for (size_t j = 0u; j <= i; ++j) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[j].session, w->generation);
+                w->mstp_ports[j].started = 0;
+            }
+            worker_cleanup_ip_datalink(w);
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
+        BACNET_ADDRESS port_source = { 0 };
+        port_source.net = port->network_number;
+        port_source.len = 1u;
+        port_source.mac_len = 1u;
+        port_source.adr[0] = port->session.config.station_mac;
+        port_source.mac[0] = port->session.config.station_mac;
+        if (avic_bacnet_network_layer_set_port_source_address(
+                &w->network_layer, port->network_number,
+                &port_source) != AVIC_BACNET_NETWORK_OK) {
             for (size_t j = 0u; j <= i; ++j) {
                 avic_mstp_dlmstp_port_stop(
                     &w->mstp_ports[j].session, w->generation);
