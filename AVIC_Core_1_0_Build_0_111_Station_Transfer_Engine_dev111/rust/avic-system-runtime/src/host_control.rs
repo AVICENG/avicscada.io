@@ -6155,6 +6155,11 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
                     .and_then(Value::as_u64)
                     .and_then(|value| usize::try_from(value).ok())
                     .unwrap_or(0);
+                if let Some(partial_failures) =
+                    batch.get("partial_failures").and_then(Value::as_array)
+                {
+                    failures.extend(partial_failures.iter().cloned());
+                }
             }
             Err(reason) => {
                 if reason == "bacnet_poll_requeue_failed" {
