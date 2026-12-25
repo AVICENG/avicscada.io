@@ -27,11 +27,23 @@ fn confirmed_apdu_offset(packet: &[u8], packet_len: usize) -> usize {
     assert!(packet_len >= 6, "BACnet/IP packet must contain BVLC and NPDU headers");
     assert_eq!(packet[4], 0x01, "BACnet NPDU version");
     let control = packet[5];
-    assert_eq!(control & 0xc0, 0, "unicast NPDU must not carry DNET or network-message flags");
-    assert_eq!(control & 0x03, 0, "reserved NPDU control bits");
+    assert_eq!(control & 0xc0, 0, "unicast NPDU must not be a network-layer message");
+    assert_eq!(control & 0x03, 0, "NPDU message priority must be normal");
     let mut offset = 6usize;
+    // DNET=0x20 includes DNET, DLEN, DADR and the mandatory hop count.
+    // SNET=0x08 is a separate source specifier. Treating DNET as SNET
+    // omits hop count and shifts APDU parsing by one octet.
     if control & 0x20 != 0 {
-        assert!(packet_len >= offset + 3, "SNET/SLEN source specifier is truncated");
+        assert!(packet_len >= offset + 4, "DNET/DLEN/DADR/hop-count is truncated");
+        let destination_network = u16::from_be_bytes([packet[offset], packet[offset + 1]]);
+        assert_ne!(destination_network, 0xffff, "DNET must not be global broadcast");
+        let destination_length = packet[offset + 2] as usize;
+        assert!(destination_length <= 6, "BACnet destination MAC exceeds supported width");
+        assert!(packet_len >= offset + 3 + destination_length + 1, "DADR or hop-count is truncated");
+        offset += 3 + destination_length + 1;
+    }
+    if control & 0x08 != 0 {
+        assert!(packet_len >= offset + 3, "SNET/SLEN/SADR source specifier is truncated");
         let source_network = u16::from_be_bytes([packet[offset], packet[offset + 1]]);
         let source_length = packet[offset + 2] as usize;
         assert_eq!(source_network, 1, "Station source network identity");
@@ -40,6 +52,21 @@ fn confirmed_apdu_offset(packet: &[u8], packet_len: usize) -> usize {
         offset += 3 + source_length;
     }
     offset
+}
+
+#[test]
+fn confirmed_apdu_offset_handles_bacnet_npdu_destination_and_source_specifiers() {
+    let mut packet = [0u8; 32];
+    packet[0..4].copy_from_slice(&[0x81, 0x0a, 0x00, 0x1d]);
+    packet[4] = 0x01;
+    packet[5] = 0x2c; // DNET + SNET + expecting-reply.
+    packet[6..9].copy_from_slice(&[0x00, 0x02, 0x06]);
+    packet[9..15].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+    packet[15] = 0xff;
+    packet[16..19].copy_from_slice(&[0x00, 0x01, 0x06]);
+    packet[19..25].copy_from_slice(&[7, 8, 9, 10, 11, 12]);
+    packet[25..29].copy_from_slice(&[0x00, 0x05, 0x33, 0x01]);
+    assert_eq!(confirmed_apdu_offset(&packet, 29), 25);
 }
 fn host_request(operation: &str, payload: Value, request_id: &str) -> HostControlRequest {
     let bytes = serde_json::to_vec(&json!({
