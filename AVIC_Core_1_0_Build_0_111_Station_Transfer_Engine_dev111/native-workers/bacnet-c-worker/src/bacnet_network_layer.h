@@ -172,6 +172,13 @@ int avic_bacnet_network_layer_send(
     BACNET_NPDU_DATA *npdu_data,
     const uint8_t *apdu,
     unsigned apdu_length);
+
+int avic_bacnet_network_layer_send_npdu(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *npdu,
+    unsigned npdu_length);
 /* Send a response using the local SNET/SADR identity of its ingress port.
  * Returns the same sent-or-queued byte count as send(). */
 int avic_bacnet_network_layer_send_from_network(
@@ -181,6 +188,14 @@ int avic_bacnet_network_layer_send_from_network(
     BACNET_NPDU_DATA *npdu_data,
     const uint8_t *apdu,
     unsigned apdu_length);
+
+int avic_bacnet_network_layer_send_npdu_from_network(
+    avic_bacnet_network_layer *layer,
+    uint16_t source_network,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *npdu,
+    unsigned npdu_length);
 /* Explicit management operation: emit a DNET-0 broadcast on every
  * enabled local BACnet port. Ordinary Station local broadcasts still use
  * only the Station source network. */

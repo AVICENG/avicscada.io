@@ -267,12 +267,12 @@ static int bacnet_station_network_send(
         !worker_age_router_table(active_network_worker))
         return 0;
     if (active_receive_network != 0u) {
-        return avic_bacnet_network_layer_send_from_network(
+        return avic_bacnet_network_layer_send_npdu_from_network(
             &active_network_worker->network_layer,
             active_receive_network, destination, npdu_data,
             apdu, apdu_length);
     }
-    return avic_bacnet_network_layer_send(
+    return avic_bacnet_network_layer_send_npdu(
         &active_network_worker->network_layer,
         destination, npdu_data, apdu, apdu_length);
 }
