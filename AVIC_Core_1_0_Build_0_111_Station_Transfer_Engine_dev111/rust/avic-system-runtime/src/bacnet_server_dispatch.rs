@@ -498,19 +498,33 @@ fn decode_event_enrollment_event_parameters(
                 if children.len() == 1 => &children[0],
             _ => return Err(invalid()),
         };
-        let increment_bytes = match criterion {
-            // Niagara writes COV criterion 1 as a context REAL (tag 1).
-            // Criterion 0 is a bitmask and cannot be represented by the
-            // current Station increment-only model, so it remains rejected.
+        let parameters = match criterion {
+            // Niagara COV criterion 0 is a BACnet BitString (unused-bits
+            // octet followed by packed bits); criterion 1 is a context REAL.
+            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes })
+                if !bytes.is_empty() =>
+            {
+                let unused_bits = bytes[0];
+                if unused_bits > 7 {
+                    return Err(invalid());
+                }
+                BacnetEventParameters::ChangeOfValueBitmask {
+                    time_delay_seconds: time_delay,
+                    unused_bits,
+                    bitmask: bytes[1..].to_vec(),
+                }
+            }
             BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, bytes })
-                if bytes.len() == 4 => bytes,
+                if bytes.len() == 4 =>
+            {
+                let raw: [u8; 4] = bytes.as_slice().try_into().map_err(|_| invalid())?;
+                let increment = f64::from(f32::from_bits(u32::from_be_bytes(raw)));
+                BacnetEventParameters::ChangeOfValue {
+                    time_delay_seconds: time_delay,
+                    increment,
+                }
+            }
             _ => return Err(invalid()),
-        };
-        let raw: [u8; 4] = increment_bytes.as_slice().try_into().map_err(|_| invalid())?;
-        let increment = f64::from(f32::from_bits(u32::from_be_bytes(raw)));
-        let parameters = BacnetEventParameters::ChangeOfValue {
-            time_delay_seconds: time_delay,
-            increment,
         };
         parameters.validate_for(event_type).map_err(|_| invalid())?;
         return Ok(parameters);
@@ -5277,6 +5291,40 @@ mod tests {
             Ok(BacnetEventParameters::ChangeOfValue {
                 time_delay_seconds: 45,
                 increment: 0.75,
+            })
+        );
+    }
+
+    #[test]
+    fn event_enrollment_cov_bitmask_criterion_preserves_unused_bits_and_payload() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventType,
+        };
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 83,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::OpeningTag(2),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![20] },
+                Value::OpeningTag(1),
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![3, 0xa0] },
+                Value::ClosingTag(1),
+                Value::ClosingTag(2),
+            ],
+        };
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &initial,
+                BacnetEventType::ChangeOfValue,
+                10,
+            ),
+            Ok(BacnetEventParameters::ChangeOfValueBitmask {
+                time_delay_seconds: 20,
+                unused_bits: 3,
+                bitmask: vec![0xa0],
             })
         );
     }
