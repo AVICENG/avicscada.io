@@ -1361,6 +1361,23 @@ mod tests {
     }
 
     #[test]
+    fn notification_recipient_equal_start_and_end_means_all_day_like_niagara() {
+        let mut recipient = notification_class(1).recipients.remove(0);
+        recipient.valid_days_mask = 1 << 4; // Friday
+        recipient.from_minutes = 9 * 60;
+        recipient.to_minutes = 9 * 60;
+        assert!(recipient.validate().is_ok());
+
+        for minute in [0, 1, 8 * 60 + 59, 9 * 60, 12 * 60, 23 * 60 + 59] {
+            assert!(
+                recipient.accepts_at(4, minute, BacnetEventTransition::ToOffnormal),
+                "minute {minute} must be included by an equal-endpoint all-day range"
+            );
+        }
+        assert!(!recipient.accepts_at(3, 12 * 60, BacnetEventTransition::ToOffnormal));
+    }
+
+    #[test]
     fn notification_recipient_treats_midnight_end_as_end_of_day() {
         let mut recipient = notification_class(1).recipients.remove(0);
         recipient.valid_days_mask = 1 << 2; // Wednesday
