@@ -40,7 +40,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "tree.css")));
       return;
     }
-    const moduleMatch = url.pathname.match(/^\\/engineering-tree\\/([a-z0-9-]+\\.js)$/i);
+    const moduleMatch = url.pathname.match(/^\/engineering-tree\/([a-z0-9-]+\.js)$/i);
     if (moduleMatch) {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
       response.end(await readFile(path.join(webRoot, moduleMatch[1])));
