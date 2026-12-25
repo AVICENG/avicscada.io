@@ -3,7 +3,16 @@
 #include "bacnet/npdu.h"
 
 #include <limits.h>
+#include <stdint.h>
 #include <string.h>
+
+/* Router-Busy is a monotonic deadline. Saturate rather than wrapping into
+ * the past when the clock is near the uint64_t limit. */
+static uint64_t router_busy_deadline(uint64_t now_ms)
+{
+    return now_ms > UINT64_MAX - AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS ?
+        UINT64_MAX : now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS;
+}
 
 static avic_bacnet_network_route *find_route_any(
     avic_bacnet_network_layer *layer, uint16_t destination_network)
@@ -615,7 +624,7 @@ static void set_router_status(
         route->router_status = status;
         route->last_update_ms = layer->now_ms;
         route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
-            layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
+            router_busy_deadline(layer->now_ms) : 0u;
         if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
             forget_route_discovery(layer, destination_network);
             flush_pending_for_route(layer, destination_network);
@@ -656,7 +665,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
             route->router_status = status;
             route->last_update_ms = layer->now_ms;
             route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
-                layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
+                router_busy_deadline(layer->now_ms) : 0u;
             if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
                 forget_route_discovery(layer, route->destination_network);
                 flush_pending_for_route(layer, route->destination_network);
