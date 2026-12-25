@@ -785,6 +785,7 @@ static void test_router_busy_available_propagates_to_peer_ports(void)
         &layer, 200u, capture_send, &peer) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, UINT64_MAX - 100u);
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
