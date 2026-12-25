@@ -401,7 +401,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            decode_application_values_hex("1e091e081f1f").unwrap(),
+            decode_application_values_hex("1e091e1e081f1f").unwrap(),
             vec![
                 BacnetApplicationValue::OpeningTag(1),
                 BacnetApplicationValue::ContextPrimitive {

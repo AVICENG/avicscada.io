@@ -1812,8 +1812,28 @@ mod tests {
                 folder_id: None,
                 descriptor: serde_json::json!({
                     "id": {"object_type": 9, "instance": 3},
+                    "object_name": "Supply Air High",
+                    "description": "Supply air high event",
+                    "revision": 1,
+                    "folder_id": null,
+                    "component": {
+                        "station_id": "station-a",
+                        "component_id": "event_enrollment_3",
+                        "generation": 1
+                    },
                     "notification_class": {"object_type": 15, "instance": 7},
-                    "event_enable_mask": 7
+                    "event_enable_mask": 7,
+                    "event_detection_enable": true,
+                    "monitored_object": {"object_type": 0, "instance": 1},
+                    "monitored_property": {"property_identifier": 85, "array_index": null},
+                    "event_type": "out_of_range",
+                    "event_parameters": {
+                        "kind": "out_of_range",
+                        "low_limit": 0.0,
+                        "high_limit": 40.0,
+                        "deadband": 1.0
+                    },
+                    "notify_type": "alarm"
                 }),
             });
         owner

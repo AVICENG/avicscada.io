@@ -142,7 +142,6 @@ pub(crate) struct WorkerProcess {
 }
 
 impl WorkerProcess {
-
     /// Spawn with multiple Supervisor-owned serial leases using a strict
     /// descriptor/handle allowlist. Parent lease handles remain owned by Supervisor.
     pub(crate) fn spawn_with_serial_handles(

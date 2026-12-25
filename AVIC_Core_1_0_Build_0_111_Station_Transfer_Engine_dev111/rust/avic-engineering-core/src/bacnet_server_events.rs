@@ -2007,10 +2007,10 @@ mod tests {
             outbox.complete(first.delivery_id, first.lease_generation, 1_052),
             Err(BacnetEventError::StaleDeliveryLease)
         );
-        outbox
-            .complete(retry.delivery_id, retry.lease_generation, 1_052)
-            .unwrap();
-        assert_eq!(outbox.pending_len(), 0);
+        // Simulate a Worker crash while the second delivery lease is active.
+        // The Station journal must retain the in-flight delivery and issue a
+        // fresh lease after restart rather than treating it as completed.
+        assert_eq!(outbox.pending_len(), 1);
         outbox.validate().unwrap();
         let encoded = serde_json::to_vec(&outbox).unwrap();
         let recovered: BacnetEventNotificationOutbox = serde_json::from_slice(&encoded).unwrap();
@@ -2020,6 +2020,12 @@ mod tests {
         let after_restart = restarted.claim_next(10, 50).unwrap().unwrap();
         assert_eq!(after_restart.attempt, 3);
         assert!(after_restart.lease_generation > retry.lease_generation);
+        restarted
+            .complete(after_restart.delivery_id, after_restart.lease_generation, 11)
+            .unwrap();
+        assert_eq!(restarted.pending_len(), 0);
+        assert!(restarted.claim_next(12, 50).unwrap().is_none());
+        restarted.validate().unwrap();
     }
     #[test]
     fn event_notification_outbox_rejects_inconsistent_transition_intents() {
@@ -2079,8 +2085,8 @@ mod tests {
             notification_class_instance: 5,
             state: BacnetEventState::Offnormal,
             transition: BacnetEventTransition::ToOffnormal,
-            priority: 8,
-            acknowledgement_required: false,
+            priority: 1,
+            acknowledgement_required: true,
             notify_type: BacnetNotifyType::Alarm,
             observed_monotonic_ms: 10,
         };
