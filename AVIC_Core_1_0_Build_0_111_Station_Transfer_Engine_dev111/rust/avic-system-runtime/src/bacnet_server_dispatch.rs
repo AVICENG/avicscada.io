@@ -4902,6 +4902,29 @@ mod tests {
     }
 
     #[test]
+    fn create_object_initial_value_count_is_bounded_before_decoding() {
+        let request = BacnetCreateObjectApduRequest {
+            object_type: 6,
+            requested_instance: None,
+            initial_values: (0..=BACNET_CREATE_OBJECT_MAX_INITIAL_VALUES)
+                .map(|_| BacnetCreateObjectInitialValue {
+                    property_id: 77,
+                    array_index: None,
+                    priority: None,
+                    application_data_hex: "not-hex".into(),
+                })
+                .collect(),
+        };
+        assert_eq!(
+            request.decode_initial_values(),
+            Err(BacnetCreateObjectInitialValueDecodeFailure {
+                element_number: 65,
+                error: avic_engineering_core::bacnet_application_value::BacnetApplicationValueDecodeError::TooManyValues,
+            })
+        );
+    }
+
+    #[test]
     fn create_object_rejects_repeated_property_value_target_but_allows_distinct_array_items() {
         let duplicate = BacnetCreateObjectApduRequest {
             object_type: 6,
