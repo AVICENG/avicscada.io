@@ -469,8 +469,12 @@ fn decode_event_enrollment_event_parameters(
         element_number: u32,
     ) -> Result<&'a [u8], BacnetObjectCreateFailure> {
         match node {
-            BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, bytes })
-                if *tag_number == tag =>
+            BacnetCreatorNode::Value(
+                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::ContextPrimitive {
+                    tag_number,
+                    bytes,
+                },
+            ) if *tag_number == tag =>
             {
                 Ok(bytes)
             }
