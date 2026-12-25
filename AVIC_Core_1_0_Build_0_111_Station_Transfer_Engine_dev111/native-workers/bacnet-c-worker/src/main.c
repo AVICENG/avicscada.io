@@ -1625,7 +1625,8 @@ static int read_object_property_raw(
     if (raw_length) *raw_length = 0u;
     if (!entry || !raw_output || !raw_length ||
         entry->device_instance > BACNET_MAX_INSTANCE ||
-        entry->source.mac_len != 6u || timeout_ms < 100u || timeout_ms > 30000u) {
+        entry->source.mac_len == 0u || entry->source.mac_len > MAX_MAC_LEN ||
+        entry->source.len > MAX_MAC_LEN || timeout_ms < 100u || timeout_ms > 30000u) {
         return 0;
     }
     read_target = entry->source;
@@ -2941,7 +2942,9 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
         for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
-        json_t *properties = entry->source.mac_len == 6u
+        json_t *properties = entry->source.mac_len != 0u &&
+            entry->source.mac_len <= MAX_MAC_LEN &&
+            entry->source.len <= MAX_MAC_LEN
             ? discover_device_properties(entry, (unsigned)timeout) : NULL;
         json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
             "device_instance", (int)entry->device_instance,
@@ -2972,18 +2975,35 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             return error_payload("OUT_OF_MEMORY", "Unable to build bounded discovery result");
         }
 
-        /* BACnet/IP source MAC is IPv4 octets followed by the UDP port. */
-        if (entry->source.mac_len != 6u) {
+        /* Keep the native BACnet link identity. IP uses IPv4:UDP; MS/TP and
+         * other datalinks use their routed BACnet network plus link MAC. */
+        if (entry->source.mac_len == 0u ||
+            entry->source.mac_len > MAX_MAC_LEN ||
+            entry->source.len > MAX_MAC_LEN) {
             unsupported_source_count++;
             continue;
         }
         char protocol_address[96];
-        int address_length = snprintf(protocol_address, sizeof(protocol_address),
-            "%u.%u.%u.%u:%u/device-instance/%u",
-            (unsigned)entry->source.mac[0], (unsigned)entry->source.mac[1],
-            (unsigned)entry->source.mac[2], (unsigned)entry->source.mac[3],
-            ((unsigned)entry->source.mac[4] << 8) | (unsigned)entry->source.mac[5],
-            (unsigned)entry->device_instance);
+        int address_length;
+        if (entry->source.mac_len == 6u) {
+            unsigned source_port =
+                ((unsigned)entry->source.mac[4] << 8) | entry->source.mac[5];
+            address_length = snprintf(protocol_address, sizeof(protocol_address),
+                "%u.%u.%u.%u:%u/device-instance/%u",
+                (unsigned)entry->source.mac[0], (unsigned)entry->source.mac[1],
+                (unsigned)entry->source.mac[2], (unsigned)entry->source.mac[3],
+                source_port, (unsigned)entry->device_instance);
+        } else {
+            char mac_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+            for (unsigned j = 0u; j < entry->source.mac_len; ++j) {
+                (void)snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u,
+                    "%02X", entry->source.mac[j]);
+            }
+            address_length = snprintf(protocol_address, sizeof(protocol_address),
+                "network:%u/mac:%s/device-instance/%u",
+                (unsigned)entry->source.net, mac_hex,
+                (unsigned)entry->device_instance);
+        }
         time_t observed_seconds = time(NULL);
         if (address_length < 0 || (size_t)address_length >= sizeof(protocol_address)
             || observed_seconds < 0
@@ -4079,7 +4099,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             entry = &discovery_entries[i];
         }
     }
-    if (!entry || entry->address_conflict || entry->source.mac_len != 6u) {
+    if (!entry || entry->address_conflict || entry->source.mac_len == 0u ||
+        entry->source.mac_len > MAX_MAC_LEN || entry->source.len > MAX_MAC_LEN) {
         *kind = "write_error";
         return error_payload("DEVICE_NOT_UNIQUE",
             "WriteProperty requires a previously discovered, unambiguous BACnet device");
