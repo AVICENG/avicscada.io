@@ -1035,6 +1035,16 @@ impl BacnetEventNotificationOutbox {
         Ok(())
     }
 
+    /// Clear process-local monotonic leases during Station recovery. The
+    /// durable delivery records remain pending and are eligible for a new
+    /// authenticated Worker claim after restart.
+    pub fn recover_after_restart(&mut self) {
+        for item in self.deliveries.values_mut() {
+            if !item.completed {
+                item.lease_until_monotonic_ms = None;
+            }
+        }
+    }
     pub fn pending_len(&self) -> usize {
         self.deliveries.values().filter(|item| !item.completed).count()
     }
@@ -1888,6 +1898,11 @@ mod tests {
         let recovered: BacnetEventNotificationOutbox =
             serde_json::from_slice(&encoded).unwrap();
         assert_eq!(recovered, outbox);
+        let mut restarted = recovered;
+        restarted.recover_after_restart();
+        let after_restart = restarted.claim_next(10, 50).unwrap().unwrap();
+        assert_eq!(after_restart.attempt, 3);
+        assert!(after_restart.lease_generation > retry.lease_generation);
     }
     #[test]
     fn event_notification_outbox_expires_leases_at_the_exact_deadline() {
