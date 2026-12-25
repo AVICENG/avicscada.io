@@ -689,8 +689,7 @@ mod tests {
 
     #[test]
     fn commit_write_enforces_read_only_for_directly_constructed_plan() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, true);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
         let descriptor = file_descriptor(&device, object).unwrap().clone();
         let plan = BacnetFileWritePlan::Stream {
             binding: snapshot.binding.clone(),
@@ -703,8 +702,18 @@ mod tests {
                 &descriptor,
                 &snapshot,
                 plan,
-                BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-                BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+                BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6
+                },
+                BacnetTime {
+                    hour: 14,
+                    minute: 30,
+                    second: 0,
+                    hundredths: 0
+                },
             ),
             Err(BacnetFileTransferError::ReadOnly)
         );
