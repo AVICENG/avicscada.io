@@ -391,6 +391,140 @@ pub struct BacnetObjectCreateFailure {
 /// Decode the raw BACnet application values after the Object Identifier and
 /// registered Creator have been resolved. Property allow-list checks remain
 /// in the CreateObject handler after the Creator has staged its export object.
+fn decode_event_enrollment_event_type(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<avic_engineering_core::bacnet_server_events::BacnetEventType, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+    use avic_engineering_core::bacnet_server_events::BacnetEventType as EventType;
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let [Value::Enumerated(event_type)] = value.values.as_slice() else {
+        return Err(invalid());
+    };
+    match *event_type {
+        0 => Ok(EventType::ChangeOfBitstring),
+        1 => Ok(EventType::ChangeOfState),
+        2 => Ok(EventType::ChangeOfValue),
+        3 => Ok(EventType::CommandFailure),
+        4 => Ok(EventType::FloatingLimit),
+        5 => Ok(EventType::OutOfRange),
+        10 => Ok(EventType::BufferReady),
+        11 => Ok(EventType::UnsignedRange),
+        13 => Ok(EventType::AccessEvent),
+        14 => Ok(EventType::DoubleOutOfRange),
+        15 => Ok(EventType::SignedOutOfRange),
+        16 => Ok(EventType::UnsignedOutOfRange),
+        17 => Ok(EventType::ChangeOfCharacterString),
+        18 => Ok(EventType::ChangeOfStatusFlags),
+        // Niagara supports proprietary and additional standard event types;
+        // the current Station event parameter model does not preserve them.
+        // Reject rather than coercing them into a different event.
+        _ => Err(invalid()),
+    }
+}
+
+fn decode_event_enrollment_notify_type(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<avic_engineering_core::bacnet_server_events::BacnetNotifyType, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+    use avic_engineering_core::bacnet_server_events::BacnetNotifyType;
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let [Value::Enumerated(notify_type)] = value.values.as_slice() else {
+        return Err(invalid());
+    };
+    match *notify_type {
+        0 => Ok(BacnetNotifyType::Alarm),
+        1 => Ok(BacnetNotifyType::Event),
+        2 => Ok(BacnetNotifyType::AckNotification),
+        _ => Err(invalid()),
+    }
+}
+
+fn decode_event_enrollment_transition_mask(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<u8, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let [Value::BitString { unused_bits: 5, bytes }] = value.values.as_slice() else {
+        return Err(invalid());
+    };
+    if bytes.len() != 1 || bytes[0] & 0x1f != 0 {
+        return Err(invalid());
+    }
+    Ok(u8::from(bytes[0] & 0x80 != 0)
+        | (u8::from(bytes[0] & 0x40 != 0) << 1)
+        | (u8::from(bytes[0] & 0x20 != 0) << 2))
+}
+
+fn decode_event_enrollment_detection_enable(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<bool, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    match value.values.as_slice() {
+        [Value::Boolean(enabled)] => Ok(*enabled),
+        _ => Err(invalid()),
+    }
+}
+
+fn decode_event_enrollment_notification_class(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<BacnetObjectId, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let [Value::ObjectIdentifier { object_type: 15, instance }] =
+        value.values.as_slice()
+    else {
+        return Err(invalid());
+    };
+    if *instance > 4_194_302 {
+        return Err(invalid());
+    }
+    Ok(BacnetObjectId {
+        object_type: 15,
+        instance: *instance,
+    })
+}
+
 /// Decode Niagara BBacnetDeviceObjectPropertyReference (EventEnrollment
 /// property 78). Its ASN.1 sequence is context 0 ObjectIdentifier, context 1
 /// property enumerated, optional context 2 array index, optional context 3
@@ -4655,6 +4789,72 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn event_enrollment_scalar_properties_decode_niagara_enumerations_and_masks() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_server_events::{BacnetEventType, BacnetNotifyType};
+
+        let initial = |property_id, values| BacnetDecodedCreateObjectInitialValue {
+            property_id,
+            array_index: None,
+            priority: None,
+            values,
+        };
+        assert_eq!(
+            decode_event_enrollment_event_type(&initial(37, vec![Value::Enumerated(5)]), 1),
+            Ok(BacnetEventType::OutOfRange)
+        );
+        assert_eq!(
+            decode_event_enrollment_notify_type(&initial(72, vec![Value::Enumerated(2)]), 2),
+            Ok(BacnetNotifyType::AckNotification)
+        );
+        assert_eq!(
+            decode_event_enrollment_transition_mask(
+                &initial(35, vec![Value::BitString { unused_bits: 5, bytes: vec![0xa0] }]),
+                3
+            ),
+            Ok(0b101)
+        );
+        assert_eq!(
+            decode_event_enrollment_detection_enable(&initial(353, vec![Value::Boolean(true)]), 4),
+            Ok(true)
+        );
+        assert_eq!(
+            decode_event_enrollment_notification_class(
+                &initial(17, vec![Value::ObjectIdentifier { object_type: 15, instance: 9 }]),
+                5
+            ),
+            Ok(BacnetObjectId { object_type: 15, instance: 9 })
+        );
+    }
+
+    #[test]
+    fn event_enrollment_scalar_properties_reject_unknown_or_lossy_values() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let initial = |property_id, values| BacnetDecodedCreateObjectInitialValue {
+            property_id,
+            array_index: None,
+            priority: None,
+            values,
+        };
+        assert!(decode_event_enrollment_event_type(
+            &initial(37, vec![Value::Enumerated(19)]), 1
+        ).is_err());
+        assert!(decode_event_enrollment_notify_type(
+            &initial(72, vec![Value::Enumerated(3)]), 2
+        ).is_err());
+        assert!(decode_event_enrollment_transition_mask(
+            &initial(35, vec![Value::BitString { unused_bits: 5, bytes: vec![0xa1] }]), 3
+        ).is_err());
+        assert!(decode_event_enrollment_detection_enable(
+            &initial(353, vec![Value::Unsigned(1)]), 4
+        ).is_err());
+        assert!(decode_event_enrollment_notification_class(
+            &initial(17, vec![Value::ObjectIdentifier { object_type: 8, instance: 9 }]), 5
+        ).is_err());
+    }
 
     #[test]
     fn event_enrollment_property_reference_decodes_niagara_device_object_property_reference() {
