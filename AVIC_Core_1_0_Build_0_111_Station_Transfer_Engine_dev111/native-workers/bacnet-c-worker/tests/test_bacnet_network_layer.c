@@ -7,6 +7,7 @@
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 
 typedef struct {
@@ -656,6 +657,24 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 1u);
+
+    /* A monotonic clock near UINT64_MAX must not wrap Router-Busy into an
+     * already-expired deadline. */
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, UINT64_MAX - 100u);
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x90u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
+    assert(layer.routes[0].busy_until_ms == UINT64_MAX);
 }
 
 static void test_router_status_list_validation_is_atomic(void)
