@@ -454,18 +454,22 @@ fn decode_event_enrollment_event_parameters(
                     if *tag_number <= 40 => (*tag_number, bytes.as_slice()),
                 _ => return Err(invalid()),
             };
-            // BACnet PropertyStates choice 0 is a context BOOLEAN encoded in
-            // the tag's LVT, which the generic application-value layer cannot
-            // disambiguate from an empty/one-byte context primitive. Reject it
-            // here rather than risk consuming the following list element.
-            if choice == 0 || bytes.is_empty() || bytes.len() > 4 {
-                return Err(invalid());
-            }
-            let raw = bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
-            let value = if choice == 11 {
-                BacnetEventPropertyStateValue::Unsigned(u64::from(raw))
+            let value = if choice == 0 {
+                match bytes {
+                    [0] => BacnetEventPropertyStateValue::Boolean(false),
+                    [1] => BacnetEventPropertyStateValue::Boolean(true),
+                    _ => return Err(invalid()),
+                }
             } else {
-                BacnetEventPropertyStateValue::Enumerated(raw)
+                if bytes.is_empty() || bytes.len() > 4 {
+                    return Err(invalid());
+                }
+                let raw = bytes.iter().fold(0u32, |acc, byte| (acc << 8) | u32::from(*byte));
+                if choice == 11 {
+                    BacnetEventPropertyStateValue::Unsigned(u64::from(raw))
+                } else {
+                    BacnetEventPropertyStateValue::Enumerated(raw)
+                }
             };
             property_states.push(BacnetEventPropertyState { choice, value });
         }
@@ -5193,7 +5197,7 @@ mod tests {
     }
 
     #[test]
-    fn event_enrollment_change_of_state_rejects_ambiguous_boolean_and_duplicate_choices() {
+    fn event_enrollment_change_of_state_decodes_boolean_and_rejects_duplicate_values() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_server_events::BacnetEventType;
 
@@ -5205,14 +5209,24 @@ mod tests {
                 Value::OpeningTag(1),
                 Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
                 Value::OpeningTag(1),
-                Value::ContextPrimitive { tag_number: 0, bytes: Vec::new() },
+                Value::ContextPrimitive { tag_number: 0, bytes: vec![1] },
                 Value::ClosingTag(1),
                 Value::ClosingTag(1),
             ],
         };
-        assert!(decode_event_enrollment_event_parameters(
-            &ambiguous_boolean, BacnetEventType::ChangeOfState, 1
-        ).is_err());
+        assert_eq!(
+            decode_event_enrollment_event_parameters(
+                &ambiguous_boolean, BacnetEventType::ChangeOfState, 1
+            ),
+            Ok(BacnetEventParameters::ChangeOfState {
+                time_delay_seconds: 1,
+                monitored_states: Vec::new(),
+                property_states: vec![BacnetEventPropertyState {
+                    choice: 0,
+                    value: BacnetEventPropertyStateValue::Boolean(true),
+                }],
+            })
+        );
         let duplicate = BacnetDecodedCreateObjectInitialValue {
             property_id: 83,
             array_index: None,
