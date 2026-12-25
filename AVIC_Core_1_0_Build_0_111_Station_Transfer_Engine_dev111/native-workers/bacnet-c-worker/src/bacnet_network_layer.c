@@ -695,7 +695,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
         route->router_status = status;
         route->last_update_ms = candidate.now_ms;
         route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
-            candidate.now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
+            router_busy_deadline(candidate.now_ms) : 0u;
         if (status == AVIC_BACNET_ROUTER_AVAILABLE)
             forget_route_discovery(&candidate, dnet);
     }
