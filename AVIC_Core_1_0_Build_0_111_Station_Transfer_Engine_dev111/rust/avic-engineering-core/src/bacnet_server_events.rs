@@ -714,6 +714,47 @@ mod tests {
     }
 
     #[test]
+    fn floating_limit_reference_preserves_niagara_device_object_property_reference() {
+        let parameters = BacnetEventParameters::FloatingLimitSetpoint {
+            time_delay_seconds: 5,
+            setpoint_reference: BacnetEventDeviceObjectPropertyReference {
+                object: BacnetObjectId {
+                    object_type: 0,
+                    instance: 12,
+                },
+                property_identifier: 85,
+                array_index: Some(3),
+                device_instance: Some(123),
+            },
+            low_diff_limit: 1.0,
+            high_diff_limit: 2.0,
+            deadband: 0.25,
+        };
+        assert_eq!(
+            parameters.validate_for(BacnetEventType::FloatingLimit),
+            Ok(())
+        );
+        let encoded = serde_json::to_string(&parameters).unwrap();
+        assert_eq!(
+            serde_json::from_str::<BacnetEventParameters>(&encoded).unwrap(),
+            parameters
+        );
+
+        let mut invalid = parameters.clone();
+        if let BacnetEventParameters::FloatingLimitSetpoint {
+            setpoint_reference,
+            ..
+        } = &mut invalid
+        {
+            setpoint_reference.property_identifier = BACNET_MAX_PROPERTY_IDENTIFIER + 1;
+        }
+        assert_eq!(
+            invalid.validate_for(BacnetEventType::FloatingLimit),
+            Err(BacnetEventError::EventParameterMismatch)
+        );
+    }
+
+    #[test]
     fn cov_bitmask_criteria_preserve_bacnet_unused_bit_semantics() {
         let valid = BacnetEventParameters::ChangeOfValueBitmask {
             time_delay_seconds: 3,
