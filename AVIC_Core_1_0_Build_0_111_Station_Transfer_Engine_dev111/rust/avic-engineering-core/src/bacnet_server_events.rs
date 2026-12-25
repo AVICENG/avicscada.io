@@ -1340,4 +1340,36 @@ mod tests {
         let decoded: BacnetEventEnrollmentTable = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, events);
     }
+
+    #[test]
+    fn notification_recipient_matches_niagara_midnight_time_range() {
+        let mut recipient = notification_class(1).recipients.remove(0);
+        recipient.valid_days_mask = 1 << 0; // Monday
+        recipient.from_minutes = 22 * 60;
+        recipient.to_minutes = 2 * 60;
+        recipient.transitions_mask = BacnetEventTransition::ToOffnormal.mask();
+
+        assert!(recipient.accepts_at(0, 22 * 60, BacnetEventTransition::ToOffnormal));
+        assert!(recipient.accepts_at(0, 23 * 60 + 59, BacnetEventTransition::ToOffnormal));
+        assert!(recipient.accepts_at(0, 0, BacnetEventTransition::ToOffnormal));
+        assert!(recipient.accepts_at(0, 2 * 60, BacnetEventTransition::ToOffnormal));
+        assert!(!recipient.accepts_at(0, 2 * 60 + 1, BacnetEventTransition::ToOffnormal));
+        assert!(!recipient.accepts_at(1, 23 * 60, BacnetEventTransition::ToOffnormal));
+        assert!(!recipient.accepts_at(0, 23 * 60, BacnetEventTransition::ToFault));
+        assert!(!recipient.accepts_at(7, 23 * 60, BacnetEventTransition::ToOffnormal));
+        assert!(!recipient.accepts_at(0, 1_440, BacnetEventTransition::ToOffnormal));
+    }
+
+    #[test]
+    fn notification_recipient_treats_midnight_end_as_end_of_day() {
+        let mut recipient = notification_class(1).recipients.remove(0);
+        recipient.valid_days_mask = 1 << 2; // Wednesday
+        recipient.from_minutes = 8 * 60;
+        recipient.to_minutes = 0;
+        assert!(recipient.validate().is_ok());
+        assert!(recipient.accepts_at(2, 8 * 60, BacnetEventTransition::ToOffnormal));
+        assert!(recipient.accepts_at(2, 1_439, BacnetEventTransition::ToOffnormal));
+        assert!(!recipient.accepts_at(2, 7 * 60 + 59, BacnetEventTransition::ToOffnormal));
+    }
+
 }
