@@ -1758,7 +1758,8 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, request, exhausted_length)
         == AVIC_BACNET_NETWORK_HOP_LIMIT);
-    assert(egress.sends == 3u);
+    /* A hop-limit drop must not emit a third frame on either port. */
+    assert(egress.sends == 2u);
     assert(avic_bacnet_network_layer_set_port_enabled(
         &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 0u);
