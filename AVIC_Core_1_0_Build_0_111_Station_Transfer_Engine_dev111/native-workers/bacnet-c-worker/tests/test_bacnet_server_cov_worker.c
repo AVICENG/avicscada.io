@@ -18,6 +18,7 @@ typedef struct {
 } rpc_script_t;
 
 static rpc_script_t script;
+static int malformed_claim_once;
 
 int avic_bacnet_cov_delivery_rpc(
     avic_bacnet_telemetry_publisher *publisher,
@@ -43,7 +44,14 @@ int avic_bacnet_cov_delivery_rpc(
     if (strcmp(action, "claim") == 0) {
         assert(lease_ms == 15000u);
         assert(delivery_id == 0u);
-        *response = json_pack("{s:o}", "lease", json_null());
+        if (malformed_claim_once) {
+            malformed_claim_once = 0;
+            json_t *lease = json_pack("{s:I}", "delivery_id", 7003);
+            *response = lease != NULL
+                ? json_pack("{s:o}", "lease", lease) : NULL;
+        } else {
+            *response = json_pack("{s:O}", "lease", json_null());
+        }
         return *response != NULL ? 1 : 0;
     }
 
@@ -80,6 +88,7 @@ static void reset_test(const char *fail_action_once)
 {
     memset(&script, 0, sizeof(script));
     script.fail_action_once = fail_action_once;
+    malformed_claim_once = 0;
     avic_bacnet_cov_worker_reset();
     avic_bacnet_cov_transport_reset();
 }
@@ -120,10 +129,38 @@ static void test_failed_settlement_retries_before_next_claim(void)
     assert(strcmp(script.actions[2], "claim") == 0);
 }
 
+static void test_malformed_claim_keeps_delivery_id_for_retryable_failure(void)
+{
+    reset_test("fail");
+    malformed_claim_once = 1;
+
+    /* The lease codec extracts the Station-issued delivery ID before
+     * validating the candidate payload. A malformed candidate therefore
+     * becomes a retryable fail settlement instead of an orphaned lease. */
+    assert(avic_bacnet_cov_worker_pump(fake_publisher(), 1234u, 300u) == 1);
+    assert(script.calls == 1u);
+    assert(strcmp(script.actions[0], "claim") == 0);
+
+    assert(avic_bacnet_cov_worker_pump(fake_publisher(), 1234u, 301u) == 1);
+    assert(script.calls == 2u);
+    assert(strcmp(script.actions[1], "fail") == 0);
+
+    assert(avic_bacnet_cov_worker_pump(fake_publisher(), 1234u, 302u) == 1);
+    assert(script.calls == 3u);
+    assert(strcmp(script.actions[2], "fail") == 0);
+
+    /* The failed settlement is acknowledged before the poll interval allows
+     * another claim; the following claim sees no lease. */
+    assert(avic_bacnet_cov_worker_pump(fake_publisher(), 1234u, 350u) == 1);
+    assert(script.calls == 4u);
+    assert(strcmp(script.actions[3], "claim") == 0);
+}
+
 int main(void)
 {
     test_complete_settlement_retries_before_next_claim();
     test_failed_settlement_retries_before_next_claim();
+    test_malformed_claim_keeps_delivery_id_for_retryable_failure();
     avic_bacnet_cov_worker_reset();
     avic_bacnet_cov_transport_reset();
     puts("BACnet COV Worker settlement retry tests passed");
