@@ -2739,6 +2739,7 @@ pub enum HostControlOperation {
         project_id: String,
         station_id: String,
         driver_instance_id: String,
+        network_number: u16,
         device_instance: u64,
         use_rpm: bool,
         items: Vec<Value>,
@@ -9306,12 +9307,13 @@ impl HostControlRequest {
             }
             "poll_bacnet_batch"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 8
+                    && payload.len() == 9
                     && [
                         "installation_id",
                         "project_id",
                         "station_id",
                         "driver_instance_id",
+                        "network_number",
                         "device_instance",
                         "use_rpm",
                         "items",
@@ -9338,8 +9340,12 @@ impl HostControlRequest {
                         .and_then(Value::as_u64)
                         .ok_or(HostControlError::InvalidPayload)
                 };
+                let network_number = number("network_number")?;
                 let device_instance = number("device_instance")?;
                 let timeout_ms = number("timeout_ms")?;
+                if network_number == 0 || network_number >= u64::from(u16::MAX) {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 let use_rpm = payload
                     .get("use_rpm")
                     .and_then(Value::as_bool)
@@ -9398,6 +9404,8 @@ impl HostControlRequest {
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
+                    network_number: u16::try_from(network_number)
+                        .map_err(|_| HostControlError::InvalidPayload)?,
                     device_instance,
                     use_rpm,
                     items: items.to_vec(),
@@ -11012,6 +11020,7 @@ mod tests {
                 "project_id": "project-1",
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-ip-main",
+                "network_number": 1,
                 "device_instance": 123,
                 "use_rpm": true,
                 "timeout_ms": 10000,
@@ -11029,6 +11038,7 @@ mod tests {
         assert!(matches!(
             parsed.operation,
             HostControlOperation::PollBacnetBatch {
+                network_number: 1,
                 device_instance: 123,
                 use_rpm: true,
                 items,
@@ -12489,7 +12499,7 @@ impl HostControlRequest {
             }
             HostControlOperation::PollBacnetBatch {
                 installation_id, project_id, station_id, driver_instance_id,
-                device_instance, use_rpm, items, timeout_ms,
+                network_number, device_instance, use_rpm, items, timeout_ms,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
@@ -12502,6 +12512,7 @@ impl HostControlRequest {
                             &station_id, &driver_instance_id, "poll_batch",
                             "poll_batch_result",
                             serde_json::json!({
+                                "network_number": network_number,
                                 "device_instance": device_instance,
                                 "use_rpm": rpm,
                                 "items": items.clone(),
