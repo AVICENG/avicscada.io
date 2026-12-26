@@ -179,6 +179,13 @@ static void test_two_rj45_and_two_rs485_fit_registry_but_fail_runtime_closed(voi
      * are implemented and exercised end-to-end. */
     assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
+
+    /* A second RJ45 link may be configured but disabled. Only enabled links
+     * consume the one available global BIP datalink. */
+    assert(avic_bacnet_network_ports_set_enabled(&ports, 101u, 0u) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
+        AVIC_BACNET_PORTS_OK);
 }
 
 static void test_worker_capacity_supports_one_ip_and_maximum_mstp_set(void)
