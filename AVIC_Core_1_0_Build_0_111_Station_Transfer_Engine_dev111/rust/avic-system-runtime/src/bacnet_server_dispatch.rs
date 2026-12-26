@@ -154,8 +154,7 @@ fn bacnet_server_host_batch_can_settle(
     if results.is_empty() {
         return false;
     }
-    let allows_partial_prefix =
-        matches!(service, BacnetServerRpcService::WritePropertyMultiple);
+    let allows_partial_prefix = matches!(service, BacnetServerRpcService::WritePropertyMultiple);
     results.iter().enumerate().all(|(index, result)| {
         result.is_ok() || (allows_partial_prefix && index + 1 == results.len())
     })
@@ -180,7 +179,7 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
                 if bacnet_server_host_batch_can_settle(&self.response.service, &results) =>
             {
                 results
-            },
+            }
             _ => return Some(Ok(self.failure_response.clone())),
         };
         let encoded_results: Vec<Value> = results
