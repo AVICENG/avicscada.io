@@ -51,21 +51,21 @@ function verifyLearnPageMetadataMerge() {
   const first = {
     ...capabilities,
     rpm_initial_group_size: 29,
-    rpm_plan_mode: "segmented_single_then_grouped",
+    rpm_plan_mode: "segmented_response_single_then_grouped",
     object_name_strategy: "rpm_single_unsegmented",
     learn_properties_strategy: "rpm_single_unsegmented"
   };
   const second = {
     ...capabilities,
     rpm_initial_group_size: 8,
-    rpm_plan_mode: "segmented_single_then_grouped",
+    rpm_plan_mode: "segmented_response_single_then_grouped",
     object_name_strategy: "rpm_apdu_groups",
     learn_properties_strategy: "rpm_apdu_groups"
   };
   const final = {
     ...capabilities,
     rpm_initial_group_size: 3,
-    rpm_plan_mode: "segmented_single_then_grouped",
+    rpm_plan_mode: "segmented_response_single_then_grouped",
     object_name_strategy: "rpm_single_unsegmented",
     learn_properties_strategy: "rpm_single_unsegmented"
   };
@@ -81,7 +81,7 @@ function verifyLearnPageMetadataMerge() {
       throw new Error("Learn page-local metadata was not merged as mixed: " + key);
     }
   }
-  if (aggregate.rpm_plan_mode !== "segmented_single_then_grouped") {
+  if (aggregate.rpm_plan_mode !== "segmented_response_single_then_grouped") {
     throw new Error("Device-level RPM plan must remain stable across Learn pages");
   }
   let rejectedCapabilityChange = false;
