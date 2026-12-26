@@ -12221,13 +12221,20 @@ mod real_http_e2e {
             "fixture must exercise adaptive Learn page backoff"
         );
 
-        // Exercise Who-Has against an object that Learn actually found.
-        // A hard-coded identifier can silently target an object absent from
-        // the simulator's Object_List and produce a false-negative I-Have test.
+        // Exercise Who-Has against a known Analog Input created by the
+        // pinned BACnet simulator fixture, and prove that Learn discovered it.
+        // The first non-Device Object_List entry may be a Network Port object,
+        // which the sample server does not expose through its classic object
+        // lookup path for I-Have responses.
         let who_has_target = objects
             .iter()
-            .find(|object| object["object_type"].as_u64() != Some(8))
-            .expect("Learn must contain a non-Device BACnet object");
+            .find(|object| {
+                object["object_type"].as_u64() == Some(0)
+                    && (1000..1120).contains(
+                        &object["object_instance"].as_u64().unwrap_or(u64::MAX),
+                    )
+            })
+            .expect("Learn must contain a simulator Analog Input object");
         let who_has_object_type = who_has_target["object_type"].as_u64().unwrap();
         let who_has_object_instance = who_has_target["object_instance"].as_u64().unwrap();
 
