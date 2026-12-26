@@ -5271,7 +5271,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(60));
         let retry = service
             .client()
-            .claim_next_bacnet_cov_delivery(current_binding.clone(), 15_000, Duration::from_secs(2))
+            .claim_next_bacnet_cov_delivery(current_binding.clone(), 30_026, Duration::from_secs(2))
             .unwrap()
             .expect("the Station must requeue an expired lease for the replacement Worker");
         assert_eq!(retry.attempt, 2);
