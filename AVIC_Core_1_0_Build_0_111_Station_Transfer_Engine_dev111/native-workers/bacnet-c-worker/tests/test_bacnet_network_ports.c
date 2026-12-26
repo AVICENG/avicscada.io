@@ -154,7 +154,7 @@ static void test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links(void)
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 }
 
-static void test_two_rj45_and_two_rs485_ports_fit_one_network_registry(void)
+static void test_two_rj45_and_two_rs485_fit_registry_but_fail_runtime_closed(void)
 {
     avic_bacnet_network_ports ports;
     avic_bacnet_network_ports_init(&ports);
@@ -172,6 +172,13 @@ static void test_two_rj45_and_two_rs485_ports_fit_one_network_registry(void)
         AVIC_BACNET_PORT_IP);
     assert(avic_bacnet_network_ports_by_id(&ports, "mstp/rs485-1")->serial_handle ==
         (intptr_t)199);
+
+    /* Registry capacity is not proof of live transport support. The current
+     * BACnet/IP stack uses one process-global BIP socket, so two enabled RJ45
+     * links must not pass runtime admission until independent link contexts
+     * are implemented and exercised end-to-end. */
+    assert(avic_bacnet_network_ports_validate_runtime_topology(&ports) ==
+        AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 }
 
 static void test_worker_capacity_supports_one_ip_and_maximum_mstp_set(void)
@@ -218,7 +225,7 @@ int main(void)
     test_transport_handle_contract_is_fail_closed();
     test_disabled_port_is_retained_but_not_scheduled();
     test_capacity_is_bounded();
-    test_two_rj45_and_two_rs485_ports_fit_one_network_registry();
+    test_two_rj45_and_two_rs485_fit_registry_but_fail_runtime_closed();
     test_runtime_port_failure_updates_registry_without_removing_identity();
     test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links();
     test_worker_capacity_supports_one_ip_and_maximum_mstp_set();
