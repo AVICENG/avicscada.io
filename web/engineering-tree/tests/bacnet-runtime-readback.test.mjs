@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   bacnetRuntimeReadbackBaseline,
   bacnetRuntimeReadbackMatches,
+  bacnetRuntimeReadbackErrorIsRetryable,
   bacnetRuntimeSnapshotCanReplace,
 } from "../bacnet-runtime-readback.js";
 
@@ -98,4 +99,13 @@ test("BACnet runtime snapshots cannot roll back generation or point sequence", (
     ...current,
     points: [{ point_id: "zone.temp", value: null }],
   }), false);
+});
+
+test("BACnet runtime readback retries transient API failures only", () => {
+  assert.equal(bacnetRuntimeReadbackErrorIsRetryable(new Error("socket reset")), true);
+  assert.equal(bacnetRuntimeReadbackErrorIsRetryable({ status: 503 }), true);
+  assert.equal(bacnetRuntimeReadbackErrorIsRetryable({ status: 401 }), false);
+  assert.equal(bacnetRuntimeReadbackErrorIsRetryable({ status: 403 }), false);
+  assert.equal(bacnetRuntimeReadbackErrorIsRetryable({ status: 404 }), false);
+  assert.equal(bacnetRuntimeReadbackErrorIsRetryable({ name: "AbortError" }), false);
 });
