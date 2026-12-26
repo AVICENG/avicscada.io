@@ -3577,9 +3577,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         &mut self,
         slot: HostControlClientSlot,
     ) -> Result<(), &'static str> {
-        if self.host_control_client_slot.is_some() {
-            return Err("bacnet_host_point_write_slot_already_bound");
-        }
+        // The production composition root supplies the canonical shared slot.
+        // Replace any builder-time slot so Station and Host cannot diverge.
         self.host_control_client_slot = Some(slot);
         Ok(())
     }
