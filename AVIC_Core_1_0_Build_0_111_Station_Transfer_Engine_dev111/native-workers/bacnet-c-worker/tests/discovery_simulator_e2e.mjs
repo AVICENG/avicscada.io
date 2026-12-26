@@ -524,7 +524,9 @@ try {
         && item.object_name === firstShortName)) {
     throw new Error("Name-based Niagara Who-Has did not correlate the I-Have response");
   }
-  const objectProperties = response.payload?.object_properties;
+  // The preceding request is name-based Who-Has; required Learn properties
+  // belong to the paged Object_List result, not to the Who-Has response.
+  const objectProperties = learnedProperties;
   const propertyObjectPositions = Array.isArray(objectProperties)
     ? objectProperties.map((item) => pointObjects.findIndex((object) =>
       object.object_type === item?.object?.object_type
