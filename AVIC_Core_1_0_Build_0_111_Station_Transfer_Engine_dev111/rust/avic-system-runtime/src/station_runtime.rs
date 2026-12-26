@@ -5053,6 +5053,22 @@ mod tests {
             runtime.mark_worker_points_quality(
                 "worker:hvac-01",
                 &point_ids,
+                PointQuality::Uncertain,
+                1_500,
+                1_500,
+            ),
+            Ok(1)
+        );
+        let uncertain = runtime.point_snapshot("zone.temperature").unwrap();
+        assert_eq!(uncertain.value, Value::from(21.5));
+        assert_eq!(uncertain.quality, PointQuality::Uncertain);
+        assert_eq!(uncertain.source_timestamp_ns, Some(1_234_567));
+        assert_eq!(uncertain.sequence, 5);
+
+        assert_eq!(
+            runtime.mark_worker_points_quality(
+                "worker:hvac-01",
+                &point_ids,
                 PointQuality::Bad,
                 2_000,
                 2_000,
@@ -5063,7 +5079,7 @@ mod tests {
         assert_eq!(bad.value, Value::from(21.5));
         assert_eq!(bad.quality, PointQuality::Bad);
         assert_eq!(bad.source_timestamp_ns, Some(1_234_567));
-        assert_eq!(bad.sequence, 5);
+        assert_eq!(bad.sequence, 6);
 
         assert_eq!(
             runtime.mark_worker_points_quality(
@@ -5079,7 +5095,7 @@ mod tests {
         assert_eq!(lost.value, Value::from(21.5));
         assert_eq!(lost.quality, PointQuality::CommLost);
         assert_eq!(lost.source_timestamp_ns, Some(1_234_567));
-        assert_eq!(lost.sequence, 6);
+        assert_eq!(lost.sequence, 7);
         assert_eq!(
             runtime.mark_worker_points_quality(
                 "worker:hvac-01",
@@ -5092,7 +5108,7 @@ mod tests {
         );
         let events = runtime.point_publications_since(0, 10).unwrap();
         assert_eq!(events.last().unwrap().point.quality, PointQuality::CommLost);
-        assert_eq!(events.last().unwrap().point.sequence, 6);
+        assert_eq!(events.last().unwrap().point.sequence, 7);
     }
 
     #[test]
