@@ -5865,10 +5865,11 @@ static json_t *do_check_point_priority_array(
         : (read_error_class == ERROR_CLASS_PROPERTY &&
            read_error_code == ERROR_CODE_UNKNOWN_PROPERTY)
             ? "absent" : "unknown";
-    json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s,s:i,s:i}",
+    json_t *result = json_pack("{s:i,s:I,s:i,s:s,s:b,s:s,s:i,s:i}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
         "property_id", 87,
+        "strategy", "read_property_probe",
         "supported", supported,
         "state", state,
         "error_class", (int)read_error_class,
