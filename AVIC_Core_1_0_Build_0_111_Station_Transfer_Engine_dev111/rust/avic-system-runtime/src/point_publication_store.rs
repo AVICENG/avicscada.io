@@ -136,6 +136,63 @@ fn replace_file_atomic(
     }
     Ok(())
 }
+#[cfg(windows)]
+fn replace_locked_file(
+    current: &mut File,
+    sidecar_lock: &File,
+    source: &Path,
+    destination: &Path,
+    poisoned: &mut bool,
+    unlock_operation: &'static str,
+    relock_operation: &'static str,
+    reopen_operation: &'static str,
+) -> Result<(), PointPublicationStoreError> {
+    // The sidecar lock remains held across the rename. Drop the destination
+    // handle itself so Windows cannot reject replacement because that handle
+    // still references the old file.
+    FileExt::unlock(current).map_err(|error| ioerr(unlock_operation, error))?;
+    let placeholder = sidecar_lock
+        .try_clone()
+        .map_err(|error| ioerr("sidecar_lock_clone", error))?;
+    let previous = std::mem::replace(current, placeholder);
+    drop(previous);
+
+    let reopen_and_lock = || -> Result<File, PointPublicationStoreError> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(destination)
+            .map_err(|error| ioerr(reopen_operation, error))?;
+        FileExt::try_lock_exclusive(&file)
+            .map_err(|error| ioerr(relock_operation, error))?;
+        Ok(file)
+    };
+
+    if let Err(replace_error) = replace_file_atomic(source, destination) {
+        match reopen_and_lock() {
+            Ok(file) => *current = file,
+            Err(_) => {
+                *poisoned = true;
+                let _ = fs::remove_file(source);
+                return Err(PointPublicationStoreError::Poisoned);
+            }
+        }
+        let _ = fs::remove_file(source);
+        return Err(replace_error);
+    }
+
+    match reopen_and_lock() {
+        Ok(file) => {
+            *current = file;
+            Ok(())
+        }
+        Err(error) => {
+            *poisoned = true;
+            Err(error)
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AckRecord {
@@ -553,26 +610,16 @@ impl PointPublicationJournalStore {
             .map_err(|_| PointPublicationStoreError::LockUnavailable)?;
         FileExt::unlock(&temp).map_err(|e| ioerr("ack_compact_temp_unlock", e))?;
         drop(temp);
-        FileExt::unlock(&self.ack_file).map_err(|e| ioerr("ack_compact_unlock", e))?;
-        if let Err(error) = replace_file_atomic(&temp_path, &ack_path) {
-            FileExt::try_lock_exclusive(&self.ack_file)
-                .map_err(|e| ioerr("ack_compact_relock", e))?;
-            let _ = fs::remove_file(&temp_path);
-            return Err(error);
-        }
-        let replacement = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&ack_path)
-            .map_err(|e| {
-                self.poisoned = true;
-                ioerr("ack_compact_reopen", e)
-            })?;
-        FileExt::try_lock_exclusive(&replacement).map_err(|e| {
-            self.poisoned = true;
-            ioerr("ack_compact_relock_replacement", e)
-        })?;
-        self.ack_file = replacement;
+        replace_locked_file(
+            &mut self.ack_file,
+            &self.lock_file,
+            &temp_path,
+            &ack_path,
+            &mut self.poisoned,
+            "ack_compact_unlock",
+            "ack_compact_relock",
+            "ack_compact_reopen",
+        )?;
         Ok(())
     }
 
@@ -787,25 +834,16 @@ impl PointPublicationJournalStore {
         temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
         FileExt::unlock(&temp).map_err(|e| ioerr("compact_temp_unlock", e))?;
         drop(temp);
-        FileExt::unlock(&self.file).map_err(|e| ioerr("compact_unlock", e))?;
-        if let Err(error) = replace_file_atomic(&temp_path, &self.path) {
-            FileExt::try_lock_exclusive(&self.file).map_err(|e| ioerr("compact_relock", e))?;
-            let _ = fs::remove_file(&temp_path);
-            return Err(error);
-        }
-        let replacement = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.path)
-            .map_err(|e| {
-                self.poisoned = true;
-                ioerr("compact_reopen", e)
-            })?;
-        FileExt::try_lock_exclusive(&replacement).map_err(|e| {
-            self.poisoned = true;
-            ioerr("compact_relock_replacement", e)
-        })?;
-        self.file = replacement;
+        replace_locked_file(
+            &mut self.file,
+            &self.lock_file,
+            &temp_path,
+            &self.path,
+            &mut self.poisoned,
+            "compact_unlock",
+            "compact_relock",
+            "compact_reopen",
+        )?;
         self.index = new_index;
         self.record_count = self.index.len();
         self.valid_bytes = new_bytes;
