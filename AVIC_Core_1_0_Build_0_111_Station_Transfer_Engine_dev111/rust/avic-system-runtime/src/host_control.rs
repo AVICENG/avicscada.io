@@ -887,7 +887,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<Option<crate::command_authority::CommandLease>, &'static str>;
 
     /// Resolve a unique active write lease using the authenticated principal
-    /// already bound to this Host Control request. Default implementations deny.
+    /// already bound to this Host Control request. Implementations must deny when no unique lease exists.
     fn command_authority_snapshot_for_principal(
         &self,
         _principal_id: &str,
@@ -993,7 +993,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Same Station-owned admission path with an optional BACnet REAL
     /// COV_Increment. The default method preserves compatibility for adapters
-    /// that have not yet implemented configured increments.
+    /// that persist the configured increment as part of desired subscription state.
     #[allow(unused_variables)]
     fn begin_bacnet_client_cov_with_increment(
         &self,
