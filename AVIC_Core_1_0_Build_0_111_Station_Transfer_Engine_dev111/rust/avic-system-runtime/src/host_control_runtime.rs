@@ -1253,6 +1253,7 @@ pub(crate) fn bacnet_poll_dispatch_error_is_retryable(error: &str) -> bool {
             | "bacnet_point_worker_command_failed"
             | "bacnet_poll_worker_batch_failed"
             | "bacnet_poll_telemetry_publish_failed"
+            | "bacnet_poll_point_read_transient"
             | "driver_instance_not_registered"
             | "driver_instance_not_active"
             | "driver_instance_worker_not_running"
@@ -1386,6 +1387,7 @@ mod tests {
             "bacnet_point_worker_command_failed",
             "bacnet_poll_worker_batch_failed",
             "bacnet_poll_telemetry_publish_failed",
+            "bacnet_poll_point_read_transient",
             "driver_instance_not_registered",
             "driver_instance_not_active",
             "driver_instance_worker_not_running",
