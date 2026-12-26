@@ -3639,11 +3639,14 @@ impl StationRuntime {
         if let Some((generation, settlement)) =
             self.bacnet_cov_delivery_queue.terminal_outcome(delivery_id)
         {
-            return if generation == self.generation && settlement == BacnetCovSettlement::Complete {
-                Ok(())
-            } else {
-                Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
-            };
+            if generation != self.generation || settlement != BacnetCovSettlement::Complete {
+                return Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate));
+            }
+            // A prior attempt may have mutated the in-memory queue but failed
+            // while fsyncing its snapshot. Re-persist the terminal receipt and
+            // publisher baseline before acknowledging an idempotent retry.
+            self.persist_bacnet_cov_delivery_state()?;
+            return Ok(());
         }
         let candidate = self
             .bacnet_cov_delivery_queue
@@ -3679,11 +3682,14 @@ impl StationRuntime {
         if let Some((generation, settlement)) =
             self.bacnet_cov_delivery_queue.terminal_outcome(delivery_id)
         {
-            return if generation == self.generation && settlement == BacnetCovSettlement::Failed {
-                Ok(())
-            } else {
-                Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
-            };
+            if generation != self.generation || settlement != BacnetCovSettlement::Failed {
+                return Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate));
+            }
+            // Retrying a failed settlement must also retry the durable snapshot:
+            // the first attempt may have reached the in-memory terminal state
+            // but failed before the journal commit completed.
+            self.persist_bacnet_cov_delivery_state()?;
+            return Ok(());
         }
         self.bacnet_cov_delivery_queue
             .return_failed(delivery_id, now_monotonic_ms)
