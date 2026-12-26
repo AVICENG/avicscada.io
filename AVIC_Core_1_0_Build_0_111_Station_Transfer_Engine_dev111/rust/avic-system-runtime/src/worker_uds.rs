@@ -3253,7 +3253,7 @@ mod tests {
             .register_worker_lane(
                 approval,
                 "trusted:bacnet-read-e2e",
-                vec!["bacnet.device.object_name".to_owned()],
+                vec!["bacnet.ai.1007.present_value".to_owned()],
                 Duration::from_secs(3),
             )
             .unwrap();
@@ -3441,10 +3441,10 @@ mod tests {
             },
             "point_bindings": [{
                 "device_instance": 123,
-                "object_type": 8,
-                "object_instance": 123,
-                "property_id": 77,
-                "point_id": "bacnet.device.object_name"
+                "object_type": 0,
+                "object_instance": 1007,
+                "property_id": 85,
+                "point_id": "bacnet.ai.1007.present_value"
             }]
         });
         supervisor
@@ -3490,9 +3490,9 @@ mod tests {
                 "read",
                 json!({
                     "device_instance": 123,
-                    "object_type": 8,
-                    "object_instance": 123,
-                    "property_id": 77,
+                    "object_type": 0,
+                    "object_instance": 1007,
+                    "property_id": 85,
                     "timeout_ms": 5000
                 }),
                 Duration::from_secs(12),
@@ -3517,7 +3517,7 @@ mod tests {
         let snapshot_deadline = Instant::now() + Duration::from_secs(5);
         let snapshot = loop {
             if let Some(point) = client
-                .point_snapshot("bacnet.device.object_name", Duration::from_secs(2))
+                .point_snapshot("bacnet.ai.1007.present_value", Duration::from_secs(2))
                 .unwrap()
             {
                 break point;
@@ -3546,9 +3546,9 @@ mod tests {
         assert!(
             snapshot
                 .value
-                .as_str()
-                .is_some_and(|value| !value.trim().is_empty()),
-            "Device.Object_Name must arrive as a typed BACnet string: {:?}",
+                .as_f64()
+                .is_some_and(|value| (value - 7.0).abs() < f64::EPSILON),
+            "Analog_Input:1007 Present_Value must arrive as numeric 7.0: {:?}",
             snapshot.value
         );
 
