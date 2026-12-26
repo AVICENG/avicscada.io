@@ -1372,9 +1372,11 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             const runtimeProof=await waitForBacnetRuntimeReadback(
               context,point.point_id,readback.value,baseline
             );
-            if(runtimeProof.snapshot) {
-              state.runtimeByStation.set(context.appId+"::"+context.stationId,runtimeProof.snapshot);
-            }
+            // Use the same guarded publication path as WriteProperty:
+            // a verified Station snapshot must refresh both cached runtime
+            // state and the visible Point/Property Sheet, without allowing
+            // an older generation or sequence to roll the tree back.
+            if(runtimeProof.snapshot) applyBacnetRuntimeSnapshot(context,runtimeProof.snapshot);
             if(runtimeProof.confirmed) {
               setStatus("BACnet priority "+priority+" relinquished · Priority_Array slot verified NULL · "+String(point.name||point.point_id)
                 +" · Present_Value = "+String(readback.value)+" · Station Runtime sample confirmed",true);
