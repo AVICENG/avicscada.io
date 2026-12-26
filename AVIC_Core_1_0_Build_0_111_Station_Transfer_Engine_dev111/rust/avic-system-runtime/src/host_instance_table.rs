@@ -2398,10 +2398,13 @@ mod tests {
             .resolve_bacnet_poll_target(100, 1002, &["ahu.supply_temp".to_owned()])
             .unwrap()
             .is_none());
-        assert!(table
-            .resolve_bacnet_poll_target(200, 1001, &["ahu.supply_temp".to_owned()])
-            .unwrap()
-            .is_none(), "a configured Device must not be polled on an unconfigured BACnet network");
+        assert!(
+            table
+                .resolve_bacnet_poll_target(200, 1001, &["ahu.supply_temp".to_owned()])
+                .unwrap()
+                .is_none(),
+            "a configured Device must not be polled on an unconfigured BACnet network"
+        );
         assert_eq!(
             table.resolve_bacnet_poll_target(
                 100,
@@ -2411,12 +2414,19 @@ mod tests {
             Ok(None)
         );
         assert_eq!(
-            table.resolve_bacnet_poll_target(100, 1001, &["ahu.invalid_array_index_zero".to_owned()]),
+            table.resolve_bacnet_poll_target(
+                100,
+                1001,
+                &["ahu.invalid_array_index_zero".to_owned()]
+            ),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
         assert_eq!(
-            table
-                .resolve_bacnet_poll_target(100, 1001, &["ahu.invalid_array_index_sentinel".to_owned()]),
+            table.resolve_bacnet_poll_target(
+                100,
+                1001,
+                &["ahu.invalid_array_index_sentinel".to_owned()]
+            ),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
     }
