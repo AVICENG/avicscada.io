@@ -4680,7 +4680,10 @@ mod tests {
             .expect("expired COV lease must be requeued before the next claim");
         assert_eq!(retry.delivery_id, lease.delivery_id);
         assert_eq!(retry.candidate.subscriber, lease.candidate.subscriber);
-        assert_eq!(retry.candidate.source_revision, lease.candidate.source_revision);
+        assert_eq!(
+            retry.candidate.source_revision,
+            lease.candidate.source_revision
+        );
         assert_eq!(retry.attempt, 2);
         runtime
             .complete_bacnet_cov_delivery(retry.delivery_id, 1_013)
