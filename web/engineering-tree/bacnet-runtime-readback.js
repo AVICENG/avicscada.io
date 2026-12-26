@@ -30,9 +30,6 @@ export function bacnetRuntimeSnapshotCanReplace(current, incoming) {
       || !Number.isSafeInteger(incoming.generation)) return false;
   if (!current) return true;
   if (!Array.isArray(current.points) || !Number.isSafeInteger(current.generation)) return true;
-  if (incoming.generation < current.generation) return false;
-  if (incoming.generation > current.generation) return true;
-
   for (const revision of ["application_revision", "station_revision"]) {
     const previous = current[revision];
     const next = incoming[revision];
@@ -40,6 +37,8 @@ export function bacnetRuntimeSnapshotCanReplace(current, incoming) {
       return false;
     }
   }
+  if (incoming.generation < current.generation) return false;
+  if (incoming.generation > current.generation) return true;
 
   const nextById = new Map(incoming.points.map(point => [point?.point_id, point]));
   for (const previous of current.points) {
@@ -54,8 +53,11 @@ export function bacnetRuntimeSnapshotCanReplace(current, incoming) {
     if (next.value.generation !== incoming.generation
         || !Number.isSafeInteger(next.value.sequence)) return false;
     if (previous.value.generation === current.generation
-        && Number.isSafeInteger(previous.value.sequence)
-        && next.value.sequence < previous.value.sequence) return false;
+        && Number.isSafeInteger(previous.value.sequence)) {
+      if (next.value.sequence < previous.value.sequence) return false;
+      if (next.value.sequence === previous.value.sequence
+          && JSON.stringify(next.value) !== JSON.stringify(previous.value)) return false;
+    }
   }
   return true;
 }
