@@ -961,6 +961,22 @@ impl HostInstanceTable {
                     matches_all = false;
                     break;
                 }
+                let Some(point_port) = manifest.bacnet_point_ports.iter().find(|mapping| {
+                    mapping.point_id == *point_id
+                        && u64::from(mapping.device_instance) == device_instance
+                }) else {
+                    matches_all = false;
+                    break;
+                };
+                if point_port.network_number != network_number
+                    || !manifest.bacnet_port_dispatches.iter().any(|port| {
+                        port.port_id == point_port.port_id
+                            && port.network_number == point_port.network_number
+                    })
+                {
+                    matches_all = false;
+                    break;
+                }
                 // Niagara proxy identity includes the optional BACnet array index.
                 // Keep array index 0 (array length) distinct from an unindexed
                 // property (BACNET_ARRAY_ALL / u32::MAX).
