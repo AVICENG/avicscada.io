@@ -290,6 +290,10 @@ fn run() -> io::Result<()> {
     #[cfg(windows)]
     let host = HostControlRuntime::start_production(&state_dir, registry, Arc::clone(&shutdown))?;
     let client = host.client();
+    // Linux production composition attaches the shared slot inside
+    // start_production_with_provisioning before returning. Windows uses the
+    // non-provisioned Host startup path and must attach it here.
+    #[cfg(windows)]
     host_client_slot.attach(client.clone()).map_err(|error| {
         io::Error::other(format!("Station BACnet Host bridge attach failed: {error}"))
     })?;
