@@ -13449,6 +13449,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 committed: Mutex::new(Vec::new()),
             }),
             runtime_client: Box::new(RuntimeClient(calls)),
+            bacnet_point_write_slot: None,
         }
     }
 
@@ -14894,6 +14895,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 trace: trace.clone(),
                 fail_activate: true,
             }),
+            bacnet_point_write_slot: None,
         };
         provision(&mut table, &mut ledger, &dependencies).unwrap();
 
@@ -15095,6 +15097,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
+                bacnet_point_write_slot: None,
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
@@ -15327,6 +15330,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
+                bacnet_point_write_slot: None,
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
