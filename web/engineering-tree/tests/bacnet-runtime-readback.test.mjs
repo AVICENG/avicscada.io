@@ -70,7 +70,22 @@ test("BACnet runtime snapshots cannot roll back generation or point sequence", (
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(20)), false);
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(21)), true);
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(21), generation: 6 }), false);
-  assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(1), generation: 8 }), true);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
+    ...incoming(1),
+    generation: 8,
+    points: [{ point_id: "zone.temp", value: { generation: 8, sequence: 1, value: 22, quality: "good" } }],
+  }), true);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
+    ...incoming(1), generation: 8,
+  }), false, "new generation cannot carry a sample from the previous generation");
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
+    ...incoming(1),
+    generation: 8,
+    points: [
+      { point_id: "zone.temp", value: { generation: 8, sequence: 1, value: 22, quality: "good" } },
+      { point_id: "zone.temp", value: { generation: 8, sequence: 2, value: 23, quality: "good" } },
+    ],
+  }), false, "duplicate point identities make a snapshot ambiguous");
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
     ...incoming(1), generation: 8, station_revision: 8,
   }), false);
