@@ -10153,7 +10153,11 @@ mod tests {
         assert_eq!(result["device_instance"], 123);
         assert!(bacnet_poll_partial_result_is_valid(
             &result,
-            &["ahu.sat".to_owned(), "ahu.rat".to_owned(), "ahu.dat".to_owned()]
+            &[
+                "ahu.sat".to_owned(),
+                "ahu.rat".to_owned(),
+                "ahu.dat".to_owned()
+            ]
         ));
 
         let failed = settle_bacnet_poll_split_children(
