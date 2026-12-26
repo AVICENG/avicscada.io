@@ -4549,7 +4549,19 @@ mod tests {
 
     #[test]
     fn station_cov_settlement_retries_are_idempotent_and_conflicts_are_rejected() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let journal_path = std::env::temp_dir().join(format!(
+            "avic-station-cov-settlement-{}-{nonce}.wal",
+            std::process::id()
+        ));
         let mut runtime = StationRuntime::new("station-cov-settlement", 2).unwrap();
+        assert_eq!(
+            runtime.attach_bacnet_cov_delivery_journal(&journal_path, 1_000),
+            Ok(0)
+        );
         runtime.start().unwrap();
         let subscriber = BacnetCovSubscriber {
             address: "192.0.2.83".into(),
@@ -4590,9 +4602,14 @@ mod tests {
         runtime
             .complete_bacnet_cov_delivery(completed.delivery_id, 1_003)
             .unwrap();
+        let completed_snapshot_len = std::fs::metadata(&journal_path).unwrap().len();
         runtime
             .complete_bacnet_cov_delivery(completed.delivery_id, 1_004)
             .unwrap();
+        assert!(
+            std::fs::metadata(&journal_path).unwrap().len() > completed_snapshot_len,
+            "idempotent complete must retry the durable snapshot"
+        );
         assert_eq!(
             runtime.fail_bacnet_cov_delivery(completed.delivery_id, 1_004),
             Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
@@ -4607,9 +4624,14 @@ mod tests {
         runtime
             .fail_bacnet_cov_delivery(failed.delivery_id, 1_007)
             .unwrap();
+        let failed_snapshot_len = std::fs::metadata(&journal_path).unwrap().len();
         runtime
             .fail_bacnet_cov_delivery(failed.delivery_id, 1_008)
             .unwrap();
+        assert!(
+            std::fs::metadata(&journal_path).unwrap().len() > failed_snapshot_len,
+            "idempotent fail must retry the durable snapshot"
+        );
         assert_eq!(
             runtime.complete_bacnet_cov_delivery(failed.delivery_id, 1_008),
             Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
@@ -4625,6 +4647,7 @@ mod tests {
         runtime
             .complete_bacnet_cov_delivery(retry.delivery_id, 1_034)
             .unwrap();
+        let _ = std::fs::remove_file(journal_path);
     }
 
     #[test]
