@@ -17,7 +17,7 @@ use avic_system_runtime::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
