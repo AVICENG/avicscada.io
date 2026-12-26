@@ -91,6 +91,16 @@ pub struct FbdInputBinding {
     pub block_id: String,
 }
 
+/// Signed Station mapping from one BACnet Point to its physical Network Port.
+/// Kept outside `point_bindings`: the C worker binding codec has a strict wire schema.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetPointPortBinding {
+    pub point_id: String,
+    pub device_instance: u32,
+    pub port_id: String,
+    pub network_number: u16,
+}
+
 /// Identity extracted from a digest- and signature-verified Station Manifest.
 /// The artifact ID is populated only by the filesystem resolver that selected
 /// the immutable artifact directory; parsing unverified bytes cannot mint it.
@@ -121,6 +131,8 @@ pub struct ResolvedPointManifest {
     /// Canonical enabled BACnet Network link ports, including each port's Network Number.
     pub bacnet_port_dispatches:
         Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    /// Exact Point → Device → physical port mapping from the signed Station manifest.
+    pub bacnet_point_ports: Vec<BacnetPointPortBinding>,
     /// Legacy signed serial settings for Modbus RTU/BACnet MS/TP artifacts.
     pub serial_config: Option<Value>,
 }
@@ -1544,6 +1556,7 @@ pub fn provision_driver_instance_transaction(
         point_ids: resolved.point_ids.clone(),
         fbd_input_bindings: resolved.fbd_input_bindings,
         bacnet_port_dispatches: resolved.bacnet_port_dispatches,
+        bacnet_point_ports: resolved.bacnet_point_ports,
         serial_config: resolved.serial_config,
     };
     if table
@@ -13448,6 +13461,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 },
                 fbd_input_bindings: Vec::new(),
                 bacnet_port_dispatches: Vec::new(),
+                bacnet_point_ports: Vec::new(),
                 serial_config: None,
             })
         }
