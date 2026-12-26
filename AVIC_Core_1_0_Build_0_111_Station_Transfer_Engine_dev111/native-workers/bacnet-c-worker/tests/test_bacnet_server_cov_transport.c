@@ -156,6 +156,32 @@ static void test_routed_ack_rejects_direct_mac_alias(void)
     assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
 }
 
+static void test_unqualified_ip_ack_requires_configured_ip_network(void)
+{
+    BACNET_ADDRESS lease_destination = { 0 };
+    BACNET_ADDRESS unqualified_source = { 0 };
+    avic_bacnet_cov_transport_event_t event;
+
+    lease_destination.mac_len = 6u;
+    lease_destination.mac[0] = 192u;
+    lease_destination.mac[1] = 0u;
+    lease_destination.mac[2] = 2u;
+    lease_destination.mac[3] = 10u;
+    lease_destination.mac[4] = 0xbau;
+    lease_destination.mac[5] = 0xc0u;
+    unqualified_source.mac_len = 6u;
+    memcpy(unqualified_source.mac, lease_destination.mac, 6u);
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_set_default_ip_network(0u));
+    assert(avic_bacnet_cov_transport_test_track(
+        &lease_destination, 24u, 7008u));
+    avic_bacnet_cov_transport_simple_ack(&unqualified_source, 24u);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
+    avic_bacnet_cov_transport_reset();
+}
+
 static void test_unqualified_ip_ack_matches_resolved_ingress_network(void)
 {
     BACNET_ADDRESS lease_destination = { 0 };
