@@ -660,8 +660,78 @@ pub(crate) mod signature_tests {
                 id: "station-a".into(),
                 name: "Station A".into(),
                 revision: 7,
-                networks: vec![],
-                points: vec![],
+                networks: vec![avic_engineering_core::station_model::Network {
+                    id: "network-a".into(),
+                    name: "BACnet Network".into(),
+                    revision: 1,
+                    kind: avic_engineering_core::station_model::NetworkKind::Bacnet,
+                    configuration: Some(
+                        avic_engineering_core::station_model::NetworkConfiguration::Bacnet,
+                    ),
+                    drivers: vec![avic_engineering_core::station_model::DriverInstance {
+                        id: "bacnet-1".into(),
+                        name: "BACnet/IP".into(),
+                        revision: 1,
+                        manifest_id: "bacnet-profile".into(),
+                        manifest_version: 1,
+                        transport: avic_engineering_core::station_model::TransportBinding::Ip {
+                            host: "127.0.0.1".into(),
+                            port: 47808,
+                        },
+                        protocol_configuration: Some(
+                            avic_engineering_core::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                                protocol_id: "bacnet".into(),
+                                transport: avic_engineering_core::station_model::TransportKind::Ip,
+                            },
+                        ),
+                        bacnet_ports: vec![avic_engineering_core::bacnet_port_contract::BacnetNetworkPort {
+                            identity: avic_engineering_core::bacnet_port_contract::BacnetPortIdentity {
+                                network_id: "network-a".into(),
+                                port_id: "ip/uplink".into(),
+                                network_number: 100,
+                            },
+                            transport: avic_engineering_core::bacnet_port_contract::BacnetPortTransport::Ip,
+                            enabled: true,
+                            mstp: None,
+                        }],
+                        devices: vec![avic_engineering_core::station_model::Device {
+                            id: "device-1".into(),
+                            name: "AHU-1".into(),
+                            revision: 1,
+                            protocol_address: "device:1001".into(),
+                            port_id: Some("ip/uplink".into()),
+                            origin: avic_engineering_core::station_model::DeviceOrigin::RealDevice,
+                            verified_identity: None,
+                        }],
+                    }],
+                }],
+                points: vec![avic_engineering_core::station_model::Point {
+                    id: "ahu.sat".into(),
+                    name: "Supply Air Temperature".into(),
+                    revision: 4,
+                    value_type: avic_engineering_core::station_model::PointValueType {
+                        scalar: avic_engineering_core::station_model::ScalarType::F32,
+                        dimension: avic_engineering_core::station_model::UnitDimension::Temperature,
+                        unit_code: "degC".into(),
+                    },
+                    direction: avic_engineering_core::station_model::PointDirection::Input,
+                    access: avic_engineering_core::station_model::PointAccess::ReadOnly,
+                    owner: avic_engineering_core::station_model::PointOwner::Physical {
+                        network_id: "network-a".into(),
+                        driver_id: "bacnet-1".into(),
+                        device_id: "device-1".into(),
+                        source_binding: "bacnet://device/1001/object/analog-input:1/property/85".into(),
+                    },
+                    quality_semantics: avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+                    bacnet_proxy: Some(avic_engineering_core::station_model::BacnetProxyExt {
+                        device_instance: 1001,
+                        object_type: 0,
+                        object_instance: 1,
+                        property_id: 85,
+                        array_index: None,
+                        write_priority: 16,
+                    }),
+                }],
                 bacnet_schedules: vec![],
                 bacnet_calendars: vec![],
                 bacnet_notification_classes: vec![],
@@ -669,7 +739,12 @@ pub(crate) mod signature_tests {
                 bacnet_trend_logs: vec![],
                 interlocks: vec![],
             },
-            driver_catalog: vec![],
+            driver_catalog: vec![avic_engineering_core::station_model::DriverManifest {
+                id: "bacnet-profile".into(),
+                version: 1,
+                protocol: avic_engineering_core::station_model::ProtocolId("bacnet".into()),
+                supported_transports: vec![avic_engineering_core::station_model::TransportKind::Ip],
+            }],
             bindings: vec![FbdPointBinding {
                 binding_id: "binding-a".into(),
                 point_id: "ahu.sat".into(),
@@ -739,6 +814,10 @@ pub(crate) mod signature_tests {
     }
 
     fn fixture_manifest_set() -> VerifiedStationManifestSet {
+        fixture_manifest_set_with_port("ip/uplink", 100)
+    }
+
+    fn fixture_manifest_set_with_port(port_id: &str, network_number: u16) -> VerifiedStationManifestSet {
         use crate::driver_admission::DriverProtocol;
         use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
         use crate::station_manifest_set::StationDeploymentScope;
@@ -765,13 +844,35 @@ pub(crate) mod signature_tests {
             point_ids: vec!["ahu.sat".into()],
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
-            bacnet_port_dispatches: vec![],
-            bacnet_point_ports: Vec::new(),
+            bacnet_port_dispatches: vec![avic_engineering_core::bacnet_port_contract::BacnetPortDispatch {
+                network_id: "network-a".into(),
+                port_id: port_id.into(),
+                network_number,
+                transport: avic_engineering_core::bacnet_port_contract::BacnetPortTransport::Ip,
+                mstp: None,
+                backend: avic_engineering_core::bacnet_port_contract::BacnetPortWorkerBackend::BacnetCWorker,
+            }],
+            bacnet_point_ports: vec![crate::host_control::BacnetPointPortBinding {
+                point_id: "ahu.sat".into(),
+                device_instance: 1001,
+                port_id: port_id.into(),
+                network_number,
+            }],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
         set.seal_deployment_identity().unwrap();
         set
+    }
+
+    #[test]
+    fn deployment_envelope_rejects_worker_point_port_that_disagrees_with_station_device() {
+        let artifact = fixture_artifact();
+        let wrong_port = fixture_manifest_set_with_port("mstp/floor-2", 200);
+        assert!(matches!(
+            StationDeploymentEnvelope::from_verified_manifest_set("install-a", &artifact, &wrong_port),
+            Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(_))
+        ));
     }
 
     #[test]
