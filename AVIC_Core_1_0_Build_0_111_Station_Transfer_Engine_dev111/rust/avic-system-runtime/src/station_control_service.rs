@@ -5265,13 +5265,13 @@ mod tests {
         )
         .unwrap();
 
-        // A replacement Worker cannot inherit the dead process's delivery ID.
-        // Wait for the Station-owned lease deadline, then require the new
-        // authenticated binding to claim the requeued notification itself.
+        // The second argument is a lease duration, not a Station timestamp.
+        // Let the short lease expire, then require the replacement Worker to
+        // claim the requeued notification under its new authenticated binding.
         std::thread::sleep(Duration::from_millis(60));
         let retry = service
             .client()
-            .claim_next_bacnet_cov_delivery(current_binding.clone(), 30_026, Duration::from_secs(2))
+            .claim_next_bacnet_cov_delivery(current_binding.clone(), 25, Duration::from_secs(2))
             .unwrap()
             .expect("the Station must requeue an expired lease for the replacement Worker");
         assert_eq!(retry.attempt, 2);
