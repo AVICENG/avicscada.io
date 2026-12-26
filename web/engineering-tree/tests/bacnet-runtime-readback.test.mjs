@@ -6,9 +6,9 @@ import {
   bacnetRuntimeReadbackMatches,
 } from "../bacnet-runtime-readback.js";
 
-const snapshot = (sequence, value, generation = 7) => ({
+const snapshot = (sequence, value, generation = 7, quality = "Good") => ({
   generation,
-  points: [{ point_id: "zone.temp", value: { sequence, value, generation, quality: "Good" } }],
+  points: [{ point_id: "zone.temp", value: { sequence, value, generation, quality } }],
 });
 
 test("BACnet runtime baseline requires a generation and a sequenced sample", () => {
@@ -27,6 +27,8 @@ test("BACnet runtime readback requires a newer sample in the same generation", (
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 22, 8), "zone.temp", 22, baseline), false);
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 21.5), "zone.temp", 22, baseline), false);
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 22), "zone.temp", 22, baseline), true);
+  // Engineering API serializes PointQuality as lowercase strings.
+  assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 22, 7, "good"), "zone.temp", 22, baseline), true);
   assert.equal(bacnetRuntimeReadbackMatches({
     generation: 7,
     points: [{ point_id: "zone.temp", value: { sequence: 13, value: 22, generation: 7, quality: "Bad" } }],
