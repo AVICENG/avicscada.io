@@ -28,6 +28,16 @@ export function bacnetRuntimeReadbackMatches(snapshot, pointId, expectedValue, b
 export function bacnetRuntimeSnapshotCanReplace(current, incoming) {
   if (!incoming || !Array.isArray(incoming.points)
       || !Number.isSafeInteger(incoming.generation)) return false;
+  const incomingById = new Map();
+  for (const point of incoming.points) {
+    if (!point || typeof point.point_id !== "string" || !point.point_id
+        || incomingById.has(point.point_id)) return false;
+    incomingById.set(point.point_id, point);
+    if (point.value !== null && point.value !== undefined
+        && (typeof point.value !== "object"
+          || point.value.generation !== incoming.generation
+          || !Number.isSafeInteger(point.value.sequence))) return false;
+  }
   if (!current) return true;
   if (!Array.isArray(current.points) || !Number.isSafeInteger(current.generation)) return true;
   for (const revision of ["application_revision", "station_revision"]) {
@@ -40,7 +50,7 @@ export function bacnetRuntimeSnapshotCanReplace(current, incoming) {
   if (incoming.generation < current.generation) return false;
   if (incoming.generation > current.generation) return true;
 
-  const nextById = new Map(incoming.points.map(point => [point?.point_id, point]));
+  const nextById = incomingById;
   for (const previous of current.points) {
     if (!previous?.value) continue;
     const next = nextById.get(previous.point_id);
@@ -50,8 +60,6 @@ export function bacnetRuntimeSnapshotCanReplace(current, incoming) {
       continue;
     }
     if (!next.value) return false;
-    if (next.value.generation !== incoming.generation
-        || !Number.isSafeInteger(next.value.sequence)) return false;
     if (previous.value.generation === current.generation
         && Number.isSafeInteger(previous.value.sequence)) {
       if (next.value.sequence < previous.value.sequence) return false;
