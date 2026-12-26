@@ -10001,7 +10001,7 @@ mod tests {
         });
         assert!(
             bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()]).unwrap()
-                == (Vec::<String>::new(), Vec::<String>::new())
+                == (Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new())
         );
         let one_point = &["ahu.sat".to_owned(), "ahu.rat".to_owned()];
         let success_row = |point_id| {
@@ -10026,7 +10026,7 @@ mod tests {
                 &serde_json::json!({"items":[success_row("ahu.sat"), success_row("ahu.rat")]}),
                 one_point
             ),
-            Ok((Vec::new(), Vec::new()))
+            Ok((Vec::new(), Vec::new(), Vec::new()))
         );
         assert_eq!(
             bacnet_poll_failed_point_ids(
