@@ -5821,6 +5821,98 @@ fn run_bacnet_poll_batch(
 /// Dispatch one Station-owned Niagara PollList through the exact active
 /// DriverInstance and signed Point bindings. The queue carries Point identity
 /// only; BACnet object/property addressing is reconstructed from the Artifact.
+fn settle_bacnet_poll_split_children<K>(
+    children: Vec<(K, Vec<String>, Result<Value, &'static str>)>,
+    mut requeue: impl FnMut(K) -> Result<(), ()>,
+) -> Result<Value, &'static str> {
+    let mut rows = Vec::new();
+    let mut used_rpm = false;
+    let mut partial_requeued_count = 0usize;
+    let mut partial_rejected_count = 0usize;
+    let mut partial_failures = Vec::new();
+    let mut partial_failed_point_ids = Vec::new();
+
+    for (child, failed_point_ids, child_result) in children {
+        match child_result {
+            Ok(batch) => {
+                if let Some(items) = batch.get("items").and_then(Value::as_array) {
+                    rows.extend(items.iter().cloned());
+                }
+                used_rpm |= batch
+                    .get("used_rpm")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                partial_requeued_count = partial_requeued_count
+                    .checked_add(
+                        batch
+                            .get("partial_requeued_count")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| usize::try_from(value).ok())
+                            .unwrap_or(0),
+                    )
+                    .ok_or("bacnet_poll_partial_count_overflow")?;
+                partial_rejected_count = partial_rejected_count
+                    .checked_add(
+                        batch
+                            .get("partial_rejected_count")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| usize::try_from(value).ok())
+                            .unwrap_or(0),
+                    )
+                    .ok_or("bacnet_poll_partial_count_overflow")?;
+                if let Some(failures) = batch.get("partial_failures").and_then(Value::as_array) {
+                    partial_failures.extend(failures.iter().cloned());
+                }
+                if let Some(failed_ids) = batch
+                    .get("partial_failed_point_ids")
+                    .and_then(Value::as_array)
+                {
+                    partial_failed_point_ids.extend(
+                        failed_ids
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned),
+                    );
+                }
+            }
+            Err(reason) => {
+                partial_failed_point_ids.extend(failed_point_ids.iter().cloned());
+                let retryable =
+                    crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(reason);
+                partial_failures.push(serde_json::json!({
+                    "reason": reason,
+                    "point_ids": failed_point_ids,
+                    "outcome": if retryable { "requeued" } else { "rejected" }
+                }));
+                if reason == "bacnet_poll_requeue_failed" {
+                    return Err(reason);
+                }
+                if retryable {
+                    requeue(child).map_err(|_| "bacnet_poll_requeue_failed")?;
+                    partial_requeued_count = partial_requeued_count
+                        .checked_add(1)
+                        .ok_or("bacnet_poll_partial_count_overflow")?;
+                } else {
+                    partial_rejected_count = partial_rejected_count
+                        .checked_add(1)
+                        .ok_or("bacnet_poll_partial_count_overflow")?;
+                }
+            }
+        }
+    }
+
+    Ok(serde_json::json!({
+        "partial_result": true,
+        "item_count": rows.len(),
+        "used_rpm": used_rpm,
+        "items": rows,
+        "partial_requeued_count": partial_requeued_count,
+        "partial_rejected_count": partial_rejected_count,
+        "partial_failures": partial_failures,
+        "partial_failed_point_ids": partial_failed_point_ids
+    }))
+}
+
 pub(crate) fn dispatch_bacnet_poll_list(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -5954,94 +6046,34 @@ pub(crate) fn dispatch_bacnet_poll_list(
             // Settle both halves independently. If one half succeeds and the
             // other fails transiently, requeue only the failed half; returning
             // an error for the parent would poll the successful half twice.
-            let mut rows = Vec::new();
-            let mut used_rpm = false;
-            let mut partial_requeued_count = 0usize;
-            let mut partial_rejected_count = 0usize;
-            let mut partial_failures = Vec::new();
-            let mut partial_failed_point_ids = Vec::new();
             let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left);
             let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right);
-            for (child, child_result) in [(left, left_result), (right, right_result)] {
-                match child_result {
-                    Ok(batch) => {
-                        if let Some(items) = batch.get("items").and_then(Value::as_array) {
-                            rows.extend(items.iter().cloned());
-                        }
-                        used_rpm |= batch
-                            .get("used_rpm")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        partial_requeued_count += batch
-                            .get("partial_requeued_count")
-                            .and_then(Value::as_u64)
-                            .and_then(|value| usize::try_from(value).ok())
-                            .unwrap_or(0);
-                        partial_rejected_count += batch
-                            .get("partial_rejected_count")
-                            .and_then(Value::as_u64)
-                            .and_then(|value| usize::try_from(value).ok())
-                            .unwrap_or(0);
-                        if let Some(failures) =
-                            batch.get("partial_failures").and_then(Value::as_array)
-                        {
-                            partial_failures.extend(failures.iter().cloned());
-                        }
-                        if let Some(failed_ids) = batch
-                            .get("partial_failed_point_ids")
-                            .and_then(Value::as_array)
-                        {
-                            partial_failed_point_ids.extend(
-                                failed_ids
-                                    .iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_owned),
-                            );
-                        }
-                    }
-                    Err(reason) => {
-                        let failed_point_ids = child
+            settle_bacnet_poll_split_children(
+                vec![
+                    (
+                        left,
+                        left.entries
+                            .iter()
+                            .map(|entry| entry.point_id.clone())
+                            .collect(),
+                        left_result,
+                    ),
+                    (
+                        right,
+                        right
                             .entries
                             .iter()
                             .map(|entry| entry.point_id.clone())
-                            .collect::<Vec<_>>();
-                        partial_failed_point_ids.extend(failed_point_ids.iter().cloned());
-                        partial_failures.push(serde_json::json!({
-                            "reason": reason,
-                            "point_ids": failed_point_ids,
-                            "outcome": if crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(reason) {
-                                "requeued"
-                            } else {
-                                "rejected"
-                            }
-                        }));
-                        if reason == "bacnet_poll_requeue_failed" {
-                            return Err(reason);
-                        }
-                        if crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(
-                            reason,
-                        ) {
-                            runtime
-                                .requeue_bacnet_poll_list(child)
-                                .map_err(|_| "bacnet_poll_requeue_failed")?;
-                            partial_requeued_count += 1;
-                        } else {
-                            partial_rejected_count += 1;
-                        }
-                    }
-                }
-            }
-            serde_json::json!({
-                "partial_result": true,
-                "device_instance": list.device_instance,
-                "item_count": rows.len(),
-                "used_rpm": used_rpm,
-                "items": rows,
-                "partial_requeued_count": partial_requeued_count,
-                "partial_rejected_count": partial_rejected_count,
-                "partial_failures": partial_failures,
-                "partial_failed_point_ids": partial_failed_point_ids
-            })
+                            .collect(),
+                        right_result,
+                    ),
+                ],
+                |child| {
+                    runtime
+                        .requeue_bacnet_poll_list(child)
+                        .map_err(|_| ())
+                },
+            )?
         } else {
             // A one-item PollList cannot be split any further. Niagara's
             // adaptive path must finish that item with individual ReadProperty
@@ -10027,6 +10059,93 @@ mod tests {
         assert!(!is_bacnet_driver_id("modbus-rtu"));
         assert!(!is_bacnet_driver_id("knxnet-ip"));
         assert!(!is_bacnet_driver_id("unknown"));
+    }
+
+    #[test]
+    fn bacnet_split_settles_successful_child_once_and_requeues_only_failed_child() {
+        let successful = serde_json::json!({
+            "used_rpm": true,
+            "items": [{
+                "point_id": "ahu.sat",
+                "status": "success",
+                "telemetry_delivery": "ingress_admitted"
+            }]
+        });
+        let mut requeued = Vec::new();
+        let result = settle_bacnet_poll_split_children(
+            vec![
+                (
+                    "successful-child",
+                    vec!["ahu.sat".to_owned()],
+                    Ok(successful),
+                ),
+                (
+                    "failed-child",
+                    vec!["ahu.rat".to_owned()],
+                    Err("bacnet_poll_point_read_transient"),
+                ),
+            ],
+            |child| {
+                requeued.push(child);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(requeued, vec!["failed-child"]);
+        assert_eq!(result["item_count"], 1);
+        assert_eq!(result["items"][0]["point_id"], "ahu.sat");
+        assert_eq!(result["partial_requeued_count"], 1);
+        assert_eq!(result["partial_rejected_count"], 0);
+        assert_eq!(result["partial_failed_point_ids"], serde_json::json!(["ahu.rat"]));
+        assert!(bacnet_poll_partial_result_is_valid(
+            &result,
+            &["ahu.sat".to_owned(), "ahu.rat".to_owned()]
+        ));
+    }
+
+    #[test]
+    fn bacnet_split_preserves_nested_partial_failures_and_rejects_requeue_failure() {
+        let nested = serde_json::json!({
+            "partial_result": true,
+            "item_count": 1,
+            "used_rpm": false,
+            "items": [{
+                "point_id": "ahu.sat",
+                "status": "success",
+                "telemetry_delivery": "ingress_admitted"
+            }],
+            "partial_requeued_count": 1,
+            "partial_rejected_count": 0,
+            "partial_failures": [{
+                "reason": "bacnet_poll_point_read_transient",
+                "point_ids": ["ahu.dat"],
+                "outcome": "requeued"
+            }],
+            "partial_failed_point_ids": ["ahu.dat"]
+        });
+        let result = settle_bacnet_poll_split_children(
+            vec![
+                ("nested-child", vec!["ahu.sat".to_owned(), "ahu.dat".to_owned()], Ok(nested)),
+                ("rejected-child", vec!["ahu.rat".to_owned()], Err("bacnet_poll_driver_protocol_mismatch")),
+            ],
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(result["partial_requeued_count"], 1);
+        assert_eq!(result["partial_rejected_count"], 1);
+        assert_eq!(result["partial_failed_point_ids"], serde_json::json!(["ahu.dat", "ahu.rat"]));
+        assert_eq!(result["partial_failures"].as_array().unwrap().len(), 2);
+
+        let failed = settle_bacnet_poll_split_children(
+            vec![(
+                "failed-child",
+                vec!["ahu.rat".to_owned()],
+                Err("bacnet_poll_point_read_transient"),
+            )],
+            |_| Err(()),
+        );
+        assert_eq!(failed, Err("bacnet_poll_requeue_failed"));
     }
 
     #[test]
