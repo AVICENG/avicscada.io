@@ -4694,6 +4694,12 @@ mod tests {
             lease.candidate.source_revision
         );
         assert_eq!(retry.attempt, 2);
+        assert!(
+            runtime
+                .complete_bacnet_cov_delivery(lease.delivery_id, 1_087)
+                .is_err(),
+            "a late ACK for the expired lease must not settle its replacement"
+        );
         runtime
             .complete_bacnet_cov_delivery(retry.delivery_id, 1_088)
             .unwrap();
