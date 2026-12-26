@@ -3286,6 +3286,7 @@ mod tests {
                     "schedule.details.read",
                     "schedule.calendar.read",
                     "diagnostics.read",
+                    "cov.client.subscription",
                 ]
                 .into_iter()
                 .map(str::to_owned)
