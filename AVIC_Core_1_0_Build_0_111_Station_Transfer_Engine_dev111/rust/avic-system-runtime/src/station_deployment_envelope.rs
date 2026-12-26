@@ -11,7 +11,7 @@ use crate::station_manifest_set::{
 };
 use crate::station_transfer_preflight::StationTransferRequirements;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
-use model::{
+use avic_engineering_core::station_model::{
     bacnet_device_instance_from_protocol_address, NetworkKind, PointOwner,
 };
 use crate::driver_admission::DriverProtocol;
@@ -125,7 +125,7 @@ fn validate_signed_bacnet_topology(
             .flat_map(|candidate| candidate.bacnet_ports.iter().cloned())
             .collect();
         let expected_network =
-            bacnet::dispatch_bacnet_network(
+            avic_engineering_core::bacnet_port_contract::dispatch_bacnet_network(
                 &configured_ports,
             )
             .map_err(|_| {
@@ -1114,7 +1114,7 @@ mod tests {
             station_revision: 7,
             station_document_revision: 9,
             binding_document_revision: 11,
-            station: model::Station {
+            station: avic_engineering_core::station_model::Station {
                 id: "station-a".into(),
                 name: "Station A".into(),
                 revision: 7,
