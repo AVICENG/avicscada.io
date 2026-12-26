@@ -549,7 +549,14 @@ impl PointPublicationJournalStore {
                 .map_err(|e| ioerr("ack_compact_write", e))?;
         }
         temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
-        replace_file_atomic(&temp_path, &ack_path)?;
+        FileExt::try_lock_exclusive(&temp)
+            .map_err(|_| PointPublicationStoreError::LockUnavailable)?;
+        FileExt::unlock(&self.ack_file).map_err(|e| ioerr("ack_compact_unlock", e))?;
+        if let Err(error) = replace_file_atomic(&temp_path, &ack_path) {
+            FileExt::try_lock_exclusive(&self.ack_file)
+                .map_err(|e| ioerr("ack_compact_relock", e))?;
+            return Err(error);
+        }
         self.ack_file = temp;
         Ok(())
     }
@@ -763,7 +770,12 @@ impl PointPublicationJournalStore {
             new_bytes = new_bytes.saturating_add(length as u64 + 1);
         }
         temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
-        replace_file_atomic(&temp_path, &self.path)?;
+        FileExt::unlock(&self.file).map_err(|e| ioerr("compact_unlock", e))?;
+        if let Err(error) = replace_file_atomic(&temp_path, &self.path) {
+            FileExt::try_lock_exclusive(&self.file)
+                .map_err(|e| ioerr("compact_relock", e))?;
+            return Err(error);
+        }
         self.file = temp;
         self.index = new_index;
         self.record_count = self.index.len();
