@@ -22,11 +22,11 @@ function mergeLearnPageMetadata(aggregate,page) {
     "segmentation_transmit_supported",
     "remote_max_apdu",
     "local_max_apdu",
-    "negotiated_max_apdu"
+    "negotiated_max_apdu",
+    "rpm_plan_mode"
   ];
   const pageKeys = [
     "rpm_initial_group_size",
-    "rpm_plan_mode",
     "object_name_strategy",
     "learn_properties_strategy"
   ];
@@ -58,7 +58,7 @@ function verifyLearnPageMetadataMerge() {
   const second = {
     ...capabilities,
     rpm_initial_group_size: 8,
-    rpm_plan_mode: "rpm_apdu_groups",
+    rpm_plan_mode: "segmented_single_then_grouped",
     object_name_strategy: "rpm_apdu_groups",
     learn_properties_strategy: "rpm_apdu_groups"
   };
@@ -74,13 +74,15 @@ function verifyLearnPageMetadataMerge() {
   mergeLearnPageMetadata(aggregate,final);
   for (const key of [
     "rpm_initial_group_size",
-    "rpm_plan_mode",
     "object_name_strategy",
     "learn_properties_strategy"
   ]) {
     if (aggregate[key] !== "mixed") {
       throw new Error("Learn page-local metadata was not merged as mixed: " + key);
     }
+  }
+  if (aggregate.rpm_plan_mode !== "segmented_single_then_grouped") {
+    throw new Error("Device-level RPM plan must remain stable across Learn pages");
   }
   let rejectedCapabilityChange = false;
   try {
