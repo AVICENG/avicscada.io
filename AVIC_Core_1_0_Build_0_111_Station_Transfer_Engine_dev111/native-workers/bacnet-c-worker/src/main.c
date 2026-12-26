@@ -477,6 +477,13 @@ static int32_t who_has_low, who_has_high;
 static int who_has_filter_by_name;
 static BACNET_OBJECT_ID who_has_expected_object;
 static char who_has_expected_name[256];
+static unsigned who_has_i_have_received;
+static unsigned who_has_i_have_rejected_source;
+static unsigned who_has_i_have_decode_errors;
+static unsigned who_has_i_have_rejected_device;
+static unsigned who_has_i_have_rejected_object;
+static unsigned who_has_i_have_rejected_name;
+static unsigned who_has_i_have_invalid_name;
 
 #define MAX_COV_CLIENT_TRANSACTIONS 255u
 typedef struct {
@@ -2664,36 +2671,59 @@ static void who_has_i_have_handler(
     uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src)
 {
     BACNET_I_HAVE_DATA response = { 0 };
-    if (!who_has_active || !avic_bacnet_source_address_is_unicast(src) ||
-        ihave_decode_service_request(service_request, service_len, &response) <= 0 ||
-        response.device_id.type != OBJECT_DEVICE ||
+    who_has_i_have_received++;
+    if (!who_has_active) {
+        who_has_i_have_rejected_source++;
+        return;
+    }
+    if (!avic_bacnet_source_address_is_unicast(src)) {
+        who_has_i_have_rejected_source++;
+        return;
+    }
+    if (ihave_decode_service_request(service_request, service_len, &response) <= 0) {
+        who_has_i_have_decode_errors++;
+        return;
+    }
+    if (response.device_id.type != OBJECT_DEVICE ||
         response.device_id.instance >= BACNET_MAX_INSTANCE ||
-        (int)response.object_id.type < 0 ||
+        (who_has_low >= 0 && response.device_id.instance < (uint32_t)who_has_low) ||
+        (who_has_high >= 0 && response.device_id.instance > (uint32_t)who_has_high)) {
+        who_has_i_have_rejected_device++;
+        return;
+    }
+    if ((int)response.object_id.type < 0 ||
         response.object_id.type > BACNET_MAX_OBJECT ||
         response.object_id.instance > BACNET_MAX_INSTANCE ||
-        (who_has_low >= 0 && response.device_id.instance < (uint32_t)who_has_low) ||
-        (who_has_high >= 0 && response.device_id.instance > (uint32_t)who_has_high) ||
         (!who_has_filter_by_name &&
             (response.object_id.type != who_has_expected_object.type ||
              response.object_id.instance != who_has_expected_object.instance))) {
+        who_has_i_have_rejected_object++;
         return;
     }
     char object_name[256] = { 0 };
     char *utf8_name = characterstring_utf8_strdup(&response.object_name);
-    if (!utf8_name) return;
+    if (!utf8_name) {
+        who_has_i_have_invalid_name++;
+        return;
+    }
     size_t object_name_length = strlen(utf8_name);
     if (object_name_length == 0u || object_name_length >= sizeof(object_name)) {
         free(utf8_name);
+        who_has_i_have_invalid_name++;
         return;
     }
     memcpy(object_name, utf8_name, object_name_length + 1u);
     free(utf8_name);
     if (who_has_filter_by_name && strcmp(object_name, who_has_expected_name) != 0) {
+        who_has_i_have_rejected_name++;
         return;
     }
     for (size_t i = 0; i < object_name_length; ++i) {
         unsigned char ch = (unsigned char)object_name[i];
-        if (ch < 0x20u || ch == 0x7fu) return;
+        if (ch < 0x20u || ch == 0x7fu) {
+            who_has_i_have_invalid_name++;
+            return;
+        }
     }
     for (unsigned i = 0; i < who_has_count; ++i) {
         const who_has_entry_t *entry = &who_has_entries[i];
@@ -2715,7 +2745,7 @@ static void who_has_i_have_handler(
     entry->object_type = (uint32_t)response.object_id.type;
     entry->object_instance = response.object_id.instance;
     entry->source = *src;
-    memcpy(entry->object_name, object_name, strlen(object_name) + 1u);
+    memcpy(entry->object_name, object_name, object_name_length + 1u);
 }
 
 static int valid_who_has_keys(json_t *payload)
@@ -2805,6 +2835,13 @@ static json_t *do_who_has(
     memset(who_has_entries, 0, sizeof(who_has_entries));
     who_has_count = 0u;
     who_has_overflow = 0;
+    who_has_i_have_received = 0u;
+    who_has_i_have_rejected_source = 0u;
+    who_has_i_have_decode_errors = 0u;
+    who_has_i_have_rejected_device = 0u;
+    who_has_i_have_rejected_object = 0u;
+    who_has_i_have_rejected_name = 0u;
+    who_has_i_have_invalid_name = 0u;
     who_has_active = 0;
     who_has_low = (int32_t)low;
     who_has_high = (int32_t)high;
@@ -2927,10 +2964,18 @@ static json_t *do_who_has(
         json_decref(row);
     }
     *kind = "who_has_result";
-    json_t *result = json_pack("{s:O,s:b,s:i}",
+    json_t *result = json_pack(
+        "{s:O,s:b,s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
         "results", results,
         "truncated", who_has_overflow != 0,
-        "response_window_ms", (int)window);
+        "response_window_ms", (int)window,
+        "i_have_frames_seen", (int)who_has_i_have_received,
+        "i_have_rejected_source", (int)who_has_i_have_rejected_source,
+        "i_have_decode_errors", (int)who_has_i_have_decode_errors,
+        "i_have_rejected_device", (int)who_has_i_have_rejected_device,
+        "i_have_rejected_object", (int)who_has_i_have_rejected_object,
+        "i_have_rejected_name", (int)who_has_i_have_rejected_name,
+        "i_have_invalid_name", (int)who_has_i_have_invalid_name);
     json_decref(results);
     if (!result) {
         *kind = "who_has_error";
