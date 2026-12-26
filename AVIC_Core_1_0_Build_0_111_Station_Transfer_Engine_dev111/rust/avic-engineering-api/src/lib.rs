@@ -11877,6 +11877,16 @@ mod real_http_e2e {
         }))
         .unwrap();
         let prepared = registry.prepare_instance(&descriptor).unwrap();
+        // Keep the signed BACnet Network Number all the way through profile
+        // resolution; the C Worker must never infer a default network.
+        assert_eq!(
+            prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(|config| config["network_number"].as_u64()),
+            Some(1)
+        );
         let worker_id = prepared.spec.id.clone();
         let mut supervisor = WorkerSupervisor::new();
         supervisor
