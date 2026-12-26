@@ -25,6 +25,7 @@
 #include "bacnet/datalink/bip.h"
 #include "bacnet/npdu.h"
 #include "bacnet/datalink/dlenv.h"
+#include "bacnet_network_layer.h"
 
 #define TEST_TIMEOUT_MS 1500
 #define BVLC_HEADER_SIZE 4u
@@ -33,6 +34,28 @@
 
 static int receiver_socket = -1;
 static struct sockaddr_in worker_address;
+static avic_bacnet_network_layer cov_network_layer;
+
+static int cov_test_network_send(
+    void *context, const BACNET_ADDRESS *destination,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    (void)context;
+    (void)destination;
+    return npdu != NULL ? (int)npdu_length : 0;
+}
+
+static int cov_test_network_deliver(
+    void *context, const BACNET_ADDRESS *source,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    BACNET_ADDRESS station_source;
+    (void)context;
+    if (source == NULL || npdu == NULL || npdu_length == 0u) return 0;
+    station_source = *source;
+    npdu_handler(&station_source, (uint8_t *)npdu, npdu_length);
+    return 1;
+}
 
 static uint16_t reserve_udp_port(void)
 {
@@ -101,6 +124,13 @@ static void initialize_stack(void)
     /* The loopback peer uses an unqualified IPv4 Station address. Bind that
      * test address to the same explicit BACnet/IP network as production. */
     assert(avic_bacnet_cov_transport_set_default_ip_network(3001u));
+    /* Mirror production: the shared Network Layer resolves the ingress
+     * physical port and qualifies the source before APDU correlation. */
+    avic_bacnet_network_layer_init(
+        &cov_network_layer, cov_test_network_deliver, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &cov_network_layer, 3001u, cov_test_network_send, NULL)
+        == AVIC_BACNET_NETWORK_OK);
 
     /* The BACnet/IP socket must be bound to loopback as well as the
      * independent recipient; the Linux stack otherwise defaults to eth0. */
@@ -231,7 +261,11 @@ static void receive_and_dispatch_response(void)
     uint8_t packet[2048];
     uint16_t received = datalink_receive(&source, packet, sizeof(packet), 1000u);
     assert(received > 0u);
-    npdu_handler(&source, packet, received);
+    /* Direct npdu_handler() dispatch bypasses ingress-port resolution and
+     * leaves source.net=0, so a valid UDP ACK cannot settle its COV lease. */
+    assert(avic_bacnet_network_layer_receive(
+        &cov_network_layer, 3001u, &source, packet, received)
+        == AVIC_BACNET_NETWORK_OK);
 }
 
 static void assert_failure_event(uint64_t delivery_id, uint8_t invoke_id,
