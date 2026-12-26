@@ -17,12 +17,12 @@ static avic_bacnet_cov_transport_event_t pending_settlement;
 static int has_pending_settlement;
 
 
-static void settle_events(avic_bacnet_telemetry_publisher *publisher)
+static int settle_events(avic_bacnet_telemetry_publisher *publisher)
 {
     while (publisher) {
         if (!has_pending_settlement) {
             if (!avic_bacnet_cov_transport_take_event(&pending_settlement))
-                return;
+                return 1;
             has_pending_settlement = 1;
         }
 
@@ -34,13 +34,16 @@ static void settle_events(avic_bacnet_telemetry_publisher *publisher)
             publisher, action, 0u, pending_settlement.delivery_id, &response);
         if (response) json_decref(response);
         if (status != 1) {
-            /* Keep the completion event until Station confirms the RPC. If
-             * the Worker channel is down, lease expiry remains the fallback. */
-            return;
+            /* Keep the completion event until Station confirms the RPC. Do
+             * not claim another delivery while this terminal result is
+             * unresolved; after a Worker crash the durable Station lease
+             * expires and the delivery is recovered by the next incarnation. */
+            return 0;
         }
         memset(&pending_settlement, 0, sizeof(pending_settlement));
         has_pending_settlement = 0;
     }
+    return 1;
 }
 
 int avic_bacnet_cov_worker_pump(
@@ -49,7 +52,7 @@ int avic_bacnet_cov_worker_pump(
     uint64_t now_monotonic_ms)
 {
     if (!publisher || local_device_instance > BACNET_MAX_INSTANCE) return 0;
-    settle_events(publisher);
+    if (!settle_events(publisher)) return 1;
     if (claim_clock_started && now_monotonic_ms >= last_claim_ms
         && now_monotonic_ms - last_claim_ms < COV_WORKER_POLL_INTERVAL_MS)
         return 1;
