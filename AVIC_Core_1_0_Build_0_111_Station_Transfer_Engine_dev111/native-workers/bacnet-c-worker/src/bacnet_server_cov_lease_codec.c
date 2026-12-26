@@ -134,9 +134,13 @@ int avic_bacnet_cov_decode_lease(
     uint64_t id = 0u;
     json_t *array_index;
 
-    if (!json_u64(lease, "delivery_id", &id)
-        || !candidate || !json_is_object(candidate)) return 0;
+    /* Preserve the Station-issued ID as soon as it is trustworthy. If
+     * the remainder of the lease is malformed, the Worker can still return
+     * this exact lease through the retryable failed-settlement RPC instead
+     * of abandoning an in-flight delivery until lease expiry. */
+    if (!json_u64(lease, "delivery_id", &id) || id == 0u) return 0;
     *delivery_id = id;
+    if (!candidate || !json_is_object(candidate)) return 0;
     subscriber = json_object_get(candidate, "subscriber");
     object = json_object_get(candidate, "monitored_object");
     property = json_object_get(candidate, "monitored_property");
