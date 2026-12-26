@@ -1102,6 +1102,7 @@ try {
   console.log("Niagara ProxyExt ReadProperty: PASS (device-scoped typed value)");
 
   response = await request("poll_batch", {
+    network_number: 1,
     device_instance: 123,
     use_rpm: true,
     timeout_ms: 10000,
