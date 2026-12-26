@@ -3426,6 +3426,7 @@ mod tests {
             "host": "127.0.0.1",
             "port": 47808,
             "local_port": local_port,
+            "network_number": 1,
             "device_instance": 1234,
             "timeout_ms": 5000,
             "data_plane": {
