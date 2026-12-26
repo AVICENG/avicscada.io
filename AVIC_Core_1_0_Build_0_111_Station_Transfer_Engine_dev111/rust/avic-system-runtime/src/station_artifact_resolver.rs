@@ -3426,6 +3426,12 @@ mod tests {
                 }
             }
         ]);
+        value["bacnet_point_ports"] = json!([{
+            "point_id": "ahu_supply_temp",
+            "device_instance": 2001,
+            "port_id": "mstp-east",
+            "network_number": 200
+        }]);
         let parsed = parse_and_validate_station_manifest_v1(
             value.to_string().as_bytes(),
             &scope(),
@@ -3437,6 +3443,7 @@ mod tests {
         assert_eq!(parsed.bacnet_port_dispatches[0].port_id, "ip-main");
         assert_eq!(parsed.bacnet_port_dispatches[1].network_number, 200);
         assert_eq!(parsed.bacnet_port_dispatches[2].port_id, "mstp-west");
+        assert_eq!(parsed.bacnet_point_ports[0].network_number, 200);
     }
 
     #[test]
