@@ -87,12 +87,18 @@ int avic_bacnet_cov_worker_pump(
         delivery_id, &notification);
     json_decref(response);
 
-    if (!sent) {
-        json_t *failed = NULL;
-        if (delivery_id != 0u
-            && avic_bacnet_cov_delivery_rpc(
-                publisher, "fail", 0u, delivery_id, &failed) == 1
-            && failed) json_decref(failed);
+    if (!sent && delivery_id != 0u) {
+        /* Do not fire-and-forget the failure settlement here. Keep it in the
+         * same retryable terminal slot used by ACK/timeout events so a
+         * transient Station RPC failure cannot lose the only failure signal.
+         * The next pump retries this settlement before claiming another
+         * delivery. If the Worker crashes, the durable Station lease still
+         * expires and is recovered by the next Worker generation. */
+        pending_settlement.delivery_id = delivery_id;
+        pending_settlement.invoke_id = 0u;
+        pending_settlement.result = AVIC_BACNET_COV_TRANSPORT_FAILED;
+        pending_settlement.reason = 0xffu;
+        has_pending_settlement = 1;
     }
     return 1;
 }
