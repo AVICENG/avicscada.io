@@ -1,5 +1,5 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
-import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./bacnet-runtime-readback.js";
+import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches, bacnetRuntimeSnapshotCanReplace } from "./bacnet-runtime-readback.js";
 import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
@@ -159,6 +159,8 @@ async function captureBacnetRuntimeBaseline(context, pointId) {
 }
 function applyBacnetRuntimeSnapshot(context, snapshot) {
   const key=context.appId+"::"+context.stationId;
+  const previous=state.runtimeByStation.get(key);
+  if(!bacnetRuntimeSnapshotCanReplace(previous,snapshot)) return false;
   state.runtimeByStation.set(key,snapshot);
   document.querySelectorAll(".tree-row").forEach(row=>{
     const node=state.nodes.get(row.dataset.nodeId);
@@ -174,6 +176,7 @@ function applyBacnetRuntimeSnapshot(context, snapshot) {
   if(pointIdentity && pointIdentity[1]===context.appId && pointIdentity[2]===context.stationId) {
     renderNodeDetails(selected);
   }
+  return true;
 }
 async function waitForBacnetRuntimeReadback(context, pointId, expectedValue, baseline) {
   const deadline=Date.now()+3000;
