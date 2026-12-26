@@ -141,6 +141,21 @@ static int push_event(uint64_t delivery_id, uint8_t invoke_id,
     return 1;
 }
 
+static void queue_or_retain_completion(
+    pending_delivery_t *delivery,
+    avic_bacnet_cov_transport_result_t result,
+    uint8_t reason)
+{
+    if (!delivery || !delivery->active) return;
+    if (push_event(delivery->delivery_id, delivery->invoke_id, result, reason)) {
+        memset(delivery, 0, sizeof(*delivery));
+        return;
+    }
+    delivery->completion_pending = 1;
+    delivery->completion_result = result;
+    delivery->completion_reason = reason;
+}
+
 static pending_delivery_t *find_pending(
     const BACNET_ADDRESS *source, uint8_t invoke_id)
 {
@@ -170,18 +185,9 @@ static void finish_pending(
         }
         delivery->owns_invoke_id = 0;
     }
-    if (push_event(delivery->delivery_id, delivery->invoke_id, result, reason)) {
-        memset(delivery, 0, sizeof(*delivery));
-        return;
-    }
-
-    /* ACK/Error/Reject/Abort is a one-shot network event. If the bounded
-     * Station event queue is full, retain its terminal result in the pending
-     * slot; a later timer tick must enqueue it without requiring a duplicate
-     * APDU from the remote peer. */
-    delivery->completion_pending = 1;
-    delivery->completion_result = result;
-    delivery->completion_reason = reason;
+    /* ACK/Error/Reject/Abort is a one-shot network event. Retain the
+     * terminal result if the Station event ring is full. */
+    queue_or_retain_completion(delivery, result, reason);
 }
 
 int avic_bacnet_cov_transport_send(
@@ -266,14 +272,8 @@ int avic_bacnet_cov_transport_send(
         slot->invoke_id = 0u;
         slot->delivery_id = delivery_id;
         slot->destination = *destination;
-        if (push_event(delivery_id, 0u,
-                AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u)) {
-            memset(slot, 0, sizeof(*slot));
-        } else {
-            slot->completion_pending = 1;
-            slot->completion_result = AVIC_BACNET_COV_TRANSPORT_COMPLETE;
-            slot->completion_reason = 0u;
-        }
+        queue_or_retain_completion(
+            slot, AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
         return 1;
     }
     return 1;
@@ -378,6 +378,25 @@ int avic_bacnet_cov_transport_test_track_owned(
 int avic_bacnet_cov_transport_test_push_event(uint64_t delivery_id)
 {
     return push_event(delivery_id, 0u, AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
+}
+
+int avic_bacnet_cov_transport_test_retain_unconfirmed_completion(
+    uint64_t delivery_id)
+{
+    if (delivery_id == 0u ||
+        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        return 0;
+    }
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (!pending[i].active) {
+            pending[i].active = 1;
+            pending[i].delivery_id = delivery_id;
+            queue_or_retain_completion(
+                &pending[i], AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 size_t avic_bacnet_cov_transport_test_pending_count(void)
