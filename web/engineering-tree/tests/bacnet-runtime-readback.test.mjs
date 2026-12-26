@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   bacnetRuntimeReadbackBaseline,
   bacnetRuntimeReadbackMatches,
+  bacnetRuntimeSnapshotCanReplace,
 } from "../bacnet-runtime-readback.js";
 
 const snapshot = (sequence, value, generation = 7, quality = "Good") => ({
@@ -52,4 +53,27 @@ test("BACnet REAL readback tolerates float serialization noise only", () => {
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 22.000001), "zone.temp", 22, baseline), true);
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 22.1), "zone.temp", 22, baseline), false);
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, true), "zone.temp", 1, baseline), false);
+});
+
+test("BACnet runtime snapshots cannot roll back generation or point sequence", () => {
+  const current = {
+    generation: 7,
+    application_revision: 4,
+    station_revision: 9,
+    points: [{ point_id: "zone.temp", value: { generation: 7, sequence: 20, value: 21.5, quality: "good" } }],
+  };
+  const incoming = sequence => ({
+    ...current,
+    points: [{ point_id: "zone.temp", value: { generation: 7, sequence, value: 22, quality: "good" } }],
+  });
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(19)), false);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(20)), true);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(21)), true);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(21), generation: 6 }), false);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(1), generation: 8 }), true);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(21), station_revision: 8 }), false);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
+    ...current,
+    points: [{ point_id: "zone.temp", value: null }],
+  }), false);
 });
