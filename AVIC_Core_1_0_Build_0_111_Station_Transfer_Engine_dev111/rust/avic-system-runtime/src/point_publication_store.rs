@@ -551,13 +551,28 @@ impl PointPublicationJournalStore {
         temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
         FileExt::try_lock_exclusive(&temp)
             .map_err(|_| PointPublicationStoreError::LockUnavailable)?;
+        FileExt::unlock(&temp).map_err(|e| ioerr("ack_compact_temp_unlock", e))?;
+        drop(temp);
         FileExt::unlock(&self.ack_file).map_err(|e| ioerr("ack_compact_unlock", e))?;
         if let Err(error) = replace_file_atomic(&temp_path, &ack_path) {
             FileExt::try_lock_exclusive(&self.ack_file)
                 .map_err(|e| ioerr("ack_compact_relock", e))?;
+            let _ = fs::remove_file(&temp_path);
             return Err(error);
         }
-        self.ack_file = temp;
+        let replacement = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&ack_path)
+            .map_err(|e| {
+                self.poisoned = true;
+                ioerr("ack_compact_reopen", e)
+            })?;
+        FileExt::try_lock_exclusive(&replacement).map_err(|e| {
+            self.poisoned = true;
+            ioerr("ack_compact_relock_replacement", e)
+        })?;
+        self.ack_file = replacement;
         Ok(())
     }
 
@@ -770,12 +785,27 @@ impl PointPublicationJournalStore {
             new_bytes = new_bytes.saturating_add(length as u64 + 1);
         }
         temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
+        FileExt::unlock(&temp).map_err(|e| ioerr("compact_temp_unlock", e))?;
+        drop(temp);
         FileExt::unlock(&self.file).map_err(|e| ioerr("compact_unlock", e))?;
         if let Err(error) = replace_file_atomic(&temp_path, &self.path) {
             FileExt::try_lock_exclusive(&self.file).map_err(|e| ioerr("compact_relock", e))?;
+            let _ = fs::remove_file(&temp_path);
             return Err(error);
         }
-        self.file = temp;
+        let replacement = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.path)
+            .map_err(|e| {
+                self.poisoned = true;
+                ioerr("compact_reopen", e)
+            })?;
+        FileExt::try_lock_exclusive(&replacement).map_err(|e| {
+            self.poisoned = true;
+            ioerr("compact_relock_replacement", e)
+        })?;
+        self.file = replacement;
         self.index = new_index;
         self.record_count = self.index.len();
         self.valid_bytes = new_bytes;
