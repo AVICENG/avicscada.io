@@ -4562,7 +4562,7 @@ static int valid_poll_batch_item(json_t *item) {
  * transport strategy and returns one correlated result per requested point. */
 static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
 {
-    json_int_t device_value, timeout_value, max_apdu_value = 0;
+    json_int_t network_value, device_value, timeout_value, max_apdu_value = 0;
     json_t *items = json_object_get(payload, "items");
     json_t *use_rpm_json = json_object_get(payload, "use_rpm");
     json_t *max_apdu_json = json_object_get(payload, "max_apdu");
