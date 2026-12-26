@@ -172,7 +172,7 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
         let encoded_results: Vec<Value> = match results
             .into_iter()
             .map(|result| result.map(|value| serde_json::json!({"ok": value})))
-            .collect::<Result<_, _>>()
+            .collect::<Result<Vec<Value>, String>>()
         {
             Ok(values) if !values.is_empty() => values,
             _ => return Some(Ok(self.failure_response.clone())),
