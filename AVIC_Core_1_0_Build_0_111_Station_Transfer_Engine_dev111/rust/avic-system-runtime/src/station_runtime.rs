@@ -3590,8 +3590,8 @@ impl StationRuntime {
         }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         // A claim request can arrive before the owner's periodic maintenance
-        // timeout runs. Recover here as well, so an expired in-flight delivery
-        // is immediately eligible for the replacement authenticated Worker.
+        // timeout runs. Recover here as well; the queue still enforces its
+        // bounded retry backoff before the replacement Worker can claim it.
         self.recover_expired_bacnet_cov_deliveries(now_monotonic_ms)?;
         while let Some(mut lease) = self
             .bacnet_cov_delivery_queue
@@ -4675,7 +4675,7 @@ mod tests {
         // A replacement Worker may claim before periodic Station maintenance.
         // The claim path itself must recover the expired lease and redeliver it.
         let retry = runtime
-            .claim_next_bacnet_cov_delivery_any(1_012, 1_000)
+            .claim_next_bacnet_cov_delivery_any(1_037, 1_000)
             .unwrap()
             .expect("expired COV lease must be requeued before the next claim");
         assert_eq!(retry.delivery_id, lease.delivery_id);
