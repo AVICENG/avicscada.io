@@ -6237,6 +6237,15 @@ fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'
     }) {
         return Some("bacnet_poll_point_read_failed");
     }
+    // The Worker distinguishes a failed telemetry publish from an
+    // unmapped/disabled Station binding. A publish failure is transient:
+    // preserve the DIBS obligation and retry the acquisition rather than
+    // permanently consuming this PollList.
+    if rows.iter().any(|row| {
+        row.get("status").and_then(Value::as_str) == Some("telemetry_error")
+    }) {
+        return Some("bacnet_poll_telemetry_publish_failed");
+    }
     if rows.iter().any(|row| {
         row.get("status").and_then(Value::as_str) != Some("success")
             || row.get("telemetry_delivery").and_then(Value::as_str) != Some("ingress_admitted")
@@ -9896,6 +9905,16 @@ mod tests {
         assert_eq!(
             bacnet_poll_batch_failure(&disabled, 1),
             Some("bacnet_poll_telemetry_ingress_not_admitted")
+        );
+
+        let publish_failed = serde_json::json!({
+            "items": [
+                {"status": "telemetry_error", "telemetry_delivery": "unmapped"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_batch_failure(&publish_failed, 1),
+            Some("bacnet_poll_telemetry_publish_failed")
         );
         assert_eq!(
             bacnet_poll_batch_failure(
