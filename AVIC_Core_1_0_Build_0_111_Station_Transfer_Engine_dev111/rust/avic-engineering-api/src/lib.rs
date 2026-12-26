@@ -12230,9 +12230,8 @@ mod real_http_e2e {
             .iter()
             .find(|object| {
                 object["object_type"].as_u64() == Some(0)
-                    && (1000..1120).contains(
-                        &object["object_instance"].as_u64().unwrap_or(u64::MAX),
-                    )
+                    && (1000..1120)
+                        .contains(&object["object_instance"].as_u64().unwrap_or(u64::MAX))
             })
             .expect("Learn must contain a simulator Analog Input object");
         let who_has_object_type = who_has_target["object_type"].as_u64().unwrap();
