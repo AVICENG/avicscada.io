@@ -842,10 +842,14 @@ export function bacnetLearnPropertyFacetRows(propertyMetadata,facetRows) {
 
 export function bacnetLearnArrayIndices(elements) {
   /* BACnet array index 0 is the array-length read, not an element address.
-   * PointLearn may import only concrete elements (1..N), never the length. */
-  return (Array.isArray(elements)?elements:[])
-    .filter(item=>Number.isInteger(item?.array_index)&&item.array_index>0)
-    .map(item=>item.array_index);
+   * PointLearn may import only concrete elements (1..N), never the length.
+   * A device may repeat an element in a paged/merged response; expose each
+   * concrete index once, in wire order, so one array slot cannot be imported
+   * twice under the same ProxyExt address. */
+  return [...new Set((Array.isArray(elements)?elements:[])
+    .map(item=>item?.array_index)
+    .filter(index=>Number.isSafeInteger(index)&&index>0&&index<=0xffffffff))]
+    .sort((left,right)=>left-right);
 }
 const BACNET_OBJECT_TYPE_TAGS=[
   "analogInput","analogOutput","analogValue","binaryInput","binaryOutput","binaryValue",
