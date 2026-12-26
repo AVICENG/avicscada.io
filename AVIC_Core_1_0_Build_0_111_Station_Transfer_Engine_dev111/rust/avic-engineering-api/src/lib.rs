@@ -12298,7 +12298,7 @@ mod real_http_e2e {
                         .as_str()
                         .is_some_and(|value| !value.is_empty())
             }),
-            "HTTP Device Manager Who-Has must return I-Have for learned object {who_has_object_type}:{who_has_object_instance}; results: {results:?}"
+            "HTTP Device Manager Who-Has must return I-Have for learned object {who_has_object_type}:{who_has_object_instance}; response: {who_has:?}"
         );
     }
 }
