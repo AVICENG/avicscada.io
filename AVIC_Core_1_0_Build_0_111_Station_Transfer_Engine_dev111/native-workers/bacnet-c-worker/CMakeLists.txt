@@ -516,6 +516,37 @@ if(BUILD_TESTING)
   add_test(NAME bacnet-server-cov-transport
     COMMAND avic-bacnet-server-cov-transport-tests)
 
+  # Exercise the production COV lease pump with a scripted Station RPC
+  # boundary. A failed terminal settlement must remain queued and block the
+  # next claim until the exact delivery is durably acknowledged.
+  add_executable(avic-bacnet-server-cov-worker-tests
+    tests/test_bacnet_server_cov_worker.c
+    src/bacnet_server_cov_worker.c
+    src/bacnet_server_cov_transport.c
+    src/bacnet_server_cov_apdu.c
+    src/bacnet_server_cov_lease_codec.c
+    src/bacnet_server_cov_value_codec.c)
+  target_include_directories(avic-bacnet-server-cov-worker-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(avic-bacnet-server-cov-worker-tests PRIVATE
+    AVIC_BACNET_COV_TRANSPORT_TESTING=1)
+  target_link_libraries(avic-bacnet-server-cov-worker-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-worker-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-worker-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-worker-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-worker-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-worker
+    COMMAND avic-bacnet-server-cov-worker-tests)
+
   add_executable(avic-bacnet-server-read-range-tests
     tests/test_bacnet_server_read_range.c
     src/bacnet_server_read_range.c)
