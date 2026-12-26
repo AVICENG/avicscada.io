@@ -592,7 +592,7 @@ fn build_linux_station_provisioning(
                 move || file_authorization_clock.now_ms(),
                 station_bacnet_file_modification_clock,
             )
-            .with_host_control_client_slot(host_client_slot)
+            .with_host_control_client_slot(host_client_slot.clone())
             .with_transactional_server_write_store(Arc::new(
                 avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore::open(
                     &engineering_store_dir,
