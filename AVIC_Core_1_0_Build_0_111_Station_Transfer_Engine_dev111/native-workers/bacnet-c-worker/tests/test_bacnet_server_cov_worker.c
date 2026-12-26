@@ -7,6 +7,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -48,7 +49,7 @@ int avic_bacnet_cov_delivery_rpc(
             malformed_claim_once = 0;
             json_t *lease = json_pack("{s:I}", "delivery_id", 7003);
             *response = lease != NULL
-                ? json_pack("{s:o}", "lease", lease) : NULL;
+                ? json_pack("{s:O}", "lease", lease) : NULL;
         } else {
             *response = json_pack("{s:O}", "lease", json_null());
         }
