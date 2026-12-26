@@ -6263,9 +6263,10 @@ fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'
     // unmapped/disabled Station binding. A publish failure is transient:
     // preserve the DIBS obligation and retry the acquisition rather than
     // permanently consuming this PollList.
-    if rows.iter().any(|row| {
-        row.get("status").and_then(Value::as_str) == Some("telemetry_error")
-    }) {
+    if rows
+        .iter()
+        .any(|row| row.get("status").and_then(Value::as_str) == Some("telemetry_error"))
+    {
         return Some("bacnet_poll_telemetry_publish_failed");
     }
     if rows.iter().any(|row| {
