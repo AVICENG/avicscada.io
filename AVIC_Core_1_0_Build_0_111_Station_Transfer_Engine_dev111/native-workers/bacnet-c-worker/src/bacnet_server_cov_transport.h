@@ -57,6 +57,6 @@ int avic_bacnet_cov_transport_test_track_owned(
     const BACNET_ADDRESS *destination, uint64_t delivery_id, uint8_t *invoke_id);
 int avic_bacnet_cov_transport_test_push_event(uint64_t delivery_id);
 size_t avic_bacnet_cov_transport_test_pending_count(void);
-#endif
 int avic_bacnet_cov_transport_test_retain_unconfirmed_completion(
     uint64_t delivery_id);
+#endif
