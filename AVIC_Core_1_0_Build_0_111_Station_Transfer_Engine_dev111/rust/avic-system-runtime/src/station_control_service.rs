@@ -1547,7 +1547,10 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        if !matches!(quality, PointQuality::Bad | PointQuality::CommLost) {
+        if !matches!(
+            quality,
+            PointQuality::Uncertain | PointQuality::Bad | PointQuality::CommLost
+        ) {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         self.enqueue_command(Command::MarkBacnetPollPointsQuality {
