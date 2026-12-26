@@ -874,8 +874,8 @@ pub(crate) mod signature_tests {
             fbd_input_bindings: vec![],
             bacnet_port_dispatches: vec![avic_engineering_core::bacnet_port_contract::BacnetPortDispatch {
                 network_id: "network-a".into(),
-                port_id: port_id.into(),
-                network_number,
+                port_id: "ip/uplink".into(),
+                network_number: 100,
                 transport: avic_engineering_core::bacnet_port_contract::BacnetPortTransport::Ip,
                 mstp: None,
                 backend: avic_engineering_core::bacnet_port_contract::BacnetPortWorkerBackend::BacnetCWorker,
