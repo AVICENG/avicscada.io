@@ -2354,7 +2354,6 @@ mod tests {
                             backend: avic_engineering_core::bacnet_port_contract::BacnetPortWorkerBackend::BacnetCWorker,
                         },
                     ],
-                    bacnet_point_ports: Vec::new(),
                     bacnet_point_ports: vec![
                         crate::host_control::BacnetPointPortBinding {
                             point_id: "ahu.supply_temp".into(),
@@ -2364,6 +2363,18 @@ mod tests {
                         },
                         crate::host_control::BacnetPointPortBinding {
                             point_id: "ahu.schedule_day_2".into(),
+                            device_instance: 1001,
+                            port_id: "ip/uplink".into(),
+                            network_number: 100,
+                        },
+                        crate::host_control::BacnetPointPortBinding {
+                            point_id: "ahu.invalid_array_index_zero".into(),
+                            device_instance: 1001,
+                            port_id: "ip/uplink".into(),
+                            network_number: 100,
+                        },
+                        crate::host_control::BacnetPointPortBinding {
+                            point_id: "ahu.invalid_array_index_sentinel".into(),
                             device_instance: 1001,
                             port_id: "ip/uplink".into(),
                             network_number: 100,
