@@ -92,6 +92,9 @@ static void reset_test(const char *fail_action_once)
     malformed_claim_once = 0;
     avic_bacnet_cov_worker_reset();
     avic_bacnet_cov_transport_reset();
+    /* The fixture models an unqualified IPv4 Station lease. Production
+     * Worker startup resolves it against the configured BACnet/IP network. */
+    assert(avic_bacnet_cov_transport_set_default_ip_network(3001u));
 }
 
 static void test_complete_settlement_retries_before_next_claim(void)
