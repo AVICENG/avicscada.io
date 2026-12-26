@@ -2145,7 +2145,7 @@ mod tests {
                         point_ids: vec![
                             "ahu.supply_temp".into(),
                             "ahu.schedule_day_2".into(),
-                            "ahu.invalid_array_index_zero".into(),
+                            "ahu.array_length_index_zero".into(),
                             "ahu.invalid_array_index_sentinel".into(),
                         ],
                         fbd_input_bindings: Vec::new(),
@@ -2301,7 +2301,7 @@ mod tests {
                 "array_index": 2
             },
             {
-                "point_id": "ahu.invalid_array_index_zero",
+                "point_id": "ahu.array_length_index_zero",
                 "device_instance": 1001,
                 "object_type": 17,
                 "object_instance": 4,
@@ -2340,7 +2340,7 @@ mod tests {
                     point_ids: vec![
                         "ahu.supply_temp".into(),
                         "ahu.schedule_day_2".into(),
-                        "ahu.invalid_array_index_zero".into(),
+                        "ahu.array_length_index_zero".into(),
                         "ahu.invalid_array_index_sentinel".into(),
                     ],
                     fbd_input_bindings: Vec::new(),
@@ -2368,7 +2368,7 @@ mod tests {
                             network_number: 100,
                         },
                         crate::host_control::BacnetPointPortBinding {
-                            point_id: "ahu.invalid_array_index_zero".into(),
+                            point_id: "ahu.array_length_index_zero".into(),
                             device_instance: 1001,
                             port_id: "ip/uplink".into(),
                             network_number: 100,
@@ -2465,14 +2465,14 @@ mod tests {
             .resolve_bacnet_poll_target(
                 100,
                 1001,
-                &["ahu.invalid_array_index_zero".to_owned()],
+                &["ahu.array_length_index_zero".to_owned()],
             )
             .unwrap()
             .expect("BACnet array index zero is the valid array-length read");
         assert_eq!(
             array_length.5,
             vec![serde_json::json!({
-                "point_id": "ahu.invalid_array_index_zero",
+                "point_id": "ahu.array_length_index_zero",
                 "object_type": 17,
                 "object_instance": 4,
                 "property_id": 123,
