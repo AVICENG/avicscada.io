@@ -67,10 +67,17 @@ test("BACnet runtime snapshots cannot roll back generation or point sequence", (
     points: [{ point_id: "zone.temp", value: { generation: 7, sequence, value: 22, quality: "good" } }],
   });
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(19)), false);
-  assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(20)), true);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(20)), false);
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, incoming(21)), true);
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(21), generation: 6 }), false);
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(1), generation: 8 }), true);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
+    ...incoming(1), generation: 8, station_revision: 8,
+  }), false);
+  assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
+    ...current,
+    points: [{ point_id: "zone.temp", value: { ...current.points[0].value, value: 99 } }],
+  }), false);
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, { ...incoming(21), station_revision: 8 }), false);
   assert.equal(bacnetRuntimeSnapshotCanReplace(current, {
     ...current,
