@@ -11046,6 +11046,18 @@ mod tests {
                 ..
             } if items.len() == 1
         ));
+        let mut zero_network = poll_batch.clone();
+        zero_network["payload"]["network_number"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&zero_network).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut reserved_network = poll_batch.clone();
+        reserved_network["payload"]["network_number"] = Value::from(u16::MAX);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&reserved_network).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
         let mut invalid_poll = poll_batch;
         invalid_poll["payload"]["items"][0]["array_index"] = Value::from(u64::from(u32::MAX) + 1);
         assert_eq!(
