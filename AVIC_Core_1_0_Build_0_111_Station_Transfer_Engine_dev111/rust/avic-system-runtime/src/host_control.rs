@@ -6038,10 +6038,16 @@ pub(crate) fn dispatch_bacnet_poll_list(
     // A BACnet property/read/decode failure is a point-level state transition,
     // not a reason to forceRead the whole PollList. Station checks Worker lane
     // ownership and journals CommLost while preserving the last good value.
-    let (comm_lost_points, bad_points) = bacnet_poll_failed_point_ids(&result, &point_ids)?;
+    let (comm_lost_points, uncertain_points, bad_points) =
+        bacnet_poll_failed_point_ids(&result, &point_ids)?;
     if !comm_lost_points.is_empty() {
         runtime
             .mark_bacnet_poll_points_quality(&worker_id, comm_lost_points, PointQuality::CommLost)
+            .map_err(|_| "bacnet_poll_quality_transition_failed")?;
+    }
+    if !uncertain_points.is_empty() {
+        runtime
+            .mark_bacnet_poll_points_quality(&worker_id, uncertain_points, PointQuality::Uncertain)
             .map_err(|_| "bacnet_poll_quality_transition_failed")?;
     }
     if !bad_points.is_empty() {
@@ -6162,9 +6168,9 @@ pub(crate) fn dispatch_due_bacnet_poll_lists(
 fn bacnet_poll_failed_point_ids(
     result: &Value,
     expected_point_ids: &[String],
-) -> Result<(Vec<String>, Vec<String>), &'static str> {
+) -> Result<(Vec<String>, Vec<String>, Vec<String>), &'static str> {
     if result.get("batch_error").is_some() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
     }
     let rows = result
         .get("items")
@@ -6186,6 +6192,7 @@ fn bacnet_poll_failed_point_ids(
     }
     let mut seen = std::collections::BTreeSet::new();
     let mut comm_lost = Vec::new();
+    let mut uncertain = Vec::new();
     let mut bad = Vec::new();
     for row in rows {
         let point_id = row
@@ -6203,6 +6210,9 @@ fn bacnet_poll_failed_point_ids(
         match status {
             // No usable BACnet response: Niagara communication fault.
             "read_error" => comm_lost.push(point_id.to_owned()),
+            // Present_Value arrived, but BACnet Status_Flags could not be
+            // established. Preserve the last value without presenting it GOOD.
+            "status_flags_error" => uncertain.push(point_id.to_owned()),
             // A response arrived but the property/error payload is unusable.
             "property_error" | "decode_error" => bad.push(point_id.to_owned()),
             _ => {}
@@ -6211,7 +6221,7 @@ fn bacnet_poll_failed_point_ids(
     if seen.len() != expected.len() {
         return Err("bacnet_poll_worker_batch_failed");
     }
-    Ok((comm_lost, bad))
+    Ok((comm_lost, uncertain, bad))
 }
 
 #[cfg(test)]
@@ -9968,7 +9978,20 @@ mod tests {
                 &["ahu.sat".into(), "ahu.rat".into(), "ahu.dat".into()]
             )
             .unwrap(),
-            (vec!["ahu.sat".to_owned()], vec!["ahu.dat".to_owned()])
+            (
+                vec!["ahu.sat".to_owned()],
+                Vec::<String>::new(),
+                vec!["ahu.dat".to_owned()]
+            )
+        );
+        let flags_failure = serde_json::json!({
+            "items": [
+                {"point_id":"ahu.sat","status":"status_flags_error","telemetry_delivery":"not_attempted"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_failed_point_ids(&flags_failure, &["ahu.sat".into()]).unwrap(),
+            (Vec::new(), vec!["ahu.sat".to_owned()], Vec::new())
         );
         let telemetry_failure = serde_json::json!({
             "items": [
