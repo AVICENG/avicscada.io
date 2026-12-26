@@ -1073,3 +1073,171 @@ mod station_backed_admission_tests {
         let _ = std::fs::remove_file(path);
     }
 }
+
+
+#[cfg(test)]
+mod station_backed_admission_success_tests {
+    use super::*;
+    use crate::command_admission::{
+        ArbitrationSnapshot, CommandOperation, CommandValue, PointContract, PointDataType,
+    };
+    use crate::command_authority::{CommandAuthoritySnapshot, CommandLease};
+    use crate::host_control::StationRuntimeControlClient;
+    use crate::station_runtime::StationPointCommandSnapshot;
+    use avic_security_core::audit::AuditChain;
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    struct ValidStation;
+
+    impl StationRuntimeControlClient for ValidStation {
+        fn command_authority_snapshot_for_principal(
+            &self,
+            principal_id: &str,
+            point_id: &str,
+            operation: &str,
+            now_ns: u64,
+        ) -> Result<CommandAuthoritySnapshot, &'static str> {
+            assert_eq!(principal_id, "operator-a");
+            assert_eq!(point_id, "plant.room.temp");
+            assert_eq!(operation, "write");
+            assert_eq!(now_ns, 10_000_000);
+            Ok(CommandAuthoritySnapshot {
+                generation: 7,
+                fencing_epoch: 3,
+                lease: Some(CommandLease {
+                    lease_id: "lease-a".into(),
+                    principal_id: principal_id.into(),
+                    station_id: "station-a".into(),
+                    point_scope: [point_id.into()].into_iter().collect(),
+                    operations: [operation.into()].into_iter().collect(),
+                    allowed_bacnet_priorities: [8].into_iter().collect(),
+                    expires_at_ns: 30_000_000,
+                    generation: 7,
+                    fencing_epoch: 3,
+                }),
+                owner: None,
+            })
+        }
+
+        fn station_command_arbitration_snapshot(
+            &self,
+            point_id: &str,
+            operation: &str,
+            now_ns: u64,
+        ) -> Result<ArbitrationSnapshot, &'static str> {
+            assert_eq!(point_id, "plant.room.temp");
+            assert_eq!(operation, "write");
+            assert_eq!(now_ns, 10_000_000);
+            Ok(ArbitrationSnapshot {
+                active_generation: 7,
+                active_fencing_epoch: 3,
+                owner: None,
+            })
+        }
+
+        fn bacnet_point_command_snapshot(
+            &self,
+            point_id: &str,
+            now_ns: u64,
+            max_age_ns: u64,
+        ) -> Result<Option<StationPointCommandSnapshot>, &'static str> {
+            assert_eq!(point_id, "plant.room.temp");
+            assert_eq!(now_ns, 10_000_000);
+            assert_eq!(max_age_ns, 5_000_000_000);
+            Ok(Some(StationPointCommandSnapshot {
+                station_id: "station-a".into(),
+                point_id: point_id.into(),
+                point_revision: 4,
+                generation: 7,
+                network_id: "bacnet-network".into(),
+                driver_id: "bacnet-main".into(),
+                device_id: "ahu-1".into(),
+                proxy: avic_engineering_core::station_model::BacnetProxyExt {
+                    device_instance: 1001,
+                    object_type: 2,
+                    object_instance: 1,
+                    property_id: 85,
+                    array_index: None,
+                    write_priority: 8,
+                },
+                contract: PointContract {
+                    data_type: PointDataType::Number,
+                    writable: true,
+                    quality_good: true,
+                    fresh: true,
+                    interlocks_permissive: true,
+                    minimum: Some(5.0),
+                    maximum: Some(35.0),
+                },
+            }))
+        }
+    }
+
+    struct SignedWorkerAuthority;
+
+    impl crate::host_control::DriverAdmissionAuthority for SignedWorkerAuthority {
+        fn approve(
+            &self,
+            prepared: &crate::worker_registry::PreparedWorkerInstance,
+            protocol: &DriverProtocol,
+        ) -> Result<DriverAdmissionApproval, &'static str> {
+            DriverAdmissionGate::evaluate(
+                prepared.spec.id.clone(),
+                protocol.clone(),
+                test_complete_evidence(),
+            )
+            .map_err(|_| "test_worker_admission_failed")
+        }
+    }
+
+    #[test]
+    fn production_station_authority_admits_current_lease_arb_valid_and_audits() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-bacnet-admission-success-{}.wal",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let audit = Arc::new(AuditChain::open(&path).unwrap());
+        let authority = StationBackedDriverAdmissionAuthority::new(
+            Box::new(SignedWorkerAuthority),
+            Arc::new(ValidStation),
+            Arc::clone(&audit),
+            5_000_000_000,
+        )
+        .unwrap();
+        let request = crate::host_control::PointCommandAdmissionRequest {
+            command_id: "command-admit-a".into(),
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "bacnet-main".into(),
+            principal_id: "operator-a".into(),
+            worker_id: "bacnet-worker-a".into(),
+            artifact_id: "artifact-a".into(),
+            worker_session_id: "session-a".into(),
+            generation: 7,
+            fencing_epoch: 3,
+            point_id: "plant.room.temp".into(),
+            device_instance: 1001,
+            object_type: 2,
+            object_instance: 1,
+            property_id: 85,
+            bacnet_priority: 8,
+            value: CommandValue::Number(21.5),
+            deadline_ns: 20_000_000,
+            now_ns: 10_000_000,
+        };
+
+        let admitted = authority.point_command_admission(&request).unwrap();
+        assert_eq!(admitted.lease.lease_id, "lease-a");
+        assert_eq!(admitted.station_point.point_revision, 4);
+        assert_eq!(admitted.station_point.proxy.device_instance, 1001);
+        assert_eq!(admitted.trusted_priority, crate::command_admission::CommandPriority::Operator);
+        assert_eq!(audit.verify().unwrap().records, 1);
+
+        drop(authority);
+        drop(audit);
+        let _ = std::fs::remove_file(path);
+    }
+}
