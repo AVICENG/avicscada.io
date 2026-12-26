@@ -891,10 +891,16 @@ impl HostInstanceTable {
     /// accepted from the polling queue.
     pub fn resolve_bacnet_poll_target(
         &self,
+        network_number: u16,
         device_instance: u64,
         point_ids: &[String],
     ) -> Result<Option<ResolvedBacnetPollTarget>, &'static str> {
-        if device_instance > 4_194_302 || point_ids.is_empty() || point_ids.len() > 128 {
+        if network_number == 0
+            || network_number == u16::MAX
+            || device_instance > 4_194_302
+            || point_ids.is_empty()
+            || point_ids.len() > 128
+        {
             return Err("bacnet_poll_list_invalid");
         }
         let mut unique = std::collections::BTreeSet::new();
@@ -924,6 +930,16 @@ impl HostInstanceTable {
             let Some(manifest) = record.provisioned_manifest.as_ref() else {
                 continue;
             };
+            // PollList identity is (BACnet Network Number, Device Instance).
+            // A valid signed Point set must never be dispatched over a port
+            // that is not part of this Station Artifact's BACnet Network.
+            if !manifest
+                .bacnet_port_dispatches
+                .iter()
+                .any(|port| port.network_number == network_number)
+            {
+                continue;
+            }
             let Some(bindings) = manifest.point_bindings.as_array() else {
                 return Err("bacnet_poll_manifest_bindings_invalid");
             };
@@ -2306,7 +2322,16 @@ mod tests {
                         "ahu.invalid_array_index_sentinel".into(),
                     ],
                     fbd_input_bindings: Vec::new(),
-                    bacnet_port_dispatches: Vec::new(),
+                    bacnet_port_dispatches: vec![
+                        avic_engineering_core::bacnet_port_contract::BacnetPortDispatch {
+                            network_id: "network-a".into(),
+                            port_id: "ip/uplink".into(),
+                            network_number: 100,
+                            transport: avic_engineering_core::bacnet_port_contract::BacnetPortTransport::Ip,
+                            mstp: None,
+                            backend: avic_engineering_core::bacnet_port_contract::BacnetPortWorkerBackend::BacnetCWorker,
+                        },
+                    ],
                     serial_config: None,
                 },
             )
@@ -2336,6 +2361,7 @@ mod tests {
 
         let resolved = table
             .resolve_bacnet_poll_target(
+                100,
                 1001,
                 &[
                     "ahu.supply_temp".to_owned(),
@@ -2369,23 +2395,28 @@ mod tests {
             ]
         );
         assert!(table
-            .resolve_bacnet_poll_target(1002, &["ahu.supply_temp".to_owned()])
+            .resolve_bacnet_poll_target(100, 1002, &["ahu.supply_temp".to_owned()])
             .unwrap()
             .is_none());
+        assert!(table
+            .resolve_bacnet_poll_target(200, 1001, &["ahu.supply_temp".to_owned()])
+            .unwrap()
+            .is_none(), "a configured Device must not be polled on an unconfigured BACnet network");
         assert_eq!(
             table.resolve_bacnet_poll_target(
+                100,
                 1001,
                 &["ahu.supply_temp".to_owned(), "foreign.point".to_owned()]
             ),
             Ok(None)
         );
         assert_eq!(
-            table.resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index_zero".to_owned()]),
+            table.resolve_bacnet_poll_target(100, 1001, &["ahu.invalid_array_index_zero".to_owned()]),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
         assert_eq!(
             table
-                .resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index_sentinel".to_owned()]),
+                .resolve_bacnet_poll_target(100, 1001, &["ahu.invalid_array_index_sentinel".to_owned()]),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
     }
