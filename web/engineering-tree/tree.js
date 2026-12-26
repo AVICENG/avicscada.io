@@ -1290,7 +1290,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           } else {
             if(!/^[0-9]+$/.test(entered.trim())) { setStatus("Введите целое положительное значение."); return; }
             const numeric=Number(entered.trim());
-            if(!Number.isSafeInteger(numeric)||numeric<0) { setStatus("Значение вне допустимого диапазона."); return; }
+            if(!Number.isSafeInteger(numeric)||numeric<=0) { setStatus("Для BACnet Multi-State Present_Value требуется целое значение от 1."); return; }
             typed={kind,value:numeric};
           }
           write.disabled=true;write.textContent="Writing…";
