@@ -24,3 +24,38 @@ export function bacnetRuntimeReadbackMatches(snapshot, pointId, expectedValue, b
   }
   return Object.is(actual, expectedValue);
 }
+
+export function bacnetRuntimeSnapshotCanReplace(current, incoming) {
+  if (!incoming || !Array.isArray(incoming.points)
+      || !Number.isSafeInteger(incoming.generation)) return false;
+  if (!current) return true;
+  if (!Array.isArray(current.points) || !Number.isSafeInteger(current.generation)) return true;
+  if (incoming.generation < current.generation) return false;
+  if (incoming.generation > current.generation) return true;
+
+  for (const revision of ["application_revision", "station_revision"]) {
+    const previous = current[revision];
+    const next = incoming[revision];
+    if (Number.isSafeInteger(previous) && Number.isSafeInteger(next) && next < previous) {
+      return false;
+    }
+  }
+
+  const nextById = new Map(incoming.points.map(point => [point?.point_id, point]));
+  for (const previous of current.points) {
+    if (!previous?.value) continue;
+    const next = nextById.get(previous.point_id);
+    if (!next) {
+      if (incoming.station_revision === current.station_revision
+          && incoming.application_revision === current.application_revision) return false;
+      continue;
+    }
+    if (!next.value) return false;
+    if (next.value.generation !== incoming.generation
+        || !Number.isSafeInteger(next.value.sequence)) return false;
+    if (previous.value.generation === current.generation
+        && Number.isSafeInteger(previous.value.sequence)
+        && next.value.sequence < previous.value.sequence) return false;
+  }
+  return true;
+}
