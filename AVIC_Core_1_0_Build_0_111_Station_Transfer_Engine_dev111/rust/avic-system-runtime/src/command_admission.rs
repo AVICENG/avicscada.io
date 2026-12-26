@@ -666,6 +666,39 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_relinquish_requires_explicit_priority_slot_delegation() {
+        let (mut request, mut lease, arbitration, point) = fixture();
+        request.operation = CommandOperation::Relinquish;
+        request.value = CommandValue::Null;
+        lease.operations.insert(CommandOperation::Relinquish);
+        lease.allowed_bacnet_priorities = [8].into_iter().collect();
+
+        assert!(admit_bacnet_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            8,
+            10,
+        )
+        .is_ok());
+
+        let denied = admit_bacnet_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            16,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(denied.stage, AdmissionStage::Lease);
+        assert_eq!(denied.reason, AdmissionDenial::PriorityNotPermitted);
+    }
+
+    #[test]
     fn operator_arbitration_uses_owner_command_class_not_bacnet_priority_slot() {
         let (request, lease, mut arbitration, point) = fixture();
         arbitration.owner = Some(CommandOwner {
