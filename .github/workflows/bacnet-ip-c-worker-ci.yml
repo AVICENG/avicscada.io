@@ -163,7 +163,7 @@ jobs:
           sed -i '/#include "bacnet\/basic\/object\/ao.h"/a #include "bacnet/basic/object/msv.h"' "$server_src"
           # Explicitly install the simulator's Who-Has responder: Learn and ReadProperty
           # do not exercise this unconfirmed Device Manager service.
-          sed -i '/Device_Init(NULL);/a\\    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_HAS, handler_who_has);' "$server_src"
+          sed -i '/Device_Init(NULL);/a\    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_HAS, handler_who_has);' "$server_src"
           grep -q 'apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_HAS, handler_who_has)' "$server_src"
           sed -i '/Device_Init(NULL);/a\    if (Multistate_Value_Create(2001u) != 2001u) { fprintf(stderr, "Unable to create AVIC Multi-State Value fixture\\n"); exit(EXIT_FAILURE); }' "$server_src"
           perl -0pi -e 's/static const char \*BACnet_Version = BACNET_VERSION_TEXT;/static const char *BACnet_Version = BACNET_VERSION_TEXT;\nstatic char AVIC_Learn_Test_Object_Names[120][64];\nstatic char AVIC_Learn_Test_Descriptions[120][1201];/' "$server_src"
