@@ -384,6 +384,33 @@ static void test_owned_invoke_id_released_when_event_queue_is_full(void)
     assert(!avic_bacnet_cov_transport_take_event(&event));
 }
 
+static void test_unconfirmed_send_completion_is_retained_under_backpressure(void)
+{
+    avic_bacnet_cov_transport_event_t event;
+
+    avic_bacnet_cov_transport_reset();
+    for (uint64_t i = 0; i < 128u; ++i) {
+        assert(avic_bacnet_cov_transport_test_push_event(30000u + i));
+    }
+
+    /* The datalink has already accepted the unconfirmed notification. Its
+     * completion must be retained, not converted into a retryable send error. */
+    assert(avic_bacnet_cov_transport_test_retain_unconfirmed_completion(13001u));
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
+
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    avic_bacnet_cov_transport_tick();
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+
+    for (size_t i = 0; i < 127u; ++i) {
+        assert(avic_bacnet_cov_transport_take_event(&event));
+    }
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 13001u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+}
+
 static void test_full_event_queue_does_not_drop_pending_completion(void)
 {
     BACNET_ADDRESS destination = make_address(0xacU, 0x10u, 0u);
@@ -425,6 +452,7 @@ int main(void)
     test_error_reject_abort_and_timeout_reasons_are_preserved();
     test_terminal_ack_releases_owned_tsm_invoke_id();
     test_terminal_failure_releases_owned_tsm_invoke_id();
+    test_unconfirmed_send_completion_is_retained_under_backpressure();
     test_full_event_queue_does_not_drop_pending_completion();
     test_owned_invoke_id_released_when_event_queue_is_full();
     puts("BACnet COV transport correlation tests: PASS");
