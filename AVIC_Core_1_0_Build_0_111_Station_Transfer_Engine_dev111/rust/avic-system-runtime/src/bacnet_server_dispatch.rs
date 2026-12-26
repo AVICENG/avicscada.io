@@ -147,6 +147,10 @@ struct PendingPointWriteCommit {
     events: Vec<BacnetWriteAuditEvent>,
 }
 
+fn bacnet_server_host_batch_succeeded(results: &[Result<Value, String>]) -> bool {
+    !results.is_empty() && results.iter().all(Result::is_ok)
+}
+
 struct HostBacnetServerWriteContinuation {
     pending: HostControlPendingRequest,
     response: BacnetServerRpcResponse,
@@ -162,22 +166,20 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
     > {
         let results = match self.pending.try_wait_bacnet_point_write_batch() {
             Ok(None) => return None,
-            Ok(Some(results)) if !results.is_empty() => results,
+            Ok(Some(results)) if bacnet_server_host_batch_succeeded(&results) => results,
             _ => return Some(Ok(self.failure_response.clone())),
         };
-        let mut encoded_results = Vec::with_capacity(results.len());
-        let mut saw_failure = false;
-        for result in results {
-            if saw_failure {
-                return Some(Ok(self.failure_response.clone()));
-            }
-            match result {
-                Ok(value) => encoded_results.push(serde_json::json!({"ok": value})),
-                Err(reason) => {
-                    saw_failure = true;
-                    encoded_results.push(serde_json::json!({"error": reason}));
-                }
-            }
+        let encoded_results: Vec<Value> = results
+            .into_iter()
+            .map(|result| {
+                // The batch was checked as all-success above; retain a defensive
+                // fail-closed branch if the result representation ever changes.
+                result.map(|value| serde_json::json!({"ok": value}))
+            })
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|_| return Vec::new());
+        if encoded_results.is_empty() {
+            return Some(Ok(self.failure_response.clone()));
         }
         let mut response = self.response.clone();
         let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome else {
@@ -8300,6 +8302,30 @@ mod tests {
             intents.lock().unwrap().as_slice(),
             &[Some(BacnetDeviceIntent::BeginBackup)]
         );
+    }
+}
+
+#[cfg(test)]
+mod bacnet_server_host_batch_result_tests {
+    use super::*;
+
+    #[test]
+    fn final_item_failure_never_qualifies_as_server_ack() {
+        let results = vec![
+            Ok(serde_json::json!({"accepted": true})),
+            Err("owning_worker_write_failed".to_owned()),
+        ];
+        assert!(!bacnet_server_host_batch_succeeded(&results));
+    }
+
+    #[test]
+    fn every_host_write_must_succeed_before_server_ack() {
+        let results = vec![
+            Ok(serde_json::json!({"accepted": true})),
+            Ok(serde_json::json!({"readback": 21.5})),
+        ];
+        assert!(bacnet_server_host_batch_succeeded(&results));
+        assert!(!bacnet_server_host_batch_succeeded(&[]));
     }
 }
 
