@@ -25,16 +25,31 @@ static pending_delivery_t pending[COV_TRANSPORT_MAX_TRACKED];
 static avic_bacnet_cov_transport_event_t events[COV_TRANSPORT_MAX_TRACKED];
 static size_t event_head;
 static size_t event_count;
+static uint16_t default_ip_network_number;
+
+int avic_bacnet_cov_transport_set_default_ip_network(uint16_t network_number)
+{
+    if (network_number > 65534u) return 0;
+    default_ip_network_number = network_number;
+    return 1;
+}
 
 static int direct_ip_network_matches(
     const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
 {
-    /* A plain IPv4 subscriber address has no BACnet network qualifier
-     * (net=0). The Worker resolves it onto its configured IP port when
-     * sending; the receive path annotates the peer with that port's
-     * non-zero ingress network. The exact IPv4+UDP endpoint identifies
-     * this unqualified subscriber. Explicitly qualified peers stay strict. */
-    return left->net == right->net || left->net == 0u || right->net == 0u;
+    /* Plain IPv4 subscribers have net=0 in the Station lease. Resolve that
+     * wildcard only to the exact configured IP uplink network. Never let a
+     * matching IPv4+UDP tuple on another BACnet network settle this delivery. */
+    if (left->net == right->net) return 1;
+    if (left->net == 0u) {
+        return default_ip_network_number != 0u
+            && right->net == default_ip_network_number;
+    }
+    if (right->net == 0u) {
+        return default_ip_network_number != 0u
+            && left->net == default_ip_network_number;
+    }
+    return 0;
 }
 
 static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
@@ -360,4 +375,5 @@ void avic_bacnet_cov_transport_reset(void)
     memset(events, 0, sizeof(events));
     event_head = 0u;
     event_count = 0u;
+    default_ip_network_number = 0u;
 }
