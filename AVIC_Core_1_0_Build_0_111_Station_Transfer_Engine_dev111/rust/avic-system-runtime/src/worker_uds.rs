@@ -3308,9 +3308,10 @@ mod tests {
             if supervisor.status(worker_id).unwrap().state == WorkerState::Ready {
                 break;
             }
+            let status = supervisor.status(worker_id).unwrap();
             assert!(
                 Instant::now() < ready_deadline,
-                "BACnet C Worker did not reach READY"
+                "BACnet C Worker did not reach READY; supervisor status: {status:?}"
             );
             thread::sleep(Duration::from_millis(5));
         }
