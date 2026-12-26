@@ -5992,7 +5992,10 @@ pub(crate) fn dispatch_bacnet_poll_list(
                             .and_then(Value::as_array)
                         {
                             partial_failed_point_ids.extend(
-                                failed_ids.iter().filter_map(Value::as_str).map(str::to_owned),
+                                failed_ids
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned),
                             );
                         }
                     }
@@ -6257,10 +6260,7 @@ fn bacnet_poll_failed_point_ids(
     Ok((comm_lost, uncertain, bad))
 }
 
-fn bacnet_poll_partial_result_is_valid(
-    result: &Value,
-    expected_point_ids: &[String],
-) -> bool {
+fn bacnet_poll_partial_result_is_valid(result: &Value, expected_point_ids: &[String]) -> bool {
     if result.get("partial_result").and_then(Value::as_bool) != Some(true) {
         return false;
     }
@@ -6283,8 +6283,7 @@ fn bacnet_poll_partial_result_is_valid(
     };
     if failure_count == 0
         || failures.len() as u64 != failure_count
-        || result.get("item_count").and_then(Value::as_u64)
-            != Some(rows.len() as u64)
+        || result.get("item_count").and_then(Value::as_u64) != Some(rows.len() as u64)
         || rows.len() >= expected_point_ids.len()
     {
         return false;
@@ -6305,8 +6304,7 @@ fn bacnet_poll_partial_result_is_valid(
         expected.contains(point_id)
             && seen.insert(point_id)
             && row.get("status").and_then(Value::as_str) == Some("success")
-            && row.get("telemetry_delivery").and_then(Value::as_str)
-                == Some("ingress_admitted")
+            && row.get("telemetry_delivery").and_then(Value::as_str) == Some("ingress_admitted")
     }) {
         return false;
     }
@@ -6359,9 +6357,7 @@ fn bacnet_poll_partial_result_is_valid(
             return false;
         }
     }
-    if requeued_failures != requeued
-        || rejected_failures != rejected
-        || failure_point_ids != failed
+    if requeued_failures != requeued || rejected_failures != rejected || failure_point_ids != failed
     {
         return false;
     }
@@ -10146,7 +10142,11 @@ mod tests {
         });
         assert!(
             bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()]).unwrap()
-                == (Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new())
+                == (
+                    Vec::<String>::new(),
+                    Vec::<String>::new(),
+                    Vec::<String>::new()
+                )
         );
         let one_point = &["ahu.sat".to_owned(), "ahu.rat".to_owned()];
         let success_row = |point_id| {
@@ -10194,7 +10194,10 @@ mod tests {
             }],
             "partial_failed_point_ids": ["ahu.rat"]
         });
-        assert!(bacnet_poll_partial_result_is_valid(&partial_parent, one_point));
+        assert!(bacnet_poll_partial_result_is_valid(
+            &partial_parent,
+            one_point
+        ));
         let duplicate_partial = serde_json::json!({
             "partial_result": true,
             "item_count": 2,
@@ -10208,7 +10211,10 @@ mod tests {
             }],
             "partial_failed_point_ids": ["ahu.rat"]
         });
-        assert!(!bacnet_poll_partial_result_is_valid(&duplicate_partial, one_point));
+        assert!(!bacnet_poll_partial_result_is_valid(
+            &duplicate_partial,
+            one_point
+        ));
         let unaccounted_partial = serde_json::json!({
             "partial_result": true,
             "item_count": 1,
@@ -10222,7 +10228,10 @@ mod tests {
             }],
             "partial_failed_point_ids": ["ahu.rat"]
         });
-        assert!(!bacnet_poll_partial_result_is_valid(&unaccounted_partial, one_point));
+        assert!(!bacnet_poll_partial_result_is_valid(
+            &unaccounted_partial,
+            one_point
+        ));
     }
 
     fn envelope(operation: &str, payload: Value) -> Vec<u8> {
