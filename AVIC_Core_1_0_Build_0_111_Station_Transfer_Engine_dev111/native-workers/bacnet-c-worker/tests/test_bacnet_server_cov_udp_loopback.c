@@ -98,6 +98,9 @@ static void initialize_stack(void)
     assert(setenv("BACNET_IP_PORT", port_text, 1) == 0);
     assert(setenv("BACNET_IP_BROADCAST_PORT", port_text, 1) == 0);
     dlenv_init();
+    /* The loopback peer uses an unqualified IPv4 Station address. Bind that
+     * test address to the same explicit BACnet/IP network as production. */
+    assert(avic_bacnet_cov_transport_set_default_ip_network(3001u));
 
     /* The BACnet/IP socket must be bound to loopback as well as the
      * independent recipient; the Linux stack otherwise defaults to eth0. */
