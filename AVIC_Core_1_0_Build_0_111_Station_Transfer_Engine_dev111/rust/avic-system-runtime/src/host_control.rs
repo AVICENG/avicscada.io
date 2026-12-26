@@ -6326,6 +6326,45 @@ fn bacnet_poll_partial_result_is_valid(
     }) {
         return false;
     }
+
+    // Every missing Point must be tied to one explicit child PollList outcome.
+    // Counts alone are insufficient: they could hide an omitted or duplicated
+    // Station Point while still looking like a valid partial completion.
+    let mut failure_point_ids = std::collections::BTreeSet::new();
+    let mut requeued_failures = 0u64;
+    let mut rejected_failures = 0u64;
+    for failure in failures {
+        let Some(outcome) = failure.get("outcome").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(point_ids) = failure.get("point_ids").and_then(Value::as_array) else {
+            return false;
+        };
+        if point_ids.is_empty() {
+            return false;
+        }
+        match outcome {
+            "requeued" => requeued_failures += 1,
+            "rejected" => rejected_failures += 1,
+            _ => return false,
+        }
+        if !point_ids.iter().all(|value| {
+            let Some(point_id) = value.as_str() else {
+                return false;
+            };
+            expected.contains(point_id)
+                && !seen.contains(point_id)
+                && failure_point_ids.insert(point_id)
+        }) {
+            return false;
+        }
+    }
+    if requeued_failures != requeued
+        || rejected_failures != rejected
+        || failure_point_ids != failed
+    {
+        return false;
+    }
     seen.extend(failed);
     seen == expected
 }
@@ -10150,10 +10189,10 @@ mod tests {
             "partial_rejected_count": 0,
             "partial_failures": [{
                 "reason":"bacnet_poll_point_read_transient",
-                "point_ids":["ahu.sat"],
+                "point_ids":["ahu.rat"],
                 "outcome":"requeued"
             }],
-            "partial_failed_point_ids": ["ahu.sat"]
+            "partial_failed_point_ids": ["ahu.rat"]
         });
         assert!(bacnet_poll_partial_result_is_valid(&partial_parent, one_point));
         let duplicate_partial = serde_json::json!({
@@ -10162,7 +10201,12 @@ mod tests {
             "items": [success_row("ahu.sat"), success_row("ahu.sat")],
             "partial_requeued_count": 1,
             "partial_rejected_count": 0,
-            "partial_failures": [{"reason":"bacnet_poll_point_read_transient"}]
+            "partial_failures": [{
+                "reason":"bacnet_poll_point_read_transient",
+                "point_ids":["ahu.rat"],
+                "outcome":"requeued"
+            }],
+            "partial_failed_point_ids": ["ahu.rat"]
         });
         assert!(!bacnet_poll_partial_result_is_valid(&duplicate_partial, one_point));
         let unaccounted_partial = serde_json::json!({
@@ -10171,7 +10215,12 @@ mod tests {
             "items": [success_row("ahu.sat")],
             "partial_requeued_count": 2,
             "partial_rejected_count": 0,
-            "partial_failures": [{"reason":"bacnet_poll_point_read_transient"}]
+            "partial_failures": [{
+                "reason":"bacnet_poll_point_read_transient",
+                "point_ids":["ahu.rat"],
+                "outcome":"requeued"
+            }],
+            "partial_failed_point_ids": ["ahu.rat"]
         });
         assert!(!bacnet_poll_partial_result_is_valid(&unaccounted_partial, one_point));
     }
