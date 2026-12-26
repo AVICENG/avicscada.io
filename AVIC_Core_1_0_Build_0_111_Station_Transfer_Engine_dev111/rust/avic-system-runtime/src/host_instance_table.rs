@@ -962,7 +962,7 @@ impl HostInstanceTable {
                     break;
                 }
                 let Some(point_port) = manifest.bacnet_point_ports.iter().find(|mapping| {
-                    mapping.point_id == *point_id
+                    mapping.point_id.as_str() == point_id.as_str()
                         && u64::from(mapping.device_instance) == device_instance
                 }) else {
                     matches_all = false;
