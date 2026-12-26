@@ -11782,22 +11782,25 @@ mod real_http_e2e {
         simulator_path: PathBuf,
         interface_name: &str,
     ) -> (WorkerSupervisor, String, ChildGuard, PrivateStateDir) {
+        // The worker deliberately uses an ephemeral unicast port because the
+        // simulator already owns BACnet/IP port 47808 on this test host. BACnet
+        // broadcasts still target the worker's actual receive port; otherwise
+        // I-Have is sent to 47808 and can never reach the worker.
+        let port_guard = UdpSocket::bind(("127.0.0.1", 0)).expect("reserve BACnet client port");
+        let local_port = port_guard.local_addr().unwrap().port();
+
         let simulator = ChildGuard(
             Command::new(simulator_path)
                 .arg(DEVICE_INSTANCE.to_string())
                 .env("BACNET_IFACE", interface_name)
                 .env("BACNET_IP_PORT", "47808")
-                .env("BACNET_IP_BROADCAST_PORT", "47808")
+                .env("BACNET_IP_BROADCAST_PORT", local_port.to_string())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .expect("start pinned BACnet/IP simulator"),
         );
-
-        // Keep the UDP port reserved until the worker has been configured.
-        let port_guard = UdpSocket::bind(("127.0.0.1", 0)).expect("reserve BACnet client port");
-        let local_port = port_guard.local_addr().unwrap().port();
 
         let state_dir = tempfile::tempdir().expect("private worker state directory");
         let worker_root = state_dir.path().join("workers");
