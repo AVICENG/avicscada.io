@@ -638,7 +638,7 @@ if(BUILD_TESTING)
     target_include_directories(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
-      bacnet-stack)
+      bacnet-stack avic_bacnet_network_ports)
     target_compile_options(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
       -Wall -Wextra -Wpedantic -Werror)
     if(AVIC_ENABLE_SANITIZERS)
