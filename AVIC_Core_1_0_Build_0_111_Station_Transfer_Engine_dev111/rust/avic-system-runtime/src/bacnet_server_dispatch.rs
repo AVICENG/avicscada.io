@@ -3573,6 +3573,17 @@ impl BacnetServerRuntimeDispatcher {
 }
 
 impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
+    fn bind_host_control_client_slot(
+        &mut self,
+        slot: HostControlClientSlot,
+    ) -> Result<(), &'static str> {
+        if self.host_control_client_slot.is_some() {
+            return Err("bacnet_host_point_write_slot_already_bound");
+        }
+        self.host_control_client_slot = Some(slot);
+        Ok(())
+    }
+
     fn tick(&mut self, runtime: &mut StationRuntime) {
         let Some(handler) = self.device_handler.as_mut() else {
             return;
