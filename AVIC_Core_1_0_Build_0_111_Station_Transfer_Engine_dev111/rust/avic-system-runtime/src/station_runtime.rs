@@ -3589,6 +3589,10 @@ impl StationRuntime {
             return Ok(None);
         }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        // A claim request can arrive before the owner's periodic maintenance
+        // timeout runs. Recover here as well, so an expired in-flight delivery
+        // is immediately eligible for the replacement authenticated Worker.
+        self.recover_expired_bacnet_cov_deliveries(now_monotonic_ms)?;
         while let Some(mut lease) = self
             .bacnet_cov_delivery_queue
             .claim_next_any(now_monotonic_ms, lease_ms)
