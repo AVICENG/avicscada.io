@@ -12221,6 +12221,16 @@ mod real_http_e2e {
             "fixture must exercise adaptive Learn page backoff"
         );
 
+        // Exercise Who-Has against an object that Learn actually found.
+        // A hard-coded identifier can silently target an object absent from
+        // the simulator's Object_List and produce a false-negative I-Have test.
+        let who_has_target = objects
+            .iter()
+            .find(|object| object["object_type"].as_u64() != Some(8))
+            .expect("Learn must contain a non-Device BACnet object");
+        let who_has_object_type = who_has_target["object_type"].as_u64().unwrap();
+        let who_has_object_instance = who_has_target["object_instance"].as_u64().unwrap();
+
         // Exercise Who-Has exactly once through the Engineering HTTP route.
         // A preceding direct APDU consumes a second simulator response window
         // and makes this end-to-end check depend on duplicate device replies,
@@ -12245,8 +12255,8 @@ mod real_http_e2e {
                     .header("content-type", "application/json")
                     .body(Body::from(json!({
                         "object_identifier": {
-                            "object_type": 0,
-                            "object_instance": 1000
+                            "object_type": who_has_object_type,
+                            "object_instance": who_has_object_instance
                         },
                         "object_name": null,
                         "low_device_instance": DEVICE_INSTANCE,
@@ -12275,13 +12285,13 @@ mod real_http_e2e {
         assert!(
             results.iter().any(|item| {
                 item["device_instance"].as_u64() == Some(DEVICE_INSTANCE)
-                    && item["object_type"].as_u64() == Some(0)
-                    && item["object_instance"].as_u64() == Some(1000)
+                    && item["object_type"].as_u64() == Some(who_has_object_type)
+                    && item["object_instance"].as_u64() == Some(who_has_object_instance)
                     && item["source_address"]
                         .as_str()
                         .is_some_and(|value| !value.is_empty())
             }),
-            "HTTP Device Manager Who-Has must return the correlated I-Have object and source"
+            "HTTP Device Manager Who-Has must return I-Have for learned object {who_has_object_type}:{who_has_object_instance}; results: {results:?}"
         );
     }
 }
