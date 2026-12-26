@@ -2685,7 +2685,7 @@ static void who_has_i_have_handler(
         return;
     }
     if (response.device_id.type != OBJECT_DEVICE ||
-        response.device_id.instance >= BACNET_MAX_INSTANCE ||
+        response.device_id.instance > BACNET_MAX_INSTANCE ||
         (who_has_low >= 0 && response.device_id.instance < (uint32_t)who_has_low) ||
         (who_has_high >= 0 && response.device_id.instance > (uint32_t)who_has_high)) {
         who_has_i_have_rejected_device++;
