@@ -12504,8 +12504,32 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, _)) = instance_state.as_ref() {
-                    // Niagara BBacnetDevice.poll(): retry the same device-scoped
-                    // PollList with ReadProperty only for Reject reason 9.
+                    // PollList wire fields are untrusted. Rebuild every object /
+                    // property tuple from the active, signed Station Artifact and
+                    // require the exact installation/project/station/driver scope.
+                    let point_ids = items
+                        .iter()
+                        .map(|item| {
+                            item.get("point_id")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                                .ok_or("bacnet_poll_point_identity_invalid")
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let signed_target = table
+                        .resolve_bacnet_poll_target(network_number, device_instance, &point_ids)
+                        .map_err(|_| "bacnet_poll_signed_manifest_invalid")?
+                        .filter(|target| {
+                            target.0 == installation_id
+                                && target.1 == project_id
+                                && target.2 == station_id
+                                && target.3 == driver_instance_id
+                        })
+                        .ok_or("bacnet_poll_target_not_in_signed_station_manifest")?;
+                    let signed_items = signed_target.5;
+
+                    // Niagara BBacnetDevice.poll(): retry the same signed,
+                    // device-scoped PollList with ReadProperty only for Reject 9.
                     match run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
                         run_bacnet_point_worker_command(
                             supervisor, table, &installation_id, &project_id,
@@ -12515,7 +12539,7 @@ impl HostControlRequest {
                                 "network_number": network_number,
                                 "device_instance": device_instance,
                                 "use_rpm": rpm,
-                                "items": items.clone(),
+                                "items": signed_items.clone(),
                                 "timeout_ms": timeout_ms
                             }),
                             None,
