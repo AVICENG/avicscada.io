@@ -390,7 +390,10 @@
           "maximum": 4194302
         },
         "port_id": {
-          "$ref": "#/$defs/identifier"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\\\u0000-\\\\u001F\\\\u007F]+$"
         },
         "network_number": {
           "type": "integer",
