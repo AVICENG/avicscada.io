@@ -275,6 +275,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             "host": "127.0.0.1",
             "port": 47808,
             "local_port": local_port,
+            "network_number": 1,
             "device_instance": 4194303,
             "timeout_ms": 10000
         }
