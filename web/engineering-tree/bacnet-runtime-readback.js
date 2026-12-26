@@ -12,7 +12,9 @@ export function bacnetRuntimeReadbackMatches(snapshot, pointId, expectedValue, b
       || snapshot.generation !== baseline.generation) return false;
   const sample = snapshot.points.find(point => point?.point_id === pointId)?.value;
   if (!sample || !Number.isSafeInteger(sample.sequence) || sample.sequence <= baseline.sequence
-      || sample.generation !== baseline.generation || sample.quality !== "Good") {
+      || sample.generation !== baseline.generation
+      // The Engineering API normalizes Station quality values to lowercase.
+      || (sample.quality !== "good" && sample.quality !== "Good")) {
     return false;
   }
   const actual = sample.value;
