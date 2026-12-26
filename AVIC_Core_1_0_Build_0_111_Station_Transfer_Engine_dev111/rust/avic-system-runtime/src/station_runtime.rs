@@ -3035,8 +3035,9 @@ impl StationRuntime {
     }
 
     /// Mark only points owned by the exact Worker lane with a BACnet quality
-    /// transition. The last value and source timestamp are retained; sequence
-    /// advances and the transition is appended to the Station publication journal.
+    /// transition. Uncertain is used when Present_Value arrived but required
+    /// Status_Flags could not be established. The last value and source timestamp
+    /// are retained; sequence advances and the transition is journaled.
     pub fn mark_worker_points_quality(
         &mut self,
         source_id: &str,
@@ -3050,7 +3051,10 @@ impl StationRuntime {
             || now_unix_ns == 0
             || received_monotonic_ns == 0
             || point_ids.len() > 4_096
-            || !matches!(quality, PointQuality::Bad | PointQuality::CommLost)
+            || !matches!(
+                quality,
+                PointQuality::Uncertain | PointQuality::Bad | PointQuality::CommLost
+            )
         {
             return Err(PointPublishError::StartupReadinessRejected);
         }
