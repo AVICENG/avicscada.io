@@ -6006,6 +6006,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
                 }
             }
             serde_json::json!({
+                "partial_result": true,
                 "device_instance": list.device_instance,
                 "item_count": rows.len(),
                 "used_rpm": used_rpm,
@@ -6034,6 +6035,14 @@ pub(crate) fn dispatch_bacnet_poll_list(
     } else {
         first
     };
+
+    // Child PollLists have already applied quality transitions for their own
+    // successful rows. Do not reinterpret a partial parent as a malformed full
+    // Worker batch: its failed siblings are already independently requeued or
+    // rejected, and requeuing this parent would duplicate successful reads.
+    if bacnet_poll_partial_result_is_valid(&result, &point_ids) {
+        return Ok(result);
+    }
 
     // A BACnet property/read/decode failure is a point-level state transition,
     // not a reason to forceRead the whole PollList. Station checks Worker lane
@@ -6222,6 +6231,56 @@ fn bacnet_poll_failed_point_ids(
         return Err("bacnet_poll_worker_batch_failed");
     }
     Ok((comm_lost, uncertain, bad))
+}
+
+fn bacnet_poll_partial_result_is_valid(
+    result: &Value,
+    expected_point_ids: &[String],
+) -> bool {
+    if result.get("partial_result").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let Some(rows) = result.get("items").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(failures) = result.get("partial_failures").and_then(Value::as_array) else {
+        return false;
+    };
+    let requeued = result
+        .get("partial_requeued_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let rejected = result
+        .get("partial_rejected_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if requeued + rejected == 0
+        || failures.len() as u64 != requeued + rejected
+        || result.get("item_count").and_then(Value::as_u64)
+            != Some(rows.len() as u64)
+        || rows.len() >= expected_point_ids.len()
+    {
+        return false;
+    }
+
+    let expected = expected_point_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    if expected.len() != expected_point_ids.len() {
+        return false;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    rows.iter().all(|row| {
+        let Some(point_id) = row.get("point_id").and_then(Value::as_str) else {
+            return false;
+        };
+        expected.contains(point_id)
+            && seen.insert(point_id)
+            && row.get("status").and_then(Value::as_str) == Some("success")
+            && row.get("telemetry_delivery").and_then(Value::as_str)
+                == Some("ingress_admitted")
+    })
 }
 
 #[cfg(test)]
@@ -10035,6 +10094,34 @@ mod tests {
             ),
             Err("bacnet_poll_worker_batch_failed")
         );
+
+        let partial_parent = serde_json::json!({
+            "partial_result": true,
+            "item_count": 1,
+            "items": [success_row("ahu.sat")],
+            "partial_requeued_count": 1,
+            "partial_rejected_count": 0,
+            "partial_failures": [{"reason":"bacnet_poll_point_read_transient"}]
+        });
+        assert!(bacnet_poll_partial_result_is_valid(&partial_parent, one_point));
+        let duplicate_partial = serde_json::json!({
+            "partial_result": true,
+            "item_count": 2,
+            "items": [success_row("ahu.sat"), success_row("ahu.sat")],
+            "partial_requeued_count": 1,
+            "partial_rejected_count": 0,
+            "partial_failures": [{"reason":"bacnet_poll_point_read_transient"}]
+        });
+        assert!(!bacnet_poll_partial_result_is_valid(&duplicate_partial, one_point));
+        let unaccounted_partial = serde_json::json!({
+            "partial_result": true,
+            "item_count": 1,
+            "items": [success_row("ahu.sat")],
+            "partial_requeued_count": 2,
+            "partial_rejected_count": 0,
+            "partial_failures": [{"reason":"bacnet_poll_point_read_transient"}]
+        });
+        assert!(!bacnet_poll_partial_result_is_valid(&unaccounted_partial, one_point));
     }
 
     fn envelope(operation: &str, payload: Value) -> Vec<u8> {
