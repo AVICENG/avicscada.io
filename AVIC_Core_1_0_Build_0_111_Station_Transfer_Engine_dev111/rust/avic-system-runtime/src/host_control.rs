@@ -6222,11 +6222,19 @@ fn bacnet_poll_failed_point_ids(
         match status {
             // No usable BACnet response: Niagara communication fault.
             "read_error" => comm_lost.push(point_id.to_owned()),
-            // Present_Value arrived, but BACnet Status_Flags could not be
-            // established. Preserve the last value without presenting it GOOD.
-            "status_flags_error" => uncertain.push(point_id.to_owned()),
-            // A response arrived but the property/error payload is unusable.
+            // The value arrived, but either standard Status_Flags or the
+            // authenticated Station telemetry delivery could not be established.
+            // Keep the last value while removing GOOD quality until a later poll.
+            "status_flags_error" | "telemetry_error" => uncertain.push(point_id.to_owned()),
+            // A protocol property/decode failure or a missing signed Point binding
+            // is an engineering/configuration fault, not a successful acquisition.
             "property_error" | "decode_error" => bad.push(point_id.to_owned()),
+            "success"
+                if row.get("telemetry_delivery").and_then(Value::as_str)
+                    != Some("ingress_admitted") =>
+            {
+                bad.push(point_id.to_owned())
+            }
             _ => {}
         }
     }
@@ -10233,16 +10241,30 @@ mod tests {
         );
         let telemetry_failure = serde_json::json!({
             "items": [
-                {"point_id":"ahu.sat","status":"telemetry_error","telemetry_delivery":"disabled"}
+                {"point_id":"ahu.sat","status":"telemetry_error","telemetry_delivery":"unmapped"}
             ]
         });
-        assert!(
-            bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()]).unwrap()
-                == (
-                    Vec::<String>::new(),
-                    Vec::<String>::new(),
-                    Vec::<String>::new()
-                )
+        assert_eq!(
+            bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()]).unwrap(),
+            (Vec::new(), vec!["ahu.sat".to_owned()], Vec::new())
+        );
+        let missing_binding = serde_json::json!({
+            "items": [
+                {"point_id":"ahu.sat","status":"success","telemetry_delivery":"unmapped"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_failed_point_ids(&missing_binding, &["ahu.sat".into()]).unwrap(),
+            (Vec::new(), Vec::new(), vec!["ahu.sat".to_owned()])
+        );
+        let disabled_publisher = serde_json::json!({
+            "items": [
+                {"point_id":"ahu.sat","status":"success","telemetry_delivery":"disabled"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_failed_point_ids(&disabled_publisher, &["ahu.sat".into()]).unwrap(),
+            (Vec::new(), Vec::new(), vec!["ahu.sat".to_owned()])
         );
         let one_point = &["ahu.sat".to_owned(), "ahu.rat".to_owned()];
         let success_row = |point_id| {
