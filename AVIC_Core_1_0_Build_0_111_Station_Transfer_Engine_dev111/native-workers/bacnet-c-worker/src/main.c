@@ -1514,6 +1514,12 @@ static int start_stack(worker_t *w) {
         avic_bacnet_network_ports_enabled_count(&w->network_ports) !=
             w->mstp_port_count + (ip_port != NULL ? 1u : 0u))
         return 0;
+    /* Plain IPv4 COV lease addresses have no BACnet network qualifier.
+     * Resolve that wildcard to this Worker’s configured IP uplink only;
+     * MS/TP-only Workers deliberately leave unqualified IP matching disabled. */
+    if (!avic_bacnet_cov_transport_set_default_ip_network(
+            ip_port != NULL ? ip_port->network_number : 0u))
+        return 0;
     if (ip_port != NULL) {
         snprintf(local_port, sizeof(local_port), "%u", w->local_port);
         snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
