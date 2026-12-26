@@ -549,7 +549,10 @@ try {
         && typeof item?.typed_value?.value === "string")) {
     throw new Error("Niagara getDiscoveryPropIds mapping did not return the Device Description property");
   }
-  const rpmNegotiation = response.payload;
+  // response now contains the subsequent Who-Has exchange. RPM strategy
+  // belongs to the aggregated paged Learn metadata, not to that unrelated
+  // response; preserve the actual transport diagnostics from all pages.
+  const rpmNegotiation = learnMetadata;
   // The pinned Niagara Learn fixture uses short/long/short Object_Name
   // payloads across consecutive pages. The two actual per-page negotiation
   // strategies must aggregate as mixed. rpm_plan_mode is different: it is
