@@ -6070,11 +6070,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
                     (left, left_point_ids, left_result),
                     (right, right_point_ids, right_result),
                 ],
-                |child| {
-                    runtime
-                        .requeue_bacnet_poll_list(child)
-                        .map_err(|_| ())
-                },
+                |child| runtime.requeue_bacnet_poll_list(child).map_err(|_| ()),
             )?
         } else {
             // A one-item PollList cannot be split any further. Niagara's
@@ -10136,12 +10132,12 @@ mod tests {
                 (
                     "nested-child",
                     vec!["ahu.sat".to_owned(), "ahu.dat".to_owned()],
-                    Ok(nested)
+                    Ok(nested),
                 ),
                 (
                     "rejected-child",
                     vec!["ahu.rat".to_owned()],
-                    Err("bacnet_poll_driver_protocol_mismatch")
+                    Err("bacnet_poll_driver_protocol_mismatch"),
                 ),
             ],
             |_| Ok(()),
