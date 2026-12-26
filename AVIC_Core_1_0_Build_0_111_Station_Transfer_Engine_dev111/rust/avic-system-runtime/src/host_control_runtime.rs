@@ -541,7 +541,8 @@ impl HostControlRuntime {
         let state_dir = state_dir.as_ref().to_path_buf();
         let journal_path = state_dir.join("watchdog-events.jsonl");
         let supervisor_state = state_dir.clone();
-        Self::start_internal(
+        let bacnet_point_write_slot = provisioning_deps.bacnet_point_write_slot.clone();
+        let runtime = Self::start_internal(
             move || {
                 WorkerSupervisor::new_with_state_dir(&supervisor_state)
                     .map_err(|error| io::Error::other(error.to_string()))
@@ -550,7 +551,17 @@ impl HostControlRuntime {
             Some(journal_path),
             Some(shutdown_signal),
             Some(provisioning_deps),
-        )
+        )?;
+        if let Some(slot) = bacnet_point_write_slot {
+            if let Err(error) = slot.attach(runtime.client()) {
+                let _ = runtime.shutdown();
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("BACnet Station point-write Host slot attachment failed: {error}"),
+                ));
+            }
+        }
+        Ok(runtime)
     }
 
     fn start_internal<F>(
