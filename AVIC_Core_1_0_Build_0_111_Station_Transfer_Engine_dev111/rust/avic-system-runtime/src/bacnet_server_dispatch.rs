@@ -147,8 +147,18 @@ struct PendingPointWriteCommit {
     events: Vec<BacnetWriteAuditEvent>,
 }
 
-fn bacnet_server_host_batch_succeeded(results: &[Result<Value, String>]) -> bool {
-    !results.is_empty() && results.iter().all(Result::is_ok)
+fn bacnet_server_host_batch_can_settle(
+    service: &BacnetServerRpcService,
+    results: &[Result<Value, String>],
+) -> bool {
+    if results.is_empty() {
+        return false;
+    }
+    let allows_partial_prefix =
+        matches!(service, BacnetServerRpcService::WritePropertyMultiple);
+    results.iter().enumerate().all(|(index, result)| {
+        result.is_ok() || (allows_partial_prefix && index + 1 == results.len())
+    })
 }
 
 struct HostBacnetServerWriteContinuation {
@@ -166,17 +176,23 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
     > {
         let results = match self.pending.try_wait_bacnet_point_write_batch() {
             Ok(None) => return None,
-            Ok(Some(results)) if bacnet_server_host_batch_succeeded(&results) => results,
+            Ok(Some(results))
+                if bacnet_server_host_batch_can_settle(&self.response.service, &results) =>
+            {
+                results
+            },
             _ => return Some(Ok(self.failure_response.clone())),
         };
-        let encoded_results: Vec<Value> = match results
+        let encoded_results: Vec<Value> = results
             .into_iter()
-            .map(|result| result.map(|value| serde_json::json!({"ok": value})))
-            .collect::<Result<Vec<Value>, String>>()
-        {
-            Ok(values) if !values.is_empty() => values,
-            _ => return Some(Ok(self.failure_response.clone())),
-        };
+            .map(|result| match result {
+                Ok(value) => serde_json::json!({"ok": value}),
+                Err(reason) => serde_json::json!({"error": reason}),
+            })
+            .collect();
+        if encoded_results.is_empty() {
+            return Some(Ok(self.failure_response.clone()));
+        }
         let mut response = self.response.clone();
         let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome else {
             return Some(Ok(self.failure_response.clone()));
@@ -8306,22 +8322,52 @@ mod bacnet_server_host_batch_result_tests {
     use super::*;
 
     #[test]
-    fn final_item_failure_never_qualifies_as_server_ack() {
-        let results = vec![
-            Ok(serde_json::json!({"accepted": true})),
-            Err("owning_worker_write_failed".to_owned()),
-        ];
-        assert!(!bacnet_server_host_batch_succeeded(&results));
+    fn write_property_failure_never_qualifies_for_ack() {
+        let results = vec![Err("owning_worker_write_failed".to_owned())];
+        assert!(!bacnet_server_host_batch_can_settle(
+            &BacnetServerRpcService::WriteProperty,
+            &results,
+        ));
     }
 
     #[test]
-    fn every_host_write_must_succeed_before_server_ack() {
+    fn wpm_successful_prefix_and_final_failure_are_settleable() {
+        let results = vec![
+            Ok(serde_json::json!({"readback": 21.5})),
+            Err("owning_worker_write_failed".to_owned()),
+        ];
+        assert!(bacnet_server_host_batch_can_settle(
+            &BacnetServerRpcService::WritePropertyMultiple,
+            &results,
+        ));
+    }
+
+    #[test]
+    fn wpm_failure_before_last_executed_item_is_rejected() {
+        let results = vec![
+            Err("owning_worker_write_failed".to_owned()),
+            Ok(serde_json::json!({"readback": 21.5})),
+        ];
+        assert!(!bacnet_server_host_batch_can_settle(
+            &BacnetServerRpcService::WritePropertyMultiple,
+            &results,
+        ));
+    }
+
+    #[test]
+    fn complete_success_is_settleable_and_empty_batch_is_not() {
         let results = vec![
             Ok(serde_json::json!({"accepted": true})),
             Ok(serde_json::json!({"readback": 21.5})),
         ];
-        assert!(bacnet_server_host_batch_succeeded(&results));
-        assert!(!bacnet_server_host_batch_succeeded(&[]));
+        assert!(bacnet_server_host_batch_can_settle(
+            &BacnetServerRpcService::WritePropertyMultiple,
+            &results,
+        ));
+        assert!(!bacnet_server_host_batch_can_settle(
+            &BacnetServerRpcService::WritePropertyMultiple,
+            &[],
+        ));
     }
 }
 
