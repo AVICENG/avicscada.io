@@ -29,6 +29,10 @@ int avic_bacnet_cov_transport_send(
     uint64_t delivery_id,
     const BACNET_COV_DATA *notification);
 
+/* Resolve unqualified IPv4 subscribers against the one configured BACnet/IP port.
+ * Zero disables unqualified-IP matching (e.g. MS/TP-only Workers). */
+int avic_bacnet_cov_transport_set_default_ip_network(uint16_t network_number);
+
 /* Called from the BACnet Stack's SimpleACK/Error/Reject/Abort handlers. */
 void avic_bacnet_cov_transport_simple_ack(
     const BACNET_ADDRESS *source, uint8_t invoke_id);
