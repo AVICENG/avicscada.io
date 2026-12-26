@@ -633,6 +633,7 @@ pub(crate) mod signature_tests {
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
             bacnet_port_dispatches: vec![],
+            bacnet_point_ports: Vec::new(),
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
@@ -864,6 +865,7 @@ mod tests {
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
             bacnet_port_dispatches: vec![],
+            bacnet_point_ports: Vec::new(),
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
@@ -915,6 +917,7 @@ mod tests {
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
             bacnet_port_dispatches: vec![],
+            bacnet_point_ports: Vec::new(),
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
