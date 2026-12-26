@@ -10096,7 +10096,10 @@ mod tests {
         assert_eq!(result["items"][0]["point_id"], "ahu.sat");
         assert_eq!(result["partial_requeued_count"], 1);
         assert_eq!(result["partial_rejected_count"], 0);
-        assert_eq!(result["partial_failed_point_ids"], serde_json::json!(["ahu.rat"]));
+        assert_eq!(
+            result["partial_failed_point_ids"],
+            serde_json::json!(["ahu.rat"])
+        );
         assert!(bacnet_poll_partial_result_is_valid(
             &result,
             &["ahu.sat".to_owned(), "ahu.rat".to_owned()]
@@ -10126,16 +10129,32 @@ mod tests {
         let result = settle_bacnet_poll_split_children(
             123,
             vec![
-                ("nested-child", vec!["ahu.sat".to_owned(), "ahu.dat".to_owned()], Ok(nested)),
-                ("rejected-child", vec!["ahu.rat".to_owned()], Err("bacnet_poll_driver_protocol_mismatch")),
+                (
+                    "nested-child",
+                    vec!["ahu.sat".to_owned(), "ahu.dat".to_owned()],
+                    Ok(nested)
+                ),
+                (
+                    "rejected-child",
+                    vec!["ahu.rat".to_owned()],
+                    Err("bacnet_poll_driver_protocol_mismatch")
+                ),
             ],
             |_| Ok(()),
         )
         .unwrap();
         assert_eq!(result["partial_requeued_count"], 1);
         assert_eq!(result["partial_rejected_count"], 1);
-        assert_eq!(result["partial_failed_point_ids"], serde_json::json!(["ahu.dat", "ahu.rat"]));
+        assert_eq!(
+            result["partial_failed_point_ids"],
+            serde_json::json!(["ahu.dat", "ahu.rat"])
+        );
         assert_eq!(result["partial_failures"].as_array().unwrap().len(), 2);
+        assert_eq!(result["device_instance"], 123);
+        assert!(bacnet_poll_partial_result_is_valid(
+            &result,
+            &["ahu.sat".to_owned(), "ahu.rat".to_owned(), "ahu.dat".to_owned()]
+        ));
 
         let failed = settle_bacnet_poll_split_children(
             123,
