@@ -90,7 +90,9 @@ fn validate_signed_bacnet_topology(
         let catalog_is_bacnet = catalog.is_some_and(|entry| entry.protocol.0 == "bacnet");
 
         if record.protocol != DriverProtocol::BacnetIp {
-            if catalog_is_bacnet || !record.bacnet_port_dispatches.is_empty()
+            if catalog_is_bacnet
+                || network.kind == NetworkKind::Bacnet
+                || !record.bacnet_port_dispatches.is_empty()
                 || !record.bacnet_point_ports.is_empty()
             {
                 return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
