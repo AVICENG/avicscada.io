@@ -163,8 +163,7 @@ fn replace_locked_file(
             .write(true)
             .open(destination)
             .map_err(|error| ioerr(reopen_operation, error))?;
-        FileExt::try_lock_exclusive(&file)
-            .map_err(|error| ioerr(relock_operation, error))?;
+        FileExt::try_lock_exclusive(&file).map_err(|error| ioerr(relock_operation, error))?;
         Ok(file)
     };
 
