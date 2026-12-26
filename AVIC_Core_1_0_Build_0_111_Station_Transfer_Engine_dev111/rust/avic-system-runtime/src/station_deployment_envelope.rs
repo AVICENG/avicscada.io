@@ -243,7 +243,9 @@ fn validate_signed_bacnet_topology(
     }
 
     for point in &station.points {
-        if point.bacnet_proxy.is_none() { continue; }
+        if point.bacnet_proxy.is_none() {
+            continue;
+        }
         if !mapped_points.contains(&point.id) {
             return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
                 point.id.clone(),
@@ -736,9 +738,7 @@ pub(crate) mod signature_tests {
                     name: "BACnet Network".into(),
                     revision: 1,
                     kind: model::NetworkKind::Bacnet,
-                    configuration: Some(
-                        model::NetworkConfiguration::Bacnet,
-                    ),
+                    configuration: Some(model::NetworkConfiguration::Bacnet),
                     drivers: vec![model::DriverInstance {
                         id: "bacnet-1".into(),
                         name: "BACnet/IP".into(),
