@@ -985,7 +985,7 @@ impl HostInstanceTable {
                     Some(value) => value
                         .as_u64()
                         .and_then(|index| u32::try_from(index).ok())
-                        .filter(|index| (1..=4_194_303).contains(index))
+                        .filter(|index| *index <= 4_194_303)
                         .ok_or("bacnet_poll_manifest_array_index_invalid")?,
                 };
                 let object_type = binding
@@ -2461,13 +2461,23 @@ mod tests {
             ),
             Ok(None)
         );
-        assert_eq!(
-            table.resolve_bacnet_poll_target(
+        let array_length = table
+            .resolve_bacnet_poll_target(
                 100,
                 1001,
-                &["ahu.invalid_array_index_zero".to_owned()]
-            ),
-            Err("bacnet_poll_manifest_array_index_invalid")
+                &["ahu.invalid_array_index_zero".to_owned()],
+            )
+            .unwrap()
+            .expect("BACnet array index zero is the valid array-length read");
+        assert_eq!(
+            array_length.5,
+            vec![serde_json::json!({
+                "point_id": "ahu.invalid_array_index_zero",
+                "object_type": 17,
+                "object_instance": 4,
+                "property_id": 123,
+                "array_index": 0
+            })]
         );
         assert_eq!(
             table.resolve_bacnet_poll_target(
