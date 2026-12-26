@@ -3744,12 +3744,18 @@ impl StationRuntime {
         let Some(station) = self.station_model.as_ref() else {
             return false;
         };
+        // A configured physical point with no Station interlock rule has no
+        // additional interlock requirement. An unknown point still fails
+        // closed; an explicitly configured but incomplete rule also fails.
+        if !station.points.iter().any(|point| point.id == target_point_id) {
+            return false;
+        }
         let Some(rule) = station
             .interlocks
             .iter()
             .find(|rule| rule.target_point_id == target_point_id)
         else {
-            return false;
+            return true;
         };
         let max_age_ns = u64::from(rule.max_age_ms).saturating_mul(1_000_000);
         if max_age_ns == 0 || rule.conditions.is_empty() {
@@ -4003,6 +4009,10 @@ mod tests {
             .insert("smoke.detector_clear".into(), 500);
 
         assert!(runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
+        let configured_interlocks = runtime.station_model.as_ref().unwrap().interlocks.clone();
+        runtime.station_model.as_mut().unwrap().interlocks.clear();
+        assert!(runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
+        runtime.station_model.as_mut().unwrap().interlocks = configured_interlocks;
         let snapshot = runtime
             .bacnet_point_command_snapshot("ahu.supply_fan.enable", 600, 1_000_000)
             .unwrap();
