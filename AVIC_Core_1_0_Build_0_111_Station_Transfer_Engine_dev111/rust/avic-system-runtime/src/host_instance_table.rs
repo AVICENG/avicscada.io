@@ -97,6 +97,7 @@ pub struct ProvisionedManifestState {
     pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
     pub bacnet_port_dispatches:
         Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    pub bacnet_point_ports: Vec<crate::host_control::BacnetPointPortBinding>,
     pub serial_config: Option<Value>,
 }
 
@@ -1116,6 +1117,7 @@ impl HostInstanceTable {
                 point_bindings: manifest.point_bindings.clone(),
                 fbd_input_bindings: manifest.fbd_input_bindings.clone(),
                 bacnet_port_dispatches: manifest.bacnet_port_dispatches.clone(),
+                bacnet_point_ports: manifest.bacnet_point_ports.clone(),
                 serial_config: manifest.serial_config.clone(),
             };
             if set.is_none() {
@@ -1459,6 +1461,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     bacnet_port_dispatches: Vec::new(),
+                    bacnet_point_ports: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -1748,6 +1751,7 @@ mod tests {
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
                     bacnet_port_dispatches: Vec::new(),
+                    bacnet_point_ports: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -1871,6 +1875,7 @@ mod tests {
                     ],
                     fbd_input_bindings: Vec::new(),
                     bacnet_port_dispatches: Vec::new(),
+                    bacnet_point_ports: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -2129,6 +2134,7 @@ mod tests {
                         ],
                         fbd_input_bindings: Vec::new(),
                         bacnet_port_dispatches: Vec::new(),
+                        bacnet_point_ports: Vec::new(),
                         serial_config: None,
                     },
                 )
@@ -2330,6 +2336,21 @@ mod tests {
                             transport: avic_engineering_core::bacnet_port_contract::BacnetPortTransport::Ip,
                             mstp: None,
                             backend: avic_engineering_core::bacnet_port_contract::BacnetPortWorkerBackend::BacnetCWorker,
+                        },
+                    ],
+                    bacnet_point_ports: Vec::new(),
+                    bacnet_point_ports: vec![
+                        crate::host_control::BacnetPointPortBinding {
+                            point_id: "ahu.supply_temp".into(),
+                            device_instance: 1001,
+                            port_id: "ip/uplink".into(),
+                            network_number: 100,
+                        },
+                        crate::host_control::BacnetPointPortBinding {
+                            point_id: "ahu.schedule_day_2".into(),
+                            device_instance: 1001,
+                            port_id: "ip/uplink".into(),
+                            network_number: 100,
                         },
                     ],
                     serial_config: None,
