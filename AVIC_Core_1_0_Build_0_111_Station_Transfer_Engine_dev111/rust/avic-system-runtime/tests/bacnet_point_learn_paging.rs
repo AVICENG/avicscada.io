@@ -3,6 +3,10 @@
 //! Learn must retry oversized pages at the same Object_List cursor, then finish
 //! without gaps or duplicates under Host Control's 64 KiB response boundary.
 
+use avic_system_runtime::command_channel::{
+    BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
+    COMMAND_CHANNEL_MAJOR, COMMAND_CHANNEL_MINOR,
+};
 use avic_system_runtime::driver_instance::DriverInstanceDescriptor;
 use avic_system_runtime::host_control::{
     HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, MAX_HOST_CONTROL_RESPONSE_BYTES,
@@ -200,6 +204,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 "host": "127.0.0.1",
                 "port": 47808,
                 "local_port": local_port,
+                "network_number": 1,
                 "device_instance": 4194303,
                 "timeout_ms": 10000
             },
@@ -217,12 +222,14 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 "ipc_contract_version": "1.0",
                 "capabilities": [
                     "point.read",
+                    "point.write",
                     "point.poll_batch",
                     "history.read",
                     "schedule.discover",
                     "schedule.details.read",
                     "schedule.calendar.read",
-                    "diagnostics.read"
+                    "diagnostics.read",
+                    "cov.client.subscription"
                 ]
             },
             "restart": {
@@ -241,6 +248,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 "host": "string",
                 "port": "unsigned_integer",
                 "local_port": "unsigned_integer",
+                "network_number": "unsigned_integer",
                 "device_instance": "unsigned_integer",
                 "timeout_ms": "unsigned_integer"
             }
@@ -267,6 +275,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             "host": "127.0.0.1",
             "port": 47808,
             "local_port": local_port,
+            "network_number": 1,
             "device_instance": 4194303,
             "timeout_ms": 10000
         }
@@ -513,6 +522,101 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             .last()
             .and_then(|object| object["array_index"].as_u64()),
         Some(expected_count)
+    );
+
+    // Exercise the typed, lease-bound WriteProperty lane through Rust
+    // Supervisor, the C Worker and the remote BACnet/IP simulator. The caller
+    // supplies a reserved sequence; production Host Control obtains it from
+    // Station's durable command ledger before invoking this Supervisor lane.
+    let write_binding = TrustedCommandBinding {
+        worker_id: worker_id.clone(),
+        driver_instance_id: "driver-bacnet-learn-pages".to_owned(),
+        station_id: "station-bacnet-learn-pages".to_owned(),
+        artifact_id: "artifact-bacnet-learn-pages".to_owned(),
+        lease_id: "lease-bacnet-learn-pages".to_owned(),
+        generation: 1,
+        fencing_epoch: 1,
+    };
+    let write_frame = CommandDispatchFrame {
+        protocol_major: COMMAND_CHANNEL_MAJOR,
+        protocol_minor: COMMAND_CHANNEL_MINOR,
+        command_id: "11111111-2222-4333-8444-555555555555".to_owned(),
+        correlation_id: "11111111-2222-4333-8444-555555555555".to_owned(),
+        worker_id: worker_id.clone(),
+        driver_instance_id: "driver-bacnet-learn-pages".to_owned(),
+        station_id: "station-bacnet-learn-pages".to_owned(),
+        artifact_id: "artifact-bacnet-learn-pages".to_owned(),
+        lease_id: "lease-bacnet-learn-pages".to_owned(),
+        point_id: "plant.ao-1000".to_owned(),
+        generation: 1,
+        fencing_epoch: 1,
+        deadline_monotonic_ns: 15_000_000_000,
+        operation: ProtocolWrite::BacnetWriteProperty {
+            device_instance: DEVICE_INSTANCE as u32,
+            object_type: 1,
+            object_instance: 1000,
+            property_id: 85,
+            array_index: None,
+            priority: 16,
+            value: BacnetWriteValue::Real(27.5),
+        },
+    };
+    let write_payload = json!({
+        "command_id": "11111111-2222-4333-8444-555555555555",
+        "reservation_sequence": 1,
+        "device_instance": DEVICE_INSTANCE,
+        "object_type": 1,
+        "object_instance": 1000,
+        "property_id": 85,
+        "array_index": u32::MAX,
+        "priority": 16,
+        "value": { "kind": "real", "value": 27.5 },
+        "timeout_ms": 10000
+    });
+    let write_frame_bytes = supervisor
+        .request_authorized_bacnet_write(
+            &worker_id,
+            &write_frame,
+            &write_binding,
+            1,
+            1,
+            write_payload,
+            Duration::from_secs(12),
+        )
+        .expect("Station-reserved BACnet WriteProperty must reach the C Worker");
+    let write = IpcEnvelope::parse(&write_frame_bytes)
+        .expect("parse supervised BACnet WriteProperty response");
+    assert_eq!(write.kind, "write_result");
+    assert_eq!(
+        write.payload.get("command_id").and_then(Value::as_str),
+        Some("11111111-2222-4333-8444-555555555555")
+    );
+    assert_eq!(
+        write
+            .payload
+            .get("reservation_sequence")
+            .and_then(Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        write.payload.get("acknowledged").and_then(Value::as_bool),
+        Some(true)
+    );
+    let write_readback = write
+        .payload
+        .get("readback")
+        .expect("remote Present_Value readback after WriteProperty ACK");
+    assert_eq!(
+        write_readback.get("value_type").and_then(Value::as_str),
+        Some("real")
+    );
+    let readback_value = write_readback
+        .get("value")
+        .and_then(Value::as_f64)
+        .expect("typed remote analog readback");
+    assert!(
+        (readback_value - 27.5).abs() < 0.001,
+        "remote controller readback mismatch: {readback_value}"
     );
 
     let unpaged_response = json!({

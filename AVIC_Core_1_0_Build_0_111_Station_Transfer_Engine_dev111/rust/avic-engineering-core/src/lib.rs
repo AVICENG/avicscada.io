@@ -8,19 +8,63 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
+/// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
+pub mod bacnet_application_value;
+/// Shared nested-tag decoder and property-envelope validator for all BACnet Creators.
+pub mod bacnet_creator_decode;
+/// Niagara Device Manager Change Device ID preflight/ACK/readback job state machine.
+pub mod bacnet_device_id_job;
+pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
+pub mod bacnet_niagara_property_catalog;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
+pub mod bacnet_schedule_import;
+/// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
+pub mod bacnet_server_calendar;
+/// Niagara-derived BACnet Server object export and writable-slot arbitration.
+pub mod bacnet_server_contract;
+/// Rust-owned BACnet COV subscription lifecycle and generation fencing.
+pub mod bacnet_server_cov;
+/// Rust-owned BACnet COV change evaluation and delivery acknowledgement.
+pub mod bacnet_server_cov_publish;
+/// Niagara-derived BACnet DeviceHandler DCC and ReinitializeDevice state machine.
+pub mod bacnet_server_device;
+/// Niagara-derived BACnet Notification Class and Event Enrollment resources.
+pub mod bacnet_server_events;
+/// Rust-owned BACnet ReadFile/WriteFile transfer validation and commit plans.
+pub mod bacnet_server_file;
+/// Niagara-derived Atomic File SimpleError/Reject mapping.
+pub mod bacnet_server_file_error;
+/// Rust-owned BACnet TrendLog/TrendLogMultiple bounded log buffers.
+pub mod bacnet_server_history;
+/// Shared Niagara CreateObject/DeleteObject point lifecycle for BACnet server and engineering managers.
+pub mod bacnet_server_object_lifecycle;
+/// Typed Niagara-aligned BACnet Schedule and History export descriptors.
+pub mod bacnet_server_read;
+pub mod bacnet_server_resources;
+/// Typed BACnet Schedule weekly/exception programs and target bindings.
+pub mod bacnet_server_schedule;
+/// Rust-owned BACnet confirmed-service dispatcher for RP/RPM/WP/WPM.
+pub mod bacnet_server_service;
+/// Rust-owned BACnet WriteProperty and WritePropertyMultiple authorization gate.
+pub mod bacnet_server_write;
+pub mod driver_protocol_config;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;
 pub mod modbus_mapping_contract;
+pub mod niagara_agent_registry;
 pub mod point_binding_contract;
 pub mod point_binding_store;
 pub mod point_dependency_index;
 pub mod project_model;
 pub mod project_store;
 pub mod station_artifact_draft;
+/// Canonical Station-owned file resources projected by protocol File Managers.
+pub mod station_file_resource;
+/// Generation-scoped authoritative Station History identity catalog for TrendLog bindings.
+pub mod station_history_manager;
 pub mod station_model;
 mod station_tree_api;
 pub mod transaction_manifest;

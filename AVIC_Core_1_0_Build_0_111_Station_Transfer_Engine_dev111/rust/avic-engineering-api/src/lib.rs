@@ -12,21 +12,31 @@
 
 use avic_engineering_core::{
     bacnet_manager_contract::{
-        infer_bacnet_schedule_value_kind,
+        bacnet_schedule_reference_property_asn_types,
+        infer_bacnet_schedule_value_kind_with_references,
         niagara_point_manager_parity::{
             html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
         },
-        BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
+        BacnetChangeDeviceIdsRequest, BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
+        BacnetTimeSyncRequest, BacnetWhoHasRequest,
+    },
+    bacnet_schedule_import::{
+        normalize_schedule_primitive_value, schedule_value_matches_component,
+        BacnetCalendarImportAccumulator, BacnetScheduleComponentKind,
+        BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
+        BacnetSchedulePrimitiveValue,
     },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
+    station_file_resource::{StationFileResource, StationFileResourceStore},
     station_model::{
-        bacnet_device_instance_from_protocol_address, BacnetProxyExt, BacnetSchedule,
-        BacnetScheduleValueKind, DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind,
-        Point, PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
+        bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetCalendarOrigin,
+        BacnetProxyExt, BacnetSchedule, BacnetScheduleOrigin, BacnetScheduleValueKind,
+        DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point, PointAccess,
+        PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
-        BacnetScheduleAcceptance, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
+        BacnetScheduleCalendarAcceptanceBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
         PhysicalPointAcceptanceBatch, PhysicalPointCandidate, TransactionalEngineeringStore,
     },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
@@ -36,7 +46,9 @@ use avic_system_runtime::{
     history_archive::{HistoryArchiveFileStore, HistoryArchiveRecord},
     host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, HOST_CONTROL_VERSION},
     host_control_runtime::HostControlRequestClient,
-    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
+    station_control_service::{
+        StationDataPlaneError, StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE,
+    },
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
 };
@@ -49,12 +61,20 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
-    sync::{Arc, RwLock},
+    fs::OpenOptions,
+    io::{self, Read},
+    path::PathBuf,
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
+};
+use std::{
+    fs::{self, File},
+    io::{Seek, SeekFrom, Write},
 };
 use tokio::{sync::Semaphore, task, time};
 
@@ -66,6 +86,11 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
+const BACNET_TIME_SYNC_SCOPE: &str = "bacnet.time_sync";
+const BACNET_CHANGE_DEVICE_ID_SCOPE: &str = "bacnet.change_device_id";
+const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
+const STATION_FILE_READ_SCOPE: &str = "station.file.read";
+const POINT_WRITE_SCOPE: &str = "point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -73,7 +98,7 @@ const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 ///
 /// Never construct this value from client-supplied headers, query parameters,
 /// cookies or JSON. The host must validate its signed session/token first.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EngineeringPrincipal {
     pub subject: String,
     pub scopes: BTreeSet<String>,
@@ -83,6 +108,26 @@ pub struct EngineeringPrincipal {
     pub project_ids: BTreeSet<String>,
     /// Exact (Project ID, Station ID) grants. Station IDs are never global by themselves.
     pub station_grants: BTreeSet<(String, String)>,
+    /// When present, authorization is evaluated against persisted role grants
+    /// at the exact resource scope. Legacy constructors remain for trusted
+    /// test/deployment adapters and are not used by the persistent authenticator.
+    scoped_identity: Option<avic_security_core::identity_store::ScopedPrincipal>,
+    /// Opaque Core bearer token retained only from trusted host authentication middleware.
+    session_token: Option<String>,
+}
+
+impl std::fmt::Debug for EngineeringPrincipal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EngineeringPrincipal")
+            .field("subject", &self.subject)
+            .field("scopes", &self.scopes)
+            .field("installation_ids", &self.installation_ids)
+            .field("project_ids", &self.project_ids)
+            .field("station_grants", &self.station_grants)
+            .field("session_authenticated", &self.session_token.is_some())
+            .finish()
+    }
 }
 
 impl EngineeringPrincipal {
@@ -114,7 +159,163 @@ impl EngineeringPrincipal {
             installation_ids: installation_ids.into_iter().collect(),
             project_ids: project_ids.into_iter().collect(),
             station_grants: station_grants.into_iter().collect(),
+            scoped_identity: None,
+            session_token: None,
         }
+    }
+
+    /// Build an API identity from persisted IdentityStore assignments.
+    /// The coarse scope set is only a route-level capability hint; resource
+    /// authorization must still call the exact scoped check below.
+    /// Build an API identity from persisted IdentityStore assignments.
+    /// The current API has legacy route-level permission gates that do not all
+    /// carry installation/project/station context. Do not project persisted
+    /// grants into those global gates: keep them empty until each route uses
+    /// an exact scoped authorization check. BACnet WriteProperty uses the
+    /// exact Station check in can_write_point_at().
+    pub fn from_scoped_identity_principal(
+        principal: avic_security_core::identity_store::ScopedPrincipal,
+    ) -> Self {
+        Self {
+            subject: principal.user_id.clone(),
+            scopes: BTreeSet::new(),
+            installation_ids: BTreeSet::new(),
+            project_ids: BTreeSet::new(),
+            station_grants: BTreeSet::new(),
+            scoped_identity: Some(principal),
+            session_token: None,
+        }
+    }
+
+    /// Construct an API principal only after the trusted HTTP host has validated
+    /// the bearer session against IdentityStore. The token is forwarded to Runtime
+    /// Host for independent validation; it is never read from request JSON.
+    pub fn from_authenticated_session(
+        token: impl Into<String>,
+        principal: avic_security_core::identity_store::ScopedPrincipal,
+    ) -> Result<Self, &'static str> {
+        let token = token.into();
+        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("authenticated_session_token_invalid");
+        }
+        let mut identity = Self::from_scoped_identity_principal(principal);
+        identity.session_token = Some(token);
+        Ok(identity)
+    }
+
+    fn can_write_point_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    "point.write",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(POINT_WRITE_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
+    fn can_time_synchronize_bacnet_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    BACNET_TIME_SYNC_SCOPE,
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(BACNET_TIME_SYNC_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
+    fn can_change_bacnet_device_id_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    BACNET_CHANGE_DEVICE_ID_SCOPE,
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(BACNET_CHANGE_DEVICE_ID_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
+    fn can_read_driver_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    "driver.read",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(DRIVER_READ_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
+    fn can_configure_driver_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    "driver.configure",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(DRIVER_CONFIGURE_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
     }
 
     /// Convert only a trusted Security Core principal. HTTP input must never
@@ -133,6 +334,12 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("point.read") || principal.permissions.contains("*") {
             scopes.insert(RUNTIME_READ_SCOPE.to_owned());
         }
+        if principal.permissions.contains("point.write")
+            || principal.permissions.contains("engineering.point.write")
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(POINT_WRITE_SCOPE.to_owned());
+        }
         if principal.permissions.contains("driver.read")
             || principal.permissions.contains("driver.configure")
             || principal.permissions.contains("driver.install")
@@ -143,6 +350,28 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("driver.configure") || principal.permissions.contains("*")
         {
             scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
+        }
+        if principal.permissions.contains(BACNET_TIME_SYNC_SCOPE)
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(BACNET_TIME_SYNC_SCOPE.to_owned());
+        }
+        if principal
+            .permissions
+            .contains(BACNET_CHANGE_DEVICE_ID_SCOPE)
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(BACNET_CHANGE_DEVICE_ID_SCOPE.to_owned());
+        }
+        if principal.permissions.contains("history.configure")
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
+        }
+        if principal.permissions.contains(STATION_FILE_READ_SCOPE)
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(STATION_FILE_READ_SCOPE.to_owned());
         }
         Self::new_scoped(
             subject,
@@ -169,6 +398,28 @@ impl EngineeringPrincipal {
             || self
                 .station_grants
                 .contains(&("*".to_owned(), "*".to_owned()))
+    }
+
+    fn can_read_station_file_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    "station.file.read",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(STATION_FILE_READ_SCOPE)
+            && self.can_read_installation(installation_id)
+            && self.can_read_station(project_id, station_id)
     }
 }
 
@@ -354,6 +605,14 @@ impl RuntimeStationRegistry {
         Ok(clients.get(key).cloned())
     }
 
+    fn keys(&self) -> Result<Vec<RuntimeStationKey>, RuntimeRegistryError> {
+        let clients = self
+            .clients
+            .read()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        Ok(clients.keys().cloned().collect())
+    }
+
     fn from_map(clients: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>) -> Self {
         Self {
             clients: Arc::new(RwLock::new(
@@ -468,6 +727,40 @@ struct BacnetPointDiscoverCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetPointWriteCommand {
+    point_id: String,
+    device_instance: u32,
+    object_type: u32,
+    object_instance: u32,
+    priority: u8,
+    value: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCommandLeaseGrant {
+    point_ids: Vec<String>,
+    allowed_priorities: Vec<u8>,
+    duration_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCommandLeaseRenew {
+    lease_id: String,
+    point_id: String,
+    duration_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCommandLeaseRevoke {
+    lease_id: String,
+    point_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetScheduleDiscoverCommand {
     device_instance: u32,
     offset: u32,
@@ -483,6 +776,29 @@ struct BacnetScheduleDetailsCommand {
     exception_limit: u32,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCalendarImportCandidateCommand {
+    calendar_id: String,
+    calendar_name: String,
+    object_instance: u32,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCalendarImportCommand {
+    transaction_id: String,
+    device_id: String,
+    calendar_id: String,
+    calendar_name: String,
+    device_instance: u32,
+    object_instance: u32,
+    #[serde(default)]
+    description: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BacnetScheduleImportCommand {
@@ -492,6 +808,10 @@ struct BacnetScheduleImportCommand {
     schedule_name: String,
     device_instance: u32,
     object_instance: u32,
+    /// Calendars selected in the same Learn operation. They are read fully and
+    /// committed atomically with the Schedule so CalendarReferences never dangle.
+    #[serde(default)]
+    calendars: Vec<BacnetCalendarImportCandidateCommand>,
 }
 
 fn valid_bacnet_schedule_exception_page(events: &[serde_json::Value], offset: u64) -> bool {
@@ -615,6 +935,21 @@ struct BacnetHistoryRecordsQuery {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CreateStationHistoryCommand {
+    transaction_id: String,
+    expected_parent_transaction: String,
+    history_id: String,
+    point_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationHistoryRecordsQuery {
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AcceptDiscoveredDeviceCommand {
     transaction_id: String,
     device_id: String,
@@ -626,11 +961,19 @@ struct AcceptDiscoveredDeviceCommand {
 }
 
 #[derive(Clone)]
+struct StationFileApiContext {
+    engineering_store: TransactionalEngineeringStore,
+    resources: StationFileResourceStore,
+}
+
+#[derive(Clone)]
 struct ApiState {
+    station_files: Option<Arc<StationFileApiContext>>,
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
     read_slots: Arc<Semaphore>,
+    history_collectors: Arc<Mutex<BTreeSet<(RuntimeStationKey, String)>>>,
 }
 
 #[derive(Serialize)]
@@ -825,6 +1168,7 @@ pub fn router_with_transactional_store_and_runtime_registry(
         runtimes,
         SupervisorWorkerRegistry::new(),
         Some(Arc::new(command)),
+        None,
     )
 }
 
@@ -836,16 +1180,38 @@ pub fn router_with_transactional_store_and_supervisor_registry(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
+    router_with_transactional_store_and_supervisor_registry_and_station_files(
+        store,
+        registry,
+        runtimes,
+        supervisors,
+        None,
+    )
+}
+
+pub fn router_with_transactional_store_and_supervisor_registry_and_station_files(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+    station_files: Option<StationFileResourceStore>,
+) -> Router {
     let command = DiscoveryCommandContext {
         store: store.clone(),
         registry: registry.clone(),
     };
-    let tree = EngineeringTreeReadService::new_transactional(store, registry);
+    let tree = EngineeringTreeReadService::new_transactional(store.clone(), registry);
     router_with_runtime_and_supervisor_registries_and_discovery(
         tree,
         runtimes,
         supervisors,
         Some(Arc::new(command)),
+        station_files.map(|resources| {
+            Arc::new(StationFileApiContext {
+                engineering_store: store,
+                resources,
+            })
+        }),
     )
 }
 
@@ -876,7 +1242,13 @@ pub fn router_with_runtime_and_supervisor_registries(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
-    router_with_runtime_and_supervisor_registries_and_discovery(tree, runtimes, supervisors, None)
+    router_with_runtime_and_supervisor_registries_and_discovery(
+        tree,
+        runtimes,
+        supervisors,
+        None,
+        None,
+    )
 }
 
 fn router_with_runtime_and_supervisor_registries_and_discovery(
@@ -884,13 +1256,22 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
     discovery: Option<Arc<DiscoveryCommandContext>>,
+    station_files: Option<Arc<StationFileApiContext>>,
 ) -> Router {
     let state = ApiState {
+        station_files,
         tree: Arc::new(tree),
         runtimes,
         supervisors,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
+        history_collectors: Arc::new(Mutex::new(BTreeSet::new())),
     };
+
+    if let Some(command) = discovery.as_ref() {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            start_station_history_recovery_service(state.clone(), command.store.clone());
+        }
+    }
 
     let mut router = Router::new()
         .route("/api/v1/projects/:project_id/tree/children", get(children))
@@ -912,8 +1293,28 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             get(supervisor_workers),
         );
 
+    if state.station_files.is_some() {
+        router = router
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/files",
+                get(list_station_files),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/files/:file_id",
+                get(read_station_file),
+            );
+    }
+
     if let Some(command) = discovery {
         router = router
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/stop",
+                post(stop_bacnet_driver),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/start",
+                post(start_bacnet_driver),
+            )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/discovery/inbox",
                 post(record_discovery_inbox),
@@ -929,6 +1330,18 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/discover",
                 post(discover_bacnet_point),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/who-has",
+                post(who_has_bacnet_objects),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/time-synchronize",
+                post(time_synchronize_bacnet_device),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/change-device-ids",
+                post(change_bacnet_device_ids),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/discover",
@@ -947,6 +1360,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
                 post(read_bacnet_calendar_details),
             )
             .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/calendars/import",
+                post(import_bacnet_calendar),
+            )
+            .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/facets",
                 post(discover_bacnet_point_facets),
             )
@@ -963,8 +1380,32 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
                 get(read_bacnet_history_records),
             )
             .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/history",
+                post(create_station_history),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/history/:history_id/records",
+                get(read_station_history_samples),
+            )
+            .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/priority-array/check",
                 post(check_bacnet_priority_array),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/write",
+                post(write_bacnet_point),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/leases",
+                post(grant_bacnet_command_lease),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/leases/renew",
+                post(renew_bacnet_command_lease),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/leases/revoke",
+                post(revoke_bacnet_command_lease),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id/discovery/:observation_id/accept",
@@ -976,6 +1417,142 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
     router
         .with_state(state)
         .layer(middleware::from_fn(require_authenticated_principal))
+}
+
+#[derive(Serialize)]
+struct StationFileListItem {
+    file_id: String,
+    file_ord: String,
+    name: String,
+    mime_type: String,
+    revision: u64,
+    read_only: bool,
+    size_bytes: usize,
+}
+
+#[derive(Serialize)]
+struct StationFileReadDto {
+    file_id: String,
+    file_ord: String,
+    name: String,
+    mime_type: String,
+    revision: u64,
+    read_only: bool,
+    content: Vec<u8>,
+}
+
+fn current_station_file_generation(context: &StationFileApiContext) -> Result<u64, ApiError> {
+    context
+        .engineering_store
+        .load_current_station_generation()
+        .map_err(|_| ApiError::Unavailable)?
+        .filter(|generation| *generation > 0)
+        .ok_or(ApiError::Unavailable)
+}
+
+async fn list_station_files(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, _application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<Vec<StationFileListItem>>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&station_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: _application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_station_file_at(&supervisor.installation_id, &project_id, &station_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let generation = current_station_file_generation(&context)?;
+        let resources = context
+            .resources
+            .list(&station_id, generation)
+            .map_err(|error| match error {
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::NotFound => ApiError::NotFound,
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::StaleGeneration { .. } => ApiError::Conflict,
+                _ => ApiError::Unavailable,
+            })?;
+        Ok::<_, ApiError>(
+            resources
+                .into_iter()
+                .map(|resource| StationFileListItem {
+                    file_id: resource.file_id,
+                    file_ord: resource.file_ord,
+                    name: resource.name,
+                    mime_type: resource.mime_type,
+                    revision: resource.revision,
+                    read_only: resource.read_only,
+                    size_bytes: resource.content.len(),
+                })
+                .collect(),
+        )
+    });
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result.map(Json),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn read_station_file(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, _application_id, station_id, file_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> Result<Json<StationFileReadDto>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&station_id)?;
+    validate_id(&file_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: _application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_station_file_at(&supervisor.installation_id, &project_id, &station_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let generation = current_station_file_generation(&context)?;
+        let resource: StationFileResource = context.resources.load(&station_id, &file_id, generation)
+            .map_err(|error| match error {
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::NotFound => ApiError::NotFound,
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::StaleGeneration { .. } => ApiError::Conflict,
+                _ => ApiError::Unavailable,
+            })?;
+        Ok::<_, ApiError>(StationFileReadDto {
+            file_id: resource.file_id,
+            file_ord: resource.file_ord,
+            name: resource.name,
+            mime_type: resource.mime_type,
+            revision: resource.revision,
+            read_only: resource.read_only,
+            content: resource.content,
+        })
+    });
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result.map(Json),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
 }
 
 async fn record_discovery_inbox(
@@ -1025,8 +1602,8 @@ async fn record_discovery_inbox(
         return Err(ApiError::Forbidden);
     }
 
-    let client = supervisor_entry.client;
-    let installation_id = supervisor_entry.installation_id;
+    let client = supervisor_entry.client.clone();
+    let installation_id = supervisor_entry.installation_id.clone();
     let request_id = next_supervisor_request_id();
     let transaction_id = request.transaction_id;
     let probe = request.probe;
@@ -1138,12 +1715,13 @@ fn bacnet_scalar_matches_niagara_proposal(
     array_index: Option<u32>,
 ) -> bool {
     let target_type = match point_type {
-        "BNumericPoint" => LearnTargetType::NumericPoint,
-        "BBooleanPoint" => LearnTargetType::BooleanPoint,
-        "BEnumPoint" => LearnTargetType::EnumPoint,
+        "BNumericPoint" | "BNumericWritable" => LearnTargetType::NumericPoint,
+        "BBooleanPoint" | "BBooleanWritable" => LearnTargetType::BooleanPoint,
+        "BEnumPoint" | "BEnumWritable" => LearnTargetType::EnumPoint,
         "BStringPoint" => LearnTargetType::StringPoint,
-        // Writable Niagara candidates remain distinct engineering types. The
-        // current physical-point import contract is intentionally read-only.
+        // CharacterStringValue command writes are not implemented by the current
+        // BACnet command channel/C worker. Never import a WritablePoint that
+        // Station Runtime cannot safely dispatch end-to-end.
         _ => return false,
     };
     let candidate = PointLearnCandidate {
@@ -1171,6 +1749,54 @@ fn bacnet_scalar_matches_niagara_proposal(
         LearnTargetType::EnumPoint => matches!(scalar, ScalarType::I32 | ScalarType::U32),
         LearnTargetType::StringPoint => scalar == ScalarType::String,
         _ => false,
+    }
+}
+
+/// A successful Priority_Array probe grants command access only to the
+/// exact Present_Value binding. Other properties on the same commandable
+/// object remain read-only, matching Niagara's writable-point semantics.
+fn bacnet_import_candidate_is_writable(candidate: &BacnetPointImportCandidate) -> bool {
+    matches!(
+        candidate.niagara_type.as_str(),
+        "BNumericWritable" | "BBooleanWritable" | "BEnumWritable" | "BStringWritable"
+    )
+}
+
+/// A Niagara WritablePoint is distinct from a read-only Point. Promote it
+/// only when the exact scalar Present_Value binding passed the live
+/// Priority_Array probe. Read-only Point choices never inherit command rights.
+fn bacnet_import_write_value_matches_object(candidate: &BacnetPointImportCandidate) -> bool {
+    // Keep Station's scalar type aligned with the value tag accepted by the
+    // BACnet command channel and C worker for each supported commandable object.
+    match candidate.object_type {
+        1 | 2 => matches!(candidate.scalar, ScalarType::F32 | ScalarType::F64),
+        4 | 5 => candidate.scalar == ScalarType::Bool,
+        14 | 19 => matches!(candidate.scalar, ScalarType::I32 | ScalarType::U32),
+        _ => false,
+    }
+}
+
+fn bacnet_import_write_type_is_verified(
+    candidate: &BacnetPointImportCandidate,
+    writable_objects: &BTreeSet<(u32, u32)>,
+) -> bool {
+    !bacnet_import_candidate_is_writable(candidate)
+        || (candidate.property_id == 85
+            && candidate.array_index.is_none()
+            && bacnet_import_write_value_matches_object(candidate)
+            && writable_objects.contains(&(candidate.object_type, candidate.object_instance)))
+}
+
+fn bacnet_import_point_access(
+    candidate: &BacnetPointImportCandidate,
+    writable_objects: &BTreeSet<(u32, u32)>,
+) -> PointAccess {
+    if bacnet_import_candidate_is_writable(candidate)
+        && bacnet_import_write_type_is_verified(candidate, writable_objects)
+    {
+        PointAccess::ReadWrite
+    } else {
+        PointAccess::ReadOnly
     }
 }
 
@@ -1513,6 +2139,61 @@ async fn import_bacnet_points(
             )?;
         }
 
+        // Grant physical BACnet write access only when the remote object is
+        // commandable, the imported binding is Present_Value, and the live
+        // Priority_Array probe succeeds. Unknown or unreadable arrays remain
+        // read-only; a writable-looking object type alone is never authority.
+        let mut writable_objects = BTreeSet::new();
+        let mut checked_write_objects = BTreeSet::new();
+        for candidate in &request.points {
+            let key = (candidate.object_type, candidate.object_instance);
+            let commandable_type = matches!(candidate.object_type, 1 | 2 | 4 | 5 | 14 | 19);
+            if candidate.property_id != 85
+                || candidate.array_index.is_some()
+                || !commandable_type
+                || !checked_write_objects.insert(key)
+            {
+                continue;
+            }
+            if let Ok(check) = request_supervisor_bacnet_point_command(
+                supervisor_client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "check_bacnet_priority_array",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_type": candidate.object_type,
+                    "object_instance": candidate.object_instance,
+                    "timeout_ms": 10000
+                }),
+            ) {
+                if check
+                    .get("result")
+                    .and_then(serde_json::Value::as_object)
+                    .and_then(|result| result.get("supported"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                {
+                    writable_objects.insert(key);
+                }
+            }
+        }
+
+        // Preserve Niagara's distinct Point vs WritablePoint choice. A
+        // WritablePoint is accepted only when the live Present_Value
+        // Priority_Array probe succeeded; it must never silently degrade to
+        // read-only, and a read-only Point never gains command authority.
+        if request
+            .points
+            .iter()
+            .any(|candidate| !bacnet_import_write_type_is_verified(candidate, &writable_objects))
+        {
+            return Err(ApiError::Conflict);
+        }
+
         let mut points = Vec::with_capacity(request.points.len());
         for candidate in &request.points {
             validate_id(&candidate.id)?;
@@ -1564,6 +2245,9 @@ async fn import_bacnet_points(
                 },
                 source_binding,
                 quality_semantics: QualitySemantics::ReportedBySource,
+                access: bacnet_import_point_access(candidate, &writable_objects),
+                bacnet_priority_array_verified: bacnet_import_candidate_is_writable(candidate)
+                    && bacnet_import_write_type_is_verified(candidate, &writable_objects),
                 bacnet_proxy: Some(proxy),
             });
         }
@@ -1591,7 +2275,7 @@ async fn import_bacnet_points(
             "accepted": true,
             "point_ids": accepted_ids,
             "generation": manifest.transaction_id,
-            "access": "read_only"
+            "access": "per_point_verified"
         }))),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -1778,6 +2462,230 @@ where
     }
 }
 
+async fn stop_bacnet_driver(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+
+    let batch = current_discovery_batch(
+        &command.store,
+        &command.registry,
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+    )?;
+    if batch.protocol != "bacnet" {
+        return Err(ApiError::BadRequest(
+            "Driver Stop endpoint is reserved for BACnet drivers",
+        ));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_configure_driver_at(&entry.installation_id, &project_id, &station_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = entry.client;
+    let installation_id = entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        request_supervisor_stop_driver_instance(
+            client,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_id,
+            &request_id,
+        )
+    });
+    match time::timeout(Duration::from_secs(30), task).await {
+        Ok(Ok(result)) => result.map(Json),
+        Ok(Err(_join_error)) => Err(ApiError::Internal),
+        Err(_elapsed) => Err(ApiError::Unavailable),
+    }
+}
+
+fn request_supervisor_stop_driver_instance(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    request_id: &str,
+) -> Result<serde_json::Value, ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": "stop_driver_instance",
+        "payload": {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_instance_id": driver_instance_id
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(25))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_id)
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let result = response
+        .get("result")
+        .filter(|value| value.is_object())
+        .cloned()
+        .ok_or(ApiError::Unavailable)?;
+    if result.get("state").and_then(serde_json::Value::as_str) != Some("stopped") {
+        return Err(ApiError::Unavailable);
+    }
+    Ok(result)
+}
+
+async fn start_bacnet_driver(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+
+    let batch = current_discovery_batch(
+        &command.store,
+        &command.registry,
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+    )?;
+    if batch.protocol != "bacnet" {
+        return Err(ApiError::BadRequest(
+            "Driver Start endpoint is reserved for BACnet drivers",
+        ));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_configure_driver_at(&entry.installation_id, &project_id, &station_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = entry.client;
+    let installation_id = entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        request_supervisor_start_driver_instance(
+            client,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_id,
+            &request_id,
+        )
+    });
+    match time::timeout(Duration::from_secs(30), task).await {
+        Ok(Ok(result)) => result.map(Json),
+        Ok(Err(_join_error)) => Err(ApiError::Internal),
+        Err(_elapsed) => Err(ApiError::Unavailable),
+    }
+}
+
+fn request_supervisor_start_driver_instance(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    request_id: &str,
+) -> Result<serde_json::Value, ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": "start_driver_instance",
+        "payload": {
+            "installation_id": installation_id,
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_instance_id": driver_instance_id
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(25))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_id)
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let result = response
+        .get("result")
+        .filter(|value| value.is_object())
+        .cloned()
+        .ok_or(ApiError::Unavailable)?;
+    if result.get("state").and_then(serde_json::Value::as_str) != Some("running") {
+        return Err(ApiError::Unavailable);
+    }
+    Ok(result)
+}
+
 async fn learn_bacnet_points(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -1814,7 +2722,13 @@ async fn learn_bacnet_points(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+    if !principal.can_read_installation(&supervisor_entry.installation_id)
+        || !principal.can_read_driver_at(
+            &supervisor_entry.installation_id,
+            &project_id,
+            &station_id,
+        )
+    {
         return Err(ApiError::Forbidden);
     }
 
@@ -2088,6 +3002,586 @@ async fn learn_bacnet_points(
     }
 }
 
+async fn who_has_bacnet_objects(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetWhoHasRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    request
+        .validate()
+        .map_err(|_| ApiError::BadRequest("Invalid Niagara BACnet Who-Has request"))?;
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Who-Has is available only for BACnet/IP drivers",
+            ));
+        }
+        let probe = serde_json::to_value(request).map_err(|_| ApiError::Internal)?;
+        let result = request_supervisor_bacnet_point_command_with_timeout(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "who_has_bacnet_objects",
+            serde_json::json!({ "probe": probe }),
+            Duration::from_secs(40),
+        )?;
+        let worker_result = result.get("result").cloned().ok_or(ApiError::Unavailable)?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "worker_id": result.get("worker_id"),
+            "runtime_generation": result.get("runtime_generation"),
+            "who_has": worker_result
+        }))
+    });
+    match time::timeout(Duration::from_secs(45), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+/// Execute the Niagara Device Manager batch against the live BACnet Worker,
+/// then commit only readback-confirmed mappings under the Station generation
+/// CAS. A lost CAS triggers a reverse Worker operation for the confirmed prefix.
+async fn change_bacnet_device_ids(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetChangeDeviceIdsRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    request
+        .validate()
+        .map_err(|_| ApiError::BadRequest("Invalid BACnet Change Device ID batch"))?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_change_bacnet_device_id_at(
+        &supervisor_entry.installation_id,
+        &project_id,
+        &station_id,
+    ) {
+        return Err(ApiError::Forbidden);
+    }
+    let session_token = principal
+        .session_token
+        .clone()
+        .ok_or(ApiError::Unauthorized)?;
+    let actor = principal.subject.clone();
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let transaction_id = format!("bacnet-change-device-id-{request_id}");
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let batch_timeout_secs = (request.current_device_instances.len() as u64)
+        .saturating_mul(15)
+        .saturating_add(30);
+    let task =
+        task::spawn_blocking(move || {
+            let (_, mut snapshot, _, expected_station_generation) = store
+                .load_current_with_station_generation(&registry)
+                .map_err(|_| ApiError::Unavailable)?
+                .ok_or(ApiError::NotFound)?;
+            let document = snapshot
+                .stations
+                .iter_mut()
+                .find(|document| {
+                    document.project_id == project_id && document.application_id == application_id
+                })
+                .ok_or(ApiError::NotFound)?;
+            let (manifest_id, manifest_version) = document
+                .stations
+                .iter()
+                .find(|station| station.id == station_id)
+                .and_then(|station| {
+                    station
+                        .networks
+                        .iter()
+                        .flat_map(|network| network.drivers.iter())
+                        .find(|driver| driver.id == driver_id)
+                })
+                .map(|driver| (driver.manifest_id.clone(), driver.manifest_version))
+                .ok_or(ApiError::NotFound)?;
+            let driver_manifest = document
+                .driver_catalog
+                .iter()
+                .find(|manifest| manifest.id == manifest_id && manifest.version == manifest_version)
+                .ok_or(ApiError::Conflict)?;
+            if driver_manifest.protocol.0 != "bacnet" {
+                return Err(ApiError::BadRequest(
+                    "Change Device ID is available only for BACnet drivers",
+                ));
+            }
+            let station = document
+                .stations
+                .iter_mut()
+                .find(|station| station.id == station_id)
+                .ok_or(ApiError::NotFound)?;
+            let driver = station
+                .networks
+                .iter_mut()
+                .flat_map(|network| network.drivers.iter_mut())
+                .find(|driver| driver.id == driver_id)
+                .ok_or(ApiError::NotFound)?;
+            let mut configured_instances = std::collections::BTreeSet::new();
+            for device in &driver.devices {
+                let instance =
+                    bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                        .ok_or(ApiError::Conflict)?;
+                if !configured_instances.insert(instance) {
+                    return Err(ApiError::Conflict);
+                }
+            }
+            if request
+                .current_device_instances
+                .iter()
+                .any(|instance| !configured_instances.contains(instance))
+            {
+                return Err(ApiError::Conflict);
+            }
+            request
+                .validate_against_station_devices(&configured_instances)
+                .map_err(|_| ApiError::Conflict)?;
+
+            let mut probe = serde_json::to_value(&request).map_err(|_| ApiError::Internal)?;
+            let object = probe.as_object_mut().ok_or(ApiError::Internal)?;
+            object.insert("timeout_ms".to_owned(), serde_json::json!(5_000));
+            let result = request_supervisor_bacnet_point_command_with_timeout(
+                client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                request_id.clone(),
+                "change_bacnet_device_ids",
+                serde_json::json!({ "session_token": session_token.clone(), "probe": probe }),
+                Duration::from_secs(batch_timeout_secs),
+            )?;
+            let changed = result
+                .get("result")
+                .and_then(|value| value.get("changed"))
+                .and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            let all_writes_acknowledged = result
+                .get("result")
+                .and_then(|value| value.get("all_writes_acknowledged"))
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(ApiError::Unavailable)?;
+            let reconciliation_required = result
+                .get("result")
+                .and_then(|value| value.get("reconciliation_required"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let all_readbacks_verified = result
+                .get("result")
+                .and_then(|value| value.get("all_readbacks_verified"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+
+            // Never persist a partial remote batch into the Station model. Niagara
+            // Device Manager separates remote operation outcome from configured
+            // Station identity: only the fully readback-verified batch may commit.
+            if changed.len() > request.current_device_instances.len() {
+                return Err(ApiError::Unavailable);
+            }
+            let mut observed = std::collections::BTreeSet::new();
+            for change in changed.iter() {
+                let old_instance = change
+                    .get("old_device_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(ApiError::Unavailable)?;
+                let new_instance = change
+                    .get("new_device_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(ApiError::Unavailable)?;
+                let expected = request
+                    .current_device_instances
+                    .iter()
+                    .position(|value| *value == old_instance)
+                    .and_then(|index| request.new_device_instances.get(index))
+                    .copied();
+                if expected != Some(new_instance) || !observed.insert(old_instance) {
+                    return Err(ApiError::Unavailable);
+                }
+            }
+            let complete_batch = changed.len() == request.current_device_instances.len()
+                && observed.len() == request.current_device_instances.len();
+            if !all_writes_acknowledged || !all_readbacks_verified || !complete_batch {
+                if !reconciliation_required {
+                    return Err(ApiError::Unavailable);
+                }
+                return Ok(serde_json::json!({
+                    "project_id": project_id,
+                    "station_id": station_id,
+                    "driver_id": driver_id,
+                    "worker_id": result.get("worker_id"),
+                    "runtime_generation": result.get("runtime_generation"),
+                    "change": result.get("result"),
+                    "all_writes_acknowledged": all_writes_acknowledged,
+                    "all_readbacks_verified": all_readbacks_verified,
+                    "reconciliation_required": true,
+                    "station_configuration_committed": false
+                }));
+            }
+
+            for change in changed {
+                let old_instance = change
+                    .get("old_device_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(ApiError::Unavailable)?;
+                let new_instance = change
+                    .get("new_device_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(ApiError::Unavailable)?;
+                let mut matching_device = None;
+                for device in &mut driver.devices {
+                    if bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                        == Some(old_instance)
+                    {
+                        if matching_device.is_some() {
+                            return Err(ApiError::Conflict);
+                        }
+                        matching_device = Some(device);
+                    }
+                }
+                let device = matching_device.ok_or(ApiError::Conflict)?;
+                let next_address = if device.protocol_address.starts_with("device:") {
+                    format!("device:{new_instance}")
+                } else if let Some((prefix, _)) =
+                    device.protocol_address.rsplit_once("/device-instance/")
+                {
+                    format!("{prefix}/device-instance/{new_instance}")
+                } else {
+                    return Err(ApiError::Conflict);
+                };
+                device.protocol_address = next_address;
+                device.revision = device.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+
+                for point in &mut station.points {
+                    let belongs_to_device = matches!(
+                        &point.owner,
+                        avic_engineering_core::station_model::PointOwner::Physical {
+                            driver_id: point_driver_id,
+                            device_id,
+                            ..
+                        } if point_driver_id == &driver_id && device_id == &device.id
+                    );
+                    if belongs_to_device {
+                        if let Some(proxy) = point.bacnet_proxy.as_mut() {
+                            if proxy.device_instance == old_instance {
+                                proxy.device_instance = new_instance;
+                                point.revision =
+                                    point.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+                            }
+                        }
+                    }
+                }
+                for schedule in station.bacnet_schedules.iter_mut().filter(|item| {
+                    item.driver_id == driver_id && item.device_instance == old_instance
+                }) {
+                    schedule.device_instance = new_instance;
+                    schedule.revision =
+                        schedule.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+                }
+                for calendar in station.bacnet_calendars.iter_mut().filter(|item| {
+                    item.driver_id == driver_id && item.device_instance == old_instance
+                }) {
+                    calendar.device_instance = new_instance;
+                    calendar.revision =
+                        calendar.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+                }
+                for notification_class in
+                    station
+                        .bacnet_notification_classes
+                        .iter_mut()
+                        .filter(|item| {
+                            item.driver_id == driver_id && item.device_instance == old_instance
+                        })
+                {
+                    notification_class.device_instance = new_instance;
+                    notification_class.revision = notification_class
+                        .revision
+                        .checked_add(1)
+                        .ok_or(ApiError::Conflict)?;
+                }
+                for enrollment in station.bacnet_event_enrollments.iter_mut().filter(|item| {
+                    item.driver_id == driver_id && item.device_instance == old_instance
+                }) {
+                    enrollment.device_instance = new_instance;
+                    enrollment.revision = enrollment
+                        .revision
+                        .checked_add(1)
+                        .ok_or(ApiError::Conflict)?;
+                }
+                for trend_log in station.bacnet_trend_logs.iter_mut().filter(|item| {
+                    item.driver_id == driver_id && item.device_instance == old_instance
+                }) {
+                    trend_log.device_instance = new_instance;
+                    trend_log.revision = trend_log
+                        .revision
+                        .checked_add(1)
+                        .ok_or(ApiError::Conflict)?;
+                }
+            }
+            driver.revision = driver.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+            station.revision = station.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+            document.revision = document.revision.checked_add(1).ok_or(ApiError::Conflict)?;
+            if store
+                .commit_with_expected_station_generation(
+                    &transaction_id,
+                    expected_station_generation,
+                    &snapshot,
+                    &actor,
+                    &registry,
+                )
+                .is_err()
+            {
+                // The remote devices have already changed. If the Station CAS lost
+                // to a concurrent engineering edit, attempt a fenced reverse change
+                // so the network and the still-current Station model do not diverge.
+                let rollback_current = changed
+                    .iter()
+                    .filter_map(|change| {
+                        change
+                            .get("new_device_instance")
+                            .and_then(serde_json::Value::as_u64)
+                    })
+                    .collect::<Vec<_>>();
+                let rollback_targets = changed
+                    .iter()
+                    .filter_map(|change| {
+                        change
+                            .get("old_device_instance")
+                            .and_then(serde_json::Value::as_u64)
+                    })
+                    .collect::<Vec<_>>();
+                let rollback_probe = serde_json::json!({
+                    "current_device_instances": rollback_current,
+                    "new_device_instances": rollback_targets,
+                    "timeout_ms": 5_000
+                });
+                let rollback = request_supervisor_bacnet_point_command_with_timeout(
+                    client,
+                    installation_id,
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "change_bacnet_device_ids",
+                    serde_json::json!({
+                        "session_token": session_token,
+                        "probe": rollback_probe
+                    }),
+                    Duration::from_secs(batch_timeout_secs),
+                );
+                let rollback_completed = rollback
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| value.get("result"))
+                    .is_some_and(|value| {
+                        value
+                            .get("all_writes_acknowledged")
+                            .and_then(serde_json::Value::as_bool)
+                            == Some(true)
+                            && value
+                                .get("all_readbacks_verified")
+                                .and_then(serde_json::Value::as_bool)
+                                == Some(true)
+                            && value
+                                .get("reconciliation_required")
+                                .and_then(serde_json::Value::as_bool)
+                                == Some(false)
+                    });
+                return if rollback_completed {
+                    Err(ApiError::Conflict)
+                } else {
+                    Err(ApiError::Unavailable)
+                };
+            }
+
+            Ok::<_, ApiError>(serde_json::json!({
+                "project_id": project_id,
+                "station_id": station_id,
+                "driver_id": driver_id,
+                "worker_id": result.get("worker_id"),
+                "runtime_generation": result.get("runtime_generation"),
+                "change": result.get("result"),
+                "all_writes_acknowledged": all_writes_acknowledged,
+                "all_readbacks_verified": all_readbacks_verified,
+                "reconciliation_required": reconciliation_required,
+                "station_configuration_committed": true
+            }))
+        });
+    match time::timeout(
+        Duration::from_secs(batch_timeout_secs.saturating_add(5)),
+        task,
+    )
+    .await
+    {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn time_synchronize_bacnet_device(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetTimeSyncRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_time_synchronize_bacnet_at(
+        &supervisor_entry.installation_id,
+        &project_id,
+        &station_id,
+    ) {
+        return Err(ApiError::Forbidden);
+    }
+    let session_token = principal
+        .session_token
+        .clone()
+        .ok_or(ApiError::Unauthorized)?;
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Time Synchronization is available only for BACnet drivers",
+            ));
+        }
+        let probe = serde_json::to_value(request).map_err(|_| ApiError::Internal)?;
+        let result = request_supervisor_bacnet_point_command_with_timeout(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "time_synchronize_bacnet_device",
+            serde_json::json!({ "session_token": session_token, "probe": probe }),
+            Duration::from_secs(25),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "worker_id": result.get("worker_id"),
+            "runtime_generation": result.get("runtime_generation"),
+            "time_synchronization": result.get("result")
+        }))
+    });
+    match time::timeout(Duration::from_secs(30), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
 async fn discover_bacnet_point(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -2346,7 +3840,7 @@ async fn read_bacnet_schedule_details(
                 "exception_offset": request.exception_offset,
                 "exception_limit": request.exception_limit
             }),
-            Duration::from_secs(240),
+            Duration::from_secs(20),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
@@ -2391,6 +3885,27 @@ async fn import_bacnet_schedule(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.calendars.len() > 512 {
+        return Err(ApiError::BadRequest("Too many BACnet Calendar candidates"));
+    }
+    let mut calendar_instances = BTreeSet::new();
+    for calendar in &request.calendars {
+        validate_id(&calendar.calendar_id)?;
+        if calendar.calendar_name.trim().is_empty()
+            || calendar.calendar_name.len() > 256
+            || calendar.calendar_name.chars().any(char::is_control)
+            || calendar.object_instance > 4_194_302
+            || calendar
+                .description
+                .as_ref()
+                .is_some_and(|value| value.len() > 4096 || value.chars().any(char::is_control))
+            || !calendar_instances.insert(calendar.object_instance)
+        {
+            return Err(ApiError::BadRequest(
+                "Invalid BACnet Calendar import candidate",
+            ));
+        }
+    }
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
         || request
@@ -2428,6 +3943,11 @@ async fn import_bacnet_schedule(
     let actor = principal.subject;
     let transaction_id = request.transaction_id.clone();
     let accepted_schedule_id = request.schedule_id.clone();
+    let accepted_calendar_ids = request
+        .calendars
+        .iter()
+        .map(|calendar| calendar.calendar_id.clone())
+        .collect::<Vec<_>>();
     let task = task::spawn_blocking(move || {
         const EXCEPTION_PAGE_SIZE: u64 = 16;
         let (generation, snapshot, _) = store
@@ -2496,7 +4016,7 @@ async fn import_bacnet_schedule(
                     "exception_offset": offset,
                     "exception_limit": EXCEPTION_PAGE_SIZE
                 }),
-                Duration::from_secs(240),
+                Duration::from_secs(20),
             )?;
             Ok(response)
         };
@@ -2592,6 +4112,7 @@ async fn import_bacnet_schedule(
             .and_then(serde_json::Value::as_array)
             .cloned()
             .ok_or(ApiError::Unavailable)?;
+        let mut schedule_pages = vec![first.clone()];
         if !valid_bacnet_schedule_exception_page(&exception_events, 0) {
             return Err(ApiError::Unavailable);
         }
@@ -2684,6 +4205,7 @@ async fn import_bacnet_schedule(
                 return Err(ApiError::Unavailable);
             }
             exception_events.extend(page_events.iter().cloned());
+            schedule_pages.push(page);
             offset = next;
             complete = next_complete;
         }
@@ -2693,27 +4215,89 @@ async fn import_bacnet_schedule(
         let first_exception_value = exception_events
             .iter()
             .find_map(|event| event.get("typed_value"));
-        let inferred = infer_bacnet_schedule_value_kind(
+        let reference_asn_types = reference_list
+            .as_ref()
+            .map(bacnet_schedule_reference_property_asn_types)
+            .unwrap_or_default();
+        let inferred = infer_bacnet_schedule_value_kind_with_references(
             schedule_default.as_ref(),
             present_value.as_ref(),
+            &reference_asn_types,
             weekly_schedule.as_ref(),
             first_exception_value,
             reference_list.is_some(),
         );
-        let value_kind = match inferred.value_kind {
-            InferredBacnetScheduleValueKind::Boolean => BacnetScheduleValueKind::Boolean,
-            InferredBacnetScheduleValueKind::Numeric => BacnetScheduleValueKind::Numeric,
-            InferredBacnetScheduleValueKind::Enumerated => BacnetScheduleValueKind::Enumerated,
-            InferredBacnetScheduleValueKind::String => BacnetScheduleValueKind::String,
-            InferredBacnetScheduleValueKind::Date => BacnetScheduleValueKind::Date,
-            InferredBacnetScheduleValueKind::Time => BacnetScheduleValueKind::Time,
-            InferredBacnetScheduleValueKind::ObjectIdentifier => {
-                BacnetScheduleValueKind::ObjectIdentifier
+        let component_kind = match inferred.value_kind {
+            InferredBacnetScheduleValueKind::Boolean => {
+                BacnetScheduleComponentKind::BooleanSchedule
             }
-            InferredBacnetScheduleValueKind::Unknown => BacnetScheduleValueKind::Unknown,
+            InferredBacnetScheduleValueKind::Numeric => {
+                BacnetScheduleComponentKind::NumericSchedule
+            }
+            InferredBacnetScheduleValueKind::Enumerated => {
+                BacnetScheduleComponentKind::EnumSchedule
+            }
+            InferredBacnetScheduleValueKind::String => BacnetScheduleComponentKind::StringSchedule,
+            InferredBacnetScheduleValueKind::Date
+            | InferredBacnetScheduleValueKind::Time
+            | InferredBacnetScheduleValueKind::ObjectIdentifier
+            | InferredBacnetScheduleValueKind::Unknown => {
+                return Err(ApiError::BadRequest(
+                    "BACnet Schedule value type is not matchable",
+                ));
+            }
+        };
+        for value in [schedule_default.as_ref(), present_value.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let primitive = BacnetSchedulePrimitiveValue::from_worker_value(value)
+                .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule primitive value"))?;
+            let primitive = normalize_schedule_primitive_value(component_kind, primitive)
+                .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule primitive value"))?;
+            if !schedule_value_matches_component(component_kind, &primitive) {
+                return Err(ApiError::BadRequest(
+                    "BACnet Schedule primitive does not match inferred component type",
+                ));
+            }
+        }
+        let mut schedule_accumulator = BacnetScheduleDetailsAccumulator::new(
+            BacnetScheduleImportBinding {
+                device_instance: request.device_instance,
+                object_type: 17,
+                object_instance: request.object_instance,
+            },
+            request.schedule_id.clone(),
+            component_kind,
+            request.schedule_name.clone(),
+            None,
+        )
+        .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule import identity"))?;
+        for page in &schedule_pages {
+            schedule_accumulator
+                .push_worker_page(page)
+                .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule typed value page"))?;
+        }
+        let typed_record = schedule_accumulator
+            .finish()
+            .map_err(|_| ApiError::BadRequest("Incomplete BACnet Schedule typed import"))?;
+        if typed_record.exception_schedule_count != u32::from(exception_count) {
+            return Err(ApiError::Conflict);
+        }
+        let value_kind = match component_kind {
+            BacnetScheduleComponentKind::BooleanSchedule => BacnetScheduleValueKind::Boolean,
+            BacnetScheduleComponentKind::NumericSchedule => BacnetScheduleValueKind::Numeric,
+            BacnetScheduleComponentKind::EnumSchedule => BacnetScheduleValueKind::Enumerated,
+            BacnetScheduleComponentKind::StringSchedule => BacnetScheduleValueKind::String,
+            BacnetScheduleComponentKind::Calendar => {
+                return Err(ApiError::BadRequest(
+                    "Calendar cannot be imported as a Schedule",
+                ));
+            }
         };
         let schedule = BacnetSchedule {
             id: request.schedule_id,
+            origin: BacnetScheduleOrigin::DeviceImport,
             name: request.schedule_name,
             revision: 1,
             driver_id: driver_id.clone(),
@@ -2729,7 +4313,91 @@ async fn import_bacnet_schedule(
             exception_events,
             reference_list,
         };
-        let accepted = BacnetScheduleAcceptance {
+        let mut calendars: Vec<BacnetCalendar> = Vec::with_capacity(request.calendars.len());
+        for candidate in &request.calendars {
+            let mut accumulator = BacnetCalendarImportAccumulator::new(
+                BacnetScheduleImportBinding {
+                    device_instance: request.device_instance,
+                    object_type: 6,
+                    object_instance: candidate.object_instance,
+                },
+                candidate.calendar_name.clone(),
+                candidate.description.clone(),
+            )
+            .map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
+            let mut offset = 0u32;
+            let mut complete = false;
+            for _ in 0..=32 {
+                let envelope = request_supervisor_bacnet_point_command_with_timeout(
+                    client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "read_bacnet_calendar_details",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "object_instance": candidate.object_instance,
+                        "timeout_ms": 10000,
+                        "offset": offset,
+                        "limit": 16
+                    }),
+                    Duration::from_secs(20),
+                )?;
+                if envelope
+                    .get("worker_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(worker_id.as_str())
+                    || envelope
+                        .get("runtime_generation")
+                        .and_then(serde_json::Value::as_u64)
+                        != Some(runtime_generation)
+                {
+                    return Err(ApiError::Conflict);
+                }
+                let page = envelope.get("result").ok_or(ApiError::Unavailable)?;
+                complete = accumulator
+                    .push_worker_page(page)
+                    .map_err(|_| ApiError::Unavailable)?;
+                if complete {
+                    break;
+                }
+                offset = page
+                    .get("entry_next_offset")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|next| *next > offset && *next <= 512)
+                    .ok_or(ApiError::Unavailable)?;
+            }
+            if !complete {
+                return Err(ApiError::Unavailable);
+            }
+            let imported = accumulator.finish().map_err(|_| ApiError::Unavailable)?;
+            let entries = imported
+                .entries
+                .iter()
+                .map(|entry| {
+                    serde_json::json!({
+                        "value_type": "calendar_entry",
+                        "value": entry.to_worker_value()
+                    })
+                })
+                .collect();
+            calendars.push(BacnetCalendar {
+                id: candidate.calendar_id.clone(),
+                origin: BacnetCalendarOrigin::DeviceImport,
+                name: imported.object_name,
+                revision: 1,
+                driver_id: driver_id.clone(),
+                device_id: schedule.device_id.clone(),
+                device_instance: request.device_instance,
+                object_instance: candidate.object_instance,
+                description: imported.description,
+                entries,
+            });
+        }
+        let accepted = BacnetScheduleCalendarAcceptanceBatch {
             project_id: project_id.clone(),
             application_id: application_id.clone(),
             station_id: station_id.clone(),
@@ -2739,16 +4407,254 @@ async fn import_bacnet_schedule(
             expected_application_revision: application.revision,
             expected_document_revision: document.revision,
             expected_station_revision: station.revision,
-            schedule,
+            calendars,
+            schedules: vec![schedule],
         };
         store
-            .accept_bacnet_schedule(&transaction_id, &accepted, &actor, &registry)
+            .accept_bacnet_schedule_calendar_batch(&transaction_id, &accepted, &actor, &registry)
             .map_err(|_| ApiError::Conflict)
     });
     match time::timeout(Duration::from_secs(1800), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
             "accepted": true,
             "schedule_id": accepted_schedule_id,
+            "calendar_ids": accepted_calendar_ids,
+            "generation": manifest.transaction_id
+        }))),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn import_bacnet_calendar(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetCalendarImportCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+        &request.device_id,
+        &request.calendar_id,
+    ] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request
+            .transaction_id
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
+        || request.calendar_name.trim().is_empty()
+        || request.calendar_name.len() > 256
+        || request.calendar_name.chars().any(char::is_control)
+        || request.device_instance > 4_194_302
+        || request.object_instance > 4_194_302
+        || request
+            .description
+            .as_ref()
+            .is_some_and(|value| value.len() > 4096 || value.chars().any(char::is_control))
+    {
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet Calendar import command",
+        ));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let actor = principal.subject;
+    let transaction_id = request.transaction_id.clone();
+    let accepted_calendar_id = request.calendar_id.clone();
+    let task = task::spawn_blocking(move || {
+        let (generation, snapshot, _) = store
+            .load_current(&registry)
+            .map_err(|_| ApiError::Conflict)?
+            .ok_or(ApiError::Conflict)?;
+        if snapshot.project.id != project_id {
+            return Err(ApiError::Conflict);
+        }
+        let application = snapshot
+            .project
+            .applications
+            .iter()
+            .find(|item| item.id == application_id)
+            .ok_or(ApiError::Conflict)?;
+        let document = snapshot
+            .stations
+            .iter()
+            .find(|item| item.application_id == application_id)
+            .ok_or(ApiError::Conflict)?;
+        let station = document
+            .stations
+            .iter()
+            .find(|item| item.id == station_id)
+            .ok_or(ApiError::Conflict)?;
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|item| item.id == driver_id)
+            .ok_or(ApiError::Conflict)?;
+        let manifest = document
+            .driver_catalog
+            .iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or(ApiError::Conflict)?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Calendar import requires a BACnet driver",
+            ));
+        }
+        let device = driver
+            .devices
+            .iter()
+            .find(|item| item.id == request.device_id)
+            .ok_or(ApiError::Conflict)?;
+        if bacnet_device_instance_from_protocol_address(&device.protocol_address)
+            != Some(request.device_instance)
+        {
+            return Err(ApiError::Conflict);
+        }
+        let mut accumulator = BacnetCalendarImportAccumulator::new(
+            BacnetScheduleImportBinding {
+                device_instance: request.device_instance,
+                object_type: 6,
+                object_instance: request.object_instance,
+            },
+            request.calendar_name.clone(),
+            request.description.clone(),
+        )
+        .map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
+        let mut offset = 0u32;
+        let mut worker_id: Option<String> = None;
+        let mut runtime_generation: Option<u64> = None;
+        let mut complete = false;
+        for _ in 0..=32 {
+            let envelope = request_supervisor_bacnet_point_command_with_timeout(
+                client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "read_bacnet_calendar_details",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_instance": request.object_instance,
+                    "timeout_ms": 10000,
+                    "offset": offset,
+                    "limit": 16
+                }),
+                Duration::from_secs(20),
+            )?;
+            let current_worker = envelope
+                .get("worker_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or(ApiError::Unavailable)?;
+            let current_generation = envelope
+                .get("runtime_generation")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value > 0)
+                .ok_or(ApiError::Unavailable)?;
+            if worker_id
+                .as_deref()
+                .is_some_and(|value| value != current_worker)
+                || runtime_generation.is_some_and(|value| value != current_generation)
+            {
+                return Err(ApiError::Conflict);
+            }
+            worker_id.get_or_insert_with(|| current_worker.to_owned());
+            runtime_generation.get_or_insert(current_generation);
+            let page = envelope.get("result").ok_or(ApiError::Unavailable)?;
+            complete = accumulator
+                .push_worker_page(page)
+                .map_err(|_| ApiError::Unavailable)?;
+            if complete {
+                break;
+            }
+            offset = page
+                .get("entry_next_offset")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|next| *next > offset && *next <= 512)
+                .ok_or(ApiError::Unavailable)?;
+        }
+        if !complete {
+            return Err(ApiError::Unavailable);
+        }
+        let imported = accumulator.finish().map_err(|_| ApiError::Unavailable)?;
+        let entries = imported
+            .entries
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "value_type": "calendar_entry",
+                    "value": entry.to_worker_value()
+                })
+            })
+            .collect();
+        let calendar = BacnetCalendar {
+            id: request.calendar_id,
+            origin: BacnetCalendarOrigin::DeviceImport,
+            name: imported.object_name,
+            revision: 1,
+            driver_id: driver_id.clone(),
+            device_id: request.device_id.clone(),
+            device_instance: request.device_instance,
+            object_instance: request.object_instance,
+            description: imported.description,
+            entries,
+        };
+        let accepted = BacnetScheduleCalendarAcceptanceBatch {
+            project_id: project_id.clone(),
+            application_id: application_id.clone(),
+            station_id: station_id.clone(),
+            driver_id: driver_id.clone(),
+            device_id: request.device_id,
+            expected_generation: generation,
+            expected_application_revision: application.revision,
+            expected_document_revision: document.revision,
+            expected_station_revision: station.revision,
+            calendars: vec![calendar],
+            schedules: Vec::new(),
+        };
+        store
+            .accept_bacnet_schedule_calendar_batch(&transaction_id, &accepted, &actor, &registry)
+            .map_err(|_| ApiError::Conflict)
+    });
+    match time::timeout(Duration::from_secs(1800), task).await {
+        Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
+            "accepted": true,
+            "calendar_id": accepted_calendar_id,
             "generation": manifest.transaction_id
         }))),
         Ok(Ok(Err(error))) => Err(error),
@@ -3038,6 +4944,838 @@ async fn discover_bacnet_point_array_elements(
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+const STATION_HISTORY_EVENT_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+const STATION_HISTORY_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+const STATION_HISTORY_MAX_RECORD_BYTES: usize = 256 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationHistorySampleRecord {
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    history_id: String,
+    point_id: String,
+    station_generation: u64,
+    point_generation: u64,
+    point_sequence: u64,
+    #[serde(default)]
+    publication_event_id: u64,
+    quality: String,
+    value: serde_json::Value,
+    source_timestamp_ns: Option<u64>,
+    receive_timestamp_ns: u64,
+    server_timestamp_ns: u64,
+    source_id: String,
+    status_flags: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationHistorySampleEnvelope {
+    record: StationHistorySampleRecord,
+    sha256: String,
+}
+
+struct StationHistorySampleWriter {
+    file: File,
+    identity: (String, String, String, String, String),
+    last_sample: Option<(u64, u64)>,
+    last_publication_event_id: u64,
+    file_bytes: u64,
+}
+
+impl StationHistorySampleWriter {
+    fn open(
+        path: &std::path::Path,
+        identity: (String, String, String, String, String),
+    ) -> io::Result<Self> {
+        let parent = path.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station History path has no parent",
+            )
+        })?;
+        fs::create_dir_all(parent)?;
+        let parent_meta = fs::symlink_metadata(parent)?;
+        if !parent_meta.is_dir() || parent_meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station History directory must not be a symlink",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            if parent_meta.uid() != unsafe { libc::geteuid() } {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station History directory must be owned by the AVIC service account",
+                ));
+            }
+            if parent_meta.mode() & 0o077 != 0 {
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station History archive must be a regular file",
+                ));
+            }
+        }
+        let mut options = OpenOptions::new();
+        options.create(true).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        }
+        #[cfg(windows)]
+        {
+            // Open the reparse point itself instead of following a substituted
+            // symlink/junction between metadata validation and open.
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(0x0020_0000);
+        }
+        let mut file = options.open(path).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Station History archive open failed: {error}"),
+            )
+        })?;
+        let opened_metadata = file.metadata()?;
+        if !opened_metadata.is_file() || opened_metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station History archive handle is not a regular file",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let metadata = file.metadata()?;
+            if metadata.uid() != unsafe { libc::geteuid() } {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station History archive must be owned by the AVIC service account",
+                ));
+            }
+            if metadata.mode() & 0o077 != 0 {
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+        }
+        file.lock_exclusive().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Station History archive lock failed: {error}"),
+            )
+        })?;
+        let mut file_bytes = file.metadata()?.len();
+        if file_bytes > STATION_HISTORY_MAX_FILE_BYTES {
+            let _ = FileExt::unlock(&file);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Station History archive is too large",
+            ));
+        }
+        let mut contents = String::new();
+        file.seek(SeekFrom::Start(0))?;
+        file.read_to_string(&mut contents)?;
+        // A crash may leave only the final JSONL record incomplete. Preserve
+        // every newline-terminated, checksum-verified record and truncate only
+        // that unterminated tail; a malformed complete line remains fail-closed.
+        if !contents.is_empty() && !contents.ends_with('\n') {
+            let valid_len = contents.rfind('\n').map_or(0, |index| index + 1);
+            file.set_len(valid_len as u64)?;
+            file.sync_all()?;
+            file_bytes = valid_len as u64;
+            contents.truncate(valid_len);
+        }
+        let mut last_sample = None;
+        let mut last_publication_event_id = 0;
+        for (index, line) in contents.lines().enumerate() {
+            let envelope: StationHistorySampleEnvelope =
+                serde_json::from_str(line).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("corrupt Station History line {}", index + 1),
+                    )
+                })?;
+            let encoded = serde_json::to_vec(&envelope.record).map_err(io::Error::other)?;
+            let digest = Sha256::digest(encoded);
+            let expected = digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            if expected != envelope.sha256 {
+                let _ = FileExt::unlock(&file);
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History checksum mismatch",
+                ));
+            }
+            let record = &envelope.record;
+            if (
+                record.project_id.as_str(),
+                record.application_id.as_str(),
+                record.station_id.as_str(),
+                record.history_id.as_str(),
+                record.point_id.as_str(),
+            ) != (
+                identity.0.as_str(),
+                identity.1.as_str(),
+                identity.2.as_str(),
+                identity.3.as_str(),
+                identity.4.as_str(),
+            ) {
+                let _ = FileExt::unlock(&file);
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History archive identity mismatch",
+                ));
+            }
+            last_sample = Some((record.station_generation, record.point_sequence));
+            if record.publication_event_id == 0 {
+                // Pre-WAL archives did not carry a Runtime event cursor. They
+                // remain readable, but no legacy record may follow a WAL record.
+                if last_publication_event_id != 0 {
+                    let _ = FileExt::unlock(&file);
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "legacy Station History record follows a WAL cursor",
+                    ));
+                }
+            } else {
+                if record.publication_event_id <= last_publication_event_id {
+                    let _ = FileExt::unlock(&file);
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Station History publication cursor is not monotonic",
+                    ));
+                }
+                last_publication_event_id = record.publication_event_id;
+            }
+        }
+        file.seek(SeekFrom::End(0))?;
+        Ok(Self {
+            file,
+            identity,
+            last_sample,
+            last_publication_event_id,
+            file_bytes,
+        })
+    }
+
+    fn last_publication_event_id(&self) -> u64 {
+        self.last_publication_event_id
+    }
+
+    fn append(&mut self, record: StationHistorySampleRecord) -> io::Result<bool> {
+        if (
+            record.project_id.as_str(),
+            record.application_id.as_str(),
+            record.station_id.as_str(),
+            record.history_id.as_str(),
+            record.point_id.as_str(),
+        ) != (
+            self.identity.0.as_str(),
+            self.identity.1.as_str(),
+            self.identity.2.as_str(),
+            self.identity.3.as_str(),
+            self.identity.4.as_str(),
+        ) || record.station_generation == 0
+            || record.point_generation != record.station_generation
+            || record.point_sequence == 0
+            || record.publication_event_id == 0
+            || record.publication_event_id <= self.last_publication_event_id
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Station History sample identity",
+            ));
+        }
+        if let Some((generation, sequence)) = self.last_sample {
+            if record.station_generation < generation
+                || (record.station_generation == generation && record.point_sequence < sequence)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History Point sequence moved backwards",
+                ));
+            }
+        }
+        // Equal Point sequences can still be distinct accepted Runtime
+        // publications. Persist their event cursor instead of silently
+        // advancing the collector past a cursor that the archive cannot recover.
+        let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
+        if bytes.len() > STATION_HISTORY_MAX_RECORD_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Station History sample is too large",
+            ));
+        }
+        let digest = Sha256::digest(&bytes);
+        let envelope = StationHistorySampleEnvelope {
+            record: record.clone(),
+            sha256: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
+        };
+        let mut line = serde_json::to_vec(&envelope).map_err(io::Error::other)?;
+        line.push(b'\n');
+        let next_size = self
+            .file_bytes
+            .checked_add(line.len() as u64)
+            .ok_or_else(|| io::Error::other("Station History archive size overflow"))?;
+        if next_size > STATION_HISTORY_MAX_FILE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "Station History archive limit reached",
+            ));
+        }
+        // Do not use append-only access: Windows must retain permission to
+        // truncate a torn final record during recovery. The exclusive file lock
+        // serializes writers, so seeking to EOF preserves append semantics.
+        self.file.seek(SeekFrom::End(0))?;
+        self.file.write_all(&line)?;
+        self.file.sync_all()?;
+        self.file_bytes = next_size;
+        self.last_sample = Some((record.station_generation, record.point_sequence));
+        self.last_publication_event_id = record.publication_event_id;
+        Ok(true)
+    }
+}
+
+fn station_history_archive_path(
+    root: &std::path::Path,
+    key: &RuntimeStationKey,
+    history_id: &str,
+) -> PathBuf {
+    root.join("station-history").join(format!(
+        "{}-{}-{}-{}.points.jsonl",
+        history_archive_component(&key.project_id),
+        history_archive_component(&key.application_id),
+        history_archive_component(&key.station_id),
+        history_archive_component(history_id),
+    ))
+}
+
+async fn retire_station_history_consumer(
+    state: &ApiState,
+    key: &RuntimeStationKey,
+    history_id: &str,
+) {
+    let Ok(Some(runtime_entry)) = state.runtimes.get(key) else {
+        return;
+    };
+    let client = runtime_entry.client.clone();
+    let consumer_id = format!("station-history:{history_id}");
+    let _ = task::spawn_blocking(move || {
+        client.unregister_point_publication_consumer(consumer_id, Duration::from_secs(2))
+    })
+    .await;
+}
+
+fn start_station_history_collector(
+    state: ApiState,
+    store: TransactionalEngineeringStore,
+    key: RuntimeStationKey,
+    history_id: String,
+    archive_path: PathBuf,
+) {
+    let collector_key = (key.clone(), history_id.clone());
+    if let Ok(mut active) = state.history_collectors.lock() {
+        if !active.insert(collector_key.clone()) {
+            return;
+        }
+    } else {
+        return;
+    }
+    let active_collectors = state.history_collectors.clone();
+    tokio::spawn(async move {
+        let mut writer: Option<StationHistorySampleWriter> = None;
+        // The archive stores the last successfully synced Runtime event ID.
+        // Recover it before reading the WAL so an API restart resumes after the
+        // last durable sample rather than replaying the entire Station history.
+        let mut event_cursor = 0u64;
+        loop {
+            let station_id = key.station_id.clone();
+            let load_store = store.clone();
+            let manager =
+                task::spawn_blocking(move || load_store.load_station_history_manager(&station_id))
+                    .await;
+            let manager = match manager {
+                Ok(Ok(manager)) => manager,
+                _ => {
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                    continue;
+                }
+            };
+            let Some(descriptor) = manager.histories().get(&history_id).cloned() else {
+                retire_station_history_consumer(&state, &key, &history_id).await;
+                break;
+            };
+            if !descriptor.enabled || descriptor.generation != manager.generation {
+                retire_station_history_consumer(&state, &key, &history_id).await;
+                break;
+            }
+
+            let runtime_entry = state.runtimes.get(&key).ok().flatten();
+            let Some(runtime_entry) = runtime_entry else {
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                continue;
+            };
+            if runtime_entry
+                .expected_generation
+                .is_some_and(|generation| generation != descriptor.generation)
+            {
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                continue;
+            }
+            if writer.is_none() {
+                let identity = (
+                    key.project_id.clone(),
+                    key.application_id.clone(),
+                    key.station_id.clone(),
+                    history_id.clone(),
+                    descriptor.point_id.clone(),
+                );
+                match StationHistorySampleWriter::open(&archive_path, identity) {
+                    Ok(opened) => {
+                        event_cursor = event_cursor.max(opened.last_publication_event_id());
+                        writer = Some(opened);
+                    }
+                    Err(_) => {
+                        time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                        continue;
+                    }
+                }
+            }
+            let client = runtime_entry.client.clone();
+            let consumer_id = format!("station-history:{history_id}");
+            let register_client = client.clone();
+            let register_consumer_id = consumer_id.clone();
+            let archive_cursor = event_cursor;
+            let registered = task::spawn_blocking(move || {
+                register_client.register_point_publication_consumer(
+                    register_consumer_id,
+                    archive_cursor,
+                    Duration::from_secs(2),
+                )
+            })
+            .await;
+            let registered_cursor = match registered {
+                Ok(Ok(cursor)) if cursor <= event_cursor => cursor,
+                // An acknowledgement ahead of the durable archive would skip
+                // samples. Stop and require explicit reconciliation.
+                Ok(Ok(_)) => break,
+                _ => {
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                    continue;
+                }
+            };
+            if registered_cursor < event_cursor {
+                let ack_client = client.clone();
+                let ack_consumer_id = consumer_id.clone();
+                let ack_result = task::spawn_blocking(move || {
+                    ack_client.acknowledge_point_publications(
+                        ack_consumer_id,
+                        event_cursor,
+                        Duration::from_secs(2),
+                    )
+                })
+                .await;
+                if !matches!(ack_result, Ok(Ok(()))) {
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                    continue;
+                }
+            }
+            let publications = task::spawn_blocking(move || {
+                client.point_publications_since(event_cursor, 4096, Duration::from_secs(2))
+            })
+            .await;
+            let events = match publications {
+                Ok(Ok(events)) => events,
+                Ok(Err(StationDataPlaneError::PublicationCursorExpired)) => {
+                    // Never silently jump over lost publications. Stop this collector;
+                    // the caller must reconcile the Station History stream explicitly.
+                    break;
+                }
+                _ => {
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                    continue;
+                }
+            };
+            if events.is_empty() {
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                continue;
+            }
+            let mut processed_cursor = event_cursor;
+            let mut batch_complete = true;
+            for event in events {
+                if event.point_id != descriptor.point_id {
+                    processed_cursor = event.event_id;
+                    continue;
+                }
+                let point = event.point;
+                if point.generation != descriptor.generation || point.sequence == 0 {
+                    processed_cursor = event.event_id;
+                    continue;
+                }
+                let quality = match point.quality {
+                    PointQuality::Good => "good",
+                    PointQuality::Uncertain => "uncertain",
+                    PointQuality::Bad => "bad",
+                    PointQuality::CommLost => "comm_lost",
+                };
+                let record = StationHistorySampleRecord {
+                    project_id: key.project_id.clone(),
+                    application_id: key.application_id.clone(),
+                    station_id: key.station_id.clone(),
+                    history_id: history_id.clone(),
+                    point_id: descriptor.point_id.clone(),
+                    station_generation: descriptor.generation,
+                    point_generation: point.generation,
+                    point_sequence: point.sequence,
+                    publication_event_id: event.event_id,
+                    quality: quality.to_owned(),
+                    value: point.value,
+                    source_timestamp_ns: point.source_timestamp_ns,
+                    receive_timestamp_ns: point.receive_timestamp_ns,
+                    server_timestamp_ns: point.server_timestamp_ns,
+                    source_id: point.source_id,
+                    status_flags: point.status_flags,
+                };
+                if writer
+                    .as_mut()
+                    .is_some_and(|archive| archive.append(record).is_err())
+                {
+                    writer = None;
+                    batch_complete = false;
+                    break;
+                }
+                processed_cursor = event.event_id;
+            }
+            if batch_complete {
+                if processed_cursor > event_cursor {
+                    let ack_client = runtime_entry.client.clone();
+                    let ack_consumer_id = consumer_id.clone();
+                    let ack_result = task::spawn_blocking(move || {
+                        ack_client.acknowledge_point_publications(
+                            ack_consumer_id,
+                            processed_cursor,
+                            Duration::from_secs(2),
+                        )
+                    })
+                    .await;
+                    if !matches!(ack_result, Ok(Ok(()))) {
+                        time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                        continue;
+                    }
+                }
+                event_cursor = processed_cursor;
+            } else {
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+            }
+        }
+        if let Ok(mut active) = active_collectors.lock() {
+            active.remove(&collector_key);
+        }
+    });
+}
+
+fn start_station_history_recovery_service(state: ApiState, store: TransactionalEngineeringStore) {
+    tokio::spawn(async move {
+        loop {
+            let keys = state.runtimes.keys().unwrap_or_default();
+            for key in keys {
+                let station_id = key.station_id.clone();
+                let load_store = store.clone();
+                let manager = task::spawn_blocking(move || {
+                    load_store.load_station_history_manager(&station_id)
+                })
+                .await;
+                let Ok(Ok(manager)) = manager else {
+                    continue;
+                };
+
+                // The Station History manager is authoritative for consumer
+                // lifetime. Retire durable ACK registrations for histories
+                // that were disabled or deleted while the API was offline.
+                if let Ok(Some(runtime_entry)) = state.runtimes.get(&key) {
+                    let enabled_consumers: BTreeSet<String> = manager
+                        .histories()
+                        .values()
+                        .filter(|item| item.enabled && item.generation == manager.generation)
+                        .map(|item| format!("station-history:{}", item.history_id))
+                        .collect();
+                    let list_client = runtime_entry.client.clone();
+                    let consumers = task::spawn_blocking(move || {
+                        list_client.point_publication_consumers(Duration::from_secs(2))
+                    })
+                    .await;
+                    if let Ok(Ok(consumers)) = consumers {
+                        for (consumer_id, _) in consumers {
+                            if consumer_id.starts_with("station-history:")
+                                && !enabled_consumers.contains(&consumer_id)
+                            {
+                                let unregister_client = runtime_entry.client.clone();
+                                let _ = task::spawn_blocking(move || {
+                                    unregister_client.unregister_point_publication_consumer(
+                                        consumer_id,
+                                        Duration::from_secs(2),
+                                    )
+                                })
+                                .await;
+                            }
+                        }
+                    }
+                }
+
+                for descriptor in manager
+                    .histories()
+                    .values()
+                    .filter(|item| item.enabled && item.generation == manager.generation)
+                {
+                    let path = station_history_archive_path(
+                        store.root_dir(),
+                        &key,
+                        &descriptor.history_id,
+                    );
+                    start_station_history_collector(
+                        state.clone(),
+                        store.clone(),
+                        key.clone(),
+                        descriptor.history_id.clone(),
+                        path,
+                    );
+                }
+            }
+            time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+}
+
+async fn create_station_history(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+    Json(request): Json<CreateStationHistoryCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &request.history_id,
+        &request.point_id,
+    ] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(HISTORY_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    for value in [
+        &request.transaction_id,
+        &request.expected_parent_transaction,
+    ] {
+        if value.trim().is_empty()
+            || value.len() > 128
+            || value.bytes().any(|byte| byte.is_ascii_control())
+        {
+            return Err(ApiError::BadRequest(
+                "Invalid Station History transaction identity",
+            ));
+        }
+    }
+
+    let store = command.store.clone();
+    let collector_store = command.store.clone();
+    let registry = command.registry.clone();
+    let transaction_id = request.transaction_id;
+    let expected_parent = request.expected_parent_transaction;
+    let history_id = request.history_id;
+    let point_id = request.point_id;
+    let station = station_id.clone();
+    let task = task::spawn_blocking(move || {
+        let (manifest, descriptor) = store
+            .create_station_history(
+                &transaction_id,
+                &expected_parent,
+                &station,
+                &history_id,
+                &point_id,
+                &registry,
+            )
+            .map_err(|_| ApiError::Conflict)?;
+        Ok::<_, ApiError>((manifest.transaction_id, descriptor))
+    });
+
+    match time::timeout(Duration::from_secs(10), task).await {
+        Ok(Ok(Ok((generation, descriptor)))) => {
+            let key = RuntimeStationKey {
+                project_id: project_id.clone(),
+                application_id: application_id.clone(),
+                station_id: station_id.clone(),
+            };
+            let archive_path = station_history_archive_path(
+                collector_store.root_dir(),
+                &key,
+                &descriptor.history_id,
+            );
+            start_station_history_collector(
+                state,
+                collector_store,
+                key,
+                descriptor.history_id.clone(),
+                archive_path,
+            );
+            Ok(Json(serde_json::json!({
+                "project_id": project_id,
+                "application_id": application_id,
+                "station_id": station_id,
+                "history": descriptor,
+                "transaction_id": generation,
+                "persisted": true,
+                "runtime_collection": "scheduled"
+            })))
+        }
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn read_station_history_samples(
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, history_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Query(query): Query<StationHistoryRecordsQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &history_id] {
+        validate_id(id)?;
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if !principal.scopes.contains(RUNTIME_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let limit = query.limit.unwrap_or(500);
+    if limit == 0 || limit > 10_000 {
+        return Err(ApiError::BadRequest(
+            "Station History limit must be 1..=10000",
+        ));
+    }
+    let key = RuntimeStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let path = station_history_archive_path(command.store.root_dir(), &key, &history_id);
+    let identity = (
+        project_id.clone(),
+        application_id.clone(),
+        station_id.clone(),
+        history_id.clone(),
+    );
+    let task = task::spawn_blocking(move || read_station_history_archive(&path, &identity, limit));
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(Ok(records))) => {
+            let count = records.len();
+            Ok(Json(serde_json::json!({
+                "project_id": project_id,
+                "application_id": application_id,
+                "station_id": station_id,
+                "history_id": history_id,
+                "records": records,
+                "count": count
+            })))
+        }
+        Ok(Ok(Err(_))) => Err(ApiError::Unavailable),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+fn read_station_history_archive(
+    path: &std::path::Path,
+    identity: &(String, String, String, String),
+    limit: usize,
+) -> io::Result<Vec<StationHistorySampleRecord>> {
+    let mut file = match OpenOptions::new().read(true).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    file.lock_shared()?;
+    let result = (|| {
+        let size = file.metadata()?.len();
+        if size > STATION_HISTORY_MAX_FILE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Station History archive is too large",
+            ));
+        }
+        let mut contents = String::new();
+        file.read_to_string(&mut contents)?;
+        let mut records = Vec::new();
+        for (index, line) in contents.lines().enumerate() {
+            let envelope: StationHistorySampleEnvelope =
+                serde_json::from_str(line).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("corrupt Station History line {}", index + 1),
+                    )
+                })?;
+            let encoded = serde_json::to_vec(&envelope.record).map_err(io::Error::other)?;
+            let digest = Sha256::digest(encoded);
+            let expected = digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            if expected != envelope.sha256 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History checksum mismatch",
+                ));
+            }
+            if (
+                envelope.record.project_id.as_str(),
+                envelope.record.application_id.as_str(),
+                envelope.record.station_id.as_str(),
+                envelope.record.history_id.as_str(),
+            ) != (
+                identity.0.as_str(),
+                identity.1.as_str(),
+                identity.2.as_str(),
+                identity.3.as_str(),
+            ) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History identity mismatch",
+                ));
+            }
+            records.push(envelope.record);
+        }
+        records.reverse();
+        records.truncate(limit);
+        Ok(records)
+    })();
+    let unlock = FileExt::unlock(&file);
+    match (result, unlock) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(records), Ok(())) => Ok(records),
     }
 }
 
@@ -3738,6 +6476,448 @@ async fn check_bacnet_priority_array(
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+/// Validate the typed BACnet Present_Value command envelope before it crosses
+/// the authenticated Host Control boundary. BACnet Enumerated is a general
+/// application tag, but Multi-State Present_Value is constrained by the
+/// object's Number_Of_States and is one-based; zero is not a valid state.
+fn valid_bacnet_point_write_value(object_type: u32, envelope: &serde_json::Value) -> bool {
+    let Some(fields) = envelope.as_object() else {
+        return false;
+    };
+    if fields.len() != 2 {
+        return false;
+    }
+    let kind = envelope.get("kind").and_then(serde_json::Value::as_str);
+    let Some(value) = envelope.get("value") else {
+        return false;
+    };
+    let relinquish = kind == Some("null") && value.is_null();
+    match object_type {
+        1 | 2 => {
+            relinquish
+                || (kind == Some("real")
+                    && value
+                        .as_f64()
+                        .is_some_and(|number| number.is_finite() && (number as f32).is_finite()))
+        }
+        4 | 5 => relinquish || (kind == Some("boolean") && value.is_boolean()),
+        14 | 19 => {
+            relinquish
+                || (kind == Some("enumerated") && value.as_u64().is_some_and(|number| number > 0))
+        }
+        _ => false,
+    }
+}
+
+async fn write_bacnet_point(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetPointWriteCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id] {
+        validate_id(id)?;
+    }
+    validate_id(&request.point_id)?;
+    if request.device_instance > 4_194_302
+        || request.object_instance > 4_194_302
+        || !matches!(request.object_type, 1 | 2 | 4 | 5 | 14 | 19)
+        || !(1..=16).contains(&request.priority)
+    {
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet command target or priority",
+        ));
+    }
+    if !valid_bacnet_point_write_value(request.object_type, &request.value) {
+        return Err(ApiError::BadRequest(
+            "BACnet write value does not match the remote object type",
+        ));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_write_point_at(&supervisor_entry.installation_id, &project_id, &station_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client.clone();
+    let installation_id = supervisor_entry.installation_id.clone();
+    let request_id = next_supervisor_request_id();
+    let session_token = principal
+        .session_token
+        .clone()
+        .ok_or(ApiError::Unauthorized)?;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "WriteProperty is available only for BACnet/IP drivers",
+            ));
+        }
+        request_supervisor_bacnet_point_command(
+            client,
+            installation_id,
+            project_id,
+            station_id,
+            driver_id,
+            request_id,
+            "write_bacnet_point",
+            serde_json::json!({
+                "session_token": session_token,
+                "point_id": request.point_id,
+                "device_instance": request.device_instance,
+                "object_type": request.object_type,
+                "object_instance": request.object_instance,
+                "property_id": 85,
+                "array_index": u32::MAX,
+                "priority": request.priority,
+                "value": request.value,
+                "timeout_ms": 10000
+            }),
+        )
+    });
+    match time::timeout(Duration::from_secs(25), task).await {
+        Ok(Ok(Ok(result))) => {
+            let payload = result.get("result").ok_or(ApiError::Unavailable)?;
+            if payload
+                .get("acknowledged")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+                || payload.get("readback").is_none()
+                || payload
+                    .get("telemetry_delivery")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("ingress_admitted")
+            {
+                return Err(ApiError::Unavailable);
+            }
+            Ok(Json(result))
+        }
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+fn bacnet_lease_session(
+    principal: &EngineeringPrincipal,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+) -> Result<String, ApiError> {
+    if !principal.can_write_point_at(installation_id, project_id, station_id) {
+        return Err(ApiError::Forbidden);
+    }
+    principal
+        .session_token
+        .clone()
+        .ok_or(ApiError::Unauthorized)
+}
+
+struct SupervisorBacnetLeaseScope {
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: Option<String>,
+}
+
+fn request_supervisor_bacnet_lease_operation(
+    client: Arc<dyn HostControlRequestClient>,
+    scope: SupervisorBacnetLeaseScope,
+    request_id: String,
+    operation: &'static str,
+    mut command_payload: serde_json::Value,
+) -> Result<serde_json::Value, ApiError> {
+    let SupervisorBacnetLeaseScope {
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+    } = scope;
+    let payload = command_payload.as_object_mut().ok_or(ApiError::Internal)?;
+    payload.insert("installation_id".into(), installation_id.into());
+    payload.insert("project_id".into(), project_id.into());
+    payload.insert("station_id".into(), station_id.into());
+    if let Some(driver_id) = driver_instance_id {
+        payload.insert("driver_instance_id".into(), driver_id.into());
+    }
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": operation,
+        "payload": command_payload
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(17))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response
+            .get("request_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(request_id.as_str())
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    response.get("result").cloned().ok_or(ApiError::Unavailable)
+}
+
+async fn grant_bacnet_command_lease(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetCommandLeaseGrant>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id] {
+        validate_id(id)?;
+    }
+    if request.point_ids.is_empty()
+        || request.point_ids.len() > 128
+        || request.point_ids.iter().any(|id| validate_id(id).is_err())
+        || request.allowed_priorities.is_empty()
+        || request.allowed_priorities.len() > 16
+        || request
+            .allowed_priorities
+            .iter()
+            .any(|p| !(1..=16).contains(p))
+        || request
+            .allowed_priorities
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .len()
+            != request.allowed_priorities.len()
+        || !(1_000..=300_000).contains(&request.duration_ms)
+    {
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet command lease scope or duration",
+        ));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
+    // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
+    let session_token =
+        bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let client = entry.client.clone();
+    let installation_id = entry.installation_id.clone();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Command leases are available only for BACnet drivers",
+            ));
+        }
+        request_supervisor_bacnet_lease_operation(
+            client,
+            SupervisorBacnetLeaseScope {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: Some(driver_id),
+            },
+            request_id,
+            "grant_bacnet_command_lease",
+            serde_json::json!({"session_token":session_token,"point_ids":request.point_ids,
+                "allowed_priorities":request.allowed_priorities,"duration_ms":request.duration_ms}),
+        )
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(value))) => Ok(Json(value)),
+        Ok(Ok(Err(error))) => Err(error),
+        _ => Err(ApiError::Unavailable),
+    }
+}
+
+async fn renew_bacnet_command_lease(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetCommandLeaseRenew>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+        &request.lease_id,
+        &request.point_id,
+    ] {
+        validate_id(id)?;
+    }
+    if !(1_000..=300_000).contains(&request.duration_ms) {
+        return Err(ApiError::BadRequest("Invalid BACnet lease duration"));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
+    // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
+    let session_token =
+        bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let client = entry.client.clone();
+    let installation_id = entry.installation_id.clone();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Command leases are available only for BACnet drivers",
+            ));
+        }
+        request_supervisor_bacnet_lease_operation(
+            client,
+            SupervisorBacnetLeaseScope {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: Some(driver_id),
+            },
+            request_id,
+            "renew_bacnet_command_lease",
+            serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,
+                "point_id":request.point_id,"duration_ms":request.duration_ms}),
+        )
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(value))) => Ok(Json(value)),
+        Ok(Ok(Err(error))) => Err(error),
+        _ => Err(ApiError::Unavailable),
+    }
+}
+
+async fn revoke_bacnet_command_lease(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetCommandLeaseRevoke>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+        &request.lease_id,
+        &request.point_id,
+    ] {
+        validate_id(id)?;
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
+    // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
+    let session_token =
+        bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let client = entry.client.clone();
+    let installation_id = entry.installation_id.clone();
+    let request_id = next_supervisor_request_id();
+    let value = task::spawn_blocking(move || {
+        request_supervisor_bacnet_lease_operation(
+            client,
+            SupervisorBacnetLeaseScope {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id: None,
+            },
+            request_id,
+            "revoke_bacnet_command_lease",
+            serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,"point_id":request.point_id}),
+        )
+    });
+    match time::timeout(Duration::from_secs(20), value).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        _ => Err(ApiError::Unavailable),
     }
 }
 
@@ -4515,6 +7695,175 @@ fn request_supervisor_bacnet_point_command_with_timeout(
     }))
 }
 
+fn request_supervisor_station_point_snapshot(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    point_ids: Vec<String>,
+) -> Result<(u64, &'static str, Vec<RuntimePointDto>), ApiError> {
+    // Keep the entire multi-page read inside the API's bounded read window.
+    // Per-page timeouts alone allowed a large tree to outlive the caller timeout.
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let mut combined: Option<(u64, &'static str, Vec<RuntimePointDto>)> = None;
+    for page in point_ids.chunks(128) {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(ApiError::Unavailable);
+        }
+        let request_timeout = remaining.min(Duration::from_secs(3));
+        let request_id = next_supervisor_request_id();
+        let body = serde_json::to_vec(&serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": request_id,
+            "operation": "station_point_snapshot_page",
+            "payload": {
+                "station_id": station_id,
+                "point_ids": page,
+            }
+        }))
+        .map_err(|_| ApiError::Internal)?;
+        let response = client
+            .request(body, request_timeout)
+            .map_err(|_| ApiError::Unavailable)?;
+        let response: serde_json::Value =
+            serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+        if response.get("contract").and_then(serde_json::Value::as_str)
+            != Some(HOST_CONTROL_CONTRACT)
+            || response.get("version").and_then(serde_json::Value::as_u64)
+                != Some(HOST_CONTROL_MUTATION_VERSION)
+            || response
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                != Some(request_id.as_str())
+            || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+        {
+            return Err(ApiError::Unavailable);
+        }
+        let result = response
+            .get("result")
+            .and_then(serde_json::Value::as_object)
+            .ok_or(ApiError::Unavailable)?;
+        if result.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id) {
+            return Err(ApiError::Unavailable);
+        }
+        if let Some(identity) = result
+            .get("deployment_identity")
+            .filter(|value| !value.is_null())
+        {
+            if identity
+                .get("installation_id")
+                .and_then(serde_json::Value::as_str)
+                != Some(installation_id)
+                || identity
+                    .get("project_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(project_id)
+                || identity
+                    .get("station_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(station_id)
+                || identity
+                    .get("generation")
+                    .and_then(serde_json::Value::as_u64)
+                    != result.get("generation").and_then(serde_json::Value::as_u64)
+            {
+                return Err(ApiError::Unavailable);
+            }
+        }
+        let generation = result
+            .get("generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or(ApiError::Unavailable)?;
+        let runtime_state = match result
+            .get("runtime_state")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("prepared") => "prepared",
+            Some("running") => "running",
+            Some("stopped") => "stopped",
+            Some("faulted") => "faulted",
+            _ => return Err(ApiError::Unavailable),
+        };
+        let values = result
+            .get("points")
+            .and_then(serde_json::Value::as_array)
+            .filter(|values| values.len() == page.len())
+            .ok_or(ApiError::Unavailable)?;
+        let mut expected: BTreeSet<&str> = page.iter().map(String::as_str).collect();
+        let mut points = Vec::with_capacity(values.len());
+        for entry in values {
+            let point_id = entry
+                .get("point_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| expected.remove(*value))
+                .ok_or(ApiError::Unavailable)?
+                .to_owned();
+            let value = match entry.get("value") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(value) => {
+                    let quality = match value.get("quality").and_then(serde_json::Value::as_str) {
+                        Some("Good") | Some("good") => "good",
+                        Some("Uncertain") | Some("uncertain") => "uncertain",
+                        Some("Bad") | Some("bad") => "bad",
+                        Some("CommLost") | Some("comm_lost") => "comm_lost",
+                        _ => return Err(ApiError::Unavailable),
+                    };
+                    let read_u64 = |key: &str| {
+                        value
+                            .get(key)
+                            .and_then(serde_json::Value::as_u64)
+                            .ok_or(ApiError::Unavailable)
+                    };
+                    let source_id = value
+                        .get("source_id")
+                        .and_then(serde_json::Value::as_str)
+                        .ok_or(ApiError::Unavailable)?;
+                    let point_generation = read_u64("generation")?;
+                    if point_generation != generation {
+                        return Err(ApiError::Unavailable);
+                    }
+                    Some(RuntimePointValueDto {
+                        value: value.get("value").cloned().ok_or(ApiError::Unavailable)?,
+                        quality,
+                        source_timestamp_ns: match value.get("source_timestamp_ns") {
+                            None | Some(serde_json::Value::Null) => None,
+                            Some(timestamp) => {
+                                Some(timestamp.as_u64().ok_or(ApiError::Unavailable)?)
+                            }
+                        },
+                        receive_timestamp_ns: read_u64("receive_timestamp_ns")?,
+                        server_timestamp_ns: read_u64("server_timestamp_ns")?,
+                        source_id: source_id.to_owned(),
+                        generation: point_generation,
+                        sequence: read_u64("sequence")?,
+                        status_flags: u32::try_from(read_u64("status_flags")?)
+                            .map_err(|_| ApiError::Unavailable)?,
+                        schema_version: u16::try_from(read_u64("schema_version")?)
+                            .map_err(|_| ApiError::Unavailable)?,
+                    })
+                }
+            };
+            points.push(RuntimePointDto { point_id, value });
+        }
+        if !expected.is_empty() {
+            return Err(ApiError::Unavailable);
+        }
+        match combined.as_mut() {
+            None => combined = Some((generation, runtime_state, points)),
+            Some((prior_generation, prior_state, prior_points)) => {
+                if *prior_generation != generation || *prior_state != runtime_state {
+                    return Err(ApiError::Conflict);
+                }
+                prior_points.extend(points);
+            }
+        }
+    }
+    combined.ok_or(ApiError::Unavailable)
+}
+
 fn request_supervisor_discovery(
     request: SupervisorDiscoveryRequest,
 ) -> Result<(String, u64, Vec<DiscoveryObservation>), ApiError> {
@@ -4696,6 +8045,73 @@ async fn runtime_points(
             points: Vec::new(),
         }));
     }
+    let supervisor_key = SupervisorStationKey {
+        project_id: key.project_id.clone(),
+        application_id: key.application_id.clone(),
+        station_id: key.station_id.clone(),
+    };
+    if let Some(supervisor) = state
+        .supervisors
+        .get(&supervisor_key)
+        .map_err(|_| ApiError::Unavailable)?
+    {
+        let permit = state
+            .read_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::Unavailable)?;
+        let station_id_for_request = key.station_id.clone();
+        let project_id_for_request = key.project_id.clone();
+        let installation_id_for_request = supervisor.installation_id.clone();
+        let supervisor_client = supervisor.client;
+        let task = task::spawn_blocking(move || {
+            let _permit = permit;
+            request_supervisor_station_point_snapshot(
+                supervisor_client,
+                &installation_id_for_request,
+                &project_id_for_request,
+                &station_id_for_request,
+                point_ids,
+            )
+        });
+        let (generation, runtime_state, points) = match time::timeout(READ_TIMEOUT, task).await {
+            Ok(Ok(result)) => result?,
+            Ok(Err(_join_error)) => return Err(ApiError::Internal),
+            Err(_elapsed) => return Err(ApiError::Unavailable),
+        };
+        let tree = state.tree.clone();
+        let current_catalog = run_read(state.clone(), {
+            let tree = tree.clone();
+            let project_id = key.project_id.clone();
+            let application_id = key.application_id.clone();
+            let station_id = key.station_id.clone();
+            move || {
+                tree.station_point_catalog(&project_id, &application_id, &station_id)
+                    .and_then(|catalog| {
+                        catalog.ok_or_else(|| {
+                            EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                                "station/{}/{}",
+                                application_id, station_id
+                            )))
+                        })
+                    })
+            }
+        })
+        .await?;
+        if current_catalog.application_revision != application_revision
+            || current_catalog.station_revision != station_revision
+        {
+            return Err(ApiError::Conflict);
+        }
+        return Ok(Json(RuntimePointSnapshotDto {
+            station_id: key.station_id,
+            application_revision,
+            station_revision,
+            generation: Some(generation),
+            runtime_state,
+            points,
+        }));
+    }
     let runtime = state
         .runtimes
         .get(&key)
@@ -4820,6 +8236,65 @@ async fn runtime_points(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FakeStopDriverHostClient;
+
+    impl HostControlRequestClient for FakeStopDriverHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if request.get("operation").and_then(serde_json::Value::as_str)
+                != Some("stop_driver_instance")
+                || request
+                    .pointer("/payload/driver_instance_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("driver-bacnet")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected Supervisor Stop request",
+                ));
+            }
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "state": "stopped",
+                    "worker_id": "worker-bacnet"
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
+    }
+
+    #[test]
+    fn bacnet_stop_request_is_fenced_through_supervisor_and_requires_stopped_ack() {
+        let result = request_supervisor_stop_driver_instance(
+            Arc::new(FakeStopDriverHostClient),
+            "install-a",
+            "project-a",
+            "station-a",
+            "driver-bacnet",
+            "request-stop-1",
+        )
+        .expect("Supervisor must confirm BACnet Worker Stop");
+
+        assert_eq!(
+            result.get("state").and_then(serde_json::Value::as_str),
+            Some("stopped")
+        );
+        assert_eq!(
+            result.get("worker_id").and_then(serde_json::Value::as_str),
+            Some("worker-bacnet")
+        );
+    }
+
     use avic_engineering_core::{
         engineering_tree_service::EngineeringTreeReadService,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
@@ -4839,8 +8314,278 @@ mod tests {
         station_runtime::StationRuntime,
     };
     use axum::{body::to_bytes, http::Request as HttpRequest};
+    use serde_json::json;
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
+
+    #[test]
+    fn station_file_read_requires_permission_and_exact_installation_project_station_grant() {
+        let principal = EngineeringPrincipal::new_scoped(
+            "engineer",
+            [STATION_FILE_READ_SCOPE.to_owned()],
+            ["installation-a".to_owned()],
+            Vec::<String>::new(),
+            [("project-a".to_owned(), "station-a".to_owned())],
+        );
+
+        assert!(principal.can_read_station_file_at("installation-a", "project-a", "station-a",));
+        assert!(!principal.can_read_station_file_at("installation-b", "project-a", "station-a",));
+        assert!(!principal.can_read_station_file_at("installation-a", "project-b", "station-a",));
+        assert!(!principal.can_read_station_file_at("installation-a", "project-a", "station-b",));
+
+        let without_permission = EngineeringPrincipal::new_scoped(
+            "engineer",
+            Vec::<String>::new(),
+            ["installation-a".to_owned()],
+            Vec::<String>::new(),
+            [("project-a".to_owned(), "station-a".to_owned())],
+        );
+        assert!(!without_permission.can_read_station_file_at(
+            "installation-a",
+            "project-a",
+            "station-a",
+        ));
+    }
+
+    #[test]
+    fn station_history_archive_recovers_publication_cursor_and_reads_legacy_records() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("history.jsonl");
+        let identity = (
+            "project".into(),
+            "application".into(),
+            "station".into(),
+            "history".into(),
+            "point".into(),
+        );
+        let legacy = StationHistorySampleRecord {
+            project_id: "project".into(),
+            application_id: "application".into(),
+            station_id: "station".into(),
+            history_id: "history".into(),
+            point_id: "point".into(),
+            station_generation: 1,
+            point_generation: 1,
+            point_sequence: 1,
+            publication_event_id: 0,
+            quality: "good".into(),
+            value: json!(21.5),
+            source_timestamp_ns: None,
+            receive_timestamp_ns: 10,
+            server_timestamp_ns: 11,
+            source_id: "test".into(),
+            status_flags: 0,
+        };
+        let encoded = serde_json::to_vec(&legacy).unwrap();
+        let digest = Sha256::digest(encoded);
+        let envelope = StationHistorySampleEnvelope {
+            record: legacy,
+            sha256: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
+        };
+        let mut bytes = serde_json::to_vec(&envelope).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(&path, bytes).unwrap();
+        {
+            let mut writer = StationHistorySampleWriter::open(&path, identity.clone()).unwrap();
+            assert_eq!(writer.last_publication_event_id(), 0);
+            let record = StationHistorySampleRecord {
+                project_id: "project".into(),
+                application_id: "application".into(),
+                station_id: "station".into(),
+                history_id: "history".into(),
+                point_id: "point".into(),
+                station_generation: 1,
+                point_generation: 1,
+                point_sequence: 2,
+                publication_event_id: 500,
+                quality: "good".into(),
+                value: json!(22.0),
+                source_timestamp_ns: None,
+                receive_timestamp_ns: 12,
+                server_timestamp_ns: 13,
+                source_id: "test".into(),
+                status_flags: 0,
+            };
+            assert!(writer.append(record).unwrap());
+            let repeated_sequence = StationHistorySampleRecord {
+                project_id: "project".into(),
+                application_id: "application".into(),
+                station_id: "station".into(),
+                history_id: "history".into(),
+                point_id: "point".into(),
+                station_generation: 1,
+                point_generation: 1,
+                point_sequence: 2,
+                publication_event_id: 501,
+                quality: "good".into(),
+                value: json!(22.0),
+                source_timestamp_ns: None,
+                receive_timestamp_ns: 14,
+                server_timestamp_ns: 15,
+                source_id: "test".into(),
+                status_flags: 0,
+            };
+            assert!(writer.append(repeated_sequence).unwrap());
+            assert_eq!(writer.last_publication_event_id(), 501);
+            // Append a simulated torn tail through the writer's already-open
+            // handle while it owns the exclusive archive lock. Release the lock
+            // explicitly before reopening the archive below (Windows keeps the
+            // byte-range lock until UnlockFileEx completes).
+            writer.file.write_all(b"{torn-tail").unwrap();
+            writer.file.sync_all().unwrap();
+            // Closing the owner handle releases its exclusive byte-range lock
+            // on both Windows and Unix. Explicit UnlockFileEx is not required
+            // and can fail with ERROR_ACCESS_DENIED on Windows append handles.
+            drop(writer);
+        }
+        let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
+        assert_eq!(writer.last_publication_event_id(), 501);
+        // Windows denies a second read while the exclusive writer handle is live.
+        drop(writer);
+        assert!(std::fs::read(&path).unwrap().ends_with(b"\n"));
+    }
+
+    #[test]
+    fn station_history_create_request_is_strict_and_station_scoped() {
+        let request: CreateStationHistoryCommand = serde_json::from_value(json!({
+            "transaction_id": "history-tx-2",
+            "expected_parent_transaction": "manifest-tx-1",
+            "history_id": "history.ahu01.supply_temp",
+            "point_id": "point.ahu01.supply_temp"
+        }))
+        .expect("Station History creation command");
+        assert_eq!(request.history_id, "history.ahu01.supply_temp");
+        assert_eq!(request.point_id, "point.ahu01.supply_temp");
+        assert!(
+            serde_json::from_value::<CreateStationHistoryCommand>(json!({
+                "transaction_id": "history-tx-2",
+                "expected_parent_transaction": "manifest-tx-1",
+                "history_id": "history.ahu01.supply_temp",
+                "point_id": "point.ahu01.supply_temp",
+                "station_id": "attacker-selected-station"
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn bacnet_niagara_writable_type_requires_verified_present_value_priority_array() {
+        use std::collections::BTreeSet;
+        let writable = BTreeSet::from([(1, 42), (4, 42), (14, 42)]);
+        let mut candidate = bacnet_import_candidate(None);
+        candidate.object_type = 1;
+        candidate.object_instance = 42;
+        candidate.niagara_type = "BNumericWritable".into();
+        assert!(bacnet_scalar_matches_niagara_proposal(
+            ScalarType::F32,
+            1,
+            85,
+            4,
+            Some("Real"),
+            "BNumericWritable",
+            None
+        ));
+        assert!(bacnet_import_candidate_is_writable(&candidate));
+        assert!(bacnet_import_write_type_is_verified(&candidate, &writable));
+        assert_eq!(
+            bacnet_import_point_access(&candidate, &writable),
+            PointAccess::ReadWrite
+        );
+        assert!(!bacnet_import_write_type_is_verified(
+            &candidate,
+            &BTreeSet::new()
+        ));
+        assert_eq!(
+            bacnet_import_point_access(&candidate, &BTreeSet::new()),
+            PointAccess::ReadOnly
+        );
+        candidate.niagara_type = "BNumericPoint".into();
+        assert!(!bacnet_import_candidate_is_writable(&candidate));
+        assert!(bacnet_import_write_type_is_verified(
+            &candidate,
+            &BTreeSet::new()
+        ));
+        assert_eq!(
+            bacnet_import_point_access(&candidate, &writable),
+            PointAccess::ReadOnly
+        );
+        // Writable scalar type must match the actual BACnet object write tag.
+        candidate.niagara_type = "BNumericWritable".into();
+        candidate.scalar = ScalarType::I32;
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.scalar = ScalarType::F32;
+        candidate.object_type = 4;
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+        assert_eq!(
+            bacnet_import_point_access(&candidate, &writable),
+            PointAccess::ReadOnly
+        );
+        candidate.niagara_type = "BBooleanWritable".into();
+        candidate.scalar = ScalarType::Bool;
+        candidate.object_type = 4;
+        assert!(bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.niagara_type = "BEnumWritable".into();
+        candidate.scalar = ScalarType::I32;
+        candidate.object_type = 14;
+        assert!(bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.property_id = 117;
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.property_id = 85;
+        candidate.array_index = Some(1);
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+    }
+
+    #[test]
+    fn bacnet_string_writable_is_rejected_until_character_string_write_path_exists() {
+        // BStringPoint remains a valid read-only engineering type. BStringWritable
+        // must not be accepted as ReadWrite while CommandValue, command-channel
+        // validation and the C worker only support numeric/boolean/enumerated writes.
+        assert!(!bacnet_scalar_matches_niagara_proposal(
+            ScalarType::String,
+            40,
+            85,
+            7,
+            Some("CharacterString"),
+            "BStringWritable",
+            None,
+        ));
+    }
+
+    #[test]
+    fn bacnet_priority_probe_grants_write_only_to_present_value_scalar_binding() {
+        use std::collections::BTreeSet;
+
+        let writable = BTreeSet::from([(1, 42)]);
+        let candidate = |property_id, array_index| BacnetPointImportCandidate {
+            id: "point".into(),
+            name: "Point".into(),
+            object_type: 1,
+            object_instance: 42,
+            property_id,
+            array_index,
+            niagara_type: "BNumericWritable".into(),
+            scalar: ScalarType::F32,
+            dimension: UnitDimension::Dimensionless,
+            unit_code: "none".into(),
+        };
+
+        assert_eq!(
+            bacnet_import_point_access(&candidate(85, None), &writable),
+            PointAccess::ReadWrite
+        );
+        assert_eq!(
+            bacnet_import_point_access(&candidate(85, Some(1)), &writable),
+            PointAccess::ReadOnly
+        );
+        assert_eq!(
+            bacnet_import_point_access(&candidate(117, None), &writable),
+            PointAccess::ReadOnly
+        );
+        assert_eq!(
+            bacnet_import_point_access(&candidate(85, None), &BTreeSet::new()),
+            PointAccess::ReadOnly
+        );
+    }
 
     fn bacnet_import_candidate(array_index: Option<u32>) -> BacnetPointImportCandidate {
         BacnetPointImportCandidate {
@@ -4923,6 +8668,76 @@ mod tests {
         );
     }
 
+    #[test]
+    fn bacnet_real_write_rejects_values_outside_finite_float32_wire_range() {
+        assert!(!valid_bacnet_point_write_value(
+            1,
+            &json!({"kind": "real", "value": f64::MAX})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            2,
+            &json!({"kind": "real", "value": f64::INFINITY})
+        ));
+        assert!(valid_bacnet_point_write_value(
+            1,
+            &json!({"kind": "real", "value": f64::from(f32::MAX)})
+        ));
+    }
+
+    #[test]
+    fn bacnet_multistate_present_value_rejects_zero_and_accepts_positive_states() {
+        for object_type in [14, 19] {
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": 0})
+            ));
+            assert!(valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": 3})
+            ));
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": -1})
+            ));
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": "0"})
+            ));
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "real", "value": 0.0})
+            ));
+        }
+    }
+
+    #[test]
+    fn bacnet_point_write_keeps_type_and_finite_value_validation() {
+        assert!(valid_bacnet_point_write_value(
+            1,
+            &json!({"kind": "real", "value": 0.0})
+        ));
+        assert!(valid_bacnet_point_write_value(
+            4,
+            &json!({"kind": "boolean", "value": false})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            19,
+            &json!({"kind": "enumerated", "value": 0})
+        ));
+        assert!(valid_bacnet_point_write_value(
+            19,
+            &json!({"kind": "enumerated", "value": 1})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            19,
+            &json!({"kind": "enumerated", "value": 1, "unexpected": true})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            99,
+            &json!({"kind": "enumerated", "value": 0})
+        ));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn bacnet_schedule_import_reads_and_commits_the_complete_schedule_to_station() {
@@ -4935,7 +8750,9 @@ mod tests {
                     station_id: "station-a".into(),
                 },
                 "host-a",
-                std::sync::Arc::new(FakeBacnetScheduleImportHostClient),
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient {
+                    include_calendar_reference: false,
+                }),
             )
             .unwrap();
         let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
@@ -4985,6 +8802,149 @@ mod tests {
         assert_eq!(schedule.exception_events.len(), 2);
         assert_eq!(schedule.exception_events[0]["array_index"], 1);
         assert_eq!(schedule.exception_events[1]["array_index"], 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bacnet_schedule_import_reads_calendar_date_list_and_commits_both_atomically() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient {
+                    include_calendar_reference: true,
+                }),
+            )
+            .unwrap();
+        let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "schedule-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let body = serde_json::json!({
+            "transaction_id": "generation-calendar-2",
+            "device_id": "device-simulator",
+            "schedule_id": "bacnet.schedule.1234.7",
+            "schedule_name": "Occupied Schedule",
+            "device_instance": 1234,
+            "object_instance": 7,
+            "calendars": [{
+                "calendar_id": "bacnet.calendar.1234.4",
+                "calendar_name": "Holiday Calendar",
+                "object_instance": 4,
+                "description": "Site holidays"
+            }]
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/schedules/import")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let response_json: serde_json::Value = serde_json::from_slice(&response_body).unwrap();
+        assert_eq!(
+            response_json["calendar_ids"],
+            serde_json::json!(["bacnet.calendar.1234.4"])
+        );
+
+        let registry = standard_logic_block_registry().unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let (generation, snapshot, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-calendar-2");
+        assert_eq!(actor, "schedule-engineer");
+        let station = &snapshot.stations[0].stations[0];
+        assert_eq!(station.bacnet_calendars.len(), 1);
+        assert_eq!(station.bacnet_calendars[0].object_instance, 4);
+        assert_eq!(
+            station.bacnet_calendars[0].entries[0]["value"]["value"]["day"],
+            25
+        );
+        assert_eq!(station.bacnet_schedules.len(), 1);
+        assert_eq!(
+            station.bacnet_schedules[0].exception_events[0]["typed_value"]["value"]["period"]
+                ["value"]["instance"],
+            4
+        );
+        assert_eq!(station.revision, 2);
+        assert_eq!(snapshot.stations[0].revision, 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bacnet_calendar_import_persists_only_after_complete_date_list_read() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient {
+                    include_calendar_reference: false,
+                }),
+            )
+            .unwrap();
+        let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "calendar-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let body = serde_json::json!({
+            "transaction_id": "generation-calendar-only",
+            "device_id": "device-simulator",
+            "calendar_id": "bacnet.calendar.1234.4",
+            "calendar_name": "Holiday Calendar",
+            "device_instance": 1234,
+            "object_instance": 4,
+            "description": "Site holidays"
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/schedules/calendars/import")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let response_json: serde_json::Value = serde_json::from_slice(&response_body).unwrap();
+        assert_eq!(response_json["calendar_id"], "bacnet.calendar.1234.4");
+
+        let registry = standard_logic_block_registry().unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let (generation, snapshot, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-calendar-only");
+        let station = &snapshot.stations[0].stations[0];
+        assert_eq!(station.bacnet_calendars.len(), 1);
+        assert!(station.bacnet_schedules.is_empty());
+        assert_eq!(station.bacnet_calendars[0].entries.len(), 1);
+        assert_eq!(station.revision, 2);
     }
 
     #[test]
@@ -5375,6 +9335,7 @@ mod tests {
                                 name: format!("{protocol} LAN"),
                                 revision: 1,
                                 kind: NetworkKind::Ip,
+                                configuration: None,
                                 drivers: vec![DriverInstance {
                                     id: format!("driver-{protocol}"),
                                     name: format!("{protocol} TCP"),
@@ -5385,6 +9346,12 @@ mod tests {
                                         host: "127.0.0.1".into(),
                                         port: 15020,
                                     },
+                                    protocol_configuration: Some(
+                                        avic_engineering_core::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                                            protocol_id: protocol.to_owned(),
+                                            transport: avic_engineering_core::station_model::TransportKind::Ip,
+                                        },
+                                    ),
                                     bacnet_ports: vec![],
                                     devices: vec![Device {
                                         id: "device-simulator".into(),
@@ -5442,7 +9409,12 @@ mod tests {
                                     bacnet_proxy: None,
                                 },
                             ],
+                            interlocks: vec![],
                             bacnet_schedules: vec![],
+                            bacnet_calendars: vec![],
+                            bacnet_notification_classes: vec![],
+                            bacnet_event_enrollments: vec![],
+                            bacnet_trend_logs: vec![],
                         }],
                         discovery_inbox: vec![],
                     }],
@@ -5464,15 +9436,78 @@ mod tests {
     }
 
     #[cfg(unix)]
-    struct FakeBacnetScheduleImportHostClient;
+    struct FakeBacnetScheduleImportHostClient {
+        include_calendar_reference: bool,
+    }
 
     #[cfg(unix)]
     impl HostControlRequestClient for FakeBacnetScheduleImportHostClient {
         fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
             let request: serde_json::Value = serde_json::from_slice(&body)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            if request.get("operation").and_then(serde_json::Value::as_str)
-                != Some("read_bacnet_schedule_details")
+            let operation = request.get("operation").and_then(serde_json::Value::as_str);
+            if operation == Some("read_bacnet_calendar_details") {
+                if request
+                    .pointer("/payload/device_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(1234)
+                    || request
+                        .pointer("/payload/object_instance")
+                        .and_then(serde_json::Value::as_u64)
+                        != Some(4)
+                    || request
+                        .pointer("/payload/offset")
+                        .and_then(serde_json::Value::as_u64)
+                        != Some(0)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected BACnet Calendar detail request",
+                    ));
+                }
+                let request_id = request
+                    .get("request_id")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "missing request_id")
+                    })?;
+                return serde_json::to_vec(&serde_json::json!({
+                    "contract": HOST_CONTROL_CONTRACT,
+                    "version": HOST_CONTROL_MUTATION_VERSION,
+                    "request_id": request_id,
+                    "ok": true,
+                    "result": {
+                        "worker_id": "bacnet-schedule-worker",
+                        "runtime_generation": 41,
+                        "result": {
+                            "device_instance": 1234,
+                            "object_instance": 4,
+                            "entry_count": 1,
+                            "entry_offset": 0,
+                            "entry_next_offset": 1,
+                            "entry_complete": true,
+                            "entries": [{
+                                "array_index": 1,
+                                "status": "success",
+                                "typed_value": {
+                                    "value_type": "calendar_entry",
+                                    "value": {
+                                        "kind": "date",
+                                        "value": {
+                                            "year": 255,
+                                            "month": 12,
+                                            "day": 25,
+                                            "weekday": 255
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }))
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+            }
+            if operation != Some("read_bacnet_schedule_details")
                 || request
                     .pointer("/payload/device_instance")
                     .and_then(serde_json::Value::as_u64)
@@ -5502,7 +9537,32 @@ mod tests {
                     vec![serde_json::json!({
                         "array_index": 1,
                         "status": "success",
-                        "typed_value": {"value_type": "date_time", "value": "2026-12-24T08:00:00"}
+                        "typed_value": {
+                            "value_type": "special_event",
+                            "value": {
+                                "period": if self.include_calendar_reference {
+                                    serde_json::json!({
+                                        "kind": "calendar_reference",
+                                        "value": {"object_type": 6, "instance": 4}
+                                    })
+                                } else {
+                                    serde_json::json!({
+                                        "kind": "date",
+                                        "value": {
+                                            "year": 126,
+                                            "month": 12,
+                                            "day": 24,
+                                            "weekday": 4
+                                        }
+                                    })
+                                },
+                                "time_values": [{
+                                    "time": {"hour": 8, "minute": 0, "second": 0, "hundredths": 0},
+                                    "value": {"value_type": "boolean", "value": false}
+                                }],
+                                "priority": 16
+                            }
+                        }
                     })],
                     1,
                     false,
@@ -5511,7 +9571,25 @@ mod tests {
                     vec![serde_json::json!({
                         "array_index": 2,
                         "status": "success",
-                        "typed_value": {"value_type": "date_time", "value": "2026-12-31T08:00:00"}
+                        "typed_value": {
+                            "value_type": "special_event",
+                            "value": {
+                                "period": {
+                                    "kind": "date",
+                                    "value": {
+                                        "year": 126,
+                                        "month": 12,
+                                        "day": 31,
+                                        "weekday": 4
+                                    }
+                                },
+                                "time_values": [{
+                                    "time": {"hour": 8, "minute": 0, "second": 0, "hundredths": 0},
+                                    "value": {"value_type": "boolean", "value": true}
+                                }],
+                                "priority": 16
+                            }
+                        }
                     })],
                     2,
                     true,
@@ -5548,7 +9626,7 @@ mod tests {
                         "weekly_schedule": {
                             "property_id": 123,
                             "status": "success",
-                            "typed_value": {"value_type": "weekly_schedule", "value": []}
+                            "typed_value": {"value_type": "weekly_schedule", "value": [[], [], [], [], [], [], []]}
                         },
                         "reference_list": {
                             "property_id": 54,
@@ -7029,6 +11107,122 @@ mod tests {
         assert!(!principal.can_read_station("site-b", "station-a"));
     }
 
+    #[test]
+    fn persisted_station_point_write_grant_does_not_expand_to_neighbor_station() {
+        use avic_security_core::identity_store::{
+            IdentityStore, RoleAssignment, RoleAssignmentScope,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(directory.path().join("identity.json")).unwrap();
+        store
+            .bootstrap_first_system_administrator(
+                "admin-1",
+                "admin.one",
+                "Administrator",
+                "CorrectHorseBattery9",
+                "install-A",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+        store
+            .create_user(
+                "engineer-1",
+                "engineer.one",
+                "Engineer One",
+                "CorrectHorseBattery9",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+        let admin = store.principal_for_user("admin-1").unwrap();
+
+        store
+            .assign_role_authorized(
+                &admin,
+                RoleAssignment {
+                    assignment_id: "project-viewer".into(),
+                    user_id: "engineer-1".into(),
+                    role_id: "viewer".into(),
+                    scope: RoleAssignmentScope::Project,
+                    installation_id: Some("install-A".into()),
+                    project_id: Some("project-A".into()),
+                    station_id: None,
+                    assigned_by: "admin-1".into(),
+                    assigned_at: "2026-12-23T00:00:00Z".into(),
+                },
+            )
+            .unwrap();
+        store
+            .assign_role_authorized(
+                &admin,
+                RoleAssignment {
+                    assignment_id: "station-engineer".into(),
+                    user_id: "engineer-1".into(),
+                    role_id: "engineer".into(),
+                    scope: RoleAssignmentScope::Station,
+                    installation_id: Some("install-A".into()),
+                    project_id: Some("project-A".into()),
+                    station_id: Some("station-A".into()),
+                    assigned_by: "admin-1".into(),
+                    assigned_at: "2026-12-23T00:00:00Z".into(),
+                },
+            )
+            .unwrap();
+        let audit = avic_security_core::audit::AuditChain::open(
+            directory.path().join("identity-audit.jsonl"),
+        )
+        .unwrap();
+        store.flush_audit_outbox(&audit).unwrap();
+
+        let persisted = store.principal_for_user("engineer-1").unwrap();
+        let token = "a".repeat(64);
+        let principal = EngineeringPrincipal::from_authenticated_session(token.clone(), persisted)
+            .expect("trusted Core session token");
+        assert_eq!(principal.session_token.as_deref(), Some(token.as_str()));
+        assert!(
+            !format!("{principal:?}").contains(&token),
+            "Debug must redact bearer token"
+        );
+        assert!(principal.can_write_point_at("install-A", "project-A", "station-A"));
+        assert!(
+            !principal.can_read_installation("install-A"),
+            "scoped principals do not populate the legacy installation cache"
+        );
+        assert!(
+            bacnet_lease_session(&principal, "install-A", "project-A", "station-A").is_ok(),
+            "lease authorization must use the exact persisted Station grant"
+        );
+        assert!(matches!(
+            bacnet_lease_session(&principal, "install-A", "project-A", "station-B"),
+            Err(ApiError::Forbidden)
+        ));
+        assert!(!principal.can_write_point_at("install-A", "project-A", "station-B"));
+        assert!(!principal.can_write_point_at("install-B", "project-A", "station-A"));
+    }
+
+    #[test]
+    fn security_core_point_write_permission_maps_to_explicit_point_write_scope() {
+        let security_principal = avic_security_core::rbac::Principal::from_roles_and_grants(
+            "station-operator",
+            Vec::<String>::new(),
+            [avic_security_core::rbac::Grant {
+                permission_id: "point.write".to_owned(),
+                installation_id: None,
+                project_id: Some("site-a".to_owned()),
+                station_id: Some("station-a".to_owned()),
+            }],
+        )
+        .unwrap();
+        let principal =
+            EngineeringPrincipal::from_security_principal("station-operator", &security_principal);
+        assert!(principal.scopes.contains(POINT_WRITE_SCOPE));
+        assert!(!principal.scopes.contains(DRIVER_CONFIGURE_SCOPE));
+        assert!(!principal.scopes.contains(TREE_READ_SCOPE));
+        assert!(!principal.can_read_project("site-a"));
+        assert!(principal.can_read_station("site-a", "station-a"));
+        assert!(!principal.can_read_station("site-a", "station-b"));
+    }
+
     #[tokio::test]
     async fn station_only_grant_cannot_browse_project_tree() {
         let (app, _root) = fixture_router();
@@ -7148,7 +11342,12 @@ mod tests {
                                 quality_semantics: QualitySemantics::NotProvidedBySource,
                                 bacnet_proxy: None,
                             }],
+                            interlocks: vec![],
                             bacnet_schedules: vec![],
+                            bacnet_calendars: vec![],
+                            bacnet_notification_classes: vec![],
+                            bacnet_event_enrollments: vec![],
+                            bacnet_trend_logs: vec![],
                         }],
                         discovery_inbox: vec![],
                     }],
@@ -7583,22 +11782,25 @@ mod real_http_e2e {
         simulator_path: PathBuf,
         interface_name: &str,
     ) -> (WorkerSupervisor, String, ChildGuard, PrivateStateDir) {
+        // The worker deliberately uses an ephemeral unicast port because the
+        // simulator already owns BACnet/IP port 47808 on this test host. BACnet
+        // broadcasts still target the worker's actual receive port; otherwise
+        // I-Have is sent to 47808 and can never reach the worker.
+        let port_guard = UdpSocket::bind(("127.0.0.1", 0)).expect("reserve BACnet client port");
+        let local_port = port_guard.local_addr().unwrap().port();
+
         let simulator = ChildGuard(
             Command::new(simulator_path)
                 .arg(DEVICE_INSTANCE.to_string())
                 .env("BACNET_IFACE", interface_name)
                 .env("BACNET_IP_PORT", "47808")
-                .env("BACNET_IP_BROADCAST_PORT", "47808")
+                .env("BACNET_IP_BROADCAST_PORT", local_port.to_string())
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .expect("start pinned BACnet/IP simulator"),
         );
-
-        // Keep the UDP port reserved until the worker has been configured.
-        let port_guard = UdpSocket::bind(("127.0.0.1", 0)).expect("reserve BACnet client port");
-        let local_port = port_guard.local_addr().unwrap().port();
 
         let state_dir = tempfile::tempdir().expect("private worker state directory");
         let worker_root = state_dir.path().join("workers");
@@ -7629,7 +11831,7 @@ mod real_http_e2e {
                 "critical": false,
                 "worker_config": {
                     "protocol": "bacnet-ip", "host": "127.0.0.1",
-                    "port": 47808, "local_port": local_port,
+                    "port": 47808, "local_port": local_port, "network_number": 1,
                     "device_instance": 4194303, "timeout_ms": 10000
                 },
                 "scope": {
@@ -7641,9 +11843,9 @@ mod real_http_e2e {
                     "driver_id": "bacnet-ip", "package_version": "0.1.0",
                     "package_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "ipc_contract_version": "1.0",
-                    "capabilities": ["point.read", "point.poll_batch", "history.read",
+                    "capabilities": ["point.read", "point.write", "point.poll_batch", "history.read",
                         "schedule.discover", "schedule.details.read", "schedule.calendar.read",
-                        "diagnostics.read"]
+                        "diagnostics.read","cov.client.subscription"]
                 },
                 "restart": {"max_restarts": 0, "initial_backoff_ms": 100, "maximum_backoff_ms": 500}
             }],
@@ -7652,7 +11854,7 @@ mod real_http_e2e {
                 "driver_id": "bacnet-ip", "config_schema_version": 1,
                 "config_schema": {
                     "protocol": "string", "host": "string", "port": "unsigned_integer",
-                    "local_port": "unsigned_integer", "device_instance": "unsigned_integer",
+                    "local_port": "unsigned_integer", "network_number": "unsigned_integer", "device_instance": "unsigned_integer",
                     "timeout_ms": "unsigned_integer"
                 }
             }]
@@ -7673,11 +11875,21 @@ mod real_http_e2e {
             "config_schema_version": 1,
             "config": {
                 "protocol": "bacnet-ip", "host": "127.0.0.1", "port": 47808,
-                "local_port": local_port, "device_instance": 4194303, "timeout_ms": 10000
+                "local_port": local_port, "network_number": 1, "device_instance": 4194303, "timeout_ms": 10000
             }
         }))
         .unwrap();
         let prepared = registry.prepare_instance(&descriptor).unwrap();
+        // Keep the signed BACnet Network Number all the way through profile
+        // resolution; the C Worker must never infer a default network.
+        assert_eq!(
+            prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(|config| config["network_number"].as_u64()),
+            Some(1)
+        );
         let worker_id = prepared.spec.id.clone();
         let mut supervisor = WorkerSupervisor::new();
         supervisor
@@ -7695,38 +11907,64 @@ mod real_http_e2e {
         supervisor: Mutex<WorkerSupervisor>,
         worker_id: String,
         requests: Mutex<Vec<(u64, u64, usize)>>,
+        last_worker_error: Mutex<Option<String>>,
     }
 
     impl HostControlRequestClient for RealWorkerHostClient {
         fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
             let request: Value = serde_json::from_slice(&body).map_err(io::Error::other)?;
-            if request["operation"] != "learn_bacnet_points" {
-                return Err(io::Error::other("unexpected Host Control operation"));
-            }
             let request_id = request["request_id"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
             let payload = &request["payload"];
-            let worker_payload = json!({
-                "device_instance": payload["device_instance"],
-                "timeout_ms": payload["timeout_ms"],
-                "offset": payload["offset"],
-                "limit": payload["limit"]
-            });
-            let frame = self
-                .supervisor
-                .lock()
-                .unwrap()
-                .request_worker_command(
-                    &self.worker_id,
+            let operation = request["operation"]
+                .as_str()
+                .ok_or_else(|| io::Error::other("missing Host Control operation"))?;
+            let (command_kind, worker_payload, timeout) = match operation {
+                "learn_bacnet_points" => (
                     "enumerate_point_objects",
-                    worker_payload,
+                    json!({
+                        "device_instance": payload["device_instance"],
+                        "timeout_ms": payload["timeout_ms"],
+                        "offset": payload["offset"],
+                        "limit": payload["limit"]
+                    }),
                     Duration::from_secs(17),
-                )
-                .map_err(|error| io::Error::other(format!("{error:?}")))?;
+                ),
+                "who_has_bacnet_objects" => {
+                    ("who_has", payload["probe"].clone(), Duration::from_secs(20))
+                }
+                _ => return Err(io::Error::other("unexpected Host Control operation")),
+            };
+            let frame = match self.supervisor.lock().unwrap().request_worker_command(
+                &self.worker_id,
+                command_kind,
+                worker_payload,
+                timeout,
+            ) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    let detail = format!("{error:?}");
+                    *self.last_worker_error.lock().unwrap() = Some(detail.clone());
+                    return Err(io::Error::other(detail));
+                }
+            };
             let envelope = IpcEnvelope::parse(&frame)
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
+            let expected_kind = if operation == "who_has_bacnet_objects" {
+                "who_has_result"
+            } else {
+                "point_object_enumeration_result"
+            };
+            if envelope.kind != expected_kind {
+                let detail = format!(
+                    "unexpected BACnet Worker response kind: {}; payload: {}",
+                    envelope.kind, envelope.payload
+                );
+                *self.last_worker_error.lock().unwrap() = Some(detail.clone());
+                return Err(io::Error::other(detail));
+            }
             let response = json!({
                 "contract": HOST_CONTROL_CONTRACT,
                 "version": HOST_CONTROL_MUTATION_VERSION,
@@ -7739,12 +11977,14 @@ mod real_http_e2e {
                 }
             });
             let encoded = serde_json::to_vec(&response).map_err(io::Error::other)?;
-            let offset = payload["offset"].as_u64().unwrap_or(0);
-            let limit = payload["limit"].as_u64().unwrap_or(0);
-            self.requests
-                .lock()
-                .unwrap()
-                .push((offset, limit, encoded.len()));
+            if operation == "learn_bacnet_points" {
+                let offset = payload["offset"].as_u64().unwrap_or(0);
+                let limit = payload["limit"].as_u64().unwrap_or(0);
+                self.requests
+                    .lock()
+                    .unwrap()
+                    .push((offset, limit, encoded.len()));
+            }
             if encoded.len() > MAX_HOST_CONTROL_RESPONSE_BYTES {
                 return serde_json::to_vec(&json!({
                     "contract": HOST_CONTROL_CONTRACT,
@@ -7791,6 +12031,7 @@ mod real_http_e2e {
             supervisor: Mutex::new(supervisor),
             worker_id: worker_id.clone(),
             requests: Mutex::new(Vec::new()),
+            last_worker_error: Mutex::new(None),
         });
         let supervisors = SupervisorWorkerRegistry::new();
         supervisors
@@ -7807,12 +12048,15 @@ mod real_http_e2e {
         let (app, _root) = fixture_router_with_protocol_for_e2e(supervisors, "bacnet");
         let principal = EngineeringPrincipal::new_scoped(
             "learn-engineer",
-            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            [
+                DRIVER_CONFIGURE_SCOPE.to_owned(),
+                DRIVER_READ_SCOPE.to_owned(),
+            ],
             ["host-a".to_owned()],
             ["site-a".to_owned()],
             [("site-a".to_owned(), "station-a".to_owned())],
         );
-        let response = app.layer(Extension(principal)).oneshot(
+        let response = app.clone().layer(Extension(principal)).oneshot(
             HttpRequest::builder()
                 .method("POST")
                 .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/points/learn")
@@ -7896,31 +12140,16 @@ mod real_http_e2e {
             );
             assert_eq!(item["property_id"].as_u64(), Some(77));
             assert_eq!(item["array_index"].as_u64(), Some(4294967295));
-            let status = item["status"].as_str().expect("Object_Name result status");
+            assert_eq!(item["status"].as_str(), Some("success"));
             assert!(
-                matches!(status, "success" | "read_error" | "property_error"),
-                "unexpected Object_Name result status: {status}"
+                item["typed_value"]["value"].as_str().is_some(),
+                "every learned Object_Name must be a typed string"
             );
-            if status == "success" {
-                assert!(
-                    item["typed_value"]["value"].as_str().is_some(),
-                    "successful Object_Name results must retain a typed string"
-                );
-            }
         }
         assert_eq!(
             name_keys.len(),
             object_keys.len(),
             "Object_Name coverage must be exact"
-        );
-        assert!(
-            names
-                .iter()
-                .any(|item| item["object"]["object_type"].as_u64() == Some(8)
-                    && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
-                    && item["status"].as_str() == Some("success")
-                    && item["typed_value"]["value"].as_str().is_some()),
-            "the Device object's Object_Name must be successfully learned"
         );
 
         let mut property_keys = BTreeSet::new();
@@ -7993,6 +12222,85 @@ mod real_http_e2e {
         assert!(
             requests.iter().any(|(_, limit, _)| *limit < 40),
             "fixture must exercise adaptive Learn page backoff"
+        );
+
+        // Exercise Who-Has against a known Analog Input created by the
+        // pinned BACnet simulator fixture, and prove that Learn discovered it.
+        // The first non-Device Object_List entry may be a Network Port object,
+        // which the sample server does not expose through its classic object
+        // lookup path for I-Have responses.
+        let who_has_target = objects
+            .iter()
+            .find(|object| {
+                object["object_type"].as_u64() == Some(0)
+                    && (1000..1120)
+                        .contains(&object["object_instance"].as_u64().unwrap_or(u64::MAX))
+            })
+            .expect("Learn must contain a simulator Analog Input object");
+        let who_has_object_type = who_has_target["object_type"].as_u64().unwrap();
+        let who_has_object_instance = who_has_target["object_instance"].as_u64().unwrap();
+
+        // Exercise Who-Has exactly once through the Engineering HTTP route.
+        // A preceding direct APDU consumes a second simulator response window
+        // and makes this end-to-end check depend on duplicate device replies,
+        // rather than proving the actual Tree → API → Supervisor → C Worker path.
+
+        let who_has_response = app
+            .clone()
+            .layer(Extension(EngineeringPrincipal::new_scoped(
+                "learn-engineer",
+                [
+                    DRIVER_CONFIGURE_SCOPE.to_owned(),
+                    DRIVER_READ_SCOPE.to_owned(),
+                ],
+                ["host-a".to_owned()],
+                ["site-a".to_owned()],
+                [("site-a".to_owned(), "station-a".to_owned())],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/device-manager/who-has")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({
+                        "object_identifier": {
+                            "object_type": who_has_object_type,
+                            "object_instance": who_has_object_instance
+                        },
+                        "object_name": null,
+                        "low_device_instance": DEVICE_INSTANCE,
+                        "high_device_instance": DEVICE_INSTANCE,
+                        "response_window_ms": 1500
+                    }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let who_has_status = who_has_response.status();
+        let who_has_body = to_bytes(who_has_response.into_body(), 128 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            who_has_status,
+            StatusCode::OK,
+            "HTTP Who-Has response: {}; Worker detail: {:?}",
+            String::from_utf8_lossy(&who_has_body),
+            client.last_worker_error.lock().unwrap()
+        );
+        let who_has: Value = serde_json::from_slice(&who_has_body).unwrap();
+        let results = who_has["who_has"]["results"]
+            .as_array()
+            .expect("Who-Has I-Have response array");
+        assert!(
+            results.iter().any(|item| {
+                item["device_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                    && item["object_type"].as_u64() == Some(who_has_object_type)
+                    && item["object_instance"].as_u64() == Some(who_has_object_instance)
+                    && item["source_address"]
+                        .as_str()
+                        .is_some_and(|value| !value.is_empty())
+            }),
+            "HTTP Device Manager Who-Has must return I-Have for learned object {who_has_object_type}:{who_has_object_instance}; response: {who_has:?}"
         );
     }
 }

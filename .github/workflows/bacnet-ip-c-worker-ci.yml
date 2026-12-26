@@ -4,26 +4,22 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/network/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/BACNET_IP_RUST_RUNTIME_GAP_AUDIT_DEV442_RU.md'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
   push:
     branches:
-      - 'feature/c-native-workers-next-wave-dev353b'
-      - 'work/bacnet-ip-rust-runtime-dev442'
-      - 'work/bacnet-manager-contracts'
+      - 'work/bacnet-single-line-2026-12-20'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core/**'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
 
 permissions:
   contents: read
@@ -44,6 +40,9 @@ jobs:
 
       - name: Install Clang and native dependencies
         run: |
+          # GitHub-hosted images may carry an unrelated Microsoft apt source that
+          # intermittently returns 403. BACnet CI uses only Ubuntu packages here.
+          sudo grep -lR 'packages.microsoft.com' /etc/apt/sources.list.d /etc/apt/sources.list 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libjansson-dev uuid-dev
 
@@ -83,6 +82,9 @@ jobs:
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
+          # GitHub-hosted images may carry an unrelated Microsoft apt source that
+          # intermittently returns 403. BACnet CI uses only Ubuntu packages here.
+          sudo grep -lR 'packages.microsoft.com' /etc/apt/sources.list.d /etc/apt/sources.list 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev iproute2
 
@@ -139,6 +141,7 @@ jobs:
         run: |
           cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DBACNET_OBJECT_MULTISTATE_VALUE_COMMANDABLE \
             -DBACNET_STACK_BUILD_APPS=ON \
             -DBAC_ROUTING=OFF \
             -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
@@ -157,7 +160,10 @@ jobs:
           sed -i '/#include "bacnet\/basic\/object\/device.h"/a #include "bacnet/basic/object/ai.h"' "$server_src"
           sed -i '/#include "bacnet\/basic\/object\/ai.h"/a #include <string.h>' "$server_src"
           sed -i '/#include "bacnet\/basic\/object\/ai.h"/a #include "bacnet/basic/object/ao.h"' "$server_src"
-          perl -0pi -e 's/static const char \*BACnet_Version = BACNET_VERSION_TEXT;/static const char *BACnet_Version = BACNET_VERSION_TEXT;\nstatic char AVIC_Learn_Test_Object_Names[120][32];\nstatic char AVIC_Learn_Test_Descriptions[120][1201];/' "$server_src"
+          sed -i '/#include "bacnet\/basic\/object\/ao.h"/a #include "bacnet/basic/object/msv.h"' "$server_src"
+          sed -i '/Device_Init(NULL);/a\\    if (!Device_Set_Description("AVIC BACnet Simulator Device", sizeof("AVIC BACnet Simulator Device") - 1u)) { fprintf(stderr, "Unable to set AVIC Device Description\\\\n"); exit(EXIT_FAILURE); }' "$server_src"
+          sed -i '/Device_Init(NULL);/a\    if (Multistate_Value_Create(2001u) != 2001u) { fprintf(stderr, "Unable to create AVIC Multi-State Value fixture\\n"); exit(EXIT_FAILURE); }' "$server_src"
+          perl -0pi -e 's/static const char \*BACnet_Version = BACNET_VERSION_TEXT;/static const char *BACnet_Version = BACNET_VERSION_TEXT;\nstatic char AVIC_Learn_Test_Object_Names[120][64];\nstatic char AVIC_Learn_Test_Descriptions[120][1201];/' "$server_src"
           perl -0pi -e 's/Device_Init\(NULL\);/Device_Init(NULL);\n    for (i = 0; i < 120; ++i) {\n        uint32_t instance = 1000u + (uint32_t)i;\n        if (Analog_Input_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (i >= 40 && i < 80) {\n            (void)snprintf(AVIC_Learn_Test_Object_Names[i], sizeof(AVIC_Learn_Test_Object_Names[i]), "AVIC Learn Long %03u ABCDEFGHIJKLMNOP", (unsigned)i);\n        } else {\n            (void)snprintf(AVIC_Learn_Test_Object_Names[i], sizeof(AVIC_Learn_Test_Object_Names[i]), "AI%03u", (unsigned)i);\n        }\n        memset(AVIC_Learn_Test_Descriptions[i], 0x44, sizeof(AVIC_Learn_Test_Descriptions[i]) - 1);\n        AVIC_Learn_Test_Descriptions[i][sizeof(AVIC_Learn_Test_Descriptions[i]) - 1] = 0;\n        if (!Analog_Input_Description_Set(instance, AVIC_Learn_Test_Descriptions[i])) {\n            fprintf(stderr, "Unable to describe AVIC Learn fixture Analog Input %u\\\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (!Analog_Input_Name_Set(instance, AVIC_Learn_Test_Object_Names[i])) {\n            fprintf(stderr, "Unable to name AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (!Analog_Input_Present_Value_Set(instance, (float)i)) {\n            fprintf(stderr, "Unable to set AVIC Learn fixture Analog Input %u value\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (Analog_Output_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Output %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n    }/' "$server_src"
       - name: Inject one isolated Priority_Array read failure
         if: runner.os == 'Linux'
@@ -193,7 +199,7 @@ jobs:
           grep -q 'AVIC_TEST_DISABLE_RPM' "$server_src"
           cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-no-rpm \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_FLAGS=-DAVIC_TEST_DISABLE_RPM \
+            "-DCMAKE_C_FLAGS=-DAVIC_TEST_DISABLE_RPM -DBACNET_OBJECT_MULTISTATE_VALUE_COMMANDABLE" \
             -DBACNET_STACK_BUILD_APPS=ON \
             -DBAC_ROUTING=OFF \
             -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
@@ -237,7 +243,7 @@ jobs:
           grep -q 'AVIC_Learn_Test_Descriptions\[i\]\[63\] = 0' "$server_src"
           cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-limited-rpm \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_FLAGS=-DAVIC_TEST_ABORT_LARGE_RPM \
+            "-DCMAKE_C_FLAGS=-DAVIC_TEST_ABORT_LARGE_RPM -DBACNET_OBJECT_MULTISTATE_VALUE_COMMANDABLE" \
             -DBACNET_STACK_BUILD_APPS=ON \
             -DBAC_ROUTING=OFF \
             -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
@@ -262,6 +268,7 @@ jobs:
           set -euo pipefail
           cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-rpm-individual \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DBACNET_OBJECT_MULTISTATE_VALUE_COMMANDABLE \
             -DBACNET_STACK_BUILD_APPS=ON \
             -DBAC_ROUTING=OFF \
             -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
@@ -289,22 +296,37 @@ jobs:
           AVIC_BACNET_EXPECT_LONG_DESCRIPTION=1 \
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
 
+      - name: Verify HTTP Engineering Tree Learn reaches real C Worker
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          simulator="$(realpath "$simulator")"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
+          AVIC_BACNET_SIMULATOR_PATH="$simulator" \
+          AVIC_BACNET_INTERFACE="$interface_name" \
+            cargo test --manifest-path rust/avic-engineering-api/Cargo.toml --lib real_http_e2e::http_tree_to_real_c_worker_paged_learn -- --ignored --exact --nocapture
 
-      - name: Verify HTTP Engineering API Learn through real Supervisor and C Worker
+
+
+      - name: Verify ReadProperty telemetry reaches Station Point Runtime
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
           test -n "$simulator"
           simulator="$(realpath "$simulator")"
-          test -x "$simulator"
           interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
           test -n "$interface_name"
-          echo "Running authenticated HTTP Learn -> Engineering API -> Rust Supervisor -> real BACnet C Worker"
+          export BACNET_IFACE="$interface_name"
           AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
           AVIC_BACNET_SIMULATOR_PATH="$simulator" \
           AVIC_BACNET_INTERFACE="$interface_name" \
-            cargo test --manifest-path rust/avic-engineering-api/Cargo.toml real_http_e2e::http_tree_to_real_c_worker_paged_learn -- --ignored --nocapture
+            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --lib worker_uds::tests::real_bacnet_ip_readproperty_updates_station_point_runtime -- --ignored --exact --nocapture
 
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'

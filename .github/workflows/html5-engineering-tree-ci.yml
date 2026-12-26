@@ -48,6 +48,8 @@ jobs:
         run: |
           npm install --no-save playwright@1.56.1
           npx playwright install --with-deps chromium
+      - name: Run BACnet Niagara Point Manager contract tests
+        run: node --test web/engineering-tree/tests/bacnet-point-manager-model.test.mjs web/engineering-tree/tests/bacnet-runtime-readback.test.mjs
       - name: Run browser race regression
         run: node --test web/engineering-tree/tests/workbench-race.test.mjs
       - name: Upload Modbus simulator Workbench screenshot

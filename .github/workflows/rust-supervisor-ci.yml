@@ -1,6 +1,17 @@
 name: AVIC Rust Supervisor CI
 
 on:
+  push:
+    branches:
+      - 'work/bacnet-single-line-2026-12-20'
+    paths:
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-security-core/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/Cargo.toml'
+      - '.github/workflows/rust-supervisor-ci.yml'
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
@@ -32,7 +43,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting (entire Rust workspace)
@@ -47,6 +58,8 @@ jobs:
           cmake --build $build --config Release --target avic_worker_named_pipe_e2e_client
           $helper = (Resolve-Path "$build/Release/avic_worker_named_pipe_e2e_client.exe").Path
           "AVIC_WORKER_NAMED_PIPE_E2E_CLIENT=$helper" >> $env:GITHUB_ENV
+      - name: Build all Rust workspace binaries (release gate)
+        run: cargo build --manifest-path ../Cargo.toml --workspace --bins
       - name: Build staged-start test Worker
         run: cargo build --bin avic-host-test-worker
       - name: Export staged-start test Worker path (Linux)
@@ -83,7 +96,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting
@@ -106,7 +119,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-security-core
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting
@@ -129,7 +142,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting
@@ -152,7 +165,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting

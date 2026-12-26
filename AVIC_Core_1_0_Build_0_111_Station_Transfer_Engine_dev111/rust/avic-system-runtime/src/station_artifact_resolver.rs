@@ -2618,6 +2618,46 @@ type ModbusBindingKey = (u64, u64, u64);
 type BacnetBindingKey = (u64, u64, u64, u64, u64);
 type ParsedBinding<K> = (String, Value, K);
 
+fn parse_signed_bacnet_network_ports(
+    value: &Value,
+) -> Result<
+    Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    ArtifactResolveError,
+> {
+    use avic_engineering_core::bacnet_port_contract::{
+        dispatch_bacnet_network, BacnetNetworkPort, BacnetPortTransport,
+    };
+    let ports: Vec<BacnetNetworkPort> = serde_json::from_value(value.clone())
+        .map_err(|_| ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports"))?;
+    /* WorkerProcess inherits at most 32 serial handles on Unix and
+     * Windows. One signed BACnet Network may therefore contain one IP
+     * uplink plus at most 32 MS/TP links. Enforce this at artifact resolution,
+     * before deployment reaches Host lease acquisition. */
+    if ports.is_empty() || ports.len() > 33 {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_network_port_count",
+        ));
+    }
+    let network = dispatch_bacnet_network(&ports)
+        .map_err(|_| ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports"))?;
+    let ip_count = network
+        .ports
+        .iter()
+        .filter(|port| port.transport == BacnetPortTransport::Ip)
+        .count();
+    let mstp_count = network
+        .ports
+        .iter()
+        .filter(|port| port.transport == BacnetPortTransport::Mstp)
+        .count();
+    if ip_count != 1 || mstp_count + 1 != network.ports.len() || mstp_count > 32 {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_network_topology",
+        ));
+    }
+    Ok(network.ports)
+}
+
 fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveError> {
     let object = object_with_exact_keys(
         value,
@@ -2802,7 +2842,11 @@ pub fn parse_and_validate_station_manifest_v1(
             "source_id",
             "point_bindings",
         ],
-        &["serial_config", "fbd_input_bindings"],
+        &[
+            "serial_config",
+            "fbd_input_bindings",
+            "bacnet_network_ports",
+        ],
     )?;
 
     if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {
@@ -2865,6 +2909,18 @@ pub fn parse_and_validate_station_manifest_v1(
             ));
         }
         _ => None,
+    };
+    let bacnet_port_dispatches = match protocol {
+        DriverProtocol::BacnetIp => match root.get("bacnet_network_ports") {
+            Some(ports) => parse_signed_bacnet_network_ports(ports)?,
+            None => Vec::new(),
+        },
+        _ if root.contains_key("bacnet_network_ports") => {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_network_ports_only_valid_for_bacnet_ip",
+            ));
+        }
+        _ => Vec::new(),
     };
 
     let bindings = root
@@ -2967,6 +3023,7 @@ pub fn parse_and_validate_station_manifest_v1(
         point_ids,
         point_bindings: Value::Array(normalized_bindings),
         fbd_input_bindings,
+        bacnet_port_dispatches,
         serial_config,
     })
 }
@@ -3171,6 +3228,79 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.protocol, DriverProtocol::BacnetIp);
         assert!(parsed.point_bindings[0].get("array_index").is_none());
+    }
+
+    #[test]
+    fn manifest_parser_resolves_one_bacnet_network_with_multiple_mstp_ports() {
+        let mut value = manifest(
+            "bacnet-ip",
+            json!([{
+                "device_instance": 2001,
+                "object_type": 2,
+                "object_instance": 1001,
+                "property_id": 85,
+                "point_id": "ahu_supply_temp"
+            }]),
+        );
+        value["bacnet_network_ports"] = json!([
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "ip-main",
+                    "network_number": 100
+                },
+                "transport": "ip",
+                "enabled": true,
+                "mstp": null
+            },
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "mstp-east",
+                    "network_number": 200
+                },
+                "transport": "mstp",
+                "enabled": true,
+                "mstp": {
+                    "serial_port": "/dev/ttyS4",
+                    "baud_rate": 38400,
+                    "node_role": "master",
+                    "station_mac": 5,
+                    "max_master": 127,
+                    "max_info_frames": 1,
+                    "direction_control": "kernel_managed"
+                }
+            },
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "mstp-west",
+                    "network_number": 201
+                },
+                "transport": "mstp",
+                "enabled": true,
+                "mstp": {
+                    "serial_port": "/dev/ttyS5",
+                    "baud_rate": 76800,
+                    "node_role": "slave",
+                    "station_mac": 128,
+                    "max_master": 127,
+                    "max_info_frames": 1,
+                    "direction_control": "none"
+                }
+            }
+        ]);
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.bacnet_port_dispatches.len(), 3);
+        assert_eq!(parsed.bacnet_port_dispatches[0].port_id, "ip-main");
+        assert_eq!(parsed.bacnet_port_dispatches[1].network_number, 200);
+        assert_eq!(parsed.bacnet_port_dispatches[2].port_id, "mstp-west");
     }
 
     #[test]

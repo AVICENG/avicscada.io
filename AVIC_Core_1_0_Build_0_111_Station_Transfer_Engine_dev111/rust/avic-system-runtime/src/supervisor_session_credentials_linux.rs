@@ -27,8 +27,10 @@ use crate::worker_registry::PreparedWorkerInstance;
 use crate::worker_uds::{
     WorkerUdsDataPlaneEndpointAdapter, WorkerUdsEndpointManager, WorkerUdsRuntimeDirectory,
 };
+use avic_security_core::{audit::AuditChain, identity_store::IdentityStore};
 use sha2::{Digest, Sha256};
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
@@ -42,13 +44,49 @@ fn build_linux_station_control_credential_provider(
     Arc::new(PinnedStationControlCredentialProvider::new(store))
 }
 
+/// Return the kernel start-time token for the current process. The Host and
+/// Station Runtime share this process in the Linux composition, so the value
+/// pins the authenticated UDS peer against PID reuse before the endpoint starts.
+pub fn current_linux_process_start_token() -> io::Result<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", std::process::id()))?;
+    let close = stat.rfind(')').ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "process stat record is malformed",
+        )
+    })?;
+    let token = stat[close + 1..]
+        .split_whitespace()
+        .nth(19)
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "process start token is missing")
+        })?
+        .parse::<u64>()
+        .map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "process start token is invalid")
+        })?;
+    if token == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "process start token must be nonzero",
+        ));
+    }
+    Ok(token)
+}
+
 /// Immutable startup inputs for a complete Linux Host provisioning composition.
 /// Filesystem roots and peer identities are resolved by the service launcher;
 /// the ephemeral session-key store is created and shared by the composition.
 pub struct LinuxHostProvisioningConfig {
     pub trust_store: TrustStoreConfig,
+    /// Exact durable IdentityStore database also used by the Core login/session issuer.
+    pub operator_identity_store_path: PathBuf,
     pub runtime_transport: LinuxStationRuntimeTransportConfig,
     pub worker_runtime_directory: WorkerUdsRuntimeDirectory,
+    /// Persistent Station command-authority WAL, protected by the service state directory.
+    pub command_authority_journal_path: PathBuf,
+    /// Persistent hash-chained audit journal, protected by the service state directory.
+    pub audit_journal_path: PathBuf,
     pub lease_duration_ms: u64,
 }
 
@@ -61,20 +99,60 @@ fn build_linux_host_control_provisioning_deps(
     runtime_client: HostStationRuntimeControlAdapter,
     credential_store: Arc<EphemeralStationControlSecretStore>,
 ) -> io::Result<HostControlProvisioningDeps> {
+    let audit_chain = Arc::new(
+        AuditChain::open(&config.audit_journal_path).map_err(|error| {
+            io::Error::other(format!("Host audit journal recovery failed: {error}"))
+        })?,
+    );
     let handshake_authority = build_linux_supervisor_session_handshake_authority(
         credential_store,
         config.runtime_transport,
         config.lease_duration_ms,
     )?;
+    // Share the exact bounded Station owner handle with point admission. The
+    // signed Worker release catalog remains the provisioning approval source.
+    let station_admission_client: Arc<dyn crate::host_control::StationRuntimeControlClient> =
+        Arc::new(runtime_client.clone());
+    let admission_authority: Box<dyn DriverAdmissionAuthority> = Box::new(
+        crate::driver_admission::StationBackedDriverAdmissionAuthority::new(
+            admission_authority,
+            station_admission_client,
+            Arc::clone(&audit_chain),
+            5_000_000_000,
+        )
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
+    );
     let endpoint_registry = Arc::new(Mutex::new(
         WorkerUdsEndpointManager::new_with_runtime_directory(config.worker_runtime_directory),
     ));
     let endpoint_manager = Box::new(HostPlatformEndpointAdapter::with_runtime_client(
-        Box::new(WorkerUdsDataPlaneEndpointAdapter::new(endpoint_registry)),
+        Box::new(WorkerUdsDataPlaneEndpointAdapter::new(
+            endpoint_registry,
+            runtime_client.station_control_client(),
+        )),
         &runtime_client,
     ));
+    // The Host must attach to the already-provisioned Core identity database.
+    // Do not let a typo silently create a new empty database that masks a split identity plane.
+    let identity_store_path = config.operator_identity_store_path;
+    let identity_store_metadata = std::fs::symlink_metadata(&identity_store_path)?;
+    if !identity_store_metadata.file_type().is_file()
+        || identity_store_metadata.file_type().is_symlink()
+        || identity_store_path.canonicalize()?.as_path() != identity_store_path.as_path()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "operator IdentityStore must be an existing canonical regular file",
+        ));
+    }
+    let operator_identity_store =
+        Arc::new(IdentityStore::open(identity_store_path).map_err(|error| {
+            io::Error::other(format!("operator identity store unavailable: {error}"))
+        })?);
     HostControlProvisioningDeps::with_filesystem_manifest_trust(
         config.trust_store,
+        operator_identity_store,
+        audit_chain,
         admission_authority,
         handshake_authority,
         endpoint_manager,
@@ -94,6 +172,63 @@ pub fn start_linux_station_runtime_host_composition(
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     host_config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
+    station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+) -> io::Result<(
+    crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
+    HostControlProvisioningDeps,
+)> {
+    start_linux_station_runtime_host_composition_inner(
+        runtime,
+        clock,
+        runtime_uds_config,
+        shutdown,
+        host_config,
+        admission_authority,
+        station_admission_authority,
+        None,
+    )
+}
+
+/// Production composition with Niagara-derived BACnet Server model and Station
+/// dispatcher. The caller supplies the canonical Station device model and
+/// live authority callbacks; this function installs them on the Station owner
+/// thread before any Worker endpoint can be armed.
+#[allow(clippy::too_many_arguments)]
+pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
+    runtime: crate::station_runtime::StationRuntime,
+    clock: crate::station_control_service::StationMonotonicClock,
+    runtime_uds_config: crate::station_control_uds::StationControlUdsConfig,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+    host_config: LinuxHostProvisioningConfig,
+    admission_authority: Box<dyn DriverAdmissionAuthority>,
+    station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+    dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+) -> io::Result<(
+    crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
+    HostControlProvisioningDeps,
+)> {
+    start_linux_station_runtime_host_composition_inner(
+        runtime,
+        clock,
+        runtime_uds_config,
+        shutdown,
+        host_config,
+        admission_authority,
+        station_admission_authority,
+        Some(dispatcher),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_linux_station_runtime_host_composition_inner(
+    runtime: crate::station_runtime::StationRuntime,
+    clock: crate::station_control_service::StationMonotonicClock,
+    runtime_uds_config: crate::station_control_uds::StationControlUdsConfig,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+    host_config: LinuxHostProvisioningConfig,
+    admission_authority: Box<dyn DriverAdmissionAuthority>,
+    station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+    dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
 ) -> io::Result<(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
@@ -154,13 +289,37 @@ pub fn start_linux_station_runtime_host_composition(
     let mut runtime_uds_config = runtime_uds_config;
     runtime_uds_config.credentials =
         build_linux_station_control_credential_provider(Arc::clone(&credential_store));
-    let (runtime_owner, runtime_client) =
-        crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start(
-            runtime,
-            clock,
-            runtime_uds_config,
-            shutdown,
-        )?;
+    let command_authority = crate::command_authority::CommandAuthorityStore::open(
+        &host_config.command_authority_journal_path,
+        runtime.station_id(),
+        runtime.generation(),
+    )
+    .map_err(|error| {
+        io::Error::other(format!(
+            "Station command authority WAL recovery failed: {error}"
+        ))
+    })?;
+    let (runtime_owner, runtime_client) = match dispatcher {
+        Some(dispatcher) =>
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_bacnet_server_admission_and_command_authority(
+                runtime,
+                clock,
+                runtime_uds_config,
+                shutdown,
+                dispatcher,
+                station_admission_authority,
+                command_authority,
+            )?,
+        None =>
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_admission_and_command_authority(
+                runtime,
+                clock,
+                runtime_uds_config,
+                shutdown,
+                station_admission_authority,
+                command_authority,
+            )?,
+    };
     let provisioning = build_linux_host_control_provisioning_deps(
         host_config,
         admission_authority,
@@ -255,6 +414,11 @@ fn provision_session_credential_if_missing(
         .map_err(|_| "supervisor_credential_random_generation_failed")?;
     let session_id = format!("sctl-{}", encode_hex(&session_nonce));
     session_nonce.zeroize();
+    let mut lease_nonce = [0u8; 16];
+    getrandom::getrandom(&mut lease_nonce)
+        .map_err(|_| "supervisor_credential_random_generation_failed")?;
+    let lease_id = format!("lease-{}", encode_hex(&lease_nonce));
+    lease_nonce.zeroize();
 
     let identity = &prepared.spec.expected_identity;
     let capability_material = serde_json::to_vec(&(
@@ -280,6 +444,7 @@ fn provision_session_credential_if_missing(
         generation: prepared.artifact_generation,
         epoch: runtime_epoch,
         session_id,
+        lease_id,
         // The Supervisor process epoch is monotonically allocated and persisted
         // per Worker. Use it as the first control revision of this exact session.
         control_revision: runtime_epoch,
@@ -391,6 +556,11 @@ mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
+    #[test]
+    fn current_process_start_token_is_nonzero_and_readable() {
+        assert!(current_linux_process_start_token().unwrap() > 0);
+    }
+
     fn fixture() -> (WorkerScope, PreparedWorkerInstance, SessionContext) {
         let scope = WorkerScope {
             installation_id: "install-credential".into(),
@@ -430,6 +600,7 @@ mod tests {
             generation: 7,
             epoch: 11,
             session_id: "session-credential".into(),
+            lease_id: "lease-credential".into(),
             control_revision: 13,
             protocol_version: 1,
         };
@@ -454,6 +625,8 @@ mod tests {
         assert_eq!(first.context.control_revision, 21);
         assert_eq!(first.context.protocol_version, 1);
         assert!(first.context.session_id.starts_with("sctl-"));
+        assert!(first.context.lease_id.starts_with("lease-"));
+        assert_ne!(first.context.lease_id, first.context.session_id);
         assert!(first.capability_digest.iter().any(|byte| *byte != 0));
 
         let second = source

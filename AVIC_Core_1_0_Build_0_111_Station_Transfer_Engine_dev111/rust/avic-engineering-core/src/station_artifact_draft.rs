@@ -5,12 +5,13 @@
 //! target compatibility, sign the exact payload, and run Stage/Activate fencing.
 
 use crate::point_binding_store::FbdPointBinding;
+use crate::station_model::{DriverManifest, Station};
 use crate::transactional_engineering_store::CompiledStationApplication;
 use crate::FbdIr;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const STATION_ARTIFACT_DRAFT_SCHEMA_VERSION: u16 = 1;
+pub const STATION_ARTIFACT_DRAFT_SCHEMA_VERSION: u16 = 2;
 const MAX_ARTIFACT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +30,10 @@ pub struct StationArtifactDraftPayload {
     pub station_revision: u64,
     pub station_document_revision: u64,
     pub binding_document_revision: u64,
+    /// Canonical Niagara-style Station model captured with this exact compile.
+    /// This is included in the artifact digest and deployment signature.
+    pub station: Station,
+    pub driver_catalog: Vec<DriverManifest>,
     pub bindings: Vec<FbdPointBinding>,
     pub fbd_ir: FbdIr,
 }
@@ -106,6 +111,8 @@ impl StationArtifactDraft {
             station_revision: compiled.station_revision,
             station_document_revision: compiled.station_document_revision,
             binding_document_revision: compiled.binding_document_revision,
+            station: compiled.station.clone(),
+            driver_catalog: compiled.driver_catalog.clone(),
             bindings,
             fbd_ir: compiled.ir.clone(),
         };
@@ -171,6 +178,20 @@ mod tests {
             station_revision: 7,
             station_document_revision: 9,
             binding_document_revision: 11,
+            station: Station {
+                id: "station-a".into(),
+                name: "Station A".into(),
+                revision: 7,
+                networks: vec![],
+                points: vec![],
+                interlocks: vec![],
+                bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
+            },
+            driver_catalog: vec![],
             bindings: vec![FbdPointBinding {
                 binding_id: "binding-a".into(),
                 point_id: "ahu.sat".into(),
@@ -199,6 +220,70 @@ mod tests {
         assert_eq!(decoded.deployment_generation, 12);
         assert_eq!(decoded.source_snapshot_generation, "cfg-17");
         assert_eq!(decoded.bindings[0].point_id, "ahu.sat");
+        assert_eq!(decoded.station.id, "station-a");
+        assert!(decoded.driver_catalog.is_empty());
+    }
+
+    #[test]
+    fn signed_artifact_payload_preserves_bacnet_writable_point_contract() {
+        use crate::station_model::{
+            BacnetProxyExt, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+            QualitySemantics, ScalarType, UnitDimension,
+        };
+
+        let mut source = compiled();
+        source.station.points.push(Point {
+            id: "ahu.supply_fan.enable".into(),
+            name: "Supply Fan Enable".into(),
+            revision: 4,
+            value_type: PointValueType {
+                scalar: ScalarType::Bool,
+                dimension: UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: PointDirection::Bidirectional,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Physical {
+                network_id: "bacnet-network".into(),
+                driver_id: "bacnet-driver".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "bacnet://device/1001/object/4:1/property/85".into(),
+            },
+            quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 4,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            }),
+        });
+
+        let draft = StationArtifactDraft::from_compiled_station(&source, 12).unwrap();
+        let decoded: StationArtifactDraftPayload =
+            serde_json::from_slice(&draft.payload_bytes().unwrap()).unwrap();
+        let point = decoded
+            .station
+            .points
+            .iter()
+            .find(|point| point.id == "ahu.supply_fan.enable")
+            .unwrap();
+        assert_eq!(point.access, PointAccess::ReadWrite);
+        assert_eq!(point.direction, PointDirection::Bidirectional);
+        assert_eq!(point.value_type.scalar, ScalarType::Bool);
+        assert_eq!(
+            point.bacnet_proxy,
+            Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 4,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            })
+        );
+        assert!(draft.verify_digest().unwrap());
     }
 
     #[test]
@@ -219,7 +304,7 @@ mod tests {
     #[test]
     fn artifact_digest_detects_payload_mutation() {
         let mut draft = StationArtifactDraft::from_compiled_station(&compiled(), 12).unwrap();
-        draft.payload.station_revision += 1;
+        draft.payload.station.name.push_str(" changed");
         assert!(!draft.verify_digest().unwrap());
     }
 }

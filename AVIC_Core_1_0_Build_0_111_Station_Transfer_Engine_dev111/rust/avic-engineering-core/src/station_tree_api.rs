@@ -9,8 +9,9 @@ use crate::bacnet_manager_contract::{
 };
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
-    validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
-    PointOwner, Station, StationDomainDocument, StationModelError,
+    validate_station_document, BacnetCalendarOrigin, BacnetScheduleOrigin, Device,
+    DiscoveryObservation, DriverInstance, Network, Point, PointOwner, Station,
+    StationDomainDocument, StationModelError,
 };
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
@@ -45,7 +46,10 @@ struct DriverTreeContext<'a> {
     document: &'a StationDomainDocument,
     station: &'a Station,
     network: &'a Network,
+    /// Visible Navigator parent; generic Network remains hidden for BACnet.
     parent: &'a str,
+    /// Canonical identity scope retained even when the Network node is hidden.
+    identity_parent: &'a str,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -370,39 +374,34 @@ impl TreeIndex {
         parent: &str,
     ) {
         let network_id = format!("{parent}/network/{}", network.id);
-        self.add(make_node(
-            network_id.clone(),
-            Some(parent.into()),
-            TreeNodeKind::Network,
-            network.name.clone(),
-            !network.drivers.is_empty(),
-            network.revision,
-            project.revision,
-            ConfigState::Configured,
-        ));
-        let is_bacnet_network = network.drivers.iter().any(|driver| {
-            document.driver_catalog.iter().any(|manifest| {
+        let has_non_bacnet_driver = network.drivers.iter().any(|driver| {
+            !document.driver_catalog.iter().any(|manifest| {
                 manifest.id == driver.manifest_id
                     && manifest.version == driver.manifest_version
                     && manifest.protocol.0 == "bacnet"
             })
         });
-        if is_bacnet_network {
-            for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
-                let (_, label) = bacnet_manager_tree_identity(descriptor.id);
-                self.add(make_node(
-                    format!("{network_id}/manager/bacnet-device-manager"),
-                    Some(network_id.clone()),
-                    TreeNodeKind::BacnetManager,
-                    label.into(),
-                    false,
-                    network.revision,
-                    project.revision,
-                    ConfigState::Structural,
-                ));
-            }
+        // Niagara exposes BACnetNetwork directly under Station → Networks.
+        // The generic Network remains an internal transport/configuration scope
+        // and stays embedded in stable IDs, not as an extra Navigator node.
+        if has_non_bacnet_driver {
+            self.add(make_node(
+                network_id.clone(),
+                Some(parent.into()),
+                TreeNodeKind::Network,
+                network.name.clone(),
+                true,
+                network.revision,
+                project.revision,
+                ConfigState::Configured,
+            ));
         }
         for driver in &network.drivers {
+            let is_bacnet = document.driver_catalog.iter().any(|manifest| {
+                manifest.id == driver.manifest_id
+                    && manifest.version == driver.manifest_version
+                    && manifest.protocol.0 == "bacnet"
+            });
             self.add_driver(
                 DriverTreeContext {
                     project,
@@ -410,7 +409,8 @@ impl TreeIndex {
                     document,
                     station,
                     network,
-                    parent: &network_id,
+                    parent: if is_bacnet { parent } else { &network_id },
+                    identity_parent: &network_id,
                 },
                 driver,
             );
@@ -425,30 +425,113 @@ impl TreeIndex {
             station,
             network,
             parent,
+            identity_parent,
         } = context;
-        let driver_id = format!("{parent}/driver/{}", driver.id);
+        let driver_id = format!("{identity_parent}/driver/{}", driver.id);
         let has_points = station.points.iter().any(|point| {
             matches!(
                 &point.owner,
                 PointOwner::Physical { driver_id: owner_driver, .. } if owner_driver == &driver.id
             )
         });
-        self.add(make_node(
+        let is_bacnet_driver = document.driver_catalog.iter().any(|manifest| {
+            manifest.id == driver.manifest_id
+                && manifest.version == driver.manifest_version
+                && manifest.protocol.0 == "bacnet"
+        });
+        let mut driver_node = make_node(
             driver_id.clone(),
             Some(parent.into()),
-            TreeNodeKind::DriverInstance,
+            if is_bacnet_driver {
+                TreeNodeKind::BacnetNetwork
+            } else {
+                TreeNodeKind::DriverInstance
+            },
             driver.name.clone(),
-            !driver.devices.is_empty() || has_points,
+            !driver.devices.is_empty() || has_points || is_bacnet_driver,
             driver.revision,
             project.revision,
             ConfigState::Configured,
-        ));
+        );
+        if is_bacnet_driver {
+            attach_niagara_extensions(&mut driver_node, "bacnet:BacnetNetwork");
+        }
+        self.add(driver_node);
+
+        if is_bacnet_driver {
+            if !driver.bacnet_ports.is_empty() {
+                let ports_folder_id = format!("{driver_id}/ports");
+                self.add(make_node(
+                    ports_folder_id.clone(),
+                    Some(driver_id.clone()),
+                    TreeNodeKind::BacnetPortsFolder,
+                    "Ports".into(),
+                    true,
+                    driver.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+                for port in &driver.bacnet_ports {
+                    let transport_name = match port.transport {
+                        crate::bacnet_port_contract::BacnetPortTransport::Ip => "BACnet/IP",
+                        crate::bacnet_port_contract::BacnetPortTransport::Mstp => "MS/TP",
+                    };
+                    let operational_name = if port.enabled { "enabled" } else { "disabled" };
+                    let mut port_node = make_node(
+                        format!("{ports_folder_id}/{}", port.identity.port_id),
+                        Some(ports_folder_id.clone()),
+                        TreeNodeKind::BacnetPort,
+                        format!(
+                            "{transport_name} — network {} — {operational_name}",
+                            port.identity.network_number
+                        ),
+                        false,
+                        driver.revision,
+                        project.revision,
+                        ConfigState::Configured,
+                    );
+                    port_node.bacnet_port_id = Some(port.identity.port_id.clone());
+                    port_node.bacnet_port_transport = Some(port.transport);
+                    port_node.bacnet_port_enabled = Some(port.enabled);
+                    port_node.bacnet_port_network_number = Some(port.identity.network_number);
+                    self.add(port_node);
+                }
+            }
+            for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
+                let (_, label) = bacnet_manager_tree_identity(descriptor.id);
+                self.add(make_node(
+                    format!("{driver_id}/manager/bacnet-device-manager"),
+                    Some(driver_id.clone()),
+                    TreeNodeKind::BacnetManager,
+                    label.into(),
+                    false,
+                    driver.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+            }
+        }
+
+        let device_parent = if is_bacnet_driver {
+            let folder_id = format!("{driver_id}/devices");
+            let mut folder_node = make_node(
+                folder_id.clone(),
+                Some(driver_id.clone()),
+                TreeNodeKind::BacnetDeviceFolder,
+                "Devices".into(),
+                !driver.devices.is_empty(),
+                driver.revision,
+                project.revision,
+                ConfigState::Structural,
+            );
+            attach_niagara_extensions(&mut folder_node, "bacnet:BacnetDeviceFolder");
+            attach_niagara_extensions(&mut folder_node, "bacnet:BacnetConfigFolder");
+            self.add(folder_node);
+            folder_id
+        } else {
+            driver_id.clone()
+        };
         for device in &driver.devices {
-            let is_bacnet_driver = document.driver_catalog.iter().any(|manifest| {
-                manifest.id == driver.manifest_id
-                    && manifest.version == driver.manifest_version
-                    && manifest.protocol.0 == "bacnet"
-            });
             self.add_device(
                 project,
                 app,
@@ -457,7 +540,7 @@ impl TreeIndex {
                 driver,
                 device,
                 is_bacnet_driver,
-                &driver_id,
+                &device_parent,
             );
         }
     }
@@ -494,6 +577,10 @@ impl TreeIndex {
         );
         device_node.device_origin = Some(device.origin);
         device_node.protocol_address = Some(device.protocol_address.clone());
+        if is_bacnet_driver {
+            attach_niagara_extensions(&mut device_node, "bacnet:BacnetPointDeviceExt");
+            attach_niagara_extensions(&mut device_node, "bacnet:BacnetConfigDeviceExt");
+        }
         self.add(device_node);
 
         // Niagara exposes these managers on BACnet device extensions. AVIC's
@@ -527,13 +614,104 @@ impl TreeIndex {
             }
         }
         if is_bacnet_driver {
-            let schedule_manager_id = format!("{device_id}/manager/bacnet-schedule-import");
+            // Niagara's BACnet Export Manager owns dynamically-created server
+            // objects. Keep this manager distinct from the Log Export Manager.
+            self.add(make_node(
+                format!("{device_id}/manager/bacnet-export-manager"),
+                Some(device_id.clone()),
+                TreeNodeKind::BacnetManager,
+                "Export Manager".into(),
+                station
+                    .bacnet_notification_classes
+                    .iter()
+                    .any(|item| item.driver_id == driver.id && item.device_id == device.id)
+                    || station
+                        .bacnet_event_enrollments
+                        .iter()
+                        .any(|item| item.driver_id == driver.id && item.device_id == device.id),
+                device.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for class in station
+                .bacnet_notification_classes
+                .iter()
+                .filter(|item| item.driver_id == driver.id && item.device_id == device.id)
+            {
+                self.add(make_node(
+                    format!("notification-class/{}/{}/{}", app.id, station.id, class.id),
+                    Some(format!("{device_id}/manager/bacnet-export-manager")),
+                    TreeNodeKind::NotificationClass,
+                    class.name.clone(),
+                    false,
+                    class.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+            for enrollment in station
+                .bacnet_event_enrollments
+                .iter()
+                .filter(|item| item.driver_id == driver.id && item.device_id == device.id)
+            {
+                self.add(make_node(
+                    format!(
+                        "event-enrollment/{}/{}/{}",
+                        app.id, station.id, enrollment.id
+                    ),
+                    Some(format!("{device_id}/manager/bacnet-export-manager")),
+                    TreeNodeKind::EventEnrollment,
+                    enrollment.name.clone(),
+                    false,
+                    enrollment.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+            let has_trend_logs = station
+                .bacnet_trend_logs
+                .iter()
+                .any(|item| item.driver_id == driver.id && item.device_id == device.id);
+            self.add(make_node(
+                format!("{device_id}/manager/bacnet-niagara-log-export-manager"),
+                Some(device_id.clone()),
+                TreeNodeKind::BacnetManager,
+                "Niagara Log Export Manager".into(),
+                has_trend_logs,
+                device.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for trend_log in station
+                .bacnet_trend_logs
+                .iter()
+                .filter(|item| item.driver_id == driver.id && item.device_id == device.id)
+            {
+                self.add(make_node(
+                    format!("trend-log/{}/{}/{}", app.id, station.id, trend_log.id),
+                    Some(format!(
+                        "{device_id}/manager/bacnet-niagara-log-export-manager"
+                    )),
+                    TreeNodeKind::TrendLog,
+                    trend_log.name.clone(),
+                    false,
+                    trend_log.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+        }
+        if is_bacnet_driver {
             for schedule in station.bacnet_schedules.iter().filter(|schedule| {
                 schedule.driver_id == driver.id && schedule.device_id == device.id
             }) {
+                let manager_id = match schedule.origin {
+                    BacnetScheduleOrigin::DeviceImport => "bacnet-schedule-import",
+                    BacnetScheduleOrigin::StationExport => "bacnet-schedule-export",
+                };
                 self.add(make_node(
                     format!("schedule/{}/{}/{}", app.id, station.id, schedule.id),
-                    Some(schedule_manager_id.clone()),
+                    Some(format!("{device_id}/manager/{manager_id}")),
                     TreeNodeKind::Schedule,
                     schedule.name.clone(),
                     false,
@@ -542,9 +720,47 @@ impl TreeIndex {
                     ConfigState::Configured,
                 ));
             }
+            for calendar in station.bacnet_calendars.iter().filter(|calendar| {
+                calendar.driver_id == driver.id && calendar.device_id == device.id
+            }) {
+                let manager_id = match calendar.origin {
+                    BacnetCalendarOrigin::DeviceImport => "bacnet-schedule-import",
+                    BacnetCalendarOrigin::StationExport => "bacnet-schedule-export",
+                };
+                self.add(make_node(
+                    format!("calendar/{}/{}/{}", app.id, station.id, calendar.id),
+                    Some(format!("{device_id}/manager/{manager_id}")),
+                    TreeNodeKind::Calendar,
+                    calendar.name.clone(),
+                    false,
+                    calendar.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
         }
+        let point_parent = if is_bacnet_driver && !points.is_empty() {
+            // Niagara BACnet hierarchy is Device → Points Folder → Point.
+            // The folder is structural; each Point remains the canonical Station Point.
+            let points_folder_id = format!("{device_id}/points");
+            let mut points_folder = make_node(
+                points_folder_id.clone(),
+                Some(device_id.clone()),
+                TreeNodeKind::PointsFolder,
+                "Points".into(),
+                true,
+                device.revision,
+                project.revision,
+                ConfigState::Structural,
+            );
+            attach_niagara_extensions(&mut points_folder, "bacnet:BacnetPointFolder");
+            self.add(points_folder);
+            points_folder_id
+        } else {
+            device_id.clone()
+        };
         for point in points {
-            self.add_point(project, app, station, point, &device_id);
+            self.add_point(project, app, station, point, &point_parent);
         }
     }
 
@@ -581,7 +797,7 @@ impl TreeIndex {
             "{} · {}",
             observation.protocol.0, observation.protocol_address
         );
-        self.add(make_node(
+        let mut node = make_node(
             id,
             Some(parent.into()),
             TreeNodeKind::DiscoveryObservation,
@@ -590,7 +806,13 @@ impl TreeIndex {
             document_revision,
             project.revision,
             ConfigState::Structural,
-        ));
+        );
+        node.protocol_address = Some(observation.protocol_address.clone());
+        node.discovery_protocol = Some(observation.protocol.0.clone());
+        node.discovery_observed_at_unix_ms = Some(observation.observed_at_unix_ms);
+        node.discovery_confidence_basis_points = Some(observation.confidence_basis_points);
+        node.discovery_identity_evidence = observation.identity_evidence.clone();
+        self.add(node);
     }
 }
 
@@ -611,6 +833,7 @@ fn make_node(
         TreeNodeKind::Application
             | TreeNodeKind::Station
             | TreeNodeKind::Network
+            | TreeNodeKind::BacnetNetwork
             | TreeNodeKind::DriverInstance
             | TreeNodeKind::Device
             | TreeNodeKind::Point
@@ -629,14 +852,64 @@ fn make_node(
         node_id,
         parent_id,
         kind,
+        niagara_component_type_id: None,
+        niagara_component_type_ids: Vec::new(),
+        niagara_extensions: Vec::new(),
         device_origin: None,
         protocol_address: None,
+        discovery_protocol: None,
+        discovery_observed_at_unix_ms: None,
+        discovery_confidence_basis_points: None,
+        discovery_identity_evidence: Vec::new(),
+        bacnet_port_id: None,
+        bacnet_port_transport: None,
+        bacnet_port_enabled: None,
+        bacnet_port_network_number: None,
         display_name,
         has_children,
         object_revision,
         project_revision,
         config_state,
         capabilities,
+    }
+}
+
+fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
+    let registry = crate::niagara_agent_registry::NiagaraAgentRegistry::embedded()
+        .expect("embedded Niagara agent catalog must validate");
+    if node.niagara_component_type_id.is_none() {
+        node.niagara_component_type_id = Some(component_type_id.to_owned());
+    }
+    if !node
+        .niagara_component_type_ids
+        .iter()
+        .any(|id| id == component_type_id)
+    {
+        node.niagara_component_type_ids
+            .push(component_type_id.to_owned());
+    }
+    let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
+        .candidates_for_target(component_type_id)
+        .into_iter()
+        .map(|candidate| crate::tree_api::NiagaraTreeExtension {
+            stable_id: candidate.binding.stable_id(candidate.module_id),
+            module_id: candidate.module_id.to_owned(),
+            module_version: candidate.module_version.map(str::to_owned),
+            manager_name: candidate.binding.name.clone(),
+            class_name: candidate.binding.class_name.clone(),
+            required_permissions: candidate.binding.required_permissions.clone(),
+            source_path: candidate.source_path.map(str::to_owned),
+            source_blob_sha: candidate.source_blob_sha.map(str::to_owned),
+        })
+        .collect();
+    for extension in additions {
+        if !node
+            .niagara_extensions
+            .iter()
+            .any(|existing| existing.stable_id == extension.stable_id)
+        {
+            node.niagara_extensions.push(extension);
+        }
     }
 }
 
@@ -789,10 +1062,10 @@ mod tests {
     use crate::{
         project_model::{ApplicationKind, ExecutionTarget},
         station_model::{
-            BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation, DriverInstance,
-            DriverManifest, IdentityEvidence, Network, NetworkKind, Point, PointAccess,
-            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
-            TransportBinding, TransportKind, UnitDimension,
+            BacnetCalendar, BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation,
+            DriverInstance, DriverManifest, IdentityEvidence, Network, NetworkKind, Point,
+            PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
+            ScalarType, TransportBinding, TransportKind, UnitDimension,
         },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
@@ -839,6 +1112,7 @@ mod tests {
                     name: "Building LAN".into(),
                     revision: 1,
                     kind: NetworkKind::Ip,
+                    configuration: None,
                     drivers: vec![DriverInstance {
                         id: "driver-a".into(),
                         name: "BACnet Driver".into(),
@@ -849,13 +1123,28 @@ mod tests {
                             host: "10.0.0.10".into(),
                             port: 47808,
                         },
-                        bacnet_ports: vec![],
+                        protocol_configuration: Some(
+                            crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                                protocol_id: "bacnet".into(),
+                                transport: crate::station_model::TransportKind::Ip,
+                            },
+                        ),
+                        bacnet_ports: vec![crate::bacnet_port_contract::BacnetNetworkPort {
+                            identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                                network_id: "network-a".into(),
+                                port_id: "ip/uplink".into(),
+                                network_number: 100,
+                            },
+                            transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+                            enabled: true,
+                            mstp: None,
+                        }],
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
-                            port_id: None,
+                            port_id: Some("ip/uplink".into()),
                             origin: crate::station_model::DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
@@ -917,14 +1206,19 @@ mod tests {
                         bacnet_proxy: None,
                     },
                 ],
+                interlocks: vec![],
                 bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
             }],
             discovery_inbox: vec![DiscoveryObservation {
                 id: "observation-a".into(),
                 source_driver_id: "driver-a".into(),
                 protocol: ProtocolId("bacnet".into()),
                 protocol_address: "device:2002".into(),
-                port_id: None,
+                port_id: Some("ip/uplink".into()),
                 origin: crate::station_model::DeviceOrigin::Unknown,
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 8_000,
@@ -939,60 +1233,185 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_device_manager_is_projected_under_its_network_from_manifest_protocol() {
+    fn bacnet_network_uses_niagara_protocol_tree_and_source_manager_bindings() {
         let project = project_fixture();
         let station = station_fixture();
-        let network_id = "application/scada-a/station/station-a/networks/network/network-a";
+        let networks_id = "application/scada-a/station/station-a/networks";
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
             &TreeQuery {
-                parent_id: network_id.into(),
+                parent_id: networks_id.into(),
                 offset: 0,
                 limit: 20,
             },
         )
         .unwrap();
-        let manager = children
+        let bacnet_network = children
             .nodes
             .iter()
-            .find(|node| node.kind == TreeNodeKind::BacnetManager)
-            .expect("BACnet network must expose its Niagara Device Manager");
-        let driver = children
-            .nodes
+            .find(|node| node.kind == TreeNodeKind::BacnetNetwork)
+            .expect("Niagara exposes BACnetNetwork directly under Station/Networks");
+        assert!(
+            !children
+                .nodes
+                .iter()
+                .any(|node| node.kind == TreeNodeKind::Network),
+            "generic Network is transport/configuration scope, not a Niagara Navigator node for a BACnet-only network"
+        );
+        let network_id = "application/scada-a/station/station-a/networks/network/network-a";
+        let expected_driver_id = format!("{network_id}/driver/driver-a");
+        assert_eq!(bacnet_network.node_id, expected_driver_id);
+        assert_eq!(bacnet_network.parent_id.as_deref(), Some(networks_id));
+        assert_eq!(
+            bacnet_network.niagara_component_type_id.as_deref(),
+            Some("bacnet:BacnetNetwork")
+        );
+        assert!(bacnet_network
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetNetwork".to_owned()));
+        let network_manager = bacnet_network
+            .niagara_extensions
             .iter()
-            .find(|node| node.kind == TreeNodeKind::DriverInstance)
-            .expect("BACnet network must expose its canonical Driver node");
-        let driver_children = children_with_station_resources(
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
+        assert!(network_manager.contains(&"BacnetDeviceManager"));
+        assert!(network_manager.contains(&"BacnetDeviceUxManager"));
+
+        let network_children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
             &TreeQuery {
-                parent_id: driver.node_id.clone(),
+                parent_id: bacnet_network.node_id.clone(),
                 offset: 0,
                 limit: 20,
             },
         )
         .unwrap();
-        let device = driver_children
+        let ports_folder = network_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetPortsFolder)
+            .expect("Niagara BACnetNetwork must expose its link Ports folder");
+        assert_eq!(ports_folder.display_name, "Ports");
+        assert_eq!(
+            ports_folder.parent_id.as_deref(),
+            Some(expected_driver_id.as_str())
+        );
+        let port_children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: ports_folder.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let port = port_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetPort)
+            .expect("Ports folder must expose configured BACnet/IP port");
+        assert_eq!(port.bacnet_port_id.as_deref(), Some("ip/uplink"));
+        assert_eq!(
+            port.bacnet_port_transport,
+            Some(crate::bacnet_port_contract::BacnetPortTransport::Ip)
+        );
+        assert_eq!(port.bacnet_port_enabled, Some(true));
+        assert_eq!(port.bacnet_port_network_number, Some(100));
+        assert!(port.display_name.contains("BACnet/IP"));
+
+        let manager = network_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetManager)
+            .expect("AVIC manager command entry must be attached to the canonical BACnetNetwork");
+        assert_eq!(
+            manager.node_id,
+            format!("{expected_driver_id}/manager/bacnet-device-manager")
+        );
+        let folder = network_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetDeviceFolder)
+            .expect("Niagara BACnetNetwork must expose its Devices folder");
+        assert_eq!(folder.display_name, "Devices");
+        assert_eq!(
+            folder.parent_id.as_deref(),
+            Some(expected_driver_id.as_str())
+        );
+        assert!(folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetDeviceFolder".to_owned()));
+        assert!(folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetConfigFolder".to_owned()));
+        let folder_managers = folder
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
+        assert!(folder_managers.contains(&"BacnetDeviceManager"));
+        assert!(folder_managers.contains(&"BacnetConfigManager"));
+
+        let devices = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: folder.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let device = devices
             .nodes
             .iter()
             .find(|node| node.kind == TreeNodeKind::Device)
-            .expect("BACnet driver must expose its canonical Device node");
+            .expect("BACnet Devices folder must contain the canonical Device");
         assert_eq!(device.protocol_address.as_deref(), Some("device:1001"));
-        assert_eq!(
-            manager.node_id,
-            format!("{network_id}/manager/bacnet-device-manager")
-        );
-        assert_eq!(manager.display_name, "Device Manager");
-        assert!(!manager.capabilities.contains(&TreeCapability::Open));
+        assert!(device
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetPointDeviceExt".to_owned()));
+        assert!(device
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetConfigDeviceExt".to_owned()));
+        let device_managers = device
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
+        assert!(device_managers.contains(&"BacnetPointManager"));
+        assert!(device_managers.contains(&"BacnetPointUxManager"));
+        assert!(device_managers.contains(&"BacnetConfigManager"));
     }
 
     #[test]
     fn imported_bacnet_schedule_is_visible_under_its_device_schedule_manager() {
         let project = project_fixture();
         let mut station = station_fixture();
+        station.stations[0].bacnet_calendars.push(BacnetCalendar {
+            id: "calendar-holidays".into(),
+            origin: BacnetCalendarOrigin::DeviceImport,
+            name: "Holiday Calendar".into(),
+            revision: 3,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 4,
+            description: Some("Site holidays".into()),
+            entries: vec![serde_json::json!({
+                "value_type": "calendar_entry",
+                "value": {
+                    "kind": "date",
+                    "value": {"year": 255, "month": 12, "day": 25, "weekday": 255}
+                }
+            })],
+        });
         station.stations[0].bacnet_schedules.push(BacnetSchedule {
             id: "schedule-occupied".into(),
+            origin: BacnetScheduleOrigin::DeviceImport,
             name: "Occupied Schedule".into(),
             revision: 2,
             driver_id: "driver-a".into(),
@@ -1011,7 +1430,7 @@ mod tests {
             exception_events: vec![],
             reference_list: None,
         });
-        let manager_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a/manager/bacnet-schedule-import";
+        let manager_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a/manager/bacnet-schedule-import";
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
@@ -1034,6 +1453,18 @@ mod tests {
         );
         assert_eq!(schedule.parent_id.as_deref(), Some(manager_id));
         assert_eq!(schedule.object_revision, 2);
+        let calendar = children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Calendar)
+            .expect("imported Calendar must appear under the same Niagara Schedule Manager");
+        assert_eq!(calendar.display_name, "Holiday Calendar");
+        assert_eq!(
+            calendar.node_id,
+            "calendar/scada-a/station-a/calendar-holidays"
+        );
+        assert_eq!(calendar.parent_id.as_deref(), Some(manager_id));
+        assert_eq!(calendar.object_revision, 3);
 
         let station_children = children_with_station_resources(
             &project,
@@ -1058,7 +1489,7 @@ mod tests {
     fn bacnet_device_projects_only_its_extension_managers() {
         let project = project_fixture();
         let station = station_fixture();
-        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
@@ -1087,14 +1518,33 @@ mod tests {
                 "missing Niagara device-extension manager: {expected}"
             );
         }
-        assert_eq!(manager_names.len(), 5);
+        assert_eq!(manager_names.len(), 7);
     }
 
     #[test]
     fn non_bacnet_device_does_not_expose_bacnet_managers() {
         let project = project_fixture();
         let mut station = station_fixture();
+        station.driver_catalog[0].id = "modbus-tcp".into();
         station.driver_catalog[0].protocol = crate::station_model::ProtocolId("modbus".into());
+        let driver = &mut station.stations[0].networks[0].drivers[0];
+        driver.bacnet_ports.clear();
+        driver.devices[0].port_id = None;
+        driver.name = "Modbus TCP Driver".into();
+        driver.manifest_id = "modbus-tcp".into();
+        match driver.protocol_configuration.as_mut() {
+            Some(crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                protocol_id,
+                ..
+            }) => *protocol_id = "modbus".into(),
+            _ => panic!("test driver must use explicit Unconfigured protocol settings"),
+        }
+        driver.devices[0].protocol_address = "unit:1".into();
+        if let crate::station_model::PointOwner::Physical { source_binding, .. } =
+            &mut station.stations[0].points[0].owner
+        {
+            *source_binding = "holding-register:40001".into();
+        }
         station.discovery_inbox.clear();
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
         let children = children_with_station_resources(
@@ -1142,6 +1592,7 @@ mod tests {
         let project = project_fixture();
         let driver_id =
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        let device_folder_id = format!("{driver_id}/devices");
         for (origin, expected) in [
             (crate::station_model::DeviceOrigin::Simulator, "simulator"),
             (
@@ -1155,7 +1606,7 @@ mod tests {
                 &project,
                 std::slice::from_ref(&station),
                 &TreeQuery {
-                    parent_id: driver_id.into(),
+                    parent_id: device_folder_id.clone(),
                     offset: 0,
                     limit: 20,
                 },
@@ -1178,7 +1629,7 @@ mod tests {
     fn physical_virtual_and_derived_points_keep_one_canonical_identity() {
         let project = project_fixture();
         let station = station_fixture();
-        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
         let device_points = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
@@ -1189,15 +1640,51 @@ mod tests {
             },
         )
         .unwrap();
-        let physical_points: Vec<&TreeNode> = device_points
+        let points_folder = device_points
             .nodes
             .iter()
-            .filter(|node| node.kind == TreeNodeKind::Point)
-            .collect();
-        assert_eq!(physical_points.len(), 1);
+            .find(|node| node.kind == TreeNodeKind::PointsFolder)
+            .expect("Niagara BACnet Device must contain a structural Points folder");
+        assert_eq!(points_folder.display_name, "Points");
+        assert_eq!(points_folder.parent_id.as_deref(), Some(device_id));
+        assert_eq!(points_folder.config_state, ConfigState::Structural);
+        assert!(points_folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetPointFolder".to_owned()));
+        let point_folder_managers = points_folder
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
+        assert!(point_folder_managers.contains(&"BacnetPointManager"));
+        assert!(point_folder_managers.contains(&"BacnetPointUxManager"));
+        assert!(!device_points
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Point));
+        let physical_points = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: points_folder.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let physical_point = physical_points
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Point)
+            .expect("canonical Station Point must be below BACnet Points folder");
+        assert_eq!(physical_points.nodes.len(), 1);
         assert_eq!(
-            physical_points[0].node_id,
+            physical_point.node_id,
             "point/scada-a/station-a/physical-temp"
+        );
+        assert_eq!(
+            physical_point.parent_id.as_deref(),
+            Some(points_folder.node_id.as_str())
         );
 
         let virtual_id = "application/scada-a/station/station-a/points/virtual";
@@ -1255,6 +1742,202 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_server_creator_objects_are_visible_under_their_niagara_managers() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        let owner = &mut station.stations[0];
+        // EventEnrollment's Object_Property_Reference must resolve through
+        // the Niagara Point Manager ProxyExt binding, not a free-form ID.
+        owner.points[0].bacnet_proxy = Some(crate::station_model::BacnetProxyExt {
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            array_index: None,
+            write_priority: 16,
+        });
+        owner
+            .bacnet_notification_classes
+            .push(crate::station_model::BacnetNotificationClass {
+                id: "notification_class_7".into(),
+                origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                name: "Plant Alarms".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 7,
+                description: "Alarm class".into(),
+                priorities: [1, 2, 3],
+                ack_required_mask: 0b111,
+                recipients: vec![],
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "id": {"object_type": 15, "instance": 7},
+                    "object_name": "Plant Alarms",
+                    "description": "Alarm class",
+                    "revision": 1,
+                    "priorities": [1, 2, 3],
+                    "ack_required_mask": 7,
+                    "recipients": [],
+                    "folder_id": null,
+                    "component": {
+                        "station_id": "station-a",
+                        "component_id": "notification_class_7",
+                        "generation": 1
+                    }
+                }),
+            });
+        owner
+            .bacnet_event_enrollments
+            .push(crate::station_model::BacnetEventEnrollment {
+                id: "event_enrollment_3".into(),
+                origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                name: "Supply Air High".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 3,
+                notification_class_instance: 7,
+                description: "Supply air high event".into(),
+                monitored_object: crate::bacnet_server_contract::BacnetObjectId {
+                    object_type: 0,
+                    instance: 1,
+                },
+                monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference {
+                    property_identifier: 85,
+                    array_index: None,
+                },
+                event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
+                event_detection_enable: true,
+                event_parameters: serde_json::json!({
+                    "kind": "out_of_range",
+                    "low_limit": 0.0,
+                    "high_limit": 40.0,
+                    "deadband": 1.0
+                }),
+                notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
+                event_enable_mask: 0b111,
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "id": {"object_type": 9, "instance": 3},
+                    "object_name": "Supply Air High",
+                    "description": "Supply air high event",
+                    "revision": 1,
+                    "folder_id": null,
+                    "component": {
+                        "station_id": "station-a",
+                        "component_id": "event_enrollment_3",
+                        "generation": 1
+                    },
+                    "notification_class": {"object_type": 15, "instance": 7},
+                    "event_enable_mask": 7,
+                    "event_detection_enable": true,
+                    "monitored_object": {"object_type": 0, "instance": 1},
+                    "monitored_property": {"property_identifier": 85, "array_index": null},
+                    "event_type": "out_of_range",
+                    "event_parameters": {
+                        "kind": "out_of_range",
+                        "low_limit": 0.0,
+                        "high_limit": 40.0,
+                        "deadband": 1.0
+                    },
+                    "notify_type": "alarm"
+                }),
+            });
+        owner
+            .bacnet_trend_logs
+            .push(crate::station_model::BacnetTrendLog {
+                id: "trendLog5".into(),
+                origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                name: "Supply Air History".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 5,
+                description: "History export".into(),
+                log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                record_mode:
+                    crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+                histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                    station_id: "station-a".into(),
+                    history_id: "history-a".into(),
+                    generation: 1,
+                }],
+                buffer_size: 100,
+                stop_when_full: false,
+                enable: true,
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "log_kind": "trend_log",
+                    "record_mode": "timestamped_value",
+                    "object_instance": 5,
+                    "buffer_size": 100,
+                    "stop_when_full": false,
+                    "enable": true
+                }),
+            });
+
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
+        let children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: device_id.into(),
+                offset: 0,
+                limit: 50,
+            },
+        )
+        .unwrap();
+        assert!(children.nodes.iter().any(|node| {
+            node.node_id == format!("{device_id}/manager/bacnet-export-manager")
+                && node.kind == TreeNodeKind::BacnetManager
+        }));
+        assert!(children.nodes.iter().any(|node| {
+            node.node_id == format!("{device_id}/manager/bacnet-niagara-log-export-manager")
+                && node.kind == TreeNodeKind::BacnetManager
+        }));
+
+        let export_manager = format!("{device_id}/manager/bacnet-export-manager");
+        let exports = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: export_manager,
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert!(exports
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::NotificationClass));
+        assert!(exports
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::EventEnrollment));
+
+        let log_manager = format!("{device_id}/manager/bacnet-niagara-log-export-manager");
+        let logs = children_with_station_resources(
+            &project,
+            &[station],
+            &TreeQuery {
+                parent_id: log_manager,
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert!(logs
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::TrendLog));
+    }
+
+    #[test]
     fn discovery_observations_are_inbox_items_not_configured_devices() {
         let project = project_fixture();
         let station = station_fixture();
@@ -1272,6 +1955,21 @@ mod tests {
         assert_eq!(items.nodes.len(), 1);
         assert_eq!(items.nodes[0].kind, TreeNodeKind::DiscoveryObservation);
         assert!(items.nodes[0].display_name.contains("device:2002"));
+        assert_eq!(
+            items.nodes[0].protocol_address.as_deref(),
+            Some("device:2002")
+        );
+        assert_eq!(items.nodes[0].discovery_protocol.as_deref(), Some("bacnet"));
+        assert_eq!(
+            items.nodes[0].discovery_observed_at_unix_ms,
+            Some(1_800_000_000_000)
+        );
+        assert_eq!(
+            items.nodes[0].discovery_confidence_basis_points,
+            Some(8_000)
+        );
+        assert_eq!(items.nodes[0].discovery_identity_evidence.len(), 1);
+        assert_eq!(items.nodes[0].discovery_identity_evidence[0].value, "123");
         assert!(!items.nodes[0].capabilities.contains(&TreeCapability::Open));
     }
 

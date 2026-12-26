@@ -99,7 +99,9 @@ const simulator = spawn(simulatorPath, ["123"], {
     ...process.env,
     BACNET_IFACE: interfaceName,
     BACNET_IP_PORT: "47808",
-    BACNET_IP_BROADCAST_PORT: "47808"
+    // I-Have replies are broadcast to the Worker's bound BACnet/IP port.
+    // Keep this aligned with local_port in the Worker CONFIGURE payload below.
+    BACNET_IP_BROADCAST_PORT: "47809"
   },
   stdio: ["ignore", "ignore", "pipe"]
 });
@@ -201,18 +203,80 @@ try {
   }, 1);
   if (response.kind !== "ready") throw new Error("Worker READY handshake failed: " + response.kind);
 
+  // Negative routerEntryLifetime is a configuration error, not a request
+  // to disable expiry or silently fall back to the default.
   response = await request("configure", {
     protocol: "bacnet-ip",
     host: "127.0.0.1",
     port: 47808,
     local_port: 47809,
-    device_instance: 4194303,
-    timeout_ms: 10000
+    network_number: 1,
+    device_instance: 4194302,
+    timeout_ms: 10000,
+    router_entry_lifetime_ms: -1
+  }, 2);
+  if (response.kind !== "error"
+      || response.payload?.code !== "BACNET_ROUTER_LIFETIME_INVALID") {
+    throw new Error("Worker did not fail closed on negative router_entry_lifetime_ms: "
+      + JSON.stringify(response));
+  }
+
+  response = await request("configure", {
+    protocol: "bacnet-ip",
+    host: "127.0.0.1",
+    port: 47808,
+    local_port: 47809,
+    network_number: 1,
+    device_instance: 4194302,
+    timeout_ms: 10000,
+    // Niagara clamps configured routerEntryLifetime values to five minutes.
+    router_entry_lifetime_ms: 1
   }, 2);
   if (response.kind !== "configured") throw new Error("Worker rejected BACnet simulator config: " + response.kind);
+  if (response.payload?.router_entry_lifetime_ms !== 300000) {
+    throw new Error("Worker did not apply Niagara's five-minute routerEntryLifetime minimum: "
+      + JSON.stringify(response.payload));
+  }
 
   response = await request("start", {}, 3);
   if (response.kind !== "status") throw new Error("Worker failed to start BACnet/IP datalink: " + response.kind);
+
+  // Device Manager commands are privileged mutations. Exercise their complete
+  // input allowlists and fail-closed validation before Discovery has populated
+  // any remote device entries; these cases must not emit a BACnet APDU.
+  async function expectWorkerError(kind, payload, expectedCode, label) {
+    const result = await request(kind, payload, nextWorkerSequence);
+    if (!result.kind.endsWith("_error")
+        || result.payload?.code !== expectedCode) {
+      throw new Error("Device Manager accepted invalid " + label + ": "
+        + JSON.stringify(result));
+    }
+  }
+
+  await expectWorkerError("time_synchronize",
+    { mode: "local", scope: "local_network_ports", extra: true },
+    "INVALID_TIME_SYNCHRONIZATION", "TimeSynchronization extra field");
+  await expectWorkerError("time_synchronize",
+    { mode: "device", scope: "local_network_ports" },
+    "INVALID_TIME_SYNCHRONIZATION", "TimeSynchronization mode");
+  await expectWorkerError("time_synchronize",
+    { mode: "utc", scope: "all_networks" },
+    "INVALID_TIME_SYNCHRONIZATION", "TimeSynchronization scope");
+
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [], new_device_instances: [], timeout_ms: 5000 },
+    "INVALID_CHANGE_DEVICE_ID_BATCH", "empty Change Device ID batch");
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [123], new_device_instances: [123], timeout_ms: 5000 },
+    "UNCHANGED_DEVICE_INSTANCE", "unchanged Device Instance");
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [4194302], new_device_instances: [123], timeout_ms: 5000 },
+    "LOCAL_DEVICE_ID_CHANGE_FORBIDDEN", "local Worker Device Instance");
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [123], new_device_instances: [124], timeout_ms: 4999 },
+    "INVALID_CHANGE_DEVICE_IDS", "non-Niagara Change Device ID timeout");
+  console.log("Niagara Device Manager command validation: PASS "
+    + "(TimeSynchronization allowlist/mode/scope and Change Device ID batch/local-ID/timeout gates)");
 
   response = await request("discover", {
     low_device_instance: 123,
@@ -243,6 +307,65 @@ try {
   );
   if (!candidate) {
     throw new Error("Pinned simulator I-Am did not become a BACnet Discovery observation");
+  }
+
+  response = await request("who_has", {
+    object_identifier: { object_type: 0, object_instance: 1000 },
+    object_name: null,
+    low_device_instance: 123,
+    high_device_instance: 123,
+    response_window_ms: 1500
+  }, 5, 7000);
+  if (response.kind !== "who_has_result"
+      || !Array.isArray(response.payload?.results)
+      || response.payload?.truncated !== false
+      || response.payload?.response_window_ms !== 1500) {
+    throw new Error("Niagara Who-Has did not return a bounded I-Have response collection: "
+      + JSON.stringify(response));
+  }
+  const whoHasMatch = response.payload.results.find((item) =>
+    item.device_instance === 123
+    && item.object_type === 0
+    && item.object_instance === 1000
+    && typeof item.object_name === "string"
+    && item.object_name.length > 0
+    && item.source_mac_length === 6
+    && typeof item.source_mac_hex === "string"
+    && typeof item.source_address === "string"
+    && /^\d+\.\d+\.\d+\.\d+:\d+$/.test(item.source_address)
+  );
+  if (!whoHasMatch) {
+    throw new Error("Who-Has did not correlate the simulator I-Have with Device/Object identity and source address");
+  }
+
+  // BACnet Device Instance is a 22-bit inclusive range. Niagara accepts
+  // 4,194,303 as both the lower and upper Who-Has device bound.
+  response = await request("who_has", {
+    object_identifier: { object_type: 0, object_instance: 1000 },
+    object_name: null,
+    low_device_instance: 4194303,
+    high_device_instance: 4194303,
+    response_window_ms: 100
+  }, 6, 3000);
+  if (response.kind !== "who_has_result"
+      || !Array.isArray(response.payload?.results)
+      || response.payload?.results.length !== 0
+      || response.payload?.truncated !== false) {
+    throw new Error("Niagara Who-Has rejected the inclusive maximum Device Instance bound: "
+      + JSON.stringify(response));
+  }
+
+  response = await request("who_has", {
+    object_identifier: { object_type: 0, object_instance: 1000 },
+    object_name: null,
+    low_device_instance: 4194304,
+    high_device_instance: 4194304,
+    response_window_ms: 100
+  }, 7, 3000);
+  if (response.kind !== "who_has_error"
+      || response.payload?.code !== "INVALID_WHO_HAS") {
+    throw new Error("Who-Has accepted a Device Instance above the 22-bit maximum: "
+      + JSON.stringify(response));
   }
 
   const expectedObjectCount = discovered.properties.object_list_count?.value;
@@ -385,6 +508,22 @@ try {
       || finalShortName.length >= middleLongName.length) {
     throw new Error("Simulator did not preserve short/long/short Object_Name payloads across Learn pages");
   }
+
+  response = await request("who_has", {
+    object_identifier: null,
+    object_name: firstShortName,
+    low_device_instance: 123,
+    high_device_instance: 123,
+    response_window_ms: 1500
+  }, 6, 7000);
+  if (response.kind !== "who_has_result"
+      || !response.payload?.results?.some((item) =>
+        item.device_instance === 123
+        && item.object_type === 0
+        && item.object_instance === 1000
+        && item.object_name === firstShortName)) {
+    throw new Error("Name-based Niagara Who-Has did not correlate the I-Have response");
+  }
   const objectProperties = response.payload?.object_properties;
   const propertyObjectPositions = Array.isArray(objectProperties)
     ? objectProperties.map((item) => pointObjects.findIndex((object) =>
@@ -409,6 +548,26 @@ try {
     throw new Error("Niagara getDiscoveryPropIds mapping did not return the Device Description property");
   }
   const rpmNegotiation = response.payload;
+  // The pinned Niagara Learn fixture uses short/long/short Object_Name
+  // payloads across consecutive pages. The two actual per-page negotiation
+  // strategies must aggregate as mixed. rpm_plan_mode is different: it is
+  // calculated once from device RPM/segmentation/APDU capability before the
+  // page reads, so it must remain a concrete plan mode, never "mixed".
+  if (process.env.AVIC_BACNET_EXPECT_NO_RPM !== "1"
+      && process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK !== "1"
+      && process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK !== "1") {
+    for (const strategy of ["object_name_strategy", "learn_properties_strategy"]) {
+      if (rpmNegotiation?.[strategy] !== "mixed") {
+        throw new Error("Baseline mixed-name Niagara Learn fixture must aggregate page-local "
+          + strategy + " as mixed: " + String(rpmNegotiation?.[strategy]));
+      }
+    }
+    if (!["grouped", "segmented_response_single_then_grouped",
+      "individual_read_property"].includes(rpmNegotiation?.rpm_plan_mode)) {
+      throw new Error("Niagara Learn must retain its concrete device-level RPM plan mode: "
+        + String(rpmNegotiation?.rpm_plan_mode));
+    }
+  }
   if (rpmNegotiation?.object_name_strategy !== "mixed"
       && rpmNegotiation?.object_name_strategy !== "rpm_single_segmented"
       && rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
@@ -635,6 +794,166 @@ try {
   }
   console.log("Niagara ARRAY -> ELEMENT: PASS (Priority_Array index 0 length=16; indexes 1..16 typed)");
 
+  // Exercise the real outbound client path against the simulator's writable
+  // Analog Output, then require a fresh remote ReadProperty readback.
+  response = await request("write_point", {
+    command_id: "simulator-write-ao-1000",
+    reservation_sequence: 1,
+    device_instance: 123,
+    object_type: arrayPoint.object_type,
+    object_instance: arrayPoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 8,
+    value: { kind: "real", value: 27.5 },
+    timeout_ms: 10000
+  }, 7, 12000);
+  const writeReadback = response.payload?.readback;
+  const writePrioritySlot = response.payload?.priority_slot;
+  if (response.kind !== "write_result"
+      || response.payload?.command_id !== "simulator-write-ao-1000"
+      || response.payload?.reservation_sequence !== 1
+      || response.payload?.device_instance !== 123
+      || response.payload?.object_type !== arrayPoint.object_type
+      || response.payload?.object_instance !== arrayPoint.object_instance
+      || response.payload?.property_id !== 85
+      || response.payload?.priority !== 8
+      || response.payload?.acknowledged !== true
+      || !Number.isInteger(response.payload?.readback_sequence)
+      || response.payload.readback_sequence <= 0
+      || !Number.isInteger(response.payload?.readback_observed_at_ns)
+      || response.payload.readback_observed_at_ns <= 0
+      || writeReadback?.value_type !== "real"
+      || Math.abs(Number(writeReadback?.value) - 27.5) > 0.001
+      || writePrioritySlot?.value_type !== "real"
+      || Math.abs(Number(writePrioritySlot?.value) - 27.5) > 0.001
+      || !["ingress_admitted", "disabled", "unmapped"].includes(
+        response.payload?.telemetry_delivery)) {
+    throw new Error("BACnet WriteProperty ACK + remote Present_Value readback failed: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet client WriteProperty: PASS (ACK + selected Priority_Array slot + Present_Value readback)");
+
+  // A lower-priority write must be confirmed by its own slot even while a
+  // higher-priority slot keeps Present_Value unchanged.
+  response = await request("write_point", {
+    command_id: "simulator-write-ao-1000-priority-12",
+    reservation_sequence: 2,
+    device_instance: 123,
+    object_type: arrayPoint.object_type,
+    object_instance: arrayPoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 12,
+    value: { kind: "real", value: 19.0 },
+    timeout_ms: 10000
+  }, 8, 12000);
+  const lowerPrioritySlot = response.payload?.priority_slot;
+  const overriddenPresentValue = response.payload?.readback;
+  if (response.kind !== "write_result"
+      || response.payload?.acknowledged !== true
+      || lowerPrioritySlot?.value_type !== "real"
+      || Math.abs(Number(lowerPrioritySlot?.value) - 19.0) > 0.001
+      || overriddenPresentValue?.value_type !== "real"
+      || Math.abs(Number(overriddenPresentValue?.value) - 27.5) > 0.001) {
+    throw new Error("Lower-priority slot write was not independently verified under a higher-priority Present_Value: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Priority_Array authority: PASS (priority 12 slot=19.0 while Present_Value remains 27.5 from priority 8)");
+
+  response = await request("write_point", {
+    command_id: "simulator-relinquish-ao-1000-priority-8",
+    reservation_sequence: 3,
+    device_instance: 123,
+    object_type: arrayPoint.object_type,
+    object_instance: arrayPoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 8,
+    value: { kind: "null", value: null },
+    timeout_ms: 10000
+  }, 9, 12000);
+  const relinquishedSlot = response.payload?.priority_slot;
+  const fallbackPresentValue = response.payload?.readback;
+  if (response.kind !== "write_result"
+      || response.payload?.acknowledged !== true
+      || relinquishedSlot?.value_type !== "null"
+      || relinquishedSlot?.value !== null
+      || fallbackPresentValue?.value_type !== "real"
+      || Math.abs(Number(fallbackPresentValue?.value) - 19.0) > 0.001) {
+    throw new Error("BACnet NULL relinquish did not verify the selected slot and reveal the next priority: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Priority_Array relinquish: PASS (priority 8 NULL verified; Present_Value falls back to priority 12)");
+
+  // Exercise the real Multi-State Value path. The Worker must read the live
+  // Number_Of_States property before sending a non-NULL WriteProperty.
+  const multiStatePoint = pointObjects.find((object) => object.object_type === 19);
+  if (!multiStatePoint) {
+    throw new Error("Simulator Object_List has no Multi-State Value for typed-write validation");
+  }
+  response = await request("read", {
+    device_instance: 123,
+    object_type: multiStatePoint.object_type,
+    object_instance: multiStatePoint.object_instance,
+    property_id: 74,
+    array_index: 4294967295,
+    timeout_ms: 10000
+  }, 10, 12000);
+  const numberOfStates = response.payload?.typed_value;
+  const stateLimit = Number(numberOfStates?.value);
+  if (response.kind !== "read_result"
+      || numberOfStates?.value_type !== "unsigned"
+      || !Number.isInteger(stateLimit)
+      || stateLimit < 1) {
+    throw new Error("Multi-State Value Number_Of_States could not be read as a positive unsigned property: "
+      + JSON.stringify(response));
+  }
+
+  response = await request("write_point", {
+    command_id: "simulator-write-msv-valid",
+    reservation_sequence: 4,
+    device_instance: 123,
+    object_type: multiStatePoint.object_type,
+    object_instance: multiStatePoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 8,
+    value: { kind: "enumerated", value: 1 },
+    timeout_ms: 10000
+  }, 11, 12000);
+  if (response.kind !== "write_result"
+      || response.payload?.acknowledged !== true
+      || response.payload?.priority_slot?.value_type !== "unsigned"
+      || Number(response.payload?.priority_slot?.value) !== 1
+      || response.payload?.readback?.value_type !== "unsigned"
+      || Number(response.payload?.readback?.value) !== 1) {
+    throw new Error("Valid Multi-State Value Present_Value write did not pass ACK and Priority_Array readback: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Multi-State Value write: PASS (state 1 within Number_Of_States="
+    + String(stateLimit) + "; ACK + selected slot readback)");
+
+  response = await request("write_point", {
+    command_id: "simulator-write-msv-out-of-range",
+    reservation_sequence: 5,
+    device_instance: 123,
+    object_type: multiStatePoint.object_type,
+    object_instance: multiStatePoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 8,
+    value: { kind: "enumerated", value: stateLimit + 1 },
+    timeout_ms: 10000
+  }, 12, 12000);
+  if (response.kind !== "write_error"
+      || response.payload?.code !== "MULTISTATE_PRESENT_VALUE_OUT_OF_RANGE") {
+    throw new Error("Out-of-range Multi-State Value was not rejected before WriteProperty: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Multi-State range gate: PASS (state "
+    + String(stateLimit + 1) + " rejected before WriteProperty)");
+
   const partialArrayPoint = pointObjects.find((object) =>
     object.object_type === 1 && object.object_instance === 1001);
   if (!partialArrayPoint) {
@@ -724,12 +1043,19 @@ try {
     object_instance: priorityPoint.object_instance,
     timeout_ms: 10000
   }, 9);
+  const priorityProbe = response.payload;
+  const priorityProbeStateValid = priorityProbe?.supported === true
+    ? priorityProbe.state === "present"
+    : priorityProbe?.state === "absent"
+      ? priorityProbe.error_class === 2 && priorityProbe.error_code === 32
+      : priorityProbe?.state === "unknown";
   if (response.kind !== "point_priority_array_result"
-      || response.payload?.property_id !== 87
-      || typeof response.payload?.supported !== "boolean"
-      || response.payload?.strategy !== "read_property_probe"
+      || priorityProbe?.property_id !== 87
+      || typeof priorityProbe?.supported !== "boolean"
+      || priorityProbe?.strategy !== "read_property_probe"
+      || !priorityProbeStateValid
       || (hasPriorityFacet
-        && response.payload.supported !== priorityFacet.value)) {
+        && priorityProbe.supported !== priorityFacet.value)) {
     throw new Error("Niagara Priority_Array probe contract mismatch: "
       + JSON.stringify(response.payload));
   }
@@ -757,6 +1083,10 @@ try {
       || response.payload?.array_index !== 4294967295
       || !Number.isInteger(response.payload?.application_data_length)
       || response.payload.application_data_length <= 0
+      || !Number.isInteger(response.payload?.readback_sequence)
+      || response.payload.readback_sequence <= 0
+      || !Number.isInteger(response.payload?.readback_observed_at_ns)
+      || response.payload.readback_observed_at_ns <= 0
       || !response.payload?.typed_value
       || typeof response.payload?.telemetry_delivery !== "string") {
     throw new Error("Niagara ProxyExt ReadProperty result mismatch: "

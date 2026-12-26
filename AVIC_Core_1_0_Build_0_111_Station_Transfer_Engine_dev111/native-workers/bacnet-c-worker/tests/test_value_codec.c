@@ -1,6 +1,9 @@
 #include "value_codec.h"
+#include "bacnet_status_flags.h"
+#include "bacnet_server_value_codec.h"
 
 #include "bacnet/bacapp.h"
+#include "bacnet/calendar_entry.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -120,22 +123,22 @@ static int expect_object_id(const uint8_t *bytes, size_t length)
 
 static int expect_weekly_schedule_decode(void)
 {
-    BACNET_APPLICATION_DATA_VALUE source = { 0 };
+    /* WeeklySchedule is a large fixed-size union; keep fixtures off the stack. */
+    BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
     uint8_t raw[4096] = { 0 };
-    source.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
-    source.type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour = 7u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.min = 30u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.sec = 0u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hundredths = 0u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
+    if (!source) return 0;
+    source->tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+    source->type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour = 7u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.min = 30u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.sec = 0u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hundredths = 0u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
         BACNET_APPLICATION_TAG_BOOLEAN;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
-    /* The pinned stack treats an omitted second day as Niagara-style
-     * single-day schedule data. Populate all seven days for this fixture. */
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
     for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
         BACNET_DAILY_SCHEDULE *daily =
-            &source.type.Weekly_Schedule.weeklySchedule[day];
+            &source->type.Weekly_Schedule.weeklySchedule[day];
         daily->TV_Count = 1u;
         daily->Time_Values[0].Time.hour = 0u;
         daily->Time_Values[0].Time.min = 0u;
@@ -144,7 +147,8 @@ static int expect_weekly_schedule_decode(void)
         daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
     }
     int encoded = bacapp_encode_known_property(
-        raw, &source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+        raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+    free(source);
     if (encoded <= 0) {
         fprintf(stderr, "weekly-schedule: unable to encode property fixture\n");
         return 0;
@@ -170,6 +174,104 @@ static int expect_weekly_schedule_decode(void)
     if (result) json_decref(result);
     return ok;
 }
+
+static int expect_weekly_schedule_character_string_decode(void)
+{
+    /* WeeklySchedule is large; keep the test fixture off the Windows stack. */
+    BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
+    uint8_t raw[4096] = { 0 };
+    if (!source) return 0;
+    source->tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+    BACNET_DAILY_SCHEDULE *monday =
+        &source->type.Weekly_Schedule.weeklySchedule[0];
+    monday->TV_Count = 1u;
+    monday->Time_Values[0].Time.hour = 6u;
+    monday->Time_Values[0].Time.min = 45u;
+    monday->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
+    if (!characterstring_init_ansi(
+            &monday->Time_Values[0].Value.type.Character_String, "occupied")) {
+        free(source);
+        return 0;
+    }
+    for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
+        BACNET_DAILY_SCHEDULE *daily =
+            &source->type.Weekly_Schedule.weeklySchedule[day];
+        daily->TV_Count = 1u;
+        daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
+    }
+    int encoded = bacapp_encode_known_property(
+        raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+    free(source);
+    if (encoded <= 0) {
+        fprintf(stderr, "weekly-schedule-string: unable to encode property fixture\n");
+        return 0;
+    }
+    json_t *result = avic_bacnet_decode_weekly_schedule_property(
+        raw, (size_t)encoded);
+    json_t *week = result ? json_object_get(result, "value") : NULL;
+    json_t *monday_values = json_is_array(week) ? json_array_get(week, 0u) : NULL;
+    json_t *transition = json_is_array(monday_values)
+        ? json_array_get(monday_values, 0u) : NULL;
+    json_t *typed = transition ? json_object_get(transition, "value") : NULL;
+    json_t *type = typed ? json_object_get(typed, "value_type") : NULL;
+    json_t *value = typed ? json_object_get(typed, "value") : NULL;
+    int ok = json_is_string(type) &&
+        strcmp(json_string_value(type), "character_string") == 0 &&
+        json_is_string(value) &&
+        strcmp(json_string_value(value), "occupied") == 0;
+    if (!ok) {
+        fprintf(stderr, "weekly-schedule-string: decoded CharacterString mismatch\n");
+    }
+    if (result) json_decref(result);
+    return ok;
+}
+
+/* Exercise the exact Date_List choices consumed by Rust Calendar Learn. */
+static int expect_calendar_entry_roundtrip(
+    const BACNET_CALENDAR_ENTRY *entry, const char *expected_kind)
+{
+    uint8_t raw[256] = { 0 };
+    int encoded = bacnet_calendar_entry_encode(raw, entry);
+    if (encoded <= 0) return 0;
+    json_t *result = avic_bacnet_decode_calendar_entry_value(raw, (size_t)encoded);
+    json_t *typed_value = result ? json_object_get(result, "value") : NULL;
+    json_t *kind = typed_value ? json_object_get(typed_value, "kind") : NULL;
+    int ok = json_is_string(kind)
+        && strcmp(json_string_value(kind), expected_kind) == 0;
+    if (result) json_decref(result);
+    return ok;
+}
+
+static int expect_calendar_entry_values(void)
+{
+    BACNET_CALENDAR_ENTRY entry = { 0 };
+    entry.tag = BACNET_CALENDAR_DATE;
+    entry.type.Date.year = 255u;
+    entry.type.Date.month = 12u;
+    entry.type.Date.day = 25u;
+    entry.type.Date.wday = 255u;
+    if (!expect_calendar_entry_roundtrip(&entry, "date")) return 0;
+
+    memset(&entry, 0, sizeof(entry));
+    entry.tag = BACNET_CALENDAR_DATE_RANGE;
+    entry.type.DateRange.startdate.year = 2026u;
+    entry.type.DateRange.startdate.month = 12u;
+    entry.type.DateRange.startdate.day = 24u;
+    entry.type.DateRange.startdate.wday = 4u;
+    entry.type.DateRange.enddate.year = 2026u;
+    entry.type.DateRange.enddate.month = 12u;
+    entry.type.DateRange.enddate.day = 31u;
+    entry.type.DateRange.enddate.wday = 4u;
+    if (!expect_calendar_entry_roundtrip(&entry, "date_range")) return 0;
+
+    memset(&entry, 0, sizeof(entry));
+    entry.tag = BACNET_CALENDAR_WEEK_N_DAY;
+    entry.type.WeekNDay.month = 3u;
+    entry.type.WeekNDay.weekofmonth = 2u;
+    entry.type.WeekNDay.dayofweek = 1u;
+    return expect_calendar_entry_roundtrip(&entry, "week_n_day");
+}
+
 
 static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
 {
@@ -234,6 +336,173 @@ static int expect_large_character_string(void)
     return ok;
 }
 
+static int expect_priority_slot_match(uint32_t object_type,
+                                      const char *kind, json_t *requested_value,
+                                      const char *slot_type, json_t *slot_value,
+                                      int expected)
+{
+    json_t *requested = json_pack("{s:s,s:O}", "kind", kind, "value", requested_value);
+    json_t *slot = json_pack("{s:s,s:O}", "value_type", slot_type, "value", slot_value);
+    json_decref(requested_value);
+    json_decref(slot_value);
+    if (!requested || !slot) {
+        if (requested) json_decref(requested);
+        if (slot) json_decref(slot);
+        return 0;
+    }
+    int actual = avic_bacnet_priority_slot_matches_write_value(
+        object_type, slot, requested);
+    json_decref(requested);
+    json_decref(slot);
+    if (actual != expected) {
+        fprintf(stderr, "priority-slot %s: expected %d got %d\n", kind, expected, actual);
+        return 0;
+    }
+    return 1;
+}
+
+static int expect_priority_slot_comparisons(void)
+{
+    int ok = 1;
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "real", json_real(27.5000001), "real", json_real(27.5), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "boolean", json_true(), "boolean", json_true(), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "signed", json_integer(-2), "signed", json_integer(-2), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "unsigned", json_integer(2), "unsigned", json_integer(2), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "enumerated", json_integer(3), "enumerated", json_integer(3), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "null", json_null(), "null", json_null(), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "real", json_real(27.5), "real", json_real(28.0), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "enumerated", json_integer(3), "signed", json_integer(3), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "unsigned", json_integer(3), "enumerated", json_integer(3), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "boolean", json_true(), "boolean", json_false(), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "null", json_null(), "real", json_real(0.0), 0);
+    ok &= expect_priority_slot_match(OBJECT_MULTI_STATE_VALUE, "enumerated", json_integer(3), "unsigned", json_integer(3), 1);
+    ok &= expect_priority_slot_match(OBJECT_MULTI_STATE_OUTPUT, "enumerated", json_integer(3), "unsigned", json_integer(3), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "enumerated", json_integer(3), "unsigned", json_integer(3), 0);
+    return ok;
+}
+
+static json_t *typed_command(const char *kind, json_t *value)
+{
+    json_t *command = json_object();
+    if (!command || !kind || !value ||
+        json_object_set_new(command, "kind", json_string(kind)) != 0 ||
+        json_object_set_new(command, "value", value) != 0) {
+        if (command) json_decref(command);
+        else if (value) json_decref(value);
+        return NULL;
+    }
+    return command;
+}
+
+static int expect_multistate_wire_encoding(void)
+{
+    uint8_t encoded[64];
+    json_t *value = typed_command("enumerated", json_integer(2));
+    int length;
+    if (!value) return 0;
+    length = avic_bacnet_server_encode_point_write_value(
+        OBJECT_MULTI_STATE_VALUE, PROP_PRESENT_VALUE,
+        value, encoded, sizeof(encoded));
+    json_decref(value);
+    if (length <= 0 ||
+        !expect_type("MSV enumerated engineering value encodes as unsigned",
+            encoded, (size_t)length, "unsigned")) {
+        return 0;
+    }
+
+    value = typed_command("enumerated", json_integer(2));
+    if (!value) return 0;
+    length = avic_bacnet_server_encode_point_write_value(
+        OBJECT_ANALOG_OUTPUT, PROP_PRESENT_VALUE,
+        value, encoded, sizeof(encoded));
+    json_decref(value);
+    return length > 0 &&
+        expect_type("non-multistate enumerated retains BACnet enumerated tag",
+            encoded, (size_t)length, "enumerated");
+}
+
+static json_t *typed_unsigned(json_int_t value)
+{
+    json_t *typed = json_object();
+    if (!typed ||
+        json_object_set_new(typed, "value_type", json_string("unsigned")) != 0 ||
+        json_object_set_new(typed, "value", json_integer(value)) != 0) {
+        if (typed) json_decref(typed);
+        return NULL;
+    }
+    return typed;
+}
+
+static int expect_multistate_range(const char *name, uint32_t object_type,
+                                   const char *kind, json_t *requested,
+                                   json_t *number_of_states, int expected)
+{
+    json_t *command = typed_command(kind, requested);
+    if (!command) {
+        if (number_of_states) json_decref(number_of_states);
+        fprintf(stderr, "%s: unable to build typed command\n", name);
+        return 0;
+    }
+    int actual = avic_bacnet_multistate_present_value_in_range(
+        object_type, command, number_of_states);
+    json_decref(command);
+    if (number_of_states) json_decref(number_of_states);
+    if (actual != expected) {
+        fprintf(stderr, "%s: expected %d got %d\n", name, expected, actual);
+        return 0;
+    }
+    return 1;
+}
+
+static int expect_multistate_present_value_ranges(void)
+{
+    int ok = 1;
+    ok &= expect_multistate_range("mso-state-1", 14u, "enumerated",
+        json_integer(1), typed_unsigned(3), 1);
+    ok &= expect_multistate_range("msv-upper-bound", 19u, "enumerated",
+        json_integer(3), typed_unsigned(3), 1);
+    ok &= expect_multistate_range("mso-over-upper-bound", 14u, "enumerated",
+        json_integer(4), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("msv-zero-is-invalid", 19u, "enumerated",
+        json_integer(0), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("mso-negative-is-invalid", 14u, "enumerated",
+        json_integer(-1), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("msv-wrong-application-type", 19u, "real",
+        json_real(2.0), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("mso-missing-number-of-states", 14u, "enumerated",
+        json_integer(2), NULL, 0);
+    ok &= expect_multistate_range("msv-zero-number-of-states", 19u, "enumerated",
+        json_integer(1), typed_unsigned(0), 0);
+    ok &= expect_multistate_range("mso-null-relinquish", 14u, "null",
+        json_null(), NULL, 1);
+    ok &= expect_multistate_range("msv-null-relinquish", 19u, "null",
+        json_null(), NULL, 1);
+    ok &= expect_multistate_range("analog-output-unchanged", 1u, "real",
+        json_real(0.0), NULL, 1);
+    return ok;
+}
+
+static int expect_status_flags_decode(void)
+{
+    json_t *valid = json_pack("{s:s,s:[b,b,b,b]}",
+        "value_type", "bit_string", "value", 1, 0, 1, 1);
+    json_t *wrong_type = json_pack("{s:s,s:[b,b,b,b]}",
+        "value_type", "boolean", "value", 1, 0, 1, 1);
+    json_t *wrong_count = json_pack("{s:s,s:[b,b,b]}",
+        "value_type", "bit_string", "value", 1, 0, 1);
+    uint32_t flags = UINT32_MAX;
+    int ok = valid && wrong_type && wrong_count &&
+        avic_bacnet_status_flags_decode(valid, &flags) && flags == 0x0du &&
+        !avic_bacnet_status_flags_decode(wrong_type, &flags) &&
+        !avic_bacnet_status_flags_decode(wrong_count, &flags) &&
+        !avic_bacnet_status_flags_decode(valid, NULL);
+    if (!ok) fprintf(stderr, "status-flags: strict four-bit decode mismatch\\n");
+    if (valid) json_decref(valid);
+    if (wrong_type) json_decref(wrong_type);
+    if (wrong_count) json_decref(wrong_count);
+    return ok;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -266,6 +535,10 @@ int main(void)
     const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
     const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
+    failures += !expect_priority_slot_comparisons();
+    failures += !expect_status_flags_decode();
+    failures += !expect_multistate_wire_encoding();
+    failures += !expect_multistate_present_value_ranges();
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
     failures += !expect_boolean("boolean-value", boolean_true, sizeof(boolean_true), 1);
@@ -288,6 +561,8 @@ int main(void)
     failures += !expect_object_id(object_id, sizeof(object_id));
     failures += !expect_unsigned_sequence();
     failures += !expect_weekly_schedule_decode();
+    failures += !expect_weekly_schedule_character_string_decode();
+    failures += !expect_calendar_entry_values();
     failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {

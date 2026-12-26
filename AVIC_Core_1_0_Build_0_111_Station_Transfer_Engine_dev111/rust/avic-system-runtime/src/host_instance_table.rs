@@ -80,6 +80,9 @@ impl std::fmt::Display for InstanceTableError {
 impl std::error::Error for InstanceTableError {}
 
 /// In-memory projection only; full recovery requires HostGenerationLedger v3.
+/// Fully signed BACnet PollList target resolved from one active Station manifest.
+pub type ResolvedBacnetPollTarget = (String, String, String, String, String, Vec<Value>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProvisionedManifestState {
     /// Resolver-minted identity retained across Provision → staged Start.
@@ -92,6 +95,8 @@ pub struct ProvisionedManifestState {
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
     pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
+    pub bacnet_port_dispatches:
+        Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
     pub serial_config: Option<Value>,
 }
 
@@ -99,10 +104,40 @@ pub struct ProvisionedManifestState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveRuntimeSession {
     pub runtime_generation: u64,
+    /// Exact Station Artifact generation admitted by the active Runtime binding.
+    pub generation: u64,
+    pub worker_id: String,
+    pub station_id: String,
+    pub driver_instance_id: String,
+    pub artifact_id: String,
+    /// Supervisor-issued lease identity, distinct from the process session.
+    pub lease_id: String,
     pub session_id: String,
     pub epoch: u64,
     pub process_identity: ProcessIdentity,
     pub data_plane_descriptor: Value,
+}
+
+impl ActiveRuntimeSession {
+    pub fn worker_id(&self) -> &str {
+        &self.worker_id
+    }
+
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+
+    pub fn driver_instance_id(&self) -> &str {
+        &self.driver_instance_id
+    }
+
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
+    }
+
+    pub fn lease_id(&self) -> &str {
+        &self.lease_id
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -127,9 +162,47 @@ pub struct HostInstanceTable {
     current: BTreeMap<InstanceKey, HostInstanceRecord>,
 }
 
+fn is_bacnet_poll_protocol(protocol: Option<&str>) -> bool {
+    matches!(protocol, Some("bacnet-ip" | "bacnet-mstp"))
+}
+
 impl HostInstanceTable {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Snapshot the exact live sessions owned by this Host dispatcher.
+    /// Returned sessions are ephemeral and are never restored from the ledger.
+    pub fn active_runtime_sessions(&self) -> Vec<ActiveRuntimeSession> {
+        self.current
+            .values()
+            .filter(|record| record.state == HostInstanceState::Active)
+            .filter_map(|record| record.active_session.clone())
+            .collect()
+    }
+
+    /// Resolve the exact registered Host scope for a currently ACTIVE Worker.
+    /// Callers still validate the session and Supervisor binding independently.
+    pub fn active_instance_scope(
+        &self,
+        worker_id: &str,
+    ) -> Option<(String, String, String, String)> {
+        self.current.iter().find_map(|(key, record)| {
+            (record.state == HostInstanceState::Active
+                && record.prepared.spec.id == worker_id
+                && record
+                    .active_session
+                    .as_ref()
+                    .is_some_and(|session| session.worker_id == worker_id))
+            .then(|| {
+                (
+                    key.installation_id.clone(),
+                    key.project_id.clone(),
+                    key.station_id.clone(),
+                    key.driver_instance_id.clone(),
+                )
+            })
+        })
     }
 
     /// The caller must be the single Host Control owner thread. The API accepts
@@ -264,6 +337,8 @@ impl HostInstanceTable {
             (HostInstanceState::Prepared, HostInstanceState::Active)
                 | (HostInstanceState::Prepared, HostInstanceState::Stopped)
                 | (HostInstanceState::Active, HostInstanceState::Stopped)
+                | (HostInstanceState::Stopped, HostInstanceState::Active)
+                | (HostInstanceState::Stopped, HostInstanceState::Quarantined)
                 | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
                 | (HostInstanceState::Active, HostInstanceState::Quarantined)
                 | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
@@ -439,7 +514,9 @@ impl HostInstanceTable {
             .collect::<Option<Vec<_>>>()
             .ok_or(InstanceTableError::InvalidManifest)?;
         binding_ids.sort();
-        if ids != binding_ids {
+        if binding_ids.windows(2).any(|pair| pair[0] == pair[1])
+            || binding_ids.iter().any(|id| ids.binary_search(id).is_err())
+        {
             return Err(InstanceTableError::InvalidManifest);
         }
         let key = InstanceKey {
@@ -481,7 +558,10 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared {
+        if !matches!(
+            record.state,
+            HostInstanceState::Prepared | HostInstanceState::Stopped
+        ) {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if record.provisioned_manifest.is_none() {
@@ -494,6 +574,13 @@ impl HostInstanceTable {
             return Err(InstanceTableError::SessionAlreadyActive);
         }
         if session.runtime_generation == 0
+            || session.generation != record.prepared.artifact_generation
+            || session.worker_id != record.prepared.spec.id
+            || session.station_id != station_id
+            || session.driver_instance_id != driver_instance_id
+            || session.artifact_id.trim().is_empty()
+            || session.lease_id.trim().is_empty()
+            || session.lease_id == session.session_id
             || session.epoch == 0
             || session.runtime_generation != session.epoch
             || session.session_id.trim().is_empty()
@@ -529,19 +616,24 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state == HostInstanceState::Quarantined {
+        if !matches!(
+            record.state,
+            HostInstanceState::Prepared
+                | HostInstanceState::Stopped
+                | HostInstanceState::Active
+                | HostInstanceState::Quarantined
+        ) {
             return Err(InstanceTableError::InvalidStateTransition);
         }
-        if record.active_session.is_none() {
-            return Err(InstanceTableError::SessionAlreadyActive);
-        }
+        // Repeated confirmed Stop/rollback is safe after a prior attempt
+        // cleared the session but failed before the remaining durable cleanup.
         record.active_session = None;
         Ok(())
     }
 
-    /// Clear the staged endpoint descriptor after the exact Runtime session
-    /// has been revoked and Supervisor has confirmed OS process reap. This
-    /// returns a compensated start attempt to Prepared without recording Stopped.
+    /// Clear the endpoint descriptor only after the exact Runtime session
+    /// has been revoked and Supervisor has confirmed OS process reap. This is
+    /// used for staged-start rollback and confirmed Stop before durable Stopped.
     pub fn clear_data_plane_provisioning(
         &mut self,
         installation_id: &str,
@@ -564,7 +656,14 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared || record.active_session.is_some() {
+        if !matches!(
+            record.state,
+            HostInstanceState::Prepared
+                | HostInstanceState::Stopped
+                | HostInstanceState::Active
+                | HostInstanceState::Quarantined
+        ) || record.active_session.is_some()
+        {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if let Some(config) = record
@@ -582,8 +681,8 @@ impl HostInstanceTable {
     }
 
     /// Attach a Station Runtime-issued Data Plane descriptor while the
-    /// instance is still Prepared. This is a Host-owned, single-threaded
-    /// mutation: active or quarantined Workers can never have their endpoint,
+    /// instance is Prepared or durably Stopped. This is a Host-owned,
+    /// single-threaded mutation: active or quarantined Workers can never have their endpoint,
     /// peer identity, or Station Generation rewritten in place.
     pub fn attach_data_plane_provisioning(
         &mut self,
@@ -604,7 +703,10 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared {
+        if !matches!(
+            record.state,
+            HostInstanceState::Prepared | HostInstanceState::Stopped
+        ) {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if record.data_plane_provisioned {
@@ -696,8 +798,8 @@ impl HostInstanceTable {
             .is_some_and(|record| record.data_plane_provisioned)
     }
 
-    /// True when trusted Provision has attached the immutable manifest to this
-    /// Prepared instance. Endpoint descriptor attachment is queried separately.
+    /// True when the Host has attached the live Data Plane endpoint descriptor.
+    /// The signed immutable manifest may remain cached after Stop for reprovisioning.
     pub fn data_plane_provisioned(
         &self,
         installation_id: &str,
@@ -706,7 +808,7 @@ impl HostInstanceTable {
         driver_instance_id: &str,
     ) -> bool {
         self.get(installation_id, project_id, station_id, driver_instance_id)
-            .is_some_and(|record| record.provisioned_manifest.is_some())
+            .is_some_and(|record| record.data_plane_provisioned)
     }
 
     /// Return the Host-owned DriverInstance inventory for one exact
@@ -780,6 +882,118 @@ impl HostInstanceTable {
                 )
         });
         Ok(inventory)
+    }
+
+    /// Resolve one complete device-scoped PollList against exactly one ACTIVE,
+    /// provisioned BACnet Station Artifact. Non-BACnet Workers are excluded before
+    /// identity matching so an unrelated protocol cannot create false ambiguity.
+    /// Every item is rebuilt from signed bindings; no object/property identity is
+    /// accepted from the polling queue.
+    pub fn resolve_bacnet_poll_target(
+        &self,
+        device_instance: u64,
+        point_ids: &[String],
+    ) -> Result<Option<ResolvedBacnetPollTarget>, &'static str> {
+        if device_instance > 4_194_302 || point_ids.is_empty() || point_ids.len() > 128 {
+            return Err("bacnet_poll_list_invalid");
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        if point_ids
+            .iter()
+            .any(|point_id| point_id.trim().is_empty() || !unique.insert(point_id.as_str()))
+        {
+            return Err("bacnet_poll_list_point_identity_invalid");
+        }
+
+        let mut resolved = None;
+        for (key, record) in &self.current {
+            if record.state != HostInstanceState::Active || record.active_session.is_none() {
+                continue;
+            }
+            let protocol_name = record
+                .prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|config| config.get("protocol"))
+                .and_then(Value::as_str);
+            if !is_bacnet_poll_protocol(protocol_name) {
+                continue;
+            }
+            let Some(manifest) = record.provisioned_manifest.as_ref() else {
+                continue;
+            };
+            let Some(bindings) = manifest.point_bindings.as_array() else {
+                return Err("bacnet_poll_manifest_bindings_invalid");
+            };
+            let mut items = Vec::with_capacity(point_ids.len());
+            let mut matches_all = true;
+            for point_id in point_ids {
+                let mut matching = bindings.iter().filter(|binding| {
+                    binding.get("point_id").and_then(Value::as_str) == Some(point_id.as_str())
+                });
+                let Some(binding) = matching.next() else {
+                    matches_all = false;
+                    break;
+                };
+                if matching.next().is_some()
+                    || binding.get("device_instance").and_then(Value::as_u64)
+                        != Some(device_instance)
+                {
+                    matches_all = false;
+                    break;
+                }
+                // Niagara proxy identity includes the optional BACnet array index.
+                // Keep array index 0 (array length) distinct from an unindexed
+                // property (BACNET_ARRAY_ALL / u32::MAX).
+                let array_index = match binding.get("array_index") {
+                    None | Some(Value::Null) => u32::MAX,
+                    Some(value) => value
+                        .as_u64()
+                        .and_then(|index| u32::try_from(index).ok())
+                        .filter(|index| (1..=4_194_303).contains(index))
+                        .ok_or("bacnet_poll_manifest_array_index_invalid")?,
+                };
+                let object_type = binding
+                    .get("object_type")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value < 64)
+                    .ok_or("bacnet_poll_manifest_object_type_invalid")?;
+                let object_instance = binding
+                    .get("object_instance")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value <= 4_194_302)
+                    .ok_or("bacnet_poll_manifest_object_instance_invalid")?;
+                let property_id = binding
+                    .get("property_id")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value <= 4_194_303)
+                    .ok_or("bacnet_poll_manifest_property_invalid")?;
+                items.push(serde_json::json!({
+                    "point_id": point_id,
+                    "object_type": object_type,
+                    "object_instance": object_instance,
+                    "property_id": property_id,
+                    "array_index": array_index
+                }));
+            }
+            if !matches_all {
+                continue;
+            }
+            if resolved.is_some() {
+                return Err("bacnet_poll_target_ambiguous");
+            }
+            resolved = Some((
+                key.installation_id.clone(),
+                key.project_id.clone(),
+                key.station_id.clone(),
+                key.driver_instance_id.clone(),
+                record.prepared.spec.expected_identity.driver_id.clone(),
+                items,
+            ));
+        }
+        Ok(resolved)
     }
 
     pub fn get(
@@ -885,6 +1099,7 @@ impl HostInstanceTable {
                 point_ids: manifest.point_ids.clone(),
                 point_bindings: manifest.point_bindings.clone(),
                 fbd_input_bindings: manifest.fbd_input_bindings.clone(),
+                bacnet_port_dispatches: manifest.bacnet_port_dispatches.clone(),
                 serial_config: manifest.serial_config.clone(),
             };
             if set.is_none() {
@@ -994,6 +1209,8 @@ impl HostInstanceTable {
             (HostInstanceState::Prepared, HostInstanceState::Active)
                 | (HostInstanceState::Prepared, HostInstanceState::Stopped)
                 | (HostInstanceState::Active, HostInstanceState::Stopped)
+                | (HostInstanceState::Stopped, HostInstanceState::Active)
+                | (HostInstanceState::Stopped, HostInstanceState::Quarantined)
                 | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
                 | (HostInstanceState::Active, HostInstanceState::Quarantined)
                 | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
@@ -1132,6 +1349,12 @@ mod tests {
     ) -> ActiveRuntimeSession {
         ActiveRuntimeSession {
             runtime_generation: 1,
+            generation,
+            worker_id: worker_id.to_owned(),
+            station_id: "station-a".into(),
+            driver_instance_id: "instance-a".into(),
+            artifact_id: format!("station-artifact-{generation}"),
+            lease_id: "lease-test".into(),
             session_id: session_id.to_owned(),
             epoch: 1,
             process_identity: ProcessIdentity {
@@ -1185,6 +1408,281 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_stop_clears_endpoint_and_allows_new_runtime_epoch() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let point_bindings = serde_json::json!([{
+            "unit_id": 1,
+            "function": 3,
+            "address": 100,
+            "point_id": "ahu.supply_temp"
+        }]);
+        let manifest_sha256 = "c".repeat(64);
+        table
+            .attach_manifest_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                ProvisionedManifestState {
+                    verified_identity: crate::host_control::VerifiedStationArtifactIdentity {
+                        installation_id: "install-a".into(),
+                        project_id: "project-a".into(),
+                        station_id: "station-a".into(),
+                        driver_instance_id: "instance-a".into(),
+                        artifact_id: "station-artifact-7".into(),
+                        generation: 7,
+                    },
+                    manifest_id: "station-artifact-7".into(),
+                    manifest_sha256: manifest_sha256.clone(),
+                    source_id: "source-a".into(),
+                    point_bindings: point_bindings.clone(),
+                    point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
+                    serial_config: None,
+                },
+            )
+            .unwrap();
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &manifest_sha256,
+                test_data_plane_descriptor("worker-7", 7, 1, "session-first"),
+                point_bindings.clone(),
+            )
+            .unwrap();
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_active_runtime_session("worker-7", 7, "session-first"),
+            )
+            .unwrap();
+        table
+            .transition(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                HostInstanceState::Active,
+            )
+            .unwrap();
+
+        table
+            .clear_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .clear_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .transition(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                HostInstanceState::Stopped,
+            )
+            .unwrap();
+        assert!(!table.data_plane_provisioned("install-a", "project-a", "station-a", "instance-a"));
+        assert!(!table.endpoint_descriptor_attached(
+            "install-a",
+            "project-a",
+            "station-a",
+            "instance-a"
+        ));
+
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &manifest_sha256,
+                test_data_plane_descriptor("worker-7", 7, 2, "session-second"),
+                point_bindings.clone(),
+            )
+            .unwrap();
+        let mut next_session = test_active_runtime_session("worker-7", 7, "session-second");
+        next_session.runtime_generation = 2;
+        next_session.epoch = 2;
+        next_session.data_plane_descriptor =
+            test_data_plane_descriptor("worker-7", 7, 2, "session-second");
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                next_session,
+            )
+            .unwrap();
+        // A staged restart can fail after attaching the new Runtime session
+        // but before ACTIVE is durably committed. Its exact-session rollback
+        // must be able to clear the descriptor while the table is still STOPPED.
+        table
+            .clear_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .clear_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            table
+                .get("install-a", "project-a", "station-a", "instance-a")
+                .unwrap()
+                .state,
+            HostInstanceState::Stopped
+        );
+
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &manifest_sha256,
+                test_data_plane_descriptor("worker-7", 7, 3, "session-third"),
+                point_bindings.clone(),
+            )
+            .unwrap();
+        let mut final_session = test_active_runtime_session("worker-7", 7, "session-third");
+        final_session.runtime_generation = 3;
+        final_session.epoch = 3;
+        final_session.data_plane_descriptor =
+            test_data_plane_descriptor("worker-7", 7, 3, "session-third");
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                final_session,
+            )
+            .unwrap();
+        table
+            .transition(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                HostInstanceState::Active,
+            )
+            .unwrap();
+        assert_eq!(
+            table
+                .get("install-a", "project-a", "station-a", "instance-a")
+                .unwrap()
+                .state,
+            HostInstanceState::Active
+        );
+    }
+
+    #[test]
+    fn confirmed_stop_cleanup_is_idempotent_after_partial_quarantine() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let record = table.current.values_mut().next().unwrap();
+        record.state = HostInstanceState::Active;
+        record.data_plane_provisioned = true;
+        record.active_session = Some(test_active_runtime_session("worker-7", 7, "session-stop-7"));
+        record.prepared.spec.initial_config = Some(serde_json::json!({
+            "protocol": "bacnet-ip",
+            "data_plane": {"endpoint": "/run/worker-7.sock"},
+            "point_bindings": {"AI:1": "plant.room.temp"}
+        }));
+
+        table
+            .clear_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .clear_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+
+        table.current.values_mut().next().unwrap().state = HostInstanceState::Quarantined;
+        table
+            .clear_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .clear_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+
+        let record = table.current.values().next().unwrap();
+        assert!(record.active_session.is_none());
+        assert!(!record.data_plane_provisioned);
+        let config = record.prepared.spec.initial_config.as_ref().unwrap();
+        assert!(config.get("data_plane").is_none());
+        assert!(config.get("point_bindings").is_none());
+        assert_eq!(record.state, HostInstanceState::Quarantined);
+    }
+
+    #[test]
     fn host_table_refuses_to_seal_when_any_registered_worker_is_unprovisioned() {
         let mut table = HostInstanceTable::new();
         let descriptor = descriptor(7, "127.0.0.1");
@@ -1233,6 +1731,7 @@ mod tests {
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -1349,8 +1848,13 @@ mod tests {
                     manifest_sha256: "c".repeat(64),
                     source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
-                    point_ids: vec!["ahu.supply_temp".into()],
+                    point_ids: vec![
+                        "ahu.supply_temp".into(),
+                        "ahu.schedule_day_2".into(),
+                        "ahu.schedule_array_length".into(),
+                    ],
                     fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -1392,7 +1896,7 @@ mod tests {
                 "project-a",
                 "station-a",
                 "instance-a",
-                test_active_runtime_session(worker_id, 42, session_id),
+                test_active_runtime_session(worker_id, 7, session_id),
             )
             .unwrap();
         table
@@ -1601,8 +2105,14 @@ mod tests {
                         manifest_sha256: "d".repeat(64),
                         source_id: "source-a".into(),
                         point_bindings: point_bindings.clone(),
-                        point_ids: vec!["ahu.supply_temp".into()],
+                        point_ids: vec![
+                            "ahu.supply_temp".into(),
+                            "ahu.schedule_day_2".into(),
+                            "ahu.invalid_array_index_zero".into(),
+                            "ahu.invalid_array_index_sentinel".into(),
+                        ],
                         fbd_input_bindings: Vec::new(),
+                        bacnet_port_dispatches: Vec::new(),
                         serial_config: None,
                     },
                 )
@@ -1718,5 +2228,174 @@ mod tests {
             Err(InstanceTableError::StaleGeneration)
         );
         assert!(table.is_empty());
+    }
+
+    #[test]
+    fn bacnet_poll_target_uses_only_one_active_signed_device_binding() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(12, "127.0.0.1");
+        let mut worker = prepared(12);
+        worker.profile_id = "bacnet-ip-v1".into();
+        worker.spec.expected_identity.driver_id = "bacnet-ip".into();
+        worker.spec.initial_config = Some(serde_json::json!({
+            "protocol": "bacnet-ip",
+            "host": "127.0.0.1",
+            "port": 47808,
+            "device_instance": 1001
+        }));
+        table
+            .insert_prepared(worker, descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let point_bindings = serde_json::json!([
+            {
+                "point_id": "ahu.supply_temp",
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 7,
+                "property_id": 85
+            },
+            {
+                "point_id": "ahu.schedule_day_2",
+                "device_instance": 1001,
+                "object_type": 17,
+                "object_instance": 4,
+                "property_id": 123,
+                "array_index": 2
+            },
+            {
+                "point_id": "ahu.invalid_array_index_zero",
+                "device_instance": 1001,
+                "object_type": 17,
+                "object_instance": 4,
+                "property_id": 123,
+                "array_index": 0
+            },
+            {
+                "point_id": "ahu.invalid_array_index_sentinel",
+                "device_instance": 1001,
+                "object_type": 17,
+                "object_instance": 4,
+                "property_id": 123,
+                "array_index": u32::MAX
+            }
+        ]);
+        let session_id = "bacnet-poll-session-12";
+        table
+            .attach_manifest_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                ProvisionedManifestState {
+                    verified_identity: crate::host_control::VerifiedStationArtifactIdentity {
+                        installation_id: "install-a".into(),
+                        project_id: "project-a".into(),
+                        station_id: "station-a".into(),
+                        driver_instance_id: "instance-a".into(),
+                        artifact_id: "station-artifact-12".into(),
+                        generation: 12,
+                    },
+                    manifest_id: "station-artifact-12".into(),
+                    manifest_sha256: "d".repeat(64),
+                    source_id: "bacnet-source".into(),
+                    point_bindings: point_bindings.clone(),
+                    point_ids: vec![
+                        "ahu.supply_temp".into(),
+                        "ahu.schedule_day_2".into(),
+                        "ahu.invalid_array_index_zero".into(),
+                        "ahu.invalid_array_index_sentinel".into(),
+                    ],
+                    fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
+                    serial_config: None,
+                },
+            )
+            .unwrap();
+        table
+            .attach_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_data_plane_descriptor("worker-12", 12, 1, session_id),
+                point_bindings,
+            )
+            .unwrap();
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_active_runtime_session("worker-12", 12, session_id),
+            )
+            .unwrap();
+        table
+            .mark_active("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+
+        let resolved = table
+            .resolve_bacnet_poll_target(
+                1001,
+                &[
+                    "ahu.supply_temp".to_owned(),
+                    "ahu.schedule_day_2".to_owned(),
+                ],
+            )
+            .unwrap()
+            .expect("active signed BACnet target");
+        assert_eq!(resolved.0, "install-a");
+        assert_eq!(resolved.1, "project-a");
+        assert_eq!(resolved.2, "station-a");
+        assert_eq!(resolved.3, "instance-a");
+        assert_eq!(resolved.4, "bacnet-ip");
+        assert_eq!(
+            resolved.5,
+            vec![
+                serde_json::json!({
+                    "point_id": "ahu.supply_temp",
+                    "object_type": 0,
+                    "object_instance": 7,
+                    "property_id": 85,
+                    "array_index": u32::MAX
+                }),
+                serde_json::json!({
+                    "point_id": "ahu.schedule_day_2",
+                    "object_type": 17,
+                    "object_instance": 4,
+                    "property_id": 123,
+                    "array_index": 2
+                }),
+            ]
+        );
+        assert!(table
+            .resolve_bacnet_poll_target(1002, &["ahu.supply_temp".to_owned()])
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            table.resolve_bacnet_poll_target(
+                1001,
+                &["ahu.supply_temp".to_owned(), "foreign.point".to_owned()]
+            ),
+            Ok(None)
+        );
+        assert_eq!(
+            table.resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index_zero".to_owned()]),
+            Err("bacnet_poll_manifest_array_index_invalid")
+        );
+        assert_eq!(
+            table
+                .resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index_sentinel".to_owned()]),
+            Err("bacnet_poll_manifest_array_index_invalid")
+        );
+    }
+
+    #[test]
+    fn bacnet_poll_protocol_filter_excludes_other_driver_families() {
+        assert!(is_bacnet_poll_protocol(Some("bacnet-ip")));
+        assert!(is_bacnet_poll_protocol(Some("bacnet-mstp")));
+        assert!(!is_bacnet_poll_protocol(Some("modbus-tcp")));
+        assert!(!is_bacnet_poll_protocol(Some("mqtt")));
+        assert!(!is_bacnet_poll_protocol(None));
     }
 }

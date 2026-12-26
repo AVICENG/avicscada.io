@@ -156,6 +156,7 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "logic.deploy",
             "driver.install",
             "driver.configure",
+            "history.configure",
             "alarm.read",
             "alarm.acknowledge",
             "audit.read",
@@ -172,8 +173,16 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "logic.edit",
             "logic.deploy",
             "driver.configure",
+            "history.configure",
             "alarm.read",
             "alarm.acknowledge",
+        ],
+        "bacnet_maintenance" => &[
+            "project.read",
+            "station.read",
+            "bacnet.time_sync",
+            "bacnet.change_device_id",
+            "bacnet.cov.manage",
         ],
         "operator" => &[
             "project.read",
@@ -249,6 +258,7 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "logic.edit",
             "logic.deploy",
             "driver.configure",
+            "history.configure",
             "network.discovery",
         ],
         "avic_security_admin" => &[
@@ -262,6 +272,8 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "user.manage",
             "role.assign",
             "security.configure",
+            "bacnet.priority.delegate",
+            "bacnet.lease.manage",
         ],
         _ => &[],
     }
@@ -385,6 +397,32 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_maintenance_role_has_only_explicit_device_manager_capabilities() {
+        let maintenance = Principal::from_roles_and_grants(
+            "bacnet-tech",
+            ["bacnet_maintenance".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        assert!(maintenance.permissions.contains("bacnet.time_sync"));
+        assert!(maintenance.permissions.contains("bacnet.change_device_id"));
+        assert!(maintenance.permissions.contains("bacnet.cov.manage"));
+        assert!(maintenance.permissions.contains("station.read"));
+        assert!(!maintenance.permissions.contains("point.write"));
+        assert!(!maintenance.permissions.contains("driver.configure"));
+
+        let engineer = Principal::from_roles_and_grants(
+            "engineer-without-bacnet-maintenance",
+            ["engineer".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        assert!(!engineer.permissions.contains("bacnet.time_sync"));
+        assert!(!engineer.permissions.contains("bacnet.change_device_id"));
+        assert!(!engineer.permissions.contains("bacnet.cov.manage"));
+    }
+
+    #[test]
     fn engineer_role_does_not_gain_user_management_or_global_scope() {
         let principal = Principal::from_roles_and_grants(
             "engineer-1",
@@ -398,6 +436,7 @@ mod tests {
         )
         .unwrap();
         assert!(principal.permissions.contains("logic.deploy"));
+        assert!(principal.permissions.contains("history.configure"));
         assert!(!principal.permissions.contains("user.manage"));
         assert!(!principal.project_ids.contains("*"));
         assert_eq!(
@@ -584,5 +623,67 @@ mod tests {
                 reason: AccessDeniedReason::InstallationScopeDenied
             })
         );
+    }
+
+    #[test]
+    fn point_write_roles_do_not_grant_bacnet_priority_or_lease_authority() {
+        let engineer = Principal::from_roles_and_grants(
+            "engineer-1",
+            ["engineer".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        let operator = Principal::from_roles_and_grants(
+            "operator-1",
+            ["operator".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        let security_admin = Principal::from_roles_and_grants(
+            "security-admin-1",
+            ["avic_security_admin".to_owned()],
+            ["bacnet.priority.delegate", "bacnet.lease.manage"]
+                .into_iter()
+                .map(|permission_id| Grant {
+                    permission_id: permission_id.to_owned(),
+                    installation_id: Some("installation-1".to_owned()),
+                    project_id: Some("project-A".to_owned()),
+                    station_id: Some("station-A".to_owned()),
+                }),
+        )
+        .unwrap();
+        let authorization = AuthorizationService;
+
+        for principal in [&engineer, &operator] {
+            assert!(principal.permissions.contains("point.write"));
+            for permission in ["bacnet.priority.delegate", "bacnet.lease.manage"] {
+                assert_eq!(
+                    authorization.require(
+                        principal,
+                        permission,
+                        Scope::Station,
+                        None,
+                        Some("project-A"),
+                        Some("station-A"),
+                    ),
+                    Err(AccessDenied {
+                        reason: AccessDeniedReason::MissingPermission
+                    })
+                );
+            }
+        }
+
+        for permission in ["bacnet.priority.delegate", "bacnet.lease.manage"] {
+            assert!(authorization
+                .require(
+                    &security_admin,
+                    permission,
+                    Scope::Station,
+                    None,
+                    Some("project-A"),
+                    Some("station-A"),
+                )
+                .is_ok());
+        }
     }
 }

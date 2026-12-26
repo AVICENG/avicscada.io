@@ -402,6 +402,7 @@ mod tests {
             generation: 1,
             epoch: 1,
             session_id: "session-test".into(),
+            lease_id: "lease-test".into(),
             control_revision: 1,
             protocol_version: 1,
         }

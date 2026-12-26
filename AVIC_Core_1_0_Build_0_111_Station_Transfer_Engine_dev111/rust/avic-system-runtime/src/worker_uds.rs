@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity)]
+
 //! Linux per-Worker Unix-domain socket transport for Worker Data Plane v1.
 //!
 //! Each Worker receives a dedicated socket path and an expected OS process
@@ -24,13 +26,51 @@ use crate::worker_session::{
 };
 #[cfg(test)]
 use crate::{WorkerLifecycleState, WorkerRuntimeBinding};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
+
+const MAX_CACHED_APP_RESPONSES: usize = 64;
+
+fn write_cached_app_response<W: Write>(
+    cache: &BTreeMap<u64, (u64, WorkerFrameKind, Vec<u8>)>,
+    header: &WorkerFrameHeader,
+    response_kind: WorkerFrameKind,
+    output: &mut W,
+) -> io::Result<bool> {
+    let Some(payload) = cache
+        .get(&header.sequence)
+        .filter(|(correlation_id, kind, _)| {
+            *correlation_id == header.correlation_id && *kind == response_kind
+        })
+        .map(|(_, _, payload)| payload.as_slice())
+    else {
+        return Ok(false);
+    };
+    let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+    reply[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+    reply[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+    reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+    reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+    reply[10..12].copy_from_slice(&(response_kind as u16).to_be_bytes());
+    reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+    reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+    reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+    reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+    reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+    reply[WORKER_HEADER_SIZE..].copy_from_slice(payload);
+    validate_worker_frame(&reply)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+    output.write_all(&reply)?;
+    Ok(true)
+}
 
 /// A service-owned private directory from which all Worker UDS paths are derived.
 /// The caller supplies the expected service UID from trusted startup configuration;
@@ -165,6 +205,7 @@ pub enum WorkerUdsError {
     InvalidSocketPath,
     EndpointStillActive,
     UnsupportedFrameKind,
+    UnsupportedWorkerFrameKind(WorkerFrameKind),
     NotTelemetryBatch,
     WorkerNotReady,
     BindingNotAdmitted,
@@ -187,6 +228,9 @@ pub enum WorkerUdsError {
     Ingress(WorkerIngressError),
     RuntimeOwnerRejected,
     EndpointArm(EndpointArmError),
+    BacnetServerRpc(String),
+    /// A committed BACnet RPC retry had no matching cached response.
+    DuplicateApplicationRequest,
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -209,6 +253,9 @@ pub struct WorkerUdsEndpoint {
     expected_peer: PeerIdentity,
     io_timeout: Duration,
     session_guard: Mutex<WorkerSessionGuard>,
+    /// Exact response payloads for recent APP_REQUEST_1 frames. A retry replays
+    /// the prior decision instead of executing a committed Station mutation twice.
+    app_response_cache: Mutex<BTreeMap<u64, (u64, WorkerFrameKind, Vec<u8>)>>,
     receive_lock: Mutex<()>,
 }
 
@@ -279,6 +326,7 @@ impl WorkerUdsEndpoint {
             expected_peer,
             io_timeout,
             session_guard: Mutex::new(session_guard),
+            app_response_cache: Mutex::new(BTreeMap::new()),
             receive_lock: Mutex::new(()),
         })
     }
@@ -353,7 +401,12 @@ impl WorkerUdsEndpoint {
                 actual: parsed.worker_id,
             });
         }
-        if parsed.kind != WorkerFrameKind::TelemetryBatch {
+        if !matches!(
+            parsed.kind,
+            WorkerFrameKind::TelemetryBatch
+                | WorkerFrameKind::AppRequest1
+                | WorkerFrameKind::AppRequest2
+        ) {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
         let acceptance = self
@@ -415,7 +468,7 @@ impl WorkerUdsEndpoint {
             .into_iter()
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
-        if let Err(error) = hub.enqueue_trusted_batch(binding, items) {
+        if let Err(error) = hub.enqueue_trusted_batch(binding, items, receive_timestamp_ns) {
             self.write_delivery_reply(
                 &mut stream,
                 &header,
@@ -427,6 +480,432 @@ impl WorkerUdsEndpoint {
         self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
         self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
         Ok((peer, header, sequence, count))
+    }
+
+    /// Receive one authenticated BACnet server APDU request and return its
+    /// correlated Rust decision on the same connection. The dispatcher is
+    /// expected to submit the request to the Station Runtime owner; it must
+    /// return ACK only after any write and audit have been durably committed.
+    pub fn receive_bacnet_server_rpc_and_respond<F>(
+        &self,
+        client: &StationRuntimeControlClient,
+        expected_identity: &EndpointBindingIdentity,
+        owner_timeout: Duration,
+        dispatch: F,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader), WorkerUdsError>
+    where
+        F: FnOnce(
+            &crate::bacnet_server_rpc::BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        )
+            -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
+    {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        if header.kind != WorkerFrameKind::AppRequest1 {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
+            return Err(WorkerUdsError::UnsupportedFrameKind);
+        }
+        let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            _ => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+        };
+        if binding.endpoint_identity() != *expected_identity
+            || binding.worker_id() != self.worker_id
+            || binding.generation() != header.station_generation
+            || binding.process_identity().pid != peer.pid
+            || !crate::process_host::verify_process_start_token(binding.process_identity())
+                .unwrap_or(false)
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        // A BACnet request can mutate Station state. Exact retries are
+        // served from the bounded response cache and never dispatched twice.
+        let mut response_cache = self
+            .app_response_cache
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("BACnet RPC response cache poisoned".into()))?;
+        if sequence.duplicate {
+            stream.set_write_timeout(Some(self.io_timeout))?;
+            if !write_cached_app_response(
+                &response_cache,
+                &header,
+                WorkerFrameKind::AppResponse1,
+                &mut stream,
+            )? {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
+                return Err(WorkerUdsError::DuplicateApplicationRequest);
+            }
+            return Ok((peer, header));
+        }
+        let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
+            serde_json::from_slice(&frame[WORKER_HEADER_SIZE..])
+                .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
+        request
+            .validate()
+            .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
+        if request.station_generation != header.station_generation
+            || request.worker_epoch != binding.epoch()
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        let response = dispatch(&request, &binding)?;
+        response
+            .validate_for(&request)
+            .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
+        let payload = serde_json::to_vec(&response)
+            .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
+        if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+            return Err(WorkerUdsError::BacnetServerRpc(
+                "response payload exceeds Worker frame limit".into(),
+            ));
+        }
+        let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+        reply[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+        reply[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+        reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+        reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+        reply[10..12].copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
+        reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+        reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+        reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+        reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+        reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+        reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+        validate_worker_frame(&reply)?;
+        self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+        response_cache.insert(
+            header.sequence,
+            (
+                header.correlation_id,
+                WorkerFrameKind::AppResponse1,
+                payload.clone(),
+            ),
+        );
+        while response_cache.len() > MAX_CACHED_APP_RESPONSES {
+            if let Some(oldest_sequence) = response_cache.keys().next().copied() {
+                response_cache.remove(&oldest_sequence);
+            } else {
+                break;
+            }
+        }
+        drop(response_cache);
+        stream.set_write_timeout(Some(self.io_timeout))?;
+        stream.write_all(&reply)?;
+        Ok((peer, header))
+    }
+
+    /// Single receive pump for the shared Worker channel. It multiplexes
+    /// telemetry batches and BACnet server RPC on the same authenticated
+    /// connection so neither message class can steal the other's frames.
+    pub fn receive_and_dispatch(
+        &self,
+        client: &StationRuntimeControlClient,
+        expected_identity: &EndpointBindingIdentity,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+        owner_timeout: Duration,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader, usize), WorkerUdsError> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            _ => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+        };
+        if binding.endpoint_identity() != *expected_identity
+            || binding.worker_id() != self.worker_id
+            || binding.generation() != header.station_generation
+            || binding.process_identity().pid != peer.pid
+            || !crate::process_host::verify_process_start_token(binding.process_identity())
+                .unwrap_or(false)
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        match header.kind {
+            WorkerFrameKind::TelemetryBatch => {
+                if sequence.duplicate {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+                    return Ok((peer, header, 0));
+                }
+                let decoded = match decode_telemetry_batch(
+                    &frame[WORKER_HEADER_SIZE..],
+                    &self.source_id,
+                    header.station_generation,
+                    receive_timestamp_ns,
+                    server_timestamp_ns,
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                        return Err(WorkerUdsError::Payload(error));
+                    }
+                };
+                let count = decoded.len();
+                let items = decoded
+                    .into_iter()
+                    .map(|(point_id, point)| WorkerPoint { point_id, point })
+                    .collect();
+                if client
+                    .enqueue_authenticated_batch(
+                        &self.worker_id,
+                        binding.clone(),
+                        items,
+                        owner_timeout,
+                    )
+                    .is_err()
+                {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                    return Err(WorkerUdsError::RuntimeOwnerRejected);
+                }
+                self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
+                Ok((peer, header, count))
+            }
+            WorkerFrameKind::AppRequest2 => {
+                let mut response_cache = self
+                    .app_response_cache
+                    .lock()
+                    .map_err(|_| WorkerUdsError::Io("BACnet RPC response cache poisoned".into()))?;
+                if sequence.duplicate {
+                    stream.set_write_timeout(Some(self.io_timeout))?;
+                    if !write_cached_app_response(
+                        &response_cache,
+                        &header,
+                        WorkerFrameKind::AppResponse2,
+                        &mut stream,
+                    )? {
+                        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
+                        return Err(WorkerUdsError::DuplicateApplicationRequest);
+                    }
+                    return Ok((peer, header, 1));
+                }
+                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
+                    match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
+                            return Err(WorkerUdsError::BacnetServerRpc(error.to_string()));
+                        }
+                    };
+                if request.validate().is_err()
+                    || request.station_generation != header.station_generation
+                    || request.worker_epoch != binding.epoch()
+                {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                    return Err(WorkerUdsError::BindingNotAdmitted);
+                }
+                use crate::bacnet_server_rpc::BacnetCovDeliveryAction;
+                let lease = match request.action {
+                    BacnetCovDeliveryAction::Claim => client
+                        .claim_next_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.lease_ms.unwrap_or_default(),
+                            owner_timeout,
+                        )
+                        .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?,
+                    BacnetCovDeliveryAction::Complete => {
+                        client
+                            .complete_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+                        None
+                    }
+                    BacnetCovDeliveryAction::Fail => {
+                        client
+                            .fail_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+                        None
+                    }
+                };
+                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
+                    schema_version:
+                        crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    action: request.action,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    lease,
+                };
+                response
+                    .validate_for(&request)
+                    .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
+                let payload = serde_json::to_vec(&response)
+                    .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
+                if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                    return Err(WorkerUdsError::BacnetServerRpc(
+                        "COV delivery response exceeds Worker frame limit".into(),
+                    ));
+                }
+                let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+                reply[0..4]
+                    .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+                reply[4..6]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+                reply[6..8]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+                reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+                reply[10..12]
+                    .copy_from_slice(&(WorkerFrameKind::AppResponse2 as u16).to_be_bytes());
+                reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+                reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+                reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+                reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+                reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+                reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+                validate_worker_frame(&reply)?;
+                self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+                response_cache.insert(
+                    header.sequence,
+                    (
+                        header.correlation_id,
+                        WorkerFrameKind::AppResponse2,
+                        payload.clone(),
+                    ),
+                );
+                while response_cache.len() > MAX_CACHED_APP_RESPONSES {
+                    if let Some(oldest_sequence) = response_cache.keys().next().copied() {
+                        response_cache.remove(&oldest_sequence);
+                    } else {
+                        break;
+                    }
+                }
+                drop(response_cache);
+                stream.set_write_timeout(Some(self.io_timeout))?;
+                stream.write_all(&reply)?;
+                Ok((peer, header, 1))
+            }
+            WorkerFrameKind::AppRequest1 => {
+                let mut response_cache = self
+                    .app_response_cache
+                    .lock()
+                    .map_err(|_| WorkerUdsError::Io("BACnet RPC response cache poisoned".into()))?;
+                if sequence.duplicate {
+                    stream.set_write_timeout(Some(self.io_timeout))?;
+                    if !write_cached_app_response(
+                        &response_cache,
+                        &header,
+                        WorkerFrameKind::AppResponse1,
+                        &mut stream,
+                    )? {
+                        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
+                        return Err(WorkerUdsError::DuplicateApplicationRequest);
+                    }
+                    return Ok((peer, header, 1));
+                }
+                let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
+                    match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
+                            return Err(WorkerUdsError::BacnetServerRpc(error.to_string()));
+                        }
+                    };
+                if request.validate().is_err()
+                    || request.station_generation != header.station_generation
+                    || request.worker_epoch != binding.epoch()
+                {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                    return Err(WorkerUdsError::BindingNotAdmitted);
+                }
+                let response = match client.dispatch_bacnet_server_rpc(
+                    request.clone(),
+                    binding,
+                    owner_timeout,
+                ) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                        return Err(WorkerUdsError::RuntimeOwnerRejected);
+                    }
+                };
+                if response.validate_for(&request).is_err() {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                    return Err(WorkerUdsError::BindingNotAdmitted);
+                }
+                let payload = serde_json::to_vec(&response)
+                    .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
+                if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                    return Err(WorkerUdsError::BacnetServerRpc(
+                        "response payload exceeds Worker frame limit".into(),
+                    ));
+                }
+                let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+                reply[0..4]
+                    .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+                reply[4..6]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+                reply[6..8]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+                reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+                reply[10..12]
+                    .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
+                reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+                reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+                reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+                reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+                reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+                reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+                validate_worker_frame(&reply)?;
+                self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+                response_cache.insert(
+                    header.sequence,
+                    (
+                        header.correlation_id,
+                        WorkerFrameKind::AppResponse1,
+                        payload.clone(),
+                    ),
+                );
+                while response_cache.len() > MAX_CACHED_APP_RESPONSES {
+                    if let Some(oldest_sequence) = response_cache.keys().next().copied() {
+                        response_cache.remove(&oldest_sequence);
+                    } else {
+                        break;
+                    }
+                }
+                drop(response_cache);
+                stream.set_write_timeout(Some(self.io_timeout))?;
+                stream.write_all(&reply)?;
+                Ok((peer, header, 1))
+            }
+            kind => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
+                Err(WorkerUdsError::UnsupportedWorkerFrameKind(kind))
+            }
+        }
     }
 
     /// Production endpoint-thread path. Socket I/O and OS peer verification
@@ -446,6 +925,10 @@ impl WorkerUdsEndpoint {
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        if header.kind != WorkerFrameKind::TelemetryBatch {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
+            return Err(WorkerUdsError::UnsupportedFrameKind);
+        }
         let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
             Ok(Some(binding)) => binding,
             _ => {
@@ -645,7 +1128,7 @@ struct WorkerUdsRegistration {
 }
 
 struct ActiveWorkerUdsEndpoint {
-    endpoint: WorkerUdsEndpoint,
+    endpoint: Arc<WorkerUdsEndpoint>,
     pid: u32,
     generation: u64,
     binding_identity: Option<EndpointBindingIdentity>,
@@ -664,13 +1147,33 @@ pub struct WorkerUdsEndpointManager {
 /// Host Control adapter over the single-owner UDS endpoint registry.
 /// The registry must be pre-registered by the Station Runtime owner; this
 /// adapter never receives or mutates WorkerIngressHub directly.
+type WorkerUdsPump = (Arc<AtomicBool>, JoinHandle<()>);
+type WorkerUdsPumpRegistry = Arc<Mutex<std::collections::BTreeMap<String, WorkerUdsPump>>>;
+
+fn stop_receive_pump(pumps: &WorkerUdsPumpRegistry, worker_id: &str) -> Result<(), &'static str> {
+    let pump = pumps
+        .lock()
+        .map_err(|_| "uds_receive_pump_registry_poisoned")?
+        .remove(worker_id);
+    if let Some((stop, thread)) = pump {
+        stop.store(true, Ordering::Release);
+        thread
+            .join()
+            .map_err(|_| "uds_receive_pump_thread_panicked")?;
+    }
+    Ok(())
+}
+
 pub struct WorkerUdsDataPlaneEndpointAdapter {
     manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+    station_client: Option<StationRuntimeControlClient>,
     committed: Mutex<std::collections::BTreeMap<String, Box<dyn DataPlaneEndpointLease>>>,
+    pumps: WorkerUdsPumpRegistry,
 }
 
 struct WorkerUdsDataPlaneEndpointLease {
     manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+    pumps: WorkerUdsPumpRegistry,
     worker_id: String,
     identity: EndpointBindingIdentity,
     descriptor: serde_json::Value,
@@ -682,22 +1185,47 @@ impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
     }
 
     fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-        let mut manager = self
+        let pump_result = stop_receive_pump(&self.pumps, &self.worker_id);
+        let revoke_result = self
             .manager
             .lock()
-            .map_err(|_| "uds_endpoint_manager_poisoned")?;
-        manager
+            .map_err(|_| "uds_endpoint_manager_poisoned")?
             .revoke(&self.worker_id, &self.identity)
-            .map_err(|_| "uds_endpoint_revoke_failed")?;
+            .map_err(|_| "uds_endpoint_revoke_failed");
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 }
 
 impl WorkerUdsDataPlaneEndpointAdapter {
-    pub fn new(manager: Arc<Mutex<WorkerUdsEndpointManager>>) -> Self {
+    /// Production constructor: starts the shared telemetry/BACnet receive pump
+    /// whenever an endpoint is armed. A Station owner client is mandatory.
+    pub fn new(
+        manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+        station_client: StationRuntimeControlClient,
+    ) -> Self {
         Self {
             manager,
+            station_client: Some(station_client),
             committed: Mutex::new(std::collections::BTreeMap::new()),
+            pumps: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+        }
+    }
+}
+
+impl Drop for WorkerUdsDataPlaneEndpointAdapter {
+    fn drop(&mut self) {
+        let pumps = self
+            .pumps
+            .lock()
+            .map(|mut pumps| std::mem::take(&mut *pumps))
+            .unwrap_or_default();
+        for (stop, _) in pumps.values() {
+            stop.store(true, Ordering::Release);
+        }
+        for (_, thread) in pumps.into_values() {
+            let _ = thread.join();
         }
     }
 }
@@ -746,6 +1274,11 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "uds_endpoint_lease_map_poisoned")?
             .contains_key(&prepared.spec.id)
+            || self
+                .pumps
+                .lock()
+                .map_err(|_| "uds_receive_pump_registry_poisoned")?
+                .contains_key(&prepared.spec.id)
         {
             return Err("uds_previous_endpoint_lease_not_released");
         }
@@ -776,15 +1309,77 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
                 return Err("uds_endpoint_descriptor_unavailable");
             }
         };
+        let endpoint = manager
+            .endpoints
+            .get(&prepared.spec.id)
+            .map(|active| active.endpoint.clone())
+            .ok_or("uds_endpoint_listener_unavailable")?;
+        drop(manager);
+
+        let identity = binding.endpoint_identity();
+        if let Some(client) = self.station_client.clone() {
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = stop.clone();
+            let worker_id = prepared.spec.id.clone();
+            let pump_identity = identity.clone();
+            let thread = match std::thread::Builder::new()
+                .name(format!("avic-bacnet-uds-{worker_id}"))
+                .spawn(move || {
+                    while !thread_stop.load(Ordering::Acquire) {
+                        let now_ns = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                            .min(u64::MAX as u128) as u64;
+                        match endpoint.receive_and_dispatch(
+                            &client,
+                            &pump_identity,
+                            now_ns,
+                            now_ns,
+                            Duration::from_secs(5),
+                        ) {
+                            Ok(_) | Err(WorkerUdsError::AcceptTimeout) => {}
+                            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                        }
+                    }
+                }) {
+                Ok(thread) => thread,
+                Err(_) => {
+                    let _ = self
+                        .manager
+                        .lock()
+                        .map_err(|_| "uds_endpoint_manager_poisoned")?
+                        .revoke(&prepared.spec.id, &identity);
+                    return Err("uds_receive_pump_start_failed");
+                }
+            };
+            let mut pumps = self
+                .pumps
+                .lock()
+                .map_err(|_| "uds_receive_pump_registry_poisoned")?;
+            if pumps.contains_key(&prepared.spec.id) {
+                stop.store(true, Ordering::Release);
+                let _ = thread.join();
+                let _ = self
+                    .manager
+                    .lock()
+                    .map_err(|_| "uds_endpoint_manager_poisoned")?
+                    .revoke(&prepared.spec.id, &identity);
+                return Err("uds_receive_pump_already_registered");
+            }
+            pumps.insert(prepared.spec.id.clone(), (stop, thread));
+        }
         Ok(Box::new(WorkerUdsDataPlaneEndpointLease {
             manager: self.manager.clone(),
+            pumps: self.pumps.clone(),
             worker_id: prepared.spec.id.clone(),
-            identity: binding.endpoint_identity(),
+            identity,
             descriptor,
         }))
     }
 
     fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+        let pump_result = stop_receive_pump(&self.pumps, worker_id);
         self.manager
             .lock()
             .map_err(|_| "uds_endpoint_manager_poisoned")?
@@ -793,7 +1388,7 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "uds_endpoint_lease_map_poisoned")?
             .remove(worker_id);
-        Ok(())
+        pump_result
     }
 
     fn revoke(
@@ -801,15 +1396,19 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
         worker_id: &str,
         identity: &EndpointBindingIdentity,
     ) -> Result<(), &'static str> {
-        self.manager
+        let pump_result = stop_receive_pump(&self.pumps, worker_id);
+        let revoke_result = self
+            .manager
             .lock()
             .map_err(|_| "uds_endpoint_manager_poisoned")?
             .revoke(worker_id, identity)
-            .map_err(|_| "uds_endpoint_revoke_failed")?;
+            .map_err(|_| "uds_endpoint_revoke_failed");
         self.committed
             .lock()
             .map_err(|_| "uds_endpoint_lease_map_poisoned")?
             .remove(worker_id);
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 
@@ -1094,14 +1693,14 @@ impl WorkerUdsEndpointManager {
             uid: unsafe { libc::geteuid() },
             gid: unsafe { libc::getegid() },
         };
-        let endpoint = WorkerUdsEndpoint::bind(
+        let endpoint = Arc::new(WorkerUdsEndpoint::bind(
             &registration.path,
             binding.worker_id.clone(),
             registration.source_id.clone(),
             expected_peer,
             binding.generation,
             registration.io_timeout,
-        )?;
+        )?);
         self.endpoints.insert(
             binding.worker_id.clone(),
             ActiveWorkerUdsEndpoint {
@@ -1426,7 +2025,7 @@ impl WorkerUdsEndpointManager {
             generation,
             registration.io_timeout,
         ) {
-            Ok(endpoint) => endpoint,
+            Ok(endpoint) => Arc::new(endpoint),
             Err(error) => {
                 *state = previous_state;
                 return Err(error);
@@ -1446,6 +2045,68 @@ impl WorkerUdsEndpointManager {
         } else {
             WorkerUdsReconcileOutcome::Bound
         })
+    }
+
+    /// Route one confirmed BACnet server RPC through the active endpoint.
+    /// The callback is the Station-owner adapter; this manager never treats a
+    /// Worker-supplied identity or payload as authority.
+    pub fn receive_bacnet_server_rpc_and_respond<F>(
+        &mut self,
+        worker_id: &str,
+        client: &StationRuntimeControlClient,
+        owner_timeout: Duration,
+        dispatch: F,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader), WorkerUdsError>
+    where
+        F: FnOnce(
+            &crate::bacnet_server_rpc::BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        )
+            -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
+    {
+        let binding = match client.active_ingress_binding(worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            Ok(None) => {
+                self.deactivate(worker_id);
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+            Err(_) => return Err(WorkerUdsError::RuntimeOwnerRejected),
+        };
+        let identity = binding.endpoint_identity();
+        if self.active_endpoint_identity(worker_id) != Some(&identity) {
+            self.deactivate(worker_id);
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or(WorkerUdsError::WorkerNotReady)?;
+        active.endpoint.receive_bacnet_server_rpc_and_respond(
+            client,
+            &identity,
+            owner_timeout,
+            dispatch,
+        )
+    }
+
+    /// Complete the UDS -> Station owner -> UDS response path using the
+    /// configured Station BACnet dispatcher. No caller-supplied principal is used.
+    pub fn receive_bacnet_server_rpc_via_station(
+        &mut self,
+        worker_id: &str,
+        client: &StationRuntimeControlClient,
+        owner_timeout: Duration,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader), WorkerUdsError> {
+        self.receive_bacnet_server_rpc_and_respond(
+            worker_id,
+            client,
+            owner_timeout,
+            |request, binding| {
+                client
+                    .dispatch_bacnet_server_rpc(request.clone(), binding.clone(), owner_timeout)
+                    .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)
+            },
+        )
     }
 
     /// Receive one authenticated batch without borrowing StationRuntime or
@@ -1628,6 +2289,66 @@ mod tests {
         fs::create_dir(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path
+    }
+
+    #[test]
+    fn bacnet_uds_cached_response_replays_after_lost_socket_write() {
+        let request = WorkerFrameHeader {
+            kind: WorkerFrameKind::AppRequest2,
+            flags: 0,
+            payload_len: 0,
+            worker_id: "bacnet-a".into(),
+            station_generation: 7,
+            sequence: 11,
+            correlation_id: 13,
+        };
+        let response_payload = br#"{"rpc_id":"cov-1","action":"complete"}"#.to_vec();
+        let mut cache = BTreeMap::new();
+
+        // The cache entry represents the response produced after the Station
+        // action. Closing the first socket simulates a lost reply.
+        cache.insert(
+            request.sequence,
+            (
+                request.correlation_id,
+                WorkerFrameKind::AppResponse2,
+                response_payload.clone(),
+            ),
+        );
+
+        let (mut lost_sender, lost_receiver) = UnixStream::pair().unwrap();
+        drop(lost_receiver);
+        assert_eq!(
+            write_cached_app_response(
+                &cache,
+                &request,
+                WorkerFrameKind::AppResponse2,
+                &mut lost_sender,
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+
+        // Worker retries the exact frame on a new UDS connection and receives
+        // the cached response with the original correlation metadata.
+        let (mut retry_sender, mut retry_receiver) = UnixStream::pair().unwrap();
+        assert!(write_cached_app_response(
+            &cache,
+            &request,
+            WorkerFrameKind::AppResponse2,
+            &mut retry_sender,
+        )
+        .unwrap());
+        let mut retry_frame = vec![0u8; WORKER_HEADER_SIZE + response_payload.len()];
+        retry_receiver.read_exact(&mut retry_frame).unwrap();
+        let parsed = validate_worker_frame(&retry_frame).unwrap();
+        assert_eq!(parsed.kind, WorkerFrameKind::AppResponse2);
+        assert_eq!(parsed.worker_id, request.worker_id);
+        assert_eq!(parsed.station_generation, request.station_generation);
+        assert_eq!(parsed.sequence, request.sequence);
+        assert_eq!(parsed.correlation_id, request.correlation_id);
+        assert_eq!(&retry_frame[WORKER_HEADER_SIZE..], response_payload);
     }
 
     #[test]
@@ -2418,5 +3139,437 @@ mod tests {
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
         let _ = fs::remove_file(executable);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires pinned BACnet/IP simulator and real C Worker"]
+    fn real_bacnet_ip_readproperty_updates_station_point_runtime() {
+        use crate::control_sync::BindingDescriptor;
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
+        use crate::ipc::WorkerScope;
+        use crate::lifecycle::WorkerIdentity;
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof, SessionContext};
+        use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
+        use crate::station_runtime::{PointQuality, StationRuntime};
+        use crate::{RestartPolicy, WorkerSpec, WorkerState, WorkerSupervisor};
+        use serde_json::json;
+        use sha2::{Digest, Sha256};
+        use std::net::UdpSocket;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Child, Command, Stdio};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc};
+        use std::thread;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        struct ChildGuard(Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let (Some(worker_path), Some(simulator_path), Some(interface_name)) = (
+            std::env::var_os("AVIC_BACNET_C_WORKER_PATH"),
+            std::env::var_os("AVIC_BACNET_SIMULATOR_PATH"),
+            std::env::var_os("AVIC_BACNET_INTERFACE"),
+        ) else {
+            panic!("BACnet telemetry E2E requires C Worker, pinned simulator and interface");
+        };
+        let worker_path = PathBuf::from(worker_path);
+        let simulator_path = PathBuf::from(simulator_path);
+        let interface_name = interface_name.to_string_lossy().into_owned();
+        assert!(worker_path.is_absolute() && worker_path.is_file());
+        assert!(simulator_path.is_absolute() && simulator_path.is_file());
+        assert!(!interface_name.trim().is_empty());
+
+        let mut simulator = ChildGuard(
+            Command::new(&simulator_path)
+                .arg("123")
+                .env("BACNET_IFACE", &interface_name)
+                .env("BACNET_IP_PORT", "47808")
+                .env("BACNET_IP_BROADCAST_PORT", "47808")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start pinned BACnet/IP device simulator"),
+        );
+        thread::sleep(Duration::from_secs(1));
+        assert!(
+            simulator.0.try_wait().unwrap().is_none(),
+            "BACnet/IP simulator exited during startup"
+        );
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("avbr-{}-{nonce}", std::process::id()));
+        let workers = root.join("workers");
+        fs::create_dir_all(&workers).expect("create protected Worker registry directory");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let trusted_executable = workers.join("avic-bacnet-c-worker");
+        fs::copy(&worker_path, &trusted_executable).expect("copy C Worker into trusted registry");
+        fs::set_permissions(&trusted_executable, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(&workers, fs::Permissions::from_mode(0o500)).unwrap();
+        let executable_sha256 = format!(
+            "{:x}",
+            Sha256::digest(fs::read(&trusted_executable).expect("read pinned C Worker"))
+        );
+
+        let route_probe = UdpSocket::bind(("0.0.0.0", 0)).expect("bind BACnet route probe");
+        route_probe.connect(("192.0.2.1", 9)).unwrap();
+        let local_ip = route_probe.local_addr().unwrap().ip();
+        assert!(local_ip.is_ipv4() && !local_ip.is_loopback());
+        let local_port = UdpSocket::bind((local_ip, 0))
+            .expect("reserve BACnet/IP client port")
+            .local_addr()
+            .unwrap()
+            .port();
+
+        let worker_id = "b1111111-b222-4333-8444-555555555555";
+        let station_id = "station-bacnet-read-e2e";
+        let driver_id = "driver-bacnet-read-e2e";
+        let generation = 1u64;
+        let endpoint_path = root.join("telemetry.sock");
+        let clock = StationMonotonicClock::new();
+        let mut runtime = StationRuntime::new(station_id, generation).unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start(runtime, clock.clone()).unwrap();
+        let client = service.client();
+
+        let approval = DriverAdmissionGate::evaluate(
+            worker_id,
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        client
+            .register_worker_lane(
+                approval,
+                "trusted:bacnet-read-e2e",
+                vec!["bacnet.ai.1007.present_value".to_owned()],
+                Duration::from_secs(3),
+            )
+            .unwrap();
+
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = WorkerSpec {
+            id: worker_id.to_owned(),
+            executable: trusted_executable.clone(),
+            expected_executable_sha256: executable_sha256.clone(),
+            expected_scope: WorkerScope {
+                installation_id: "install-bacnet-read-e2e".into(),
+                project_id: "project-bacnet-read-e2e".into(),
+                station_id: station_id.into(),
+                driver_instance_id: driver_id.into(),
+                worker_id: worker_id.into(),
+            },
+            expected_identity: WorkerIdentity {
+                worker_id: worker_id.into(),
+                driver_id: "bacnet-ip".into(),
+                package_version: "0.1.0".into(),
+                package_sha256: "a".repeat(64),
+                executable_sha256: executable_sha256.clone(),
+                ipc_contract_version: "1.0".into(),
+                capabilities: [
+                    "point.read",
+                    "point.write",
+                    "point.poll_batch",
+                    "history.read",
+                    "schedule.discover",
+                    "schedule.details.read",
+                    "schedule.calendar.read",
+                    "diagnostics.read",
+                    "cov.client.subscription",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            },
+            args: Vec::new(),
+            initial_config: Some(json!({})),
+            restart: RestartPolicy {
+                max_restarts: 0,
+                initial_backoff: Duration::from_millis(20),
+                maximum_backoff: Duration::from_millis(40),
+            },
+        };
+        supervisor
+            .start_deferred(spec)
+            .expect("spawn real BACnet C Worker at READY");
+        let ready_deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            supervisor.watchdog_tick();
+            if supervisor.status(worker_id).unwrap().state == WorkerState::Ready {
+                break;
+            }
+            let status = supervisor.status(worker_id).unwrap();
+            assert!(
+                Instant::now() < ready_deadline,
+                "BACnet C Worker did not reach READY; supervisor status: {status:?}"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let process_identity = supervisor.ready_process_identity(worker_id).unwrap();
+        let epoch = supervisor.generation(worker_id).unwrap();
+        let context = SessionContext {
+            station_id: station_id.into(),
+            worker_id: worker_id.into(),
+            driver_instance_id: driver_id.into(),
+            artifact_id: "artifact-bacnet-read-e2e".into(),
+            generation,
+            epoch,
+            session_id: format!("session-bacnet-read-{nonce}"),
+            lease_id: format!("lease-bacnet-read-{nonce}"),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let descriptor = BindingDescriptor {
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            capability_digest: [0x6d; 32],
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            lease_id: context.lease_id.clone(),
+            control_revision: context.control_revision,
+            protocol_version: context.protocol_version,
+            lease_duration_ms: 30_000,
+        };
+        let proof = create_runtime_proof(
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        let verified = verify_runtime_proof(
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+            &proof,
+        )
+        .unwrap();
+        client
+            .prepare_binding(descriptor, verified, Duration::from_secs(3))
+            .unwrap();
+        client
+            .worker_ready(
+                context.session_id.clone(),
+                process_identity.clone(),
+                Duration::from_secs(3),
+            )
+            .unwrap();
+        let binding = client
+            .activate_binding(context.session_id.clone(), Duration::from_secs(3))
+            .unwrap();
+        let endpoint_identity = binding.endpoint_identity();
+
+        let peer = PeerIdentity {
+            pid: process_identity.pid,
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &endpoint_path,
+            worker_id,
+            "trusted:bacnet-read-e2e",
+            peer,
+            generation,
+            Duration::from_millis(150),
+        )
+        .unwrap();
+        let stop_endpoint = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop_endpoint.clone();
+        let endpoint_client = client.clone();
+        let thread_clock = clock.clone();
+        let (accepted_tx, accepted_rx) = mpsc::sync_channel::<Result<usize, String>>(1);
+        let endpoint_thread = thread::spawn(move || {
+            while !thread_stop.load(Ordering::Acquire) {
+                let now_ns = thread_clock.now_ns();
+                match endpoint.receive_and_dispatch(
+                    &endpoint_client,
+                    &endpoint_identity,
+                    now_ns,
+                    now_ns,
+                    Duration::from_secs(3),
+                ) {
+                    Ok((_, header, count)) if header.kind == WorkerFrameKind::TelemetryBatch => {
+                        let _ = accepted_tx.send(Ok(count));
+                        break;
+                    }
+                    Ok((_, header, _)) => {
+                        eprintln!("BACnet telemetry E2E ignored frame kind {:?}", header.kind);
+                    }
+                    Err(WorkerUdsError::AcceptTimeout) => {}
+                    Err(error) => {
+                        let _ = accepted_tx.send(Err(format!("{error:?}")));
+                        break;
+                    }
+                }
+            }
+        });
+
+        let config = json!({
+            "protocol": "bacnet-ip",
+            "host": "127.0.0.1",
+            "port": 47808,
+            "local_port": local_port,
+            "network_number": 1,
+            "device_instance": 1234,
+            "timeout_ms": 5000,
+            "data_plane": {
+                "endpoint": endpoint_path.to_string_lossy(),
+                "expected_server_pid": std::process::id(),
+                "connect_timeout_ms": 3000,
+                "io_timeout_ms": 3000,
+                "worker_id": worker_id,
+                "generation": generation,
+                "runtime_generation": epoch,
+                "epoch": epoch,
+                "session_id": context.session_id,
+                "expected_server_uid": unsafe { libc::geteuid() },
+                "expected_server_gid": unsafe { libc::getegid() }
+            },
+            "point_bindings": [{
+                "device_instance": 123,
+                "object_type": 0,
+                "object_instance": 1007,
+                "property_id": 85,
+                "point_id": "bacnet.ai.1007.present_value"
+            }]
+        });
+        supervisor
+            .inject_config_before_configure(worker_id, config)
+            .expect("inject Host-owned Data Plane descriptor and point manifest");
+        supervisor.resume_startup(worker_id).unwrap();
+        let running_deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            supervisor.watchdog_tick();
+            if supervisor.status(worker_id).unwrap().state == WorkerState::Running {
+                break;
+            }
+            let status = supervisor.status(worker_id).unwrap();
+            assert!(
+                Instant::now() < running_deadline,
+                "BACnet C Worker failed CONFIGURE/START: {status:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let discover = supervisor
+            .request_worker_command(
+                worker_id,
+                "discover",
+                json!({
+                    "low_device_instance": 123,
+                    "high_device_instance": 123,
+                    "timeout_ms": 5000,
+                    "max_devices": 16
+                }),
+                Duration::from_secs(12),
+            )
+            .expect("BACnet/IP Who-Is/I-Am discovery");
+        let discover = crate::ipc::IpcEnvelope::parse(&discover).unwrap();
+        assert_eq!(
+            discover.kind, "discover_result",
+            "Discovery response: {discover:?}"
+        );
+
+        let read = supervisor
+            .request_worker_command(
+                worker_id,
+                "read",
+                json!({
+                    "device_instance": 123,
+                    "object_type": 0,
+                    "object_instance": 1007,
+                    "property_id": 85,
+                    "timeout_ms": 5000
+                }),
+                Duration::from_secs(12),
+            )
+            .expect("BACnet ReadProperty and Data Plane ACK");
+        let read = crate::ipc::IpcEnvelope::parse(&read).unwrap();
+        assert_eq!(read.kind, "read_result", "ReadProperty response: {read:?}");
+        assert_eq!(
+            read.payload["telemetry_delivery"], "ingress_admitted",
+            "mapped ReadProperty must receive the Rust ingress ACK"
+        );
+
+        let accepted = accepted_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("receive C Worker TELEMETRY_BATCH")
+            .expect("Station Runtime endpoint must admit telemetry");
+        assert_eq!(
+            accepted, 1,
+            "one mapped BACnet property must publish one point"
+        );
+
+        let snapshot_deadline = Instant::now() + Duration::from_secs(5);
+        let snapshot = loop {
+            if let Some(point) = client
+                .point_snapshot("bacnet.ai.1007.present_value", Duration::from_secs(2))
+                .unwrap()
+            {
+                break point;
+            }
+            assert!(
+                Instant::now() < snapshot_deadline,
+                "Station Runtime did not publish the BACnet ReadProperty value"
+            );
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(snapshot.generation, generation);
+        assert_eq!(snapshot.quality, PointQuality::Good);
+        assert_eq!(snapshot.source_id, "trusted:bacnet-read-e2e");
+        assert!(
+            snapshot.receive_timestamp_ns > 0,
+            "BACnet telemetry must carry the Station receive timestamp"
+        );
+        assert!(
+            snapshot.server_timestamp_ns >= snapshot.receive_timestamp_ns,
+            "Station commit timestamp must not precede telemetry receipt"
+        );
+        assert!(
+            snapshot.sequence > 0,
+            "published BACnet point must have a monotonic Station sequence"
+        );
+        assert!(
+            snapshot
+                .value
+                .as_f64()
+                .is_some_and(|value| (value - 7.0).abs() < f64::EPSILON),
+            "Analog_Input:1007 Present_Value must arrive as numeric 7.0: {:?}",
+            snapshot.value
+        );
+
+        supervisor
+            .stop(worker_id)
+            .expect("STOP and reap BACnet C Worker");
+        stop_endpoint.store(true, Ordering::Release);
+        endpoint_thread.join().unwrap();
+        client
+            .revoke_binding(context.session_id.clone(), Duration::from_secs(3))
+            .unwrap();
+        client
+            .confirm_process_reaped(context.session_id, process_identity, Duration::from_secs(3))
+            .unwrap();
+        service.shutdown().unwrap();
+
+        fs::set_permissions(&trusted_executable, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&workers, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(&root).unwrap();
     }
 }

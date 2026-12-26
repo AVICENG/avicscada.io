@@ -47,6 +47,8 @@ pub struct BindingDescriptor {
     /// Runtime process fence: exact WorkerGeneration::value() from Supervisor.
     pub epoch: u64,
     pub session_id: String,
+    /// Opaque Supervisor-issued lease identity; distinct from the authenticated process session.
+    pub lease_id: String,
     /// Monotonic control revision allocated by Supervisor.
     pub control_revision: u64,
     pub protocol_version: u16,
@@ -62,6 +64,7 @@ impl BindingDescriptor {
             &self.driver_instance_id,
             &self.artifact_id,
             &self.session_id,
+            &self.lease_id,
         ] {
             if value.trim().is_empty() || value.len() > 128 {
                 return Err(ControlSyncError::InvalidDescriptor);
@@ -72,6 +75,7 @@ impl BindingDescriptor {
             || self.control_revision == 0
             || self.protocol_version == 0
             || self.capability_digest.iter().all(|byte| *byte == 0)
+            || self.lease_id == self.session_id
             || self.lease_duration_ms == 0
             || self.lease_duration_ms > 300_000
         {
@@ -349,6 +353,7 @@ impl ControlBindingRegistry {
             generation: binding.descriptor.generation,
             epoch: binding.descriptor.epoch,
             session_id: binding.descriptor.session_id.clone(),
+            lease_id: binding.descriptor.lease_id.clone(),
             control_revision: binding.descriptor.control_revision,
             protocol_version: binding.descriptor.protocol_version,
         };
@@ -385,6 +390,7 @@ impl ControlBindingRegistry {
             generation: binding.descriptor.generation,
             epoch: binding.descriptor.epoch,
             session_id: binding.descriptor.session_id.clone(),
+            lease_id: binding.descriptor.lease_id.clone(),
             control_revision: binding.descriptor.control_revision,
             protocol_version: binding.descriptor.protocol_version,
         };
@@ -582,6 +588,24 @@ impl ControlBindingRegistry {
         Ok(())
     }
 
+    /// Atomically transition every ACTIVE binding whose monotonic lease has
+    /// expired to EXPIRED and return the exact snapshots for owner-side cleanup.
+    /// The caller must revoke each returned session and invalidate its points.
+    pub fn take_expired_active_bindings(&mut self, now_ms: u64) -> Vec<BindingSnapshot> {
+        let mut expired = Vec::new();
+        for binding in self.bindings_by_session.values_mut() {
+            if binding.state == BindingState::Active
+                && binding
+                    .lease_deadline_ms
+                    .is_some_and(|deadline| now_ms >= deadline)
+            {
+                binding.state = BindingState::Expired;
+                expired.push(binding.clone());
+            }
+        }
+        expired
+    }
+
     pub fn snapshot(&self, session_id: &str) -> Option<BindingSnapshot> {
         self.bindings_by_session.get(session_id).cloned()
     }
@@ -651,6 +675,7 @@ mod tests {
             generation: 42,
             epoch,
             session_id: session.into(),
+            lease_id: format!("lease-{session}"),
             control_revision: revision,
             protocol_version: 1,
             lease_duration_ms: 1_000,
@@ -674,6 +699,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
@@ -852,6 +878,12 @@ mod tests {
             registry.authenticate_session("s1", verified_session(&wrong)),
             Err(ControlSyncError::SessionContextMismatch)
         );
+        let mut wrong_lease = expected.clone();
+        wrong_lease.lease_id = "another-supervisor-lease".into();
+        assert_eq!(
+            registry.authenticate_session("s1", verified_session(&wrong_lease)),
+            Err(ControlSyncError::SessionContextMismatch)
+        );
         assert_eq!(
             registry.process_started("s1", process()),
             Err(ControlSyncError::SessionNotAuthenticated)
@@ -936,6 +968,24 @@ mod tests {
     }
 
     #[test]
+    fn owner_expiry_sweep_returns_binding_and_fences_it_until_reap() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = activate(&mut registry, "s1");
+        assert!(registry.take_expired_active_bindings(1_099).is_empty());
+        let expired = registry.take_expired_active_bindings(1_100);
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].descriptor.session_id, "s1");
+        assert_eq!(expired[0].state, BindingState::Expired);
+        assert!(registry.take_expired_active_bindings(1_101).is_empty());
+        registry.revoke("s1").unwrap();
+        assert!(matches!(
+            registry.prepare(descriptor("s2", 2, 2)),
+            Err(ControlSyncError::DriverInstanceBusy(_))
+        ));
+        registry.confirm_process_reaped("s1", &identity).unwrap();
+    }
+
+    #[test]
     fn revoke_immediately_blocks_admission_but_keeps_exclusive_owner_until_reap() {
         let mut registry = ControlBindingRegistry::new();
         let identity = activate(&mut registry, "s1");
@@ -976,6 +1026,12 @@ mod tests {
         invalid.lease_duration_ms = 0;
         assert_eq!(
             registry.prepare(invalid),
+            Err(ControlSyncError::InvalidDescriptor)
+        );
+        let mut reused_identity = descriptor("s2", 2, 2);
+        reused_identity.lease_id = reused_identity.session_id.clone();
+        assert_eq!(
+            registry.prepare(reused_identity),
             Err(ControlSyncError::InvalidDescriptor)
         );
     }

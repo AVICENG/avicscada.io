@@ -106,6 +106,14 @@ pub struct HostGenerationLedger {
     poisoned: bool,
 }
 
+impl Drop for HostGenerationLedger {
+    fn drop(&mut self) {
+        // Release the exclusive writer lease at the ledger object's lifetime
+        // boundary, even if a platform keeps another descriptor reference alive.
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
 impl HostGenerationLedger {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, GenerationLedgerError> {
         let path = path.as_ref().to_path_buf();
@@ -463,6 +471,11 @@ impl HostGenerationLedger {
                     (LedgerInstanceState::Prepared, LedgerInstanceState::Active)
                         | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
                         | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
+                        | (LedgerInstanceState::Stopped, LedgerInstanceState::Active)
+                        | (
+                            LedgerInstanceState::Stopped,
+                            LedgerInstanceState::Quarantined
+                        )
                         | (
                             LedgerInstanceState::Prepared,
                             LedgerInstanceState::Quarantined
@@ -560,6 +573,11 @@ impl HostGenerationLedger {
             (LedgerInstanceState::Prepared, LedgerInstanceState::Active)
                 | (LedgerInstanceState::Prepared, LedgerInstanceState::Stopped)
                 | (LedgerInstanceState::Active, LedgerInstanceState::Stopped)
+                | (LedgerInstanceState::Stopped, LedgerInstanceState::Active)
+                | (
+                    LedgerInstanceState::Stopped,
+                    LedgerInstanceState::Quarantined
+                )
                 | (
                     LedgerInstanceState::Prepared,
                     LedgerInstanceState::Quarantined
@@ -744,6 +762,33 @@ mod tests {
             Err(GenerationLedgerError::StaleGeneration)
         );
         drop(ledger);
+        super::remove_test_ledger(&path);
+    }
+
+    #[test]
+    fn recovered_active_instance_is_quarantined_after_host_restart() {
+        let path = temp_path("restart-same-generation");
+        {
+            let mut ledger = HostGenerationLedger::open(&path).unwrap();
+            assert!(ledger.register(key(), 4, digest()).unwrap());
+            ledger
+                .transition(&key(), LedgerInstanceState::Active)
+                .unwrap();
+            ledger
+                .transition(&key(), LedgerInstanceState::Stopped)
+                .unwrap();
+            ledger
+                .transition(&key(), LedgerInstanceState::Active)
+                .unwrap();
+            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Active));
+        }
+        {
+            let ledger = HostGenerationLedger::open(&path).unwrap();
+            assert_eq!(ledger.high_water_generation(&key()), Some(4));
+            // The previous Host may have died while its Worker or Runtime
+            // binding was still live. Recovery must fail closed.
+            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Quarantined));
+        }
         super::remove_test_ledger(&path);
     }
 

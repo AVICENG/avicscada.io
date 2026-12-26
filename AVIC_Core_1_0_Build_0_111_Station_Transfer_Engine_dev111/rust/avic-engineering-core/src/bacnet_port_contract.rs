@@ -53,15 +53,14 @@ pub struct MstpPortConfig {
     pub direction_control: Rs485DirectionControl,
 }
 
-/// Native C backend selected by the BACnet link-layer choice.
+/// One native C BACnet worker shared by all link-layer ports.
 ///
-/// This is transport routing beneath one BACnet Network. It does not create
-/// another Station driver or another Device/Point manager.
+/// IP and MS/TP select a link-layer inside the same BACnet process. A port
+/// never creates a second protocol worker or a second Device/Point manager.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetPortWorkerBackend {
-    BacnetIpCWorker,
-    BacnetMstpCWorker,
+    BacnetCWorker,
 }
 
 /// Resolved dispatch identity for one configured BACnet link port.
@@ -71,6 +70,12 @@ pub struct BacnetPortDispatch {
     pub network_id: String,
     pub port_id: String,
     pub network_number: u16,
+    /// Link-layer identity must survive dispatch; the shared worker owns
+    /// multiple port contexts rather than selecting one global datalink.
+    pub transport: BacnetPortTransport,
+    /// Present only for MS/TP. The Supervisor resolves serial_port to an
+    /// exclusive inherited handle; the C worker must never open this path.
+    pub mstp: Option<MstpPortConfig>,
     pub backend: BacnetPortWorkerBackend,
 }
 
@@ -83,16 +88,53 @@ pub fn dispatch_for_port(
     if !port.enabled {
         return Ok(None);
     }
-    let backend = match port.transport {
-        BacnetPortTransport::Ip => BacnetPortWorkerBackend::BacnetIpCWorker,
-        BacnetPortTransport::Mstp => BacnetPortWorkerBackend::BacnetMstpCWorker,
-    };
+    // Preserve the complete per-port link profile. A single worker hosts
+    // independent link contexts under one shared BACnet Network/router state.
+    // It must not collapse the list to one process-global selected datalink.
+    let backend = BacnetPortWorkerBackend::BacnetCWorker;
     Ok(Some(BacnetPortDispatch {
         network_id: port.identity.network_id.clone(),
         port_id: port.identity.port_id.clone(),
         network_number: port.identity.network_number,
+        transport: port.transport,
+        mstp: port.mstp.clone(),
         backend,
     }))
+}
+
+/// One Supervisor launch plan for a Niagara-style BACnet Network.
+///
+/// All enabled ports are dispatched together to exactly one C worker process.
+/// Rust owns the Station topology and serial leases; the C worker instantiates
+/// the IP/MS-TP links under one shared BACnet Network Layer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetNetworkDispatch {
+    pub network_id: String,
+    pub backend: BacnetPortWorkerBackend,
+    pub ports: Vec<BacnetPortDispatch>,
+}
+
+/// Build one network-level dispatch plan; never create one worker per port.
+pub fn dispatch_bacnet_network(
+    ports: &[BacnetNetworkPort],
+) -> Result<BacnetNetworkDispatch, BacnetPortConfigError> {
+    validate_bacnet_port_set(ports)?;
+    let network_id = ports[0].identity.network_id.clone();
+    let mut dispatched = Vec::with_capacity(ports.len());
+    for port in ports {
+        if let Some(port_dispatch) = dispatch_for_port(port)? {
+            dispatched.push(port_dispatch);
+        }
+    }
+    if dispatched.is_empty() {
+        return Err(BacnetPortConfigError::NoEnabledPorts);
+    }
+    Ok(BacnetNetworkDispatch {
+        network_id,
+        backend: BacnetPortWorkerBackend::BacnetCWorker,
+        ports: dispatched,
+    })
 }
 
 /// A link port owned by a BACnet Network. It is not a driver or manager.
@@ -121,6 +163,7 @@ pub enum BacnetPortConfigError {
     StationMacAboveMaxMaster,
     InvalidMaxInfoFrames,
     EmptyPortSet,
+    NoEnabledPorts,
     PortNetworkMismatch,
     DuplicatePortId,
     DuplicateNetworkNumber,
@@ -145,7 +188,9 @@ impl BacnetNetworkPort {
         if !valid_identity(&self.identity.port_id) {
             return Err(BacnetPortConfigError::InvalidPortId);
         }
-        if self.identity.network_number > BACNET_MAX_NETWORK_NUMBER {
+        if self.identity.network_number == 0
+            || self.identity.network_number > BACNET_MAX_NETWORK_NUMBER
+        {
             return Err(BacnetPortConfigError::InvalidNetworkNumber);
         }
         match (self.transport, self.mstp.as_ref()) {
@@ -303,6 +348,16 @@ mod tests {
     }
 
     #[test]
+    fn zero_network_number_is_rejected_like_niagara_bnetworkport() {
+        let mut port = base(BacnetPortTransport::Ip, None);
+        port.identity.network_number = 0;
+        assert_eq!(
+            port.validate(),
+            Err(BacnetPortConfigError::InvalidNetworkNumber)
+        );
+    }
+
+    #[test]
     fn mstp_rejects_invalid_path_and_reserved_network_number() {
         let mut port = base(BacnetPortTransport::Mstp, Some(valid_mstp()));
         port.mstp.as_mut().unwrap().serial_port = "bad\nport".into();
@@ -384,10 +439,40 @@ mod tests {
         let mstp_route = dispatch_for_port(&mstp).unwrap().unwrap();
         assert_eq!(ip_route.network_id, mstp_route.network_id);
         assert_ne!(ip_route.port_id, mstp_route.port_id);
-        assert_eq!(ip_route.backend, BacnetPortWorkerBackend::BacnetIpCWorker);
+        assert_eq!(ip_route.backend, BacnetPortWorkerBackend::BacnetCWorker);
+        assert_eq!(mstp_route.backend, BacnetPortWorkerBackend::BacnetCWorker);
+        assert_eq!(ip_route.backend, mstp_route.backend);
+        assert_eq!(ip_route.transport, BacnetPortTransport::Ip);
+        assert_eq!(ip_route.mstp, None);
+        assert_eq!(mstp_route.transport, BacnetPortTransport::Mstp);
+        assert_eq!(mstp_route.mstp, Some(valid_mstp()));
+    }
+
+    #[test]
+    fn network_dispatch_keeps_all_enabled_ports_under_one_worker() {
+        let mut ip = base(BacnetPortTransport::Ip, None);
+        ip.identity.port_id = "ip/uplink".into();
+        ip.identity.network_number = 100;
+        let mut mstp = base(BacnetPortTransport::Mstp, Some(valid_mstp()));
+        mstp.identity.port_id = "mstp/floor-1".into();
+        mstp.identity.network_number = 200;
+
+        let plan = dispatch_bacnet_network(&[ip, mstp]).unwrap();
+        assert_eq!(plan.network_id, "site-a/bacnet");
+        assert_eq!(plan.backend, BacnetPortWorkerBackend::BacnetCWorker);
+        assert_eq!(plan.ports.len(), 2);
+        assert_eq!(plan.ports[0].transport, BacnetPortTransport::Ip);
+        assert_eq!(plan.ports[1].transport, BacnetPortTransport::Mstp);
+        assert_ne!(plan.ports[0].port_id, plan.ports[1].port_id);
+    }
+
+    #[test]
+    fn network_dispatch_rejects_a_network_with_only_disabled_ports() {
+        let mut disabled = base(BacnetPortTransport::Ip, None);
+        disabled.enabled = false;
         assert_eq!(
-            mstp_route.backend,
-            BacnetPortWorkerBackend::BacnetMstpCWorker
+            dispatch_bacnet_network(&[disabled]),
+            Err(BacnetPortConfigError::NoEnabledPorts)
         );
     }
 

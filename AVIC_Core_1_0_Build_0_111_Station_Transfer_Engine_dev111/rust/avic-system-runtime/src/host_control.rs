@@ -1,25 +1,80 @@
+// Host Control mirrors the versioned RPC contract; its typed payloads and
+// explicit argument lists intentionally remain visible at this trust boundary.
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::needless_borrow,
+    clippy::let_and_return,
+    clippy::clone_on_copy
+)]
+
 //! Strict, versioned local control-plane request envelope.
 //!
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+#[cfg(test)]
+use crate::command_admission::PointContract;
+use crate::command_admission::{
+    admit_bacnet_command, admit_command, AccessLease, ArbitrationSnapshot, CommandOperation,
+    CommandPriority, CommandRequest, CommandValue,
+};
+use crate::command_channel::{
+    BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
+    COMMAND_CHANNEL_MAJOR, COMMAND_CHANNEL_MINOR,
+};
 use crate::control_sync::{BindingDescriptor, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
-use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
+use crate::host_instance_table::{ActiveRuntimeSession, HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
+use crate::station_runtime::{PointQuality, StationPointCommandSnapshot};
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
-    infer_bacnet_schedule_value_kind, BacnetScheduleTypeEvidence, BacnetScheduleValueKind,
-    NiagaraPollFrequency, NiagaraPollList,
+    bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
+    niagara_split_failed_poll_list, BacnetScheduleTypeEvidence, BacnetScheduleValueKind,
+    NiagaraPollFrequency, NiagaraPollList, NiagaraRpmCapability, NiagaraRpmRecovery,
+    NiagaraRpmReject,
+};
+use avic_engineering_core::bacnet_schedule_import::{
+    BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
 use avic_engineering_core::station_model::DeviceOrigin;
+use avic_security_core::{
+    audit::{AuditChain, AuditEvent},
+    identity_store::IdentityStore,
+    rbac::Scope,
+};
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+#[cfg(test)]
+pub(crate) fn test_audit_chain() -> Arc<AuditChain> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "avic-host-audit-test-{}-{id}.wal",
+        std::process::id()
+    ));
+    Arc::new(AuditChain::open(path).expect("open test audit chain"))
+}
+
+#[cfg(test)]
+pub(crate) fn test_identity_store() -> Arc<IdentityStore> {
+    let directory = tempfile::tempdir().expect("create test identity directory");
+    let path = directory.path().join("identity.json");
+    let _ = Box::leak(Box::new(directory));
+    Arc::new(IdentityStore::open(path).expect("open test identity store"))
+}
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
@@ -63,46 +118,11 @@ pub struct ResolvedPointManifest {
     pub point_bindings: Value,
     /// Signed Station Artifact mapping from protocol Points to FBD external inputs.
     pub fbd_input_bindings: Vec<FbdInputBinding>,
-    /// Signed physical serial transport parameters for Modbus RTU or BACnet MS/TP.
+    /// Canonical enabled BACnet Network link ports, including each port's Network Number.
+    pub bacnet_port_dispatches:
+        Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    /// Legacy signed serial settings for Modbus RTU/BACnet MS/TP artifacts.
     pub serial_config: Option<Value>,
-}
-
-fn merge_signed_mstp_config(
-    worker_config: &mut serde_json::Map<String, Value>,
-    serial: &Value,
-) -> Result<String, &'static str> {
-    let serial = serial
-        .as_object()
-        .ok_or("driver_instance_serial_config_invalid")?;
-    let endpoint = serial
-        .get("endpoint")
-        .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or("driver_instance_serial_endpoint_missing")?;
-    for (worker_key, signed_key) in [
-        ("serial_port", "endpoint"),
-        ("baud_rate", "baud_rate"),
-        ("node_role", "node_role"),
-        ("station_mac", "station_mac"),
-        ("max_master", "max_master"),
-        ("max_info_frames", "max_info_frames"),
-        ("data_bits", "data_bits"),
-        ("stop_bits", "stop_bits"),
-        ("parity", "parity"),
-        ("direction_control", "direction_control"),
-    ] {
-        let signed_value = serial
-            .get(signed_key)
-            .ok_or("driver_instance_serial_config_invalid")?;
-        if worker_config
-            .get(worker_key)
-            .is_some_and(|existing| existing != signed_value)
-        {
-            return Err("driver_instance_serial_config_mismatch");
-        }
-        worker_config.insert(worker_key.to_owned(), signed_value.clone());
-    }
-    Ok(endpoint.to_owned())
 }
 
 fn merge_signed_serial_config(
@@ -115,8 +135,11 @@ fn merge_signed_serial_config(
     let endpoint = serial
         .get("endpoint")
         .and_then(Value::as_str)
-        .filter(|value| !value.trim().is_empty())
+        .filter(|value| !value.trim().is_empty() && value.len() <= 255)
         .ok_or("driver_instance_serial_endpoint_missing")?;
+
+    // The immutable signed manifest is authoritative. A worker's pre-filled
+    // values may only agree with it; unsigned config can never override a port.
     for (worker_key, signed_key) in [
         ("serial_port", "endpoint"),
         ("baud_rate", "baud_rate"),
@@ -137,18 +160,275 @@ fn merge_signed_serial_config(
         }
         worker_config.insert(worker_key.to_owned(), signed_value.clone());
     }
+
+    if serial
+        .get("baud_rate")
+        .and_then(Value::as_u64)
+        .is_none_or(|value| value == 0)
+        || !matches!(serial.get("data_bits").and_then(Value::as_u64), Some(7 | 8))
+        || !matches!(serial.get("stop_bits").and_then(Value::as_u64), Some(1 | 2))
+        || !matches!(
+            serial.get("parity").and_then(Value::as_str),
+            Some("N" | "E" | "O")
+        )
+        || !serial
+            .get("timeout")
+            .and_then(Value::as_f64)
+            .is_some_and(|value| value.is_finite() && value > 0.0)
+    {
+        return Err("driver_instance_serial_config_invalid");
+    }
+    let rts_mode = serial
+        .get("rts_mode")
+        .and_then(Value::as_str)
+        .ok_or("driver_instance_serial_config_invalid")?;
+    if !matches!(rts_mode, "none" | "rts" | "rtscts" | "xonxoff") {
+        return Err("driver_instance_serial_config_invalid");
+    }
+
     Ok(endpoint.to_owned())
+}
+
+/// Match Niagara BBacnetNetworkLayer routerEntryLifetime semantics before
+/// starting the native worker: default remains owned by the C worker (24h),
+/// configured values are non-negative integer milliseconds, and values below
+/// five minutes are clamped rather than creating an aggressively purged table.
+/// The C worker repeats this validation at its IPC trust boundary.
+fn normalize_bacnet_router_entry_lifetime(
+    worker_config: &mut serde_json::Map<String, Value>,
+) -> Result<(), &'static str> {
+    const MIN_LIFETIME_MS: u64 = 5 * 60 * 1000;
+    const CONFIG_KEY: &str = "router_entry_lifetime_ms";
+    let Some(configured) = worker_config.get(CONFIG_KEY) else {
+        // Preserve Niagara's one-day default in the C Network Layer.
+        return Ok(());
+    };
+    let configured_ms = configured
+        .as_i64()
+        .filter(|value| *value >= 0)
+        .ok_or("driver_instance_bacnet_router_lifetime_invalid")? as u64;
+    worker_config.insert(
+        CONFIG_KEY.to_owned(),
+        Value::from(configured_ms.max(MIN_LIFETIME_MS)),
+    );
+    Ok(())
+}
+
+fn merge_bacnet_port_dispatches_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    dispatches: &[avic_engineering_core::bacnet_port_contract::BacnetPortDispatch],
+) -> Result<Vec<String>, &'static str> {
+    use avic_engineering_core::bacnet_port_contract::{
+        BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole, Rs485DirectionControl,
+    };
+    if dispatches.is_empty() {
+        return Err("driver_instance_bacnet_network_ports_missing");
+    }
+    normalize_bacnet_router_entry_lifetime(worker_config)?;
+    let network_id = dispatches[0].network_id.as_str();
+    if network_id.trim().is_empty() {
+        return Err("driver_instance_bacnet_network_port_invalid");
+    }
+    let ip_network_number = worker_config.get("network_number").and_then(Value::as_u64);
+    let mut ip_count = 0usize;
+    let mut ip_port_id: Option<String> = None;
+    let mut port_ids: Vec<&str> = Vec::new();
+    let mut network_numbers: Vec<u16> = Vec::new();
+    let mut endpoints: Vec<String> = Vec::new();
+    let mut mstp_ports = Vec::new();
+
+    for dispatch in dispatches {
+        if dispatch.network_id.as_str() != network_id
+            || dispatch.port_id.trim().is_empty()
+            || dispatch.port_id.len() > 128
+            || dispatch.backend != BacnetPortWorkerBackend::BacnetCWorker
+            || port_ids.contains(&dispatch.port_id.as_str())
+            || dispatch.network_number == 0
+            || dispatch.network_number == u16::MAX
+            || network_numbers.contains(&dispatch.network_number)
+        {
+            return Err("driver_instance_bacnet_network_port_invalid");
+        }
+        port_ids.push(dispatch.port_id.as_str());
+        network_numbers.push(dispatch.network_number);
+
+        match dispatch.transport {
+            BacnetPortTransport::Ip => {
+                if dispatch.mstp.is_some()
+                    || ip_network_number != Some(dispatch.network_number as u64)
+                    || ip_port_id.is_some()
+                {
+                    return Err("driver_instance_bacnet_ip_port_mismatch");
+                }
+                ip_count += 1;
+                ip_port_id = Some(dispatch.port_id.clone());
+            }
+            BacnetPortTransport::Mstp => {
+                let mstp = dispatch
+                    .mstp
+                    .as_ref()
+                    .ok_or("driver_instance_bacnet_mstp_config_missing")?;
+                if mstp.serial_port.trim().is_empty()
+                    || mstp.serial_port.len() >= 256
+                    || mstp.baud_rate == 0
+                    || match mstp.node_role {
+                        MstpNodeRole::Master => mstp.station_mac > 127,
+                        MstpNodeRole::Slave => !(128..=254).contains(&mstp.station_mac),
+                    }
+                    || mstp.max_master == 0
+                    || mstp.max_master > 127
+                    || (mstp.node_role == MstpNodeRole::Master
+                        && mstp.station_mac > mstp.max_master)
+                    || mstp.max_info_frames == 0
+                    || endpoints
+                        .iter()
+                        .any(|endpoint| endpoint == &mstp.serial_port)
+                {
+                    return Err("driver_instance_bacnet_mstp_config_invalid");
+                }
+                let node_role = match mstp.node_role {
+                    MstpNodeRole::Master => "master",
+                    MstpNodeRole::Slave => "slave",
+                };
+                let direction_control = match mstp.direction_control {
+                    Rs485DirectionControl::None => "none",
+                    Rs485DirectionControl::RtsActiveHigh => "rts_active_high",
+                    Rs485DirectionControl::RtsActiveLow => "rts_active_low",
+                    Rs485DirectionControl::KernelManaged => "kernel_rs485",
+                };
+                endpoints.push(mstp.serial_port.clone());
+                mstp_ports.push(serde_json::json!({
+                    "port_id": dispatch.port_id,
+                    "network_number": dispatch.network_number,
+                    "serial_port": mstp.serial_port,
+                    "baud_rate": mstp.baud_rate,
+                    "node_role": node_role,
+                    "station_mac": mstp.station_mac,
+                    "max_master": mstp.max_master,
+                    "max_info_frames": mstp.max_info_frames,
+                    "data_bits": 8,
+                    "stop_bits": 1,
+                    "parity": "N",
+                    "direction_control": direction_control
+                }));
+            }
+        }
+    }
+    /* WorkerProcess currently inherits at most 32 serial handles on both
+     * Unix and Windows. Reject oversized signed topologies here, before lease
+     * acquisition or process creation, rather than failing late in spawn. */
+    if ip_count > 1 || endpoints.len() + ip_count != dispatches.len() || endpoints.len() > 32 {
+        return Err("driver_instance_bacnet_network_topology_invalid");
+    }
+    let normalized = Value::Array(mstp_ports);
+    if let Some(existing) = worker_config.get("ports") {
+        let existing_ports = existing
+            .as_array()
+            .ok_or("driver_instance_serial_config_mismatch")?;
+        let normalized_ports = normalized
+            .as_array()
+            .ok_or("driver_instance_serial_config_mismatch")?;
+        if !existing_ports.is_empty() && existing_ports.len() != normalized_ports.len() {
+            return Err("driver_instance_serial_config_mismatch");
+        }
+        for (existing_port, expected_port) in existing_ports.iter().zip(normalized_ports) {
+            for key in [
+                "port_id",
+                "network_number",
+                "serial_port",
+                "baud_rate",
+                "node_role",
+                "station_mac",
+                "max_master",
+                "max_info_frames",
+                "data_bits",
+                "stop_bits",
+                "parity",
+                "direction_control",
+            ] {
+                if existing_port.get(key).is_some()
+                    && existing_port.get(key) != expected_port.get(key)
+                {
+                    return Err("driver_instance_serial_config_mismatch");
+                }
+            }
+        }
+    }
+    if ip_count == 1 {
+        let ip_port_id = ip_port_id.ok_or("driver_instance_bacnet_ip_port_missing")?;
+        if worker_config.get("ip_port_id").is_some_and(|existing| {
+            existing
+                .as_str()
+                .is_some_and(|value| value != "ip/default" && value != ip_port_id.as_str())
+        }) {
+            return Err("driver_instance_bacnet_ip_port_mismatch");
+        }
+        worker_config.insert("ip_port_id".to_owned(), Value::String(ip_port_id));
+    } else {
+        /* The signed Network Port dispatches are authoritative. Remove any
+         * stale IP-only template fields so the single C Worker starts in
+         * MS/TP-only mode instead of synthesizing an IP uplink. */
+        for key in ["ip_port_id", "host", "port", "local_port", "network_number"] {
+            worker_config.remove(key);
+        }
+    }
+    worker_config.insert("ports".to_owned(), normalized.clone());
+    if let Some(Value::Object(first)) = normalized
+        .as_array()
+        .and_then(|ports| ports.first())
+        .cloned()
+    {
+        for key in [
+            "serial_port",
+            "baud_rate",
+            "node_role",
+            "station_mac",
+            "max_master",
+            "max_info_frames",
+            "data_bits",
+            "stop_bits",
+            "parity",
+            "direction_control",
+        ] {
+            if let Some(value) = first.get(key) {
+                if worker_config
+                    .get(key)
+                    .is_some_and(|existing| existing != value)
+                {
+                    return Err("driver_instance_serial_config_mismatch");
+                }
+                worker_config.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    Ok(endpoints)
 }
 
 fn driver_protocol_for_id(driver_id: &str) -> Option<DriverProtocol> {
     match driver_id {
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         _ => None,
     }
+}
+
+fn is_bacnet_driver_id(driver_id: &str) -> bool {
+    matches!(
+        driver_protocol_for_id(driver_id),
+        Some(DriverProtocol::BacnetIp)
+    )
+}
+
+fn stop_can_skip_endpoint_fence(
+    state: &crate::host_instance_table::HostInstanceState,
+    runtime_session_present: bool,
+    endpoint_descriptor_attached: bool,
+) -> bool {
+    *state == crate::host_instance_table::HostInstanceState::Quarantined
+        && !runtime_session_present
+        && !endpoint_descriptor_attached
 }
 
 /// Resolves and verifies the exact immutable Station Artifact before any Host
@@ -163,15 +443,61 @@ pub trait TrustedManifestResolver: Send + Sync {
     ) -> Result<ResolvedPointManifest, &'static str>;
 }
 
-/// Production admission authority. Implementations must derive evidence from
-/// the trusted WorkerRegistry and current production CI/release evidence;
-/// test-only evidence constructors are not valid implementations.
+/// Production admission authority. Implementations must derive driver
+/// provisioning evidence from the trusted WorkerRegistry and current production
+/// CI/release evidence. Physical point writes additionally require a fresh
+/// LEASE/ARB/VALID context; the default command-admission method denies writes.
+#[derive(Clone, Debug)]
+pub struct PointCommandAdmissionRequest {
+    pub command_id: String,
+    pub installation_id: String,
+    pub project_id: String,
+    pub station_id: String,
+    pub driver_instance_id: String,
+    pub principal_id: String,
+    pub worker_id: String,
+    pub artifact_id: String,
+    /// Ephemeral authenticated Worker session; distinct from the operator AccessLease.
+    pub worker_session_id: String,
+    pub generation: u64,
+    pub fencing_epoch: u64,
+    pub point_id: String,
+    pub device_instance: u64,
+    pub object_type: u64,
+    pub object_instance: u64,
+    pub property_id: u64,
+    pub bacnet_priority: u64,
+    pub value: CommandValue,
+    pub deadline_ns: u64,
+    pub now_ns: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointCommandAdmissionContext {
+    pub lease: AccessLease,
+    pub arbitration: ArbitrationSnapshot,
+    /// Owner-consistent contract and signed ProxyExt read from Station Runtime.
+    pub station_point: StationPointCommandSnapshot,
+    pub trusted_priority: CommandPriority,
+}
+
 pub trait DriverAdmissionAuthority: Send + Sync {
     fn approve(
         &self,
         prepared: &PreparedWorkerInstance,
         protocol: &DriverProtocol,
     ) -> Result<DriverAdmissionApproval, &'static str>;
+
+    /// Resolve the trusted LEASE, ARB and VALID evidence for one physical point
+    /// command. Implementations must bind the authenticated principal and persist
+    /// an audit decision keyed by command_id before returning. The default is
+    /// fail-closed: driver provisioning approval alone never grants point-write access.
+    fn point_command_admission(
+        &self,
+        _request: &PointCommandAdmissionRequest,
+    ) -> Result<PointCommandAdmissionContext, &'static str> {
+        Err("point_command_admission_not_configured")
+    }
 }
 
 /// A mutually authenticated Supervisor <-> Station Runtime session. The
@@ -392,13 +718,14 @@ impl HostPlatformEndpointAdapter {
     #[cfg(target_os = "linux")]
     pub fn unix_uds(
         manager: Arc<std::sync::Mutex<crate::worker_uds::WorkerUdsEndpointManager>>,
-        clock: StationMonotonicClock,
+        runtime_client: &crate::station_control_service::HostStationRuntimeControlAdapter,
     ) -> Self {
-        Self::new(
+        Self::with_runtime_client(
             Box::new(crate::worker_uds::WorkerUdsDataPlaneEndpointAdapter::new(
                 manager,
+                runtime_client.station_control_client(),
             )),
-            clock,
+            runtime_client,
         )
     }
 
@@ -413,6 +740,21 @@ impl HostPlatformEndpointAdapter {
                 crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new(manager),
             ),
             clock,
+        )
+    }
+
+    #[cfg(windows)]
+    pub fn windows_named_pipe_with_runtime_client(
+        manager: Arc<std::sync::Mutex<crate::worker_named_pipe::WorkerNamedPipeEndpointManager>>,
+        runtime_client: &crate::station_control_service::HostStationRuntimeControlAdapter,
+    ) -> Self {
+        Self::with_runtime_client(
+            Box::new(
+                crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new_with_station_client(
+                    manager, runtime_client.station_control_client(),
+                ),
+            ),
+            runtime_client,
         )
     }
 
@@ -486,14 +828,316 @@ impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
 /// Narrow adapter over the single Station Runtime owner. No mutable Runtime or
 /// WorkerIngressHub reference is exposed to Host Control.
 pub trait StationRuntimeControlClient: Send + Sync {
+    /// Read a bounded, owner-consistent page of explicitly selected Points.
+    /// The caller validates station identity and Generation before publishing it.
+    #[allow(unused_variables)]
+    fn point_snapshot_page(
+        &self,
+        point_ids: Vec<String>,
+    ) -> Result<crate::station_control_service::StationPointSnapshotBatch, &'static str> {
+        Err("station_point_snapshot_page_not_configured")
+    }
+
+    /// Obtain the signed ProxyExt and live Point contract from the sole Station
+    /// owner. The Station owner evaluates configured interlocks against current,
+    /// good-quality, fresh, current-generation Point Runtime observations.
+    #[allow(unused_variables)]
+    fn bacnet_point_command_snapshot(
+        &self,
+        point_id: &str,
+        now_ns: u64,
+        max_age_ns: u64,
+    ) -> Result<Option<StationPointCommandSnapshot>, &'static str> {
+        Err("station_bacnet_point_command_snapshot_not_configured")
+    }
+
+    /// Resolve the generic Station ARB owner from the same owner thread and
+    /// durable command-authority journal. Incomplete source registration denies.
+    fn station_command_arbitration_snapshot(
+        &self,
+        _point_id: &str,
+        _operation: &str,
+        _now_ns: u64,
+    ) -> Result<ArbitrationSnapshot, &'static str> {
+        Err("station_command_arbitration_snapshot_not_configured")
+    }
+
+    /// Read the durable LEASE/ARB journal from the same Station owner turn.
+    /// Implementations without a configured journal fail closed.
+    fn command_authority_snapshot(
+        &self,
+        _lease_id: &str,
+        _point_id: &str,
+        _now_ns: u64,
+    ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
+        Err("station_command_authority_snapshot_not_configured")
+    }
+
+    /// Station-admin metadata lookup; unlike admission snapshots this includes
+    /// expired leases, but excludes records from a fenced generation/epoch.
+    /// Callers must complete Station-scoped authorization before using it.
+    fn station_admin_lease(
+        &self,
+        _lease_id: &str,
+        _point_id: &str,
+    ) -> Result<Option<crate::command_authority::CommandLease>, &'static str> {
+        Err("station_admin_lease_lookup_not_configured")
+    }
+
+    /// Resolve a unique active write lease using the authenticated principal
+    /// already bound to this Host Control request. Default implementations deny.
+    fn command_authority_snapshot_for_principal(
+        &self,
+        _principal_id: &str,
+        _point_id: &str,
+        _operation: &str,
+        _now_ns: u64,
+    ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
+        Err("station_principal_command_authority_snapshot_not_configured")
+    }
+
+    /// Mutate the Station-owned BACnet command lease journal. Audit callbacks
+    /// execute on the Station owner thread before the durable authority WAL append.
+    fn grant_command_lease(
+        &self,
+        _lease: crate::command_authority::CommandLease,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_lease_grant_not_configured")
+    }
+
+    fn renew_command_lease(
+        &self,
+        _lease_id: String,
+        _expires_at_ns: u64,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_lease_renew_not_configured")
+    }
+
+    fn revoke_command_lease(
+        &self,
+        _lease_id: String,
+        _audit: Box<dyn FnOnce(&str) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_lease_revoke_not_configured")
+    }
+
+    /// Acquire exclusive Station ownership for a point command. The audit
+    /// callback is executed by the Station owner before the WAL transition.
+    fn acquire_command_owner(
+        &self,
+        _owner: crate::command_authority::PointCommandOwner,
+        _now_ns: u64,
+        _audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_acquire_not_configured")
+    }
+
+    /// Legacy owner release is deliberately fail-closed. A command id and
+    /// audit callback are not proof that the remote BACnet slot is NULL.
+    fn release_command_owner(
+        &self,
+        _point_id: String,
+        _command_id: String,
+        _audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_readback_proof_required")
+    }
+    /// Release only with Station-fenced, independently verified Worker readback.
+    fn release_command_owner_after_readback(
+        &self,
+        _proof: crate::command_authority::BacnetOwnerReadbackProof,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::BacnetOwnerReadbackProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_readback_release_not_configured")
+    }
+    /// Release only when the trusted Host abort path proves dispatch was never attempted.
+    fn release_command_owner_before_dispatch(
+        &self,
+        _proof: crate::command_authority::PreDispatchOwnerReleaseProof,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PreDispatchOwnerReleaseProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_predispatch_release_not_configured")
+    }
+    /// Atomically transfer ownership from the exact current command to a new command.
+    fn transfer_command_owner(
+        &self,
+        _previous: crate::command_authority::PointCommandOwner,
+        _owner: crate::command_authority::PointCommandOwner,
+        _now_ns: u64,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PointCommandOwner,
+                ) -> Result<(), ()>
+                + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_transfer_not_configured")
+    }
+
+    /// Station-owner admission for outbound client COV subscriptions.
+    #[allow(unused_variables)]
+    fn begin_bacnet_client_cov(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        Err("station_begin_bacnet_client_cov_not_configured")
+    }
+
+    /// Same Station-owned admission path with an optional BACnet REAL
+    /// COV_Increment. The default method preserves compatibility for adapters
+    /// that have not yet implemented configured increments.
+    #[allow(unused_variables)]
+    fn begin_bacnet_client_cov_with_increment(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        Err("station_begin_bacnet_client_cov_with_increment_not_configured")
+    }
+
+    #[allow(unused_variables)]
+    fn acknowledge_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        request_id: u8,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_acknowledge_bacnet_client_cov_not_configured")
+    }
+
+    #[allow(unused_variables)]
+    fn fail_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        request_id: u8,
+        reason: &str,
+        worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_fail_bacnet_client_cov_not_configured")
+    }
+
+    /// Reconcile durable COV intent after the Supervisor has attached a new
+    /// Ready Worker session. Returned commands are still Station-correlated.
+    #[allow(unused_variables)]
+    fn restart_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_restart_bacnet_client_cov_not_configured")
+    }
+
+    /// Advance Station-owned client COV renewals, timeouts, and retry backoff.
+    /// The Host dispatcher is the only layer allowed to dispatch returned I/O.
+    #[allow(unused_variables)]
+    fn tick_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_tick_bacnet_client_cov_not_configured")
+    }
+
+    /// Publish a point-scoped communication loss for a BACnet poll failure.
+    /// Station verifies that every requested Point belongs to this live Worker lane.
+    #[allow(unused_variables)]
+    fn mark_bacnet_poll_points_quality(
+        &self,
+        worker_id: &str,
+        point_ids: Vec<String>,
+        quality: PointQuality,
+    ) -> Result<usize, &'static str> {
+        Err("station_mark_bacnet_poll_points_quality_not_configured")
+    }
+
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
+    #[allow(unused_variables)]
     fn take_due_bacnet_poll_lists(
         &self,
-        _max_items: usize,
+        max_items: usize,
     ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str> {
-        Err("station_runtime_bacnet_poll_drain_not_implemented")
+        Err("station_take_due_bacnet_poll_lists_not_configured")
+    }
+
+    /// Return a temporarily undispatchable PollList to the Station DIBS queue.
+    #[allow(unused_variables)]
+    fn requeue_bacnet_poll_list(&self, list: NiagaraPollList) -> Result<(), &'static str> {
+        Err("station_requeue_bacnet_poll_list_not_configured")
+    }
+
+    #[allow(unused_variables)]
+    fn record_bacnet_poll_duration(
+        &self,
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_record_bacnet_poll_duration_not_configured")
+    }
+
+    #[allow(unused_variables)]
+    fn bacnet_rpm_capability(
+        &self,
+        network_number: u16,
+        device_instance: u32,
+        advertised_max_apdu: u32,
+    ) -> Result<NiagaraRpmCapability, &'static str> {
+        Err("station_bacnet_rpm_capability_not_configured")
+    }
+
+    #[allow(unused_variables)]
+    fn update_bacnet_rpm_remote_max_apdu(
+        &self,
+        network_number: u16,
+        device_instance: u32,
+        remote_max_apdu: u32,
+    ) -> Result<(), &'static str> {
+        Err("station_update_bacnet_rpm_remote_max_apdu_not_configured")
+    }
+
+    #[allow(unused_variables)]
+    fn record_bacnet_rpm_reject(
+        &self,
+        network_number: u16,
+        device_instance: u32,
+        reject: NiagaraRpmReject,
+    ) -> Result<NiagaraRpmRecovery, &'static str> {
+        Err("station_record_bacnet_rpm_reject_not_configured")
     }
 
     /// Registration is atomic: Err guarantees that no lane was installed.
@@ -539,11 +1183,104 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
         Err("station_runtime_binding_revoke_not_implemented")
     }
+
+    /// Renew the active Worker lease through the Station Runtime owner. The
+    /// caller supplies a monotonically increasing revision for this session.
+    fn renew_worker_binding_lease(
+        &self,
+        _session_id: &str,
+        _renewal_revision: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_binding_renew_not_implemented")
+    }
+
+    /// The Station owner durably reserves the exact command and current lease
+    /// before Host Control can write to a protocol Worker.
+    fn reserve_command_before_dispatch(
+        &self,
+        _frame: CommandDispatchFrame,
+        _binding: TrustedCommandBinding,
+    ) -> Result<u64, &'static str> {
+        Err("station_runtime_command_reservation_not_implemented")
+    }
+
+    /// Persist the Niagara lastWriteLevel transition before the physical BACnet write.
+    #[allow(unused_variables)]
+    fn begin_bacnet_priority_write(
+        &self,
+        point_id: &str,
+        command_id: &str,
+        requested_priority: u8,
+        requested_value: crate::bacnet_priority::BacnetPriorityWriteValue,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_begin_bacnet_priority_write_not_configured")
+    }
+
+    #[allow(unused_variables)]
+    fn begin_bacnet_priority_relinquish(
+        &self,
+        point_id: &str,
+        command_id: &str,
+        priority: u8,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_begin_bacnet_priority_relinquish_not_configured")
+    }
+    #[allow(unused_variables)]
+    fn pending_bacnet_priority_transition(
+        &self,
+        point_id: &str,
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
+        Err("station_pending_bacnet_priority_transition_not_configured")
+    }
+
+    /// Confirm only after the C Worker independently reads the requested slot.
+    #[allow(unused_variables)]
+    fn confirm_bacnet_priority_new_slot(
+        &self,
+        token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_confirm_bacnet_priority_new_slot_not_configured")
+    }
+
+    /// Confirm only after the previous slot is independently read back as NULL.
+    #[allow(unused_variables)]
+    fn confirm_bacnet_priority_previous_relinquished(
+        &self,
+        token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_confirm_bacnet_priority_previous_relinquished_not_configured")
+    }
+
+    /// Block the point after any ambiguous Worker outcome until Priority_Array reconciliation.
+    #[allow(unused_variables)]
+    fn mark_bacnet_priority_uncertain(
+        &self,
+        token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_mark_bacnet_priority_uncertain_not_configured")
+    }
+
+    /// Clear the fail-closed gate only from a fresh independent Priority_Array observation.
+    #[allow(unused_variables)]
+    fn reconcile_bacnet_priority(
+        &self,
+        point_id: &str,
+        observations: Vec<crate::bacnet_priority::PrioritySlotObservation>,
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
+        Err("station_reconcile_bacnet_priority_not_configured")
+    }
 }
 
 /// Dependencies are constructed by the Runtime Host owner thread and never
 /// supplied by a Host Control IPC caller.
+/// Dependencies are constructed by the Runtime Host owner thread and never
+/// supplied by a Host Control IPC caller.
 pub struct HostControlProvisioningDeps {
+    /// Durable hash-chained audit journal owned by the Runtime Host process.
+    /// Lease mutations must append here before touching the Station authority WAL.
+    pub audit_chain: Arc<AuditChain>,
+    /// Shared durable Core identity database; session tokens are validated here at the Host boundary.
+    pub operator_identity_store: Arc<IdentityStore>,
     pub manifest_resolver: Box<dyn TrustedManifestResolver>,
     pub admission_authority: Box<dyn DriverAdmissionAuthority>,
     /// Required production authority; absence is a construction-time failure.
@@ -558,6 +1295,8 @@ impl HostControlProvisioningDeps {
     /// startup path and is never accepted from an IPC request.
     pub fn with_filesystem_manifest_trust(
         trust_store: crate::station_artifact_resolver::TrustStoreConfig,
+        operator_identity_store: Arc<IdentityStore>,
+        audit_chain: Arc<AuditChain>,
         admission_authority: Box<dyn DriverAdmissionAuthority>,
         handshake_authority: Arc<dyn SessionHandshakeAuthority>,
         endpoint_manager: Box<dyn DataPlaneEndpointManager>,
@@ -566,6 +1305,8 @@ impl HostControlProvisioningDeps {
         let manifest_resolver =
             crate::station_artifact_resolver::FsStationArtifactManifestResolver::new(trust_store)?;
         Ok(Self {
+            audit_chain,
+            operator_identity_store,
             manifest_resolver: Box::new(manifest_resolver),
             admission_authority,
             handshake_authority,
@@ -593,6 +1334,44 @@ pub(crate) fn fence_worker_data_plane(
     disarm_result?;
     release_result?;
     credential_result
+}
+
+/// Fence a Worker after the Supervisor watchdog has synchronously terminated
+/// and reaped its process. The exact READY ProcessIdentity is required before
+/// the Station owner may release the exclusive DriverInstance reservation.
+pub(crate) fn fence_reaped_worker_data_plane(
+    deps: &HostControlProvisioningDeps,
+    session: &ActiveRuntimeSession,
+) -> Result<(), &'static str> {
+    fence_worker_data_plane(deps, &session.worker_id)?;
+    deps.runtime_client
+        .confirm_process_reaped(&session.session_id, session.process_identity.clone())?;
+    Ok(())
+}
+
+/// Fence a watchdog-observed Worker transition. Only these four events are
+/// emitted after watchdog_observe has synchronously terminated and waited for
+/// the old child; only then may Station release its exact process reservation.
+pub(crate) fn fence_watchdog_worker_data_plane(
+    deps: &HostControlProvisioningDeps,
+    table: &HostInstanceTable,
+    event: &crate::WatchdogEvent,
+) -> Result<(), &'static str> {
+    let process_reaped = matches!(
+        event.action,
+        crate::WatchdogAction::ProcessExited
+            | crate::WatchdogAction::StartupTimedOut
+            | crate::WatchdogAction::HeartbeatTimedOut
+            | crate::WatchdogAction::ResponseDeadlineExpired
+    );
+    let session = table
+        .active_runtime_sessions()
+        .into_iter()
+        .find(|session| session.worker_id == event.worker_id);
+    match (process_reaped, session) {
+        (true, Some(session)) => fence_reaped_worker_data_plane(deps, &session),
+        _ => fence_worker_data_plane(deps, &event.worker_id),
+    }
 }
 
 /// Run Provision on the Host owner thread. Resolve and admission are read-only;
@@ -678,18 +1457,23 @@ pub fn provision_driver_instance_transaction(
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "knxnet-ip" => Some(DriverProtocol::KnxNetIp),
         _ => None,
     };
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
         return Err("driver_instance_protocol_profile_mismatch");
     }
+    if resolved.protocol != DriverProtocol::BacnetIp && !resolved.bacnet_port_dispatches.is_empty()
+    {
+        return Err("driver_instance_unexpected_bacnet_port_dispatches");
+    }
     match (&resolved.protocol, &resolved.serial_config) {
-        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config))
-            if config.is_object() => {}
-        (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, _) => {
+        (DriverProtocol::ModbusRtu, Some(config)) if config.is_object() => {}
+        (DriverProtocol::ModbusRtu, _) => {
             return Err("driver_instance_serial_config_missing");
+        }
+        (DriverProtocol::BacnetIp, Some(_)) => {
+            return Err("driver_instance_unexpected_serial_config");
         }
         (_, None) => {}
         (_, Some(_)) => return Err("driver_instance_unexpected_serial_config"),
@@ -745,6 +1529,7 @@ pub fn provision_driver_instance_transaction(
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
         fbd_input_bindings: resolved.fbd_input_bindings,
+        bacnet_port_dispatches: resolved.bacnet_port_dispatches,
         serial_config: resolved.serial_config,
     };
     if table
@@ -837,6 +1622,8 @@ pub(crate) struct StagedStartDriverInstance {
     phase: StagedStartPhase,
     session_id: Option<String>,
     process_identity: Option<ProcessIdentity>,
+    /// Station-issued ACTIVE token retained through endpoint activation and durable Host attach.
+    active_binding: Option<TrustedWorkerIngressBinding>,
     binding_prepare_attempted: bool,
     /// A bounded PrepareBinding reply timeout is ambiguous: the owner may still apply it.
     /// Keep the exact-session compensation path active; quarantine if revoke/reap
@@ -914,7 +1701,10 @@ impl StagedStartDriverInstance {
                     &driver_instance_id,
                 )
                 .ok_or("driver_instance_not_registered")?;
-            if record.state != HostInstanceState::Prepared {
+            if !matches!(
+                record.state,
+                HostInstanceState::Prepared | HostInstanceState::Stopped
+            ) {
                 return Err("driver_instance_not_prepared");
             }
             if record.active_session.is_some() {
@@ -964,7 +1754,6 @@ impl StagedStartDriverInstance {
             .ok_or("driver_instance_protocol_profile_mismatch")?;
         let protocol_name = match protocol {
             DriverProtocol::BacnetIp => "bacnet-ip",
-            DriverProtocol::BacnetMstp => "bacnet-mstp",
             DriverProtocol::KnxNetIp => "knxnet-ip",
             DriverProtocol::ModbusTcp => "modbus-tcp",
             DriverProtocol::ModbusRtu => "modbus-rtu",
@@ -989,10 +1778,20 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        let serial_endpoint = if matches!(
-            protocol,
-            DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp
-        ) {
+        let serial_endpoints = if protocol == DriverProtocol::BacnetIp
+            && !manifest.bacnet_port_dispatches.is_empty()
+        {
+            let config = prepared
+                .spec
+                .initial_config
+                .as_mut()
+                .and_then(Value::as_object_mut)
+                .ok_or("driver_instance_staged_start_input_invalid")?;
+            Some(merge_bacnet_port_dispatches_config(
+                config,
+                &manifest.bacnet_port_dispatches,
+            )?)
+        } else if protocol == DriverProtocol::ModbusRtu {
             let serial = manifest
                 .serial_config
                 .as_ref()
@@ -1003,25 +1802,37 @@ impl StagedStartDriverInstance {
                 .as_mut()
                 .and_then(Value::as_object_mut)
                 .ok_or("driver_instance_staged_start_input_invalid")?;
-            let endpoint = if protocol == DriverProtocol::BacnetMstp {
-                merge_signed_mstp_config(config, serial)?
-            } else {
-                merge_signed_serial_config(config, serial)?
-            };
-            Some(endpoint)
+            Some(vec![merge_signed_serial_config(config, serial)?])
         } else {
-            if manifest.serial_config.is_some() {
-                return Err("driver_instance_unexpected_serial_config");
-            }
             None
         };
-        let start_result = supervisor.start_deferred_for_verified_artifact(
-            &manifest.verified_identity,
-            &manifest.manifest_id,
-            prepared.artifact_generation,
-            prepared.spec.clone(),
-            serial_endpoint.as_deref(),
-        );
+        let start_result = match serial_endpoints.as_deref() {
+            Some(endpoints)
+                if matches!(protocol, DriverProtocol::BacnetIp) && endpoints.len() > 1 =>
+            {
+                supervisor.start_deferred_for_verified_artifact_with_serial_endpoints(
+                    &manifest.verified_identity,
+                    &manifest.manifest_id,
+                    prepared.artifact_generation,
+                    prepared.spec.clone(),
+                    endpoints,
+                )
+            }
+            Some(endpoints) => supervisor.start_deferred_for_verified_artifact(
+                &manifest.verified_identity,
+                &manifest.manifest_id,
+                prepared.artifact_generation,
+                prepared.spec.clone(),
+                endpoints.first().map(String::as_str),
+            ),
+            None => supervisor.start_deferred_for_verified_artifact(
+                &manifest.verified_identity,
+                &manifest.manifest_id,
+                prepared.artifact_generation,
+                prepared.spec.clone(),
+                None,
+            ),
+        };
         if start_result.is_err() {
             let reaped = match supervisor.lifecycle_state(&prepared.spec.id) {
                 Err(crate::SupervisorError::UnknownWorker(_)) => true,
@@ -1103,6 +1914,7 @@ impl StagedStartDriverInstance {
             phase: StagedStartPhase::AwaitReady,
             session_id: None,
             process_identity: None,
+            active_binding: None,
             binding_prepare_attempted: false,
             binding_prepare_uncertain: false,
             worker_ready_confirmed: false,
@@ -1227,10 +2039,25 @@ impl StagedStartDriverInstance {
                         if let Err(code) = self.commit_active(table, ledger, deps) {
                             return Some(self.rollback(supervisor, table, ledger, deps, code));
                         }
+
+                        // The dispatcher owns COV reconciliation. Activation must
+                        // not synchronously replay subscriptions here: the periodic
+                        // pump observes this newly ACTIVE session on its next cycle.
+                        let cov_recovery =
+                            if self.prepared.spec.expected_identity.driver_id == "bacnet-ip" {
+                                serde_json::json!({"state": "scheduled"})
+                            } else {
+                                serde_json::json!({"state": "not_applicable"})
+                            };
+
                         Some(host_control_success_response_bytes(
                             &self.request_id,
                             self.version,
-                            serde_json::json!({"worker_id": self.prepared.spec.id, "state": "running"}),
+                            serde_json::json!({
+                                "worker_id": self.prepared.spec.id,
+                                "state": "running",
+                                "bacnet_cov_recovery": cov_recovery
+                            }),
                         ))
                     }
                     crate::WorkerState::Quarantined
@@ -1353,6 +2180,7 @@ impl StagedStartDriverInstance {
         if !descriptor_matches_binding {
             return Err("driver_instance_endpoint_descriptor_identity_mismatch");
         }
+        self.active_binding = Some(binding.clone());
 
         let mut configured = self.prepared.clone();
         let point_ids = configured
@@ -1415,6 +2243,29 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_table_point_manifest_mismatch");
         }
 
+        let binding = self
+            .active_binding
+            .as_ref()
+            .ok_or("driver_instance_active_runtime_binding_missing")?;
+        if binding.worker_id() != self.prepared.spec.id
+            || binding.station_id() != self.station_id
+            || binding.driver_instance_id() != self.driver_instance_id
+            || binding.artifact_id() != self.manifest.verified_identity.artifact_id
+            || binding.session_id() != session_id
+            || binding.generation() != self.prepared.artifact_generation
+            || binding.epoch() != self.runtime_epoch
+            || binding.process_identity() != &process_identity
+        {
+            return Err("driver_instance_active_runtime_binding_changed");
+        }
+        let now_monotonic_ms = deps
+            .runtime_client
+            .monotonic_now_ms()
+            .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
+        if !binding.lease_is_live_at(now_monotonic_ms) {
+            return Err("driver_instance_active_runtime_lease_expired");
+        }
+
         table
             .attach_active_runtime_session(
                 &self.installation_id,
@@ -1422,9 +2273,15 @@ impl StagedStartDriverInstance {
                 &self.station_id,
                 &self.driver_instance_id,
                 crate::host_instance_table::ActiveRuntimeSession {
-                    runtime_generation: self.runtime_epoch,
+                    runtime_generation: binding.runtime_generation(),
+                    generation: binding.generation(),
+                    worker_id: binding.worker_id().to_owned(),
+                    station_id: binding.station_id().to_owned(),
+                    driver_instance_id: binding.driver_instance_id().to_owned(),
+                    artifact_id: binding.artifact_id().to_owned(),
+                    lease_id: binding.lease_id().to_owned(),
                     session_id,
-                    epoch: self.runtime_epoch,
+                    epoch: binding.epoch(),
                     process_identity,
                     data_plane_descriptor: descriptor,
                 },
@@ -1650,6 +2507,10 @@ pub(crate) fn host_control_success_response_bytes(
 pub enum HostControlOperation {
     Ping,
     ListWorkers,
+    StationPointSnapshotPage {
+        station_id: String,
+        point_ids: Vec<String>,
+    },
     StationWorkerInventory {
         installation_id: String,
         project_id: String,
@@ -1682,6 +2543,32 @@ pub enum HostControlOperation {
         project_id: String,
         station_id: String,
         driver_instance_id: String,
+        probe: Value,
+    },
+    WhoHasBacnetObjects {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        probe: Value,
+    },
+    /// Explicit Device Manager TimeSynchronization; never scheduled implicitly.
+    TimeSynchronizeBacnetDevice {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        probe: Value,
+    },
+    /// Niagara Device Manager Change Device ID batch, requiring an authenticated
+    /// Station operator and an explicit audit record.
+    ChangeBacnetDeviceIds {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
         probe: Value,
     },
     LearnBacnetPoints {
@@ -1746,6 +2633,78 @@ pub enum HostControlOperation {
         object_instance: u64,
         property_id: u64,
         array_index: u64,
+        timeout_ms: u64,
+    },
+    /// Station-owned outbound BACnet client COV subscription operation.
+    BacnetCovSubscription {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        request_id: u64,
+        operation: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        process_identifier: u64,
+        property_id: Option<u64>,
+        array_index: Option<u64>,
+        cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
+        confirmed: bool,
+        lifetime_seconds: u64,
+        timeout_ms: u64,
+    },
+    BacnetCovSubscriptionStatus {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        request_id: u64,
+    },
+    GrantBacnetCommandLease {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        point_ids: Vec<String>,
+        allowed_priorities: Vec<u8>,
+        duration_ms: u64,
+    },
+    RenewBacnetCommandLease {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        lease_id: String,
+        point_id: String,
+        duration_ms: u64,
+    },
+    RevokeBacnetCommandLease {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        session_token: String,
+        lease_id: String,
+        point_id: String,
+    },
+    WriteBacnetPoint {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        point_id: String,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        property_id: u64,
+        array_index: u64,
+        priority: u64,
+        value: Value,
         timeout_ms: u64,
     },
     PollBacnetBatch {
@@ -1912,6 +2871,132 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
+fn validate_bacnet_time_sync_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    if object.len() != 2
+        || object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "mode" | "scope"))
+        || !matches!(
+            object.get("mode").and_then(Value::as_str),
+            Some("local" | "utc")
+        )
+        || !matches!(
+            object.get("scope").and_then(Value::as_str),
+            Some("local_network_ports" | "global_broadcast")
+        )
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
+fn validate_bacnet_change_device_ids_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    if object.len() != 3
+        || object.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "current_device_instances" | "new_device_instances" | "timeout_ms"
+            )
+        })
+        || object.get("timeout_ms").and_then(Value::as_u64) != Some(5_000)
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let current = object
+        .get("current_device_instances")
+        .and_then(Value::as_array)
+        .ok_or(HostControlError::InvalidPayload)?;
+    let targets = object
+        .get("new_device_instances")
+        .and_then(Value::as_array)
+        .ok_or(HostControlError::InvalidPayload)?;
+    if current.is_empty() || current.len() > 128 || current.len() != targets.len() {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let mut sources = std::collections::BTreeSet::new();
+    let mut destinations = std::collections::BTreeSet::new();
+    for (source, target) in current.iter().zip(targets) {
+        let source = source
+            .as_u64()
+            .filter(|value| *value <= 4_194_302)
+            .ok_or(HostControlError::InvalidPayload)?;
+        let target = target
+            .as_u64()
+            .filter(|value| *value <= 4_194_302)
+            .ok_or(HostControlError::InvalidPayload)?;
+        if source == target || !sources.insert(source) || !destinations.insert(target) {
+            return Err(HostControlError::InvalidPayload);
+        }
+    }
+    Ok(())
+}
+
+fn validate_bacnet_who_has_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "object_identifier"
+                | "object_name"
+                | "low_device_instance"
+                | "high_device_instance"
+                | "response_window_ms"
+        )
+    }) {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let has_identifier = object
+        .get("object_identifier")
+        .is_some_and(Value::is_object);
+    let has_name = object.get("object_name").is_some_and(Value::is_string);
+    if has_identifier == has_name {
+        return Err(HostControlError::InvalidPayload);
+    }
+    if let Some(name) = object.get("object_name").and_then(Value::as_str) {
+        if name.trim().is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
+            return Err(HostControlError::InvalidPayload);
+        }
+    }
+    if let Some(identity) = object.get("object_identifier").and_then(Value::as_object) {
+        if identity.len() != 2
+            || identity
+                .keys()
+                .any(|key| !matches!(key.as_str(), "object_type" | "object_instance"))
+            || identity
+                .get("object_type")
+                .and_then(Value::as_u64)
+                .is_none_or(|v| v > 1023)
+            || identity
+                .get("object_instance")
+                .and_then(Value::as_u64)
+                .is_none_or(|v| v > 4_194_302)
+        {
+            return Err(HostControlError::InvalidPayload);
+        }
+    }
+    let low = object.get("low_device_instance").and_then(Value::as_u64);
+    let high = object.get("high_device_instance").and_then(Value::as_u64);
+    match (low, high) {
+        (None, None)
+            if object.get("low_device_instance").is_none_or(Value::is_null)
+                && object
+                    .get("high_device_instance")
+                    .is_none_or(Value::is_null) => {}
+        (Some(low), Some(high)) if low <= high && high <= 4_194_302 => {}
+        _ => return Err(HostControlError::InvalidPayload),
+    }
+    if object
+        .get("response_window_ms")
+        .and_then(Value::as_u64)
+        .is_none_or(|v| !(100..=30_000).contains(&v))
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
 fn validate_bacnet_point_probe(
     device_instance: u64,
     timeout_ms: u64,
@@ -2013,16 +3098,27 @@ where
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
 fn bacnet_worker_command_timeout(command_kind: &str, worker_payload: &Value) -> Duration {
+    // Status is a read-only lookup in the Worker's in-memory COV transaction
+    // table; it must not inherit the 17-second floor used by BACnet APDUs.
+    if command_kind == "cov_subscription_status" {
+        return Duration::from_millis(500);
+    }
     const MINIMUM_COMMAND_TIMEOUT_MS: u64 = 17_000;
     const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
     let worker_timeout_ms = worker_payload
         .get("timeout_ms")
+        .or_else(|| worker_payload.get("response_window_ms"))
         .and_then(Value::as_u64)
         .unwrap_or(MINIMUM_COMMAND_TIMEOUT_MS.saturating_sub(WORKER_TIMEOUT_GRACE_MS));
     // Schedule discovery reads Object_List entries plus up to four properties
     // and Object_Name per Schedule. Detail pages read fixed properties plus
     // each Exception_Schedule element. Calendar pages read bounded array items.
     let read_count = match command_kind {
+        "change_device_ids" => worker_payload
+            .get("current_device_instances")
+            .and_then(Value::as_array)
+            .map(|instances| (instances.len() as u64).saturating_mul(3))
+            .unwrap_or(1),
         "discover_schedules" => worker_payload
             .get("limit")
             .and_then(Value::as_u64)
@@ -2080,6 +3176,3458 @@ fn bacnet_learn_property_record_matches(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[derive(Clone, Debug)]
+struct BacnetPriorityReadback {
+    generation: u64,
+    typed_value: Value,
+    worker_id: String,
+    sequence: u64,
+    observed_at_ns: u64,
+}
+
+/// A Priority_Array proof is valid only when every read came from the exact
+/// active Worker session generation. Equal artifact generations alone are not
+/// sufficient to join observations across a Worker restart.
+fn validate_bacnet_priority_readback_identity(
+    readback: &BacnetPriorityReadback,
+    expected_worker_id: &str,
+    expected_runtime_generation: u64,
+) -> Result<(), &'static str> {
+    if expected_worker_id.trim().is_empty() || readback.worker_id != expected_worker_id {
+        return Err("bacnet_priority_recovery_readback_worker_mismatch");
+    }
+    if expected_runtime_generation == 0 || readback.generation != expected_runtime_generation {
+        return Err("bacnet_priority_worker_generation_changed");
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_bacnet_priority_slot(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    array_index: u64,
+    timeout_ms: u64,
+) -> Result<BacnetPriorityReadback, &'static str> {
+    let response = run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "read",
+        "read_result",
+        serde_json::json!({
+            "device_instance": device_instance,
+            "object_type": object_type,
+            "object_instance": object_instance,
+            "property_id": 87,
+            "array_index": array_index,
+            "timeout_ms": timeout_ms
+        }),
+        Some((object_type, object_instance)),
+    )?;
+    let generation = response
+        .get("runtime_generation")
+        .and_then(Value::as_u64)
+        .filter(|generation| *generation > 0)
+        .ok_or("bacnet_priority_read_generation_missing")?;
+    let worker_id = response
+        .get("worker_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .ok_or("bacnet_priority_read_worker_missing")?
+        .to_owned();
+    let result = response
+        .get("result")
+        .ok_or("bacnet_priority_read_result_missing")?;
+    let typed_value = result
+        .get("typed_value")
+        .cloned()
+        .ok_or("bacnet_priority_read_value_missing")?;
+    let sequence = result
+        .get("readback_sequence")
+        .and_then(Value::as_u64)
+        .filter(|sequence| *sequence > 0)
+        .ok_or("bacnet_priority_read_sequence_missing")?;
+    let observed_at_ns = result
+        .get("readback_observed_at_ns")
+        .and_then(Value::as_u64)
+        .filter(|observed| *observed > 0)
+        .ok_or("bacnet_priority_read_timestamp_missing")?;
+    Ok(BacnetPriorityReadback {
+        generation,
+        typed_value,
+        worker_id,
+        sequence,
+        observed_at_ns,
+    })
+}
+
+// The transition carries independent Station, Worker and authorization context.
+#[allow(clippy::too_many_arguments)]
+fn reconcile_bacnet_priority_before_write(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    principal_id: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    timeout_ms: u64,
+    transition: crate::bacnet_priority::PriorityTransition,
+) -> Result<(), &'static str> {
+    if transition.phase != crate::bacnet_priority::TransitionPhase::ReconciliationRequired
+        || property_id != 85
+    {
+        return Err("bacnet_priority_transition_not_reconcilable");
+    }
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    let exact_binding_exists = manifest
+        .point_ids
+        .iter()
+        .any(|candidate| candidate == point_id)
+        && manifest.point_bindings.as_array().is_some_and(|bindings| {
+            bindings.iter().any(|binding| {
+                binding.get("point_id").and_then(Value::as_str) == Some(point_id)
+                    && binding.get("device_instance").and_then(Value::as_u64)
+                        == Some(device_instance)
+                    && binding.get("object_type").and_then(Value::as_u64) == Some(object_type)
+                    && binding.get("object_instance").and_then(Value::as_u64)
+                        == Some(object_instance)
+                    && binding.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                    && binding.get("array_index").is_none()
+            })
+        });
+    if !exact_binding_exists {
+        return Err("bacnet_write_target_does_not_match_station_point_binding");
+    }
+    let active = record
+        .active_session
+        .as_ref()
+        .ok_or("driver_instance_active_session_missing")?;
+    let worker_id = record.prepared.spec.id.clone();
+    let worker_binding = supervisor
+        .runtime_binding(&worker_id)
+        .map_err(|_| "supervisor_runtime_binding_unavailable")?;
+    if worker_binding.generation != active.runtime_generation
+        || worker_binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+        || active.worker_id() != worker_id
+        || active.station_id() != station_id
+        || active.driver_instance_id() != driver_instance_id
+        || active.artifact_id() != manifest.manifest_id
+    {
+        return Err("bacnet_write_worker_generation_mismatch");
+    }
+    let array_length = read_bacnet_priority_slot(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        device_instance,
+        object_type,
+        object_instance,
+        0,
+        timeout_ms,
+    )?;
+    validate_bacnet_priority_readback_identity(
+        &array_length,
+        active.worker_id(),
+        worker_binding.generation,
+    )?;
+    let generation = array_length.generation;
+    if array_length
+        .typed_value
+        .get("value_type")
+        .and_then(Value::as_str)
+        != Some("unsigned")
+        || array_length
+            .typed_value
+            .get("value")
+            .and_then(Value::as_u64)
+            != Some(16)
+    {
+        return Err("bacnet_priority_array_length_invalid");
+    }
+    let requested_readback = read_bacnet_priority_slot(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        device_instance,
+        object_type,
+        object_instance,
+        u64::from(transition.requested_priority),
+        timeout_ms,
+    )?;
+    validate_bacnet_priority_readback_identity(
+        &requested_readback,
+        active.worker_id(),
+        generation,
+    )?;
+    let mut observations = vec![crate::bacnet_priority::PrioritySlotObservation {
+        priority: transition.requested_priority,
+        typed_value: requested_readback.typed_value.clone(),
+    }];
+    if let Some(previous_priority) = transition
+        .previous_priority
+        .filter(|old| *old != transition.requested_priority)
+    {
+        let previous_readback = read_bacnet_priority_slot(
+            supervisor,
+            table,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            device_instance,
+            object_type,
+            object_instance,
+            u64::from(previous_priority),
+            timeout_ms,
+        )?;
+        validate_bacnet_priority_readback_identity(
+            &previous_readback,
+            active.worker_id(),
+            generation,
+        )?;
+        observations.push(crate::bacnet_priority::PrioritySlotObservation {
+            priority: previous_priority,
+            typed_value: previous_readback.typed_value,
+        });
+    }
+    let release = deps
+        .runtime_client
+        .reconcile_bacnet_priority(point_id, observations)
+        .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")?;
+
+    // If no follow-up NULL write is needed, the independent Priority_Array
+    // readback must itself prove the currently-owned slot is NULL before the
+    // stale owner can be retired.
+    if release.is_none() {
+        let slot_is_null = requested_readback
+            .typed_value
+            .get("value_type")
+            .and_then(Value::as_str)
+            == Some("null")
+            && requested_readback
+                .typed_value
+                .get("value")
+                .is_some_and(Value::is_null);
+        if !slot_is_null {
+            return Err("bacnet_priority_recovery_owner_slot_not_null");
+        }
+        if requested_readback.worker_id != active.worker_id()
+            || requested_readback.generation != generation
+        {
+            return Err("bacnet_priority_recovery_readback_worker_mismatch");
+        }
+        let authority_now_ns = deps
+            .runtime_client
+            .monotonic_now_ms()
+            .map_err(|_| "station_runtime_clock_unavailable")?
+            .saturating_mul(1_000_000);
+        let authority = deps
+            .runtime_client
+            .command_authority_snapshot_for_principal(
+                principal_id,
+                point_id,
+                "write",
+                authority_now_ns,
+            )
+            .map_err(|_| "station_runtime_command_authority_unavailable")?;
+        if let Some(owner) = authority.owner.as_ref().cloned() {
+            validate_bacnet_owner_release_snapshot(
+                &authority,
+                principal_id,
+                station_id,
+                point_id,
+                transition.requested_priority,
+                record.prepared.artifact_generation,
+                active.epoch,
+                authority_now_ns,
+            )?;
+            let readback_command_id = format!(
+                "priority-array-readback-{}-{}",
+                requested_readback.worker_id, requested_readback.sequence,
+            );
+            let proof =
+                crate::command_authority::BacnetOwnerReadbackProof::from_verified_worker_readback(
+                    point_id.to_owned(),
+                    owner.command_id.clone(),
+                    readback_command_id.clone(),
+                    requested_readback.worker_id.clone(),
+                    record.prepared.artifact_generation,
+                    active.epoch,
+                    transition.requested_priority,
+                    true,
+                    requested_readback.sequence,
+                    requested_readback.observed_at_ns,
+                )
+                .map_err(|_| "bacnet_priority_recovery_readback_proof_invalid")?;
+            let expected_owner = owner.clone();
+            let expected_proof = proof.clone();
+            let audit = deps.audit_chain.clone();
+            let audit_request_id = request_id.to_owned();
+            let audit_actor_id = principal_id.to_owned();
+            let audit_station_id = station_id.to_owned();
+            let audit_point_id = point_id.to_owned();
+            let audit_worker_id = requested_readback.worker_id.clone();
+            let audit_sequence = requested_readback.sequence;
+            let audit_observed_at_ns = requested_readback.observed_at_ns;
+            deps.runtime_client.release_command_owner_after_readback(
+                proof,
+                Box::new(move |released, proof| {
+                    if released != &expected_owner || proof != &expected_proof { return Err(()); }
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                    let seed = format!(
+                        "{audit_request_id}:priority_reconciliation_owner_release:{}:{audit_sequence}:{audit_actor_id}",
+                        released.command_id
+                    );
+                    let digest = Sha256::digest(seed.as_bytes());
+                    let event_id = format!(
+                        "bacnet-owner-{}",
+                        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                    );
+                    audit.append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id: audit_actor_id,
+                        action: "bacnet.point_owner.reconciliation_release".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: released.command_id.clone(),
+                        outcome: "reconciled_after_null_readback".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": audit_station_id,
+                            "point_id": audit_point_id,
+                            "lease_id": released.lease_id,
+                            "priority": released.priority,
+                            "generation": released.generation,
+                            "fencing_epoch": released.fencing_epoch,
+                            "transition_token": transition.token,
+                            "readback_command_id": readback_command_id,
+                            "readback_sequence": audit_sequence,
+                            "readback_observed_at_ns": audit_observed_at_ns,
+                            "worker_id": audit_worker_id,
+                            "slot_is_null": true,
+                        }),
+                    }).map(|_| ()).map_err(|_| ())
+                }),
+            ).map_err(|_| "bacnet_priority_recovery_owner_release_failed")?;
+        }
+    }
+    if let Some(release) = release {
+        if release.phase != crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
+            return Err("station_runtime_bacnet_priority_reconcile_phase_invalid");
+        }
+        let previous_priority = release
+            .previous_priority
+            .ok_or("station_runtime_bacnet_previous_priority_missing")?;
+        let seed = format!(
+            "{request_id}:priority-recovery:{}:{previous_priority}",
+            release.token
+        );
+        let digest = Sha256::digest(seed.as_bytes());
+        let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let relinquish_request_id = format!("bacnet-recovery-{digest_hex}");
+        let recovery_worker_result = match run_bacnet_point_write_command_once(
+            supervisor,
+            table,
+            deps,
+            &relinquish_request_id,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            principal_id,
+            point_id,
+            device_instance,
+            object_type,
+            object_instance,
+            85,
+            u64::from(u32::MAX),
+            u64::from(previous_priority),
+            serde_json::json!({"kind": "null", "value": null}),
+            timeout_ms,
+            false,
+        ) {
+            Ok((worker_result, None)) => worker_result,
+            _ => {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(release.token);
+                return Err("bacnet_priority_previous_relinquish_recovery_failed");
+            }
+        };
+        confirm_then_release_bacnet_point_owner(
+            "station_runtime_bacnet_priority_recovery_confirmation_failed",
+            || {
+                deps.runtime_client
+                    .confirm_bacnet_priority_previous_relinquished(release.token)
+                    .map(|_| ())
+                    .map_err(|_| ())
+            },
+            || {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(release.token);
+            },
+            || {
+                release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
+                    deps,
+                    request_id: &relinquish_request_id,
+                    principal_id,
+                    station_id,
+                    point_id,
+                    expected_priority: transition.requested_priority,
+                    generation: record.prepared.artifact_generation,
+                    fencing_epoch: active.epoch,
+                    expected_worker_id: active.worker_id(),
+                    readback_command_id: &relinquish_request_id,
+                    worker_result: &recovery_worker_result,
+                })
+                .map_err(|_| ())
+            },
+        )?;
+    }
+    Ok(())
+}
+// Keep the full command path explicit: each reference belongs to a separate authority boundary.
+#[allow(clippy::too_many_arguments)]
+fn run_bacnet_point_write_command(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+    priority: u64,
+    value: Value,
+    timeout_ms: u64,
+) -> Result<Value, &'static str> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
+        .validate_session_read_only(session_token, now_unix)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    run_bacnet_point_write_command_for_principal(
+        supervisor,
+        table,
+        deps,
+        request_id,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        &principal_id,
+        point_id,
+        device_instance,
+        object_type,
+        object_instance,
+        property_id,
+        array_index,
+        priority,
+        value,
+        timeout_ms,
+    )
+}
+
+fn bacnet_lease_audit_callback(
+    deps: &HostControlProvisioningDeps,
+    request_id: String,
+    actor_id: String,
+    action: &'static str,
+    station_id: String,
+    point_id: String,
+) -> Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send> {
+    let audit = deps.audit_chain.clone();
+    Box::new(move |lease| {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ())?
+            .as_secs();
+        let seed = format!("{request_id}:{action}:{}:{actor_id}", lease.lease_id);
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!(
+            "bacnet-lease-{}",
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        let details = serde_json::json!({
+            "station_id": station_id, "point_id": point_id, "lease_id": lease.lease_id,
+            "expires_at_ns": lease.expires_at_ns, "generation": lease.generation,
+            "fencing_epoch": lease.fencing_epoch, "operations": lease.operations,
+            "allowed_bacnet_priorities": lease.allowed_bacnet_priorities,
+            "point_scope": lease.point_scope,
+        });
+        audit
+            .append(AuditEvent {
+                event_id,
+                occurred_at: format!("unix-seconds:{now}"),
+                actor_id,
+                action: action.to_owned(),
+                resource_type: "bacnet_command_lease".to_owned(),
+                resource_id: lease.lease_id.clone(),
+                outcome: "authorized".to_owned(),
+                details,
+            })
+            .map(|_| ())
+            .map_err(|_| ())
+    })
+}
+
+fn bacnet_lease_revoke_audit_callback(
+    deps: &HostControlProvisioningDeps,
+    request_id: String,
+    actor_id: String,
+    station_id: String,
+    lease_id: String,
+    point_id: String,
+) -> Box<dyn FnOnce(&str) -> Result<(), ()> + Send> {
+    let audit = deps.audit_chain.clone();
+    Box::new(move |revoked_id| {
+        if revoked_id != lease_id {
+            return Err(());
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ())?
+            .as_secs();
+        let seed = format!("{request_id}:bacnet_lease_revoke:{revoked_id}:{actor_id}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!(
+            "bacnet-lease-{}",
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        audit.append(AuditEvent {
+            event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
+            action: "bacnet.lease.revoke".to_owned(),
+            resource_type: "bacnet_command_lease".to_owned(), resource_id: revoked_id.to_owned(),
+            outcome: "authorized".to_owned(),
+            details: serde_json::json!({"station_id":station_id,"point_id":point_id,"lease_id":revoked_id}),
+        }).map(|_| ()).map_err(|_| ())
+    })
+}
+
+fn run_bacnet_time_synchronize(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    probe: Value,
+) -> Result<Value, &'static str> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
+        .validate_session_read_only(session_token, now_unix)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(&principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal
+        .require(
+            "bacnet.time_sync",
+            Scope::Station,
+            Some(installation_id),
+            Some(project_id),
+            Some(station_id),
+        )
+        .map_err(|_| "operator_bacnet_time_sync_scope_denied")?;
+
+    let mode = probe
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or("bacnet_time_sync_mode_missing")?;
+    let scope = probe
+        .get("scope")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or("bacnet_time_sync_scope_missing")?;
+    let audit_event = |phase: &str, outcome: &str| -> Result<(), &'static str> {
+        let seed = format!("{request_id}:bacnet-time-sync:{phase}:{principal_id}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!(
+            "bacnet-time-sync-{}",
+            digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "audit_clock_unavailable")?
+            .as_secs();
+        deps.audit_chain
+            .append(AuditEvent {
+                event_id,
+                occurred_at: format!("unix-seconds:{now}"),
+                actor_id: principal_id.clone(),
+                action: "bacnet.device.time_synchronize".to_owned(),
+                resource_type: "bacnet_device_manager".to_owned(),
+                resource_id: driver_instance_id.to_owned(),
+                outcome: outcome.to_owned(),
+                details: serde_json::json!({
+                    "station_id": station_id,
+                    "driver_instance_id": driver_instance_id,
+                    "mode": mode,
+                    "scope": scope,
+                    "phase": phase,
+                    "request_id": request_id,
+                }),
+            })
+            .map(|_| ())
+            .map_err(|_| "audit_append_failed")
+    };
+
+    audit_event("requested", "requested")?;
+    let result = run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "time_synchronize",
+        "time_synchronized",
+        probe,
+        None,
+    );
+    match result {
+        Ok(value) => {
+            audit_event("completed", "sent")?;
+            Ok(value)
+        }
+        Err(error) => {
+            audit_event("failed", error)?;
+            Err(error)
+        }
+    }
+}
+
+fn run_bacnet_change_device_ids(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    probe: Value,
+) -> Result<Value, &'static str> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
+        .validate_session_read_only(session_token, now_unix)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(&principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal
+        .require(
+            "bacnet.change_device_id",
+            Scope::Station,
+            Some(installation_id),
+            Some(project_id),
+            Some(station_id),
+        )
+        .map_err(|_| "operator_bacnet_change_device_id_scope_denied")?;
+
+    let current = probe
+        .get("current_device_instances")
+        .cloned()
+        .ok_or("bacnet_change_device_id_probe_invalid")?;
+    let targets = probe
+        .get("new_device_instances")
+        .cloned()
+        .ok_or("bacnet_change_device_id_probe_invalid")?;
+    let audit_event = |phase: &str, outcome: &str| -> Result<(), &'static str> {
+        let seed = format!("{request_id}:bacnet-change-device-id:{phase}:{principal_id}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!(
+            "bacnet-change-device-id-{}",
+            digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "audit_clock_unavailable")?
+            .as_secs();
+        deps.audit_chain
+            .append(AuditEvent {
+                event_id,
+                occurred_at: format!("unix-seconds:{now}"),
+                actor_id: principal_id.clone(),
+                action: "bacnet.device.change_id".to_owned(),
+                resource_type: "bacnet_device_manager".to_owned(),
+                resource_id: driver_instance_id.to_owned(),
+                outcome: outcome.to_owned(),
+                details: serde_json::json!({
+                    "station_id": station_id,
+                    "driver_instance_id": driver_instance_id,
+                    "current_device_instances": current.clone(),
+                    "new_device_instances": targets.clone(),
+                    "phase": phase,
+                    "request_id": request_id,
+                }),
+            })
+            .map(|_| ())
+            .map_err(|_| "audit_append_failed")
+    };
+
+    audit_event("requested", "requested")?;
+    let result = run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "change_device_ids",
+        "change_device_ids_result",
+        probe,
+        None,
+    );
+    match result {
+        Ok(value) => {
+            let outcome = if value
+                .get("result")
+                .and_then(|result| result.get("all_writes_acknowledged"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                "completed"
+            } else {
+                "partial_reconciliation_required"
+            };
+            audit_event("completed", outcome)?;
+            Ok(value)
+        }
+        Err(error) => {
+            audit_event("failed", error)?;
+            Err(error)
+        }
+    }
+}
+
+fn authenticate_bacnet_lease_operator(
+    deps: &HostControlProvisioningDeps,
+    session_token: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+) -> Result<String, &'static str> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
+        .validate_session_read_only(session_token, now_unix)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(&principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal
+        .require_bacnet_lease_authority(installation_id, project_id, station_id)
+        .map_err(|_| "operator_bacnet_lease_scope_denied")?;
+    Ok(principal_id)
+}
+
+fn station_now_ns(deps: &HostControlProvisioningDeps) -> Result<u64, &'static str> {
+    deps.runtime_client
+        .monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?
+        .checked_mul(1_000_000)
+        .filter(|value| *value > 0)
+        .ok_or("station_runtime_clock_invalid")
+}
+
+fn run_grant_bacnet_command_lease(
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    point_ids: Vec<String>,
+    allowed_priorities: Vec<u8>,
+    duration_ms: u64,
+) -> Result<Value, &'static str> {
+    let principal_id = authenticate_bacnet_lease_operator(
+        deps,
+        session_token,
+        installation_id,
+        project_id,
+        station_id,
+    )?;
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    if point_ids.is_empty()
+        || point_ids
+            .iter()
+            .any(|id| !manifest.point_ids.iter().any(|candidate| candidate == id))
+    {
+        return Err("bacnet_lease_point_outside_station_artifact");
+    }
+    let now_ns = station_now_ns(deps)?;
+    let first_point = point_ids
+        .first()
+        .cloned()
+        .ok_or("bacnet_lease_point_scope_empty")?;
+    let snapshot = deps
+        .runtime_client
+        .command_authority_snapshot_for_principal(&principal_id, &first_point, "write", now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    if snapshot.lease.is_some() {
+        return Err("bacnet_lease_already_active_for_point");
+    }
+    // A multi-point lease is one Station-fenced grant. Inspect every scoped
+    // Point before issuing it; checking only the first Point could overlap an
+    // existing lease on another Point in the requested scope.
+    for point_id in point_ids.iter().skip(1) {
+        let point_snapshot = deps
+            .runtime_client
+            .command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
+            .map_err(|_| "station_command_authority_unavailable")?;
+        if point_snapshot.lease.is_some() {
+            return Err("bacnet_lease_already_active_for_point");
+        }
+        if point_snapshot.generation != snapshot.generation
+            || point_snapshot.fencing_epoch != snapshot.fencing_epoch
+        {
+            return Err("station_command_authority_fence_mismatch");
+        }
+    }
+    let expires_at_ns = now_ns
+        .checked_add(duration_ms.saturating_mul(1_000_000))
+        .ok_or("bacnet_lease_expiry_overflow")?;
+    let digest = Sha256::digest(request_id.as_bytes());
+    let lease_id = format!(
+        "bacnet-lease-{}",
+        digest
+            .iter()
+            .take(16)
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    let lease = crate::command_authority::CommandLease {
+        lease_id: lease_id.clone(),
+        principal_id: principal_id.clone(),
+        station_id: station_id.to_owned(),
+        point_scope: point_ids.into_iter().collect(),
+        // A write lease must also authorize relinquishing the exact
+        // Priority_Array slot it owns. This does not grant a new write or
+        // bypass owner/principal/slot checks in the relinquish path.
+        operations: ["write".to_owned(), "relinquish".to_owned()]
+            .into_iter()
+            .collect(),
+        allowed_bacnet_priorities: allowed_priorities.into_iter().collect(),
+        expires_at_ns,
+        generation: snapshot.generation,
+        fencing_epoch: snapshot.fencing_epoch,
+    };
+    let audit = bacnet_lease_audit_callback(
+        deps,
+        request_id.to_owned(),
+        principal_id,
+        "bacnet.lease.grant",
+        station_id.to_owned(),
+        first_point,
+    );
+    deps.runtime_client
+        .grant_command_lease(lease, now_ns, audit)
+        .map_err(|_| "station_command_lease_grant_failed")?;
+    Ok(
+        serde_json::json!({"lease_id":lease_id,"station_id":station_id,"expires_at_ns":expires_at_ns,"generation":snapshot.generation,"fencing_epoch":snapshot.fencing_epoch}),
+    )
+}
+
+fn run_renew_bacnet_command_lease(
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    lease_id: &str,
+    point_id: &str,
+    duration_ms: u64,
+) -> Result<Value, &'static str> {
+    let principal_id = authenticate_bacnet_lease_operator(
+        deps,
+        session_token,
+        installation_id,
+        project_id,
+        station_id,
+    )?;
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    if !manifest
+        .point_ids
+        .iter()
+        .any(|candidate| candidate == point_id)
+    {
+        return Err("bacnet_lease_point_outside_station_artifact");
+    }
+    let now_ns = station_now_ns(deps)?;
+    let current = deps
+        .runtime_client
+        .station_admin_lease(lease_id, point_id)
+        .map_err(|_| "station_command_authority_unavailable")?
+        .ok_or("bacnet_lease_not_found_or_fenced")?;
+    if current.lease_id != lease_id
+        || current.station_id != station_id
+        || current.principal_id != principal_id
+        || !current.point_scope.contains(point_id)
+    {
+        return Err("bacnet_lease_not_found_or_fenced");
+    }
+    if current.expires_at_ns <= now_ns {
+        return Err("bacnet_lease_expired_cannot_renew");
+    }
+    let expires_at_ns = now_ns
+        .checked_add(duration_ms.saturating_mul(1_000_000))
+        .filter(|expiry| *expiry > current.expires_at_ns)
+        .ok_or("bacnet_lease_expiry_not_increasing")?;
+    let audit = bacnet_lease_audit_callback(
+        deps,
+        request_id.to_owned(),
+        principal_id,
+        "bacnet.lease.renew",
+        station_id.to_owned(),
+        point_id.to_owned(),
+    );
+    deps.runtime_client
+        .renew_command_lease(lease_id.to_owned(), expires_at_ns, now_ns, audit)
+        .map_err(|_| "station_command_lease_renew_failed")?;
+    Ok(serde_json::json!({"lease_id":lease_id,"expires_at_ns":expires_at_ns}))
+}
+
+fn run_revoke_bacnet_command_lease(
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    session_token: &str,
+    lease_id: &str,
+    point_id: &str,
+) -> Result<Value, &'static str> {
+    let principal_id = authenticate_bacnet_lease_operator(
+        deps,
+        session_token,
+        installation_id,
+        project_id,
+        station_id,
+    )?;
+    let current = deps
+        .runtime_client
+        .station_admin_lease(lease_id, point_id)
+        .map_err(|_| "station_command_authority_unavailable")?
+        .ok_or("bacnet_lease_not_found_or_fenced")?;
+    if current.lease_id != lease_id
+        || current.station_id != station_id
+        || current.principal_id != principal_id
+        || !current.point_scope.contains(point_id)
+    {
+        return Err("bacnet_lease_not_found_or_fenced");
+    }
+    // A lease cannot be released while its point still has a Station-owned
+    // command. Otherwise the operator would lose the authority needed to
+    // perform the required BACnet NULL relinquish and strand the priority slot.
+    let now_ns = station_now_ns(deps)?;
+    let authority = deps
+        .runtime_client
+        .command_authority_snapshot(lease_id, point_id, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    if authority.owner.is_some() {
+        return Err("bacnet_lease_has_owned_priority_slot");
+    }
+    let audit = bacnet_lease_revoke_audit_callback(
+        deps,
+        request_id.to_owned(),
+        principal_id,
+        station_id.to_owned(),
+        lease_id.to_owned(),
+        point_id.to_owned(),
+    );
+    deps.runtime_client
+        .revoke_command_lease(lease_id.to_owned(), audit)
+        .map_err(|_| "station_command_lease_revoke_failed")?;
+    Ok(serde_json::json!({"lease_id":lease_id,"revoked":true}))
+}
+
+/// Shared Host-owned BACnet write pipeline for an identity already authenticated
+/// by a trusted Station-side peer resolver. The caller must additionally prove
+/// that its server Worker ingress binding is still active before invoking this.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_bacnet_point_write_command_for_principal(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    principal_id: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+    priority: u64,
+    value: Value,
+    timeout_ms: u64,
+) -> Result<Value, &'static str> {
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal
+        .require(
+            "point.write",
+            Scope::Station,
+            Some(installation_id),
+            Some(project_id),
+            Some(station_id),
+        )
+        .map_err(|_| "operator_point_write_scope_denied")?;
+
+    if let Some(pending) = deps
+        .runtime_client
+        .pending_bacnet_priority_transition(point_id)
+        .map_err(|_| "station_runtime_bacnet_priority_inspect_failed")?
+    {
+        if pending.phase != crate::bacnet_priority::TransitionPhase::ReconciliationRequired {
+            return Err("bacnet_priority_transition_in_progress");
+        }
+        reconcile_bacnet_priority_before_write(
+            supervisor,
+            table,
+            deps,
+            request_id,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            &principal_id,
+            point_id,
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            timeout_ms,
+            pending,
+        )?;
+    }
+
+    let (mut result, transition) = run_bacnet_point_write_command_once(
+        supervisor,
+        table,
+        deps,
+        request_id,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        &principal_id,
+        point_id,
+        device_instance,
+        object_type,
+        object_instance,
+        property_id,
+        array_index,
+        priority,
+        value,
+        timeout_ms,
+        true,
+    )?;
+
+    let transition = transition.ok_or("station_runtime_bacnet_priority_transition_missing")?;
+    // Revalidate the exact Host DriverInstance after the physical write and
+    // before relinquish/owner release. A Worker replacement during the command
+    // must not let an old command retire ownership in a newer epoch.
+    let (write_generation, write_epoch, write_worker_id) = {
+        let record = table
+            .get(installation_id, project_id, station_id, driver_instance_id)
+            .ok_or("driver_instance_not_registered")?;
+        if record.state != HostInstanceState::Active {
+            return Err("driver_instance_not_active");
+        }
+        let active = record
+            .active_session
+            .as_ref()
+            .ok_or("driver_instance_active_session_missing")?;
+        let binding = supervisor
+            .runtime_binding(&record.prepared.spec.id)
+            .map_err(|_| "supervisor_runtime_binding_unavailable")?;
+        if binding.generation != active.runtime_generation
+            || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+        {
+            return Err("bacnet_write_worker_generation_mismatch");
+        }
+        (
+            record.prepared.artifact_generation,
+            active.epoch,
+            active.worker_id().to_owned(),
+        )
+    };
+    if transition.phase == crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
+        let previous_priority = transition
+            .previous_priority
+            .ok_or("station_runtime_bacnet_previous_priority_missing")?;
+        let seed = format!("{request_id}:priority-relinquish:{previous_priority}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let relinquish_request_id = format!("bacnet-relinquish-{digest_hex}");
+
+        let relinquish_result = match run_bacnet_point_write_command_once(
+            supervisor,
+            table,
+            deps,
+            &relinquish_request_id,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            &principal_id,
+            point_id,
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            array_index,
+            u64::from(previous_priority),
+            serde_json::json!({"kind": "null", "value": null}),
+            timeout_ms,
+            false,
+        ) {
+            Ok((relinquish_result, None)) => relinquish_result,
+            _ => {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(transition.token);
+                return Err("bacnet_previous_priority_relinquish_failed");
+            }
+        };
+
+        confirm_then_release_bacnet_point_owner(
+            "station_runtime_bacnet_priority_relinquish_confirmation_failed",
+            || {
+                deps.runtime_client
+                    .confirm_bacnet_priority_previous_relinquished(transition.token)
+                    .map(|_| ())
+                    .map_err(|_| ())
+            },
+            || {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(transition.token);
+            },
+            || {
+                release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
+                    deps,
+                    request_id: &relinquish_request_id,
+                    principal_id: &principal_id,
+                    station_id,
+                    point_id,
+                    expected_priority: transition.requested_priority,
+                    generation: write_generation,
+                    fencing_epoch: write_epoch,
+                    expected_worker_id: write_worker_id.as_str(),
+                    readback_command_id: &relinquish_request_id,
+                    worker_result: &relinquish_result,
+                })
+                .map_err(|_| ())
+            },
+        )?;
+        if let Some(object) = result.as_object_mut() {
+            object.insert(
+                "relinquished_priority".to_owned(),
+                Value::from(previous_priority),
+            );
+            object.insert("relinquish_result".to_owned(), relinquish_result);
+        }
+    } else if transition.phase != crate::bacnet_priority::TransitionPhase::Complete {
+        let _ = deps
+            .runtime_client
+            .mark_bacnet_priority_uncertain(transition.token);
+        return Err("station_runtime_bacnet_priority_transition_incomplete");
+    } else if transition.operation == crate::bacnet_priority::PriorityOperation::Relinquish {
+        release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
+            deps,
+            request_id,
+            principal_id: &principal_id,
+            station_id,
+            point_id,
+            expected_priority: transition.requested_priority,
+            generation: write_generation,
+            fencing_epoch: write_epoch,
+            expected_worker_id: write_worker_id.as_str(),
+            readback_command_id: request_id,
+            worker_result: &result,
+        })?;
+    }
+
+    Ok(result)
+}
+#[allow(clippy::too_many_arguments)]
+fn confirm_then_release_bacnet_point_owner<C, U, R>(
+    confirmation_error: &'static str,
+    confirm: C,
+    mark_uncertain: U,
+    release_owner: R,
+) -> Result<(), &'static str>
+where
+    C: FnOnce() -> Result<(), ()>,
+    U: FnOnce(),
+    R: FnOnce() -> Result<(), ()>,
+{
+    if confirm().is_err() {
+        mark_uncertain();
+        return Err(confirmation_error);
+    }
+    release_owner().map_err(|_| "bacnet_confirmed_point_owner_release_failed")
+}
+
+fn validate_bacnet_owner_release_snapshot(
+    authority: &crate::command_authority::CommandAuthoritySnapshot,
+    principal_id: &str,
+    station_id: &str,
+    point_id: &str,
+    expected_priority: u8,
+    generation: u64,
+    fencing_epoch: u64,
+    now_ns: u64,
+) -> Result<(), &'static str> {
+    let owner = authority
+        .owner
+        .as_ref()
+        .ok_or("station_command_authority_owner_missing_after_relinquish")?;
+    if let Some(lease) = authority.lease.as_ref() {
+        if lease.principal_id != principal_id
+            || lease.station_id != station_id
+            || !lease.point_scope.contains(point_id)
+            || !(lease.operations.contains("write") || lease.operations.contains("relinquish"))
+            || lease.generation != generation
+            || lease.fencing_epoch != fencing_epoch
+            || lease.expires_at_ns <= now_ns
+            || owner.lease_id != lease.lease_id
+        {
+            return Err("station_command_authority_release_lease_mismatch");
+        }
+    }
+    if authority.generation != generation
+        || authority.fencing_epoch != fencing_epoch
+        || owner.point_id != point_id
+        || owner.principal_id != principal_id
+        || owner.command_priority != crate::command_admission::CommandPriority::Operator
+        || owner.priority != expected_priority
+        // The owner may be from an earlier Station fence. Only the current
+        // authenticated NULL readback proof may retire that stale tombstone.
+        || owner.generation > generation
+        || owner.fencing_epoch > fencing_epoch
+    {
+        return Err("station_command_authority_owner_mismatch_after_relinquish");
+    }
+    Ok(())
+}
+
+/// Inputs required to retire a BACnet point owner after verified NULL readback.
+struct BacnetOwnerReleaseRequest<'a> {
+    deps: &'a HostControlProvisioningDeps,
+    request_id: &'a str,
+    principal_id: &'a str,
+    station_id: &'a str,
+    point_id: &'a str,
+    expected_priority: u8,
+    generation: u64,
+    fencing_epoch: u64,
+    expected_worker_id: &'a str,
+    readback_command_id: &'a str,
+    worker_result: &'a Value,
+}
+
+/// Retire the durable point owner only after the Station has confirmed that
+/// the previous BACnet Priority_Array slot was relinquished and read back.
+fn release_confirmed_bacnet_point_owner(
+    request: BacnetOwnerReleaseRequest<'_>,
+) -> Result<(), &'static str> {
+    let BacnetOwnerReleaseRequest {
+        deps,
+        request_id,
+        principal_id,
+        station_id,
+        point_id,
+        expected_priority,
+        generation,
+        fencing_epoch,
+        expected_worker_id,
+        readback_command_id,
+        worker_result,
+    } = request;
+    let now_ns = deps
+        .runtime_client
+        .monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?
+        .saturating_mul(1_000_000);
+    let authority = deps
+        .runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, "write", now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    validate_bacnet_owner_release_snapshot(
+        &authority,
+        principal_id,
+        station_id,
+        point_id,
+        expected_priority,
+        generation,
+        fencing_epoch,
+        now_ns,
+    )?;
+    let owner = authority
+        .owner
+        .ok_or("station_command_authority_owner_missing_after_relinquish")?;
+
+    // The Worker response is already authenticated by Supervisor and validated
+    // by run_bacnet_point_worker_write_command. Re-check the exact NULL slot and
+    // correlate the readback to the relinquish request before creating proof.
+    if worker_result.get("worker_id").and_then(Value::as_str) != Some(expected_worker_id) {
+        return Err("bacnet_owner_readback_worker_mismatch");
+    }
+    let payload = worker_result
+        .get("result")
+        .ok_or("bacnet_owner_readback_payload_missing")?;
+    if payload.get("command_id").and_then(Value::as_str) != Some(readback_command_id)
+        || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
+    {
+        return Err("bacnet_owner_readback_command_mismatch");
+    }
+    let reservation_sequence = payload
+        .get("reservation_sequence")
+        .and_then(Value::as_u64)
+        .filter(|sequence| *sequence > 0)
+        .ok_or("bacnet_owner_readback_reservation_sequence_missing")?;
+    let readback_sequence = payload
+        .get("readback_sequence")
+        .and_then(Value::as_u64)
+        .filter(|sequence| *sequence > 0)
+        .ok_or("bacnet_owner_readback_sequence_missing")?;
+    // This timestamp belongs to the Worker monotonic clock. Do not compare
+    // it with Host Instant: Windows and Unix monotonic epochs are not portable.
+    let observed_at_ns = payload
+        .get("readback_observed_at_ns")
+        .and_then(Value::as_u64)
+        .filter(|observed| *observed > 0)
+        .ok_or("bacnet_owner_readback_timestamp_invalid")?;
+    let slot = payload
+        .get("priority_slot")
+        .ok_or("bacnet_owner_readback_slot_missing")?;
+    if reservation_sequence == 0
+        || readback_sequence == 0
+        || slot.get("value_type").and_then(Value::as_str) != Some("null")
+        || !slot.get("value").is_some_and(Value::is_null)
+    {
+        return Err("bacnet_owner_readback_not_null_or_unmatched");
+    }
+
+    let proof = crate::command_authority::BacnetOwnerReadbackProof::from_verified_worker_readback(
+        point_id.to_owned(),
+        owner.command_id.clone(),
+        readback_command_id.to_owned(),
+        expected_worker_id.to_owned(),
+        generation,
+        fencing_epoch,
+        expected_priority,
+        true,
+        readback_sequence,
+        observed_at_ns,
+    )
+    .map_err(|_| "bacnet_owner_readback_proof_invalid")?;
+
+    let expected_owner = owner.clone();
+    let expected_proof = proof.clone();
+    let audit = deps.audit_chain.clone();
+    let request_id = request_id.to_owned();
+    let actor_id = principal_id.to_owned();
+    let station_id = station_id.to_owned();
+    let point_id = point_id.to_owned();
+    let audit_readback_command_id = readback_command_id.to_owned();
+    let audit_worker_id = expected_worker_id.to_owned();
+    deps.runtime_client
+        .release_command_owner_after_readback(
+            proof,
+            Box::new(move |released, proof| {
+                if released != &expected_owner || proof != &expected_proof {
+                    return Err(());
+                }
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(|_| ())?
+                    .as_secs();
+                let seed = format!(
+                    "{request_id}:bacnet_point_owner_release_after_relinquish:{}:{}:{actor_id}",
+                    released.command_id, readback_sequence
+                );
+                let digest = Sha256::digest(seed.as_bytes());
+                let event_id = format!(
+                    "bacnet-owner-{}",
+                    digest
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                );
+                audit
+                    .append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id,
+                        action: "bacnet.point_owner.release_after_relinquish".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: released.command_id.clone(),
+                        outcome: "completed".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": station_id,
+                            "point_id": point_id,
+                            "lease_id": released.lease_id,
+                            "priority": released.priority,
+                            "generation": released.generation,
+                            "fencing_epoch": released.fencing_epoch,
+                            "readback_command_id": audit_readback_command_id,
+                            "readback_sequence": readback_sequence,
+                            "readback_observed_at_ns": observed_at_ns,
+                            "worker_id": audit_worker_id,
+                            "slot_is_null": true,
+                        }),
+                    })
+                    .map(|_| ())
+                    .map_err(|_| ())
+            }),
+        )
+        .map_err(|_| "station_command_authority_owner_readback_release_failed")
+}
+
+fn bacnet_priority_write_value(
+    value: &BacnetWriteValue,
+) -> Result<crate::bacnet_priority::BacnetPriorityWriteValue, &'static str> {
+    let (kind, value) = match value {
+        BacnetWriteValue::Boolean(value) => ("boolean", serde_json::Value::from(*value)),
+        BacnetWriteValue::Signed(value) => ("signed", serde_json::Value::from(*value)),
+        BacnetWriteValue::Unsigned(value) => ("unsigned", serde_json::Value::from(*value)),
+        BacnetWriteValue::Real(value) if value.is_finite() => ("real", serde_json::json!(value)),
+        BacnetWriteValue::Enumerated(value) => ("enumerated", serde_json::Value::from(*value)),
+        BacnetWriteValue::Null => ("null", serde_json::Value::Null),
+        BacnetWriteValue::Real(_) => return Err("bacnet_priority_real_value_invalid"),
+    };
+    Ok(crate::bacnet_priority::BacnetPriorityWriteValue {
+        kind: kind.to_owned(),
+        value,
+    })
+}
+/// Revalidate the complete command contract against the latest Station
+/// snapshot immediately before the C Worker write. The caller must first prove
+/// that any current owner is the exact durable owner for this command.
+#[allow(clippy::too_many_arguments)]
+fn admit_final_bacnet_point_command(
+    request: &CommandRequest,
+    lease: &AccessLease,
+    arbitration: &ArbitrationSnapshot,
+    point: &crate::command_admission::PointContract,
+    trusted_priority: CommandPriority,
+    bacnet_priority: u64,
+    now_ns: u64,
+    is_relinquish: bool,
+) -> Result<crate::command_admission::AdmittedCommand, crate::command_admission::AdmissionFailure> {
+    let arbitration_without_verified_self_owner = ArbitrationSnapshot {
+        active_generation: arbitration.active_generation,
+        active_fencing_epoch: arbitration.active_fencing_epoch,
+        owner: None,
+    };
+    if is_relinquish {
+        admit_command(
+            request,
+            Some(lease),
+            &arbitration_without_verified_self_owner,
+            point,
+            trusted_priority,
+            now_ns,
+        )
+    } else {
+        admit_bacnet_command(
+            request,
+            Some(lease),
+            &arbitration_without_verified_self_owner,
+            point,
+            trusted_priority,
+            bacnet_priority,
+            now_ns,
+        )
+    }
+}
+
+// This low-level step deliberately receives each validated scope and transition explicitly.
+#[allow(clippy::too_many_arguments)]
+fn run_bacnet_point_write_command_once(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    principal_id: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+    priority: u64,
+    value: Value,
+    timeout_ms: u64,
+    manage_priority: bool,
+) -> Result<(Value, Option<crate::bacnet_priority::PriorityTransition>), &'static str> {
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    if !manifest
+        .point_ids
+        .iter()
+        .any(|candidate| candidate == point_id)
+    {
+        return Err("bacnet_write_point_not_in_station_artifact");
+    }
+    let exact_binding_exists = manifest.point_bindings.as_array().is_some_and(|bindings| {
+        bindings.iter().any(|binding| {
+            binding.get("point_id").and_then(Value::as_str) == Some(point_id)
+                && binding.get("device_instance").and_then(Value::as_u64) == Some(device_instance)
+                && binding.get("object_type").and_then(Value::as_u64) == Some(object_type)
+                && binding.get("object_instance").and_then(Value::as_u64) == Some(object_instance)
+                && binding.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                && binding.get("array_index").is_none()
+        })
+    });
+    if !exact_binding_exists {
+        return Err("bacnet_write_target_does_not_match_station_point_binding");
+    }
+    let active = record
+        .active_session
+        .as_ref()
+        .ok_or("driver_instance_active_session_missing")?;
+    let worker_id = record.prepared.spec.id.clone();
+    let worker_binding = supervisor
+        .runtime_binding(&worker_id)
+        .map_err(|_| "supervisor_runtime_binding_unavailable")?;
+    if worker_binding.generation != active.runtime_generation
+        || worker_binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+    {
+        return Err("bacnet_write_worker_generation_mismatch");
+    }
+
+    let kind = value
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or("bacnet_write_value_kind_missing")?;
+    let raw_value = value.get("value").ok_or("bacnet_write_value_missing")?;
+    let protocol_value = match kind {
+        "null" if raw_value.is_null() => BacnetWriteValue::Null,
+        "real" => {
+            let value = raw_value
+                .as_f64()
+                .filter(|value| value.is_finite() && (*value as f32).is_finite())
+                .ok_or("bacnet_write_real_invalid")?;
+            BacnetWriteValue::Real(value)
+        }
+        "boolean" => {
+            BacnetWriteValue::Boolean(raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?)
+        }
+        "signed" => {
+            BacnetWriteValue::Signed(raw_value.as_i64().ok_or("bacnet_write_signed_invalid")?)
+        }
+        "unsigned" => {
+            BacnetWriteValue::Unsigned(raw_value.as_u64().ok_or("bacnet_write_unsigned_invalid")?)
+        }
+        "enumerated" => BacnetWriteValue::Enumerated(
+            u32::try_from(
+                raw_value
+                    .as_u64()
+                    .ok_or("bacnet_write_enumerated_invalid")?,
+            )
+            .map_err(|_| "bacnet_write_enumerated_invalid")?,
+        ),
+        _ => return Err("bacnet_write_value_kind_unsupported"),
+    };
+    let expected_point_value_kind = match object_type {
+        1 | 2 => "real",
+        4 | 5 => "boolean",
+        14 | 19 => "enumerated",
+        _ => return Err("bacnet_write_object_type_unsupported"),
+    };
+    let requested_point_value_kind = match &protocol_value {
+        BacnetWriteValue::Null => None,
+        BacnetWriteValue::Real(_) => Some("real"),
+        BacnetWriteValue::Boolean(_) => Some("boolean"),
+        BacnetWriteValue::Enumerated(_) => Some("enumerated"),
+        BacnetWriteValue::Signed(_) => Some("signed"),
+        BacnetWriteValue::Unsigned(_) => Some("unsigned"),
+    };
+    if requested_point_value_kind.is_some_and(|kind| kind != expected_point_value_kind) {
+        return Err("bacnet_write_value_type_does_not_match_present_value");
+    }
+    let admission_value = match &protocol_value {
+        BacnetWriteValue::Null => CommandValue::Null,
+        BacnetWriteValue::Real(value) => CommandValue::Number(*value),
+        BacnetWriteValue::Boolean(value) => CommandValue::Boolean(*value),
+        BacnetWriteValue::Signed(value) => CommandValue::Signed(*value),
+        BacnetWriteValue::Unsigned(value) => CommandValue::Unsigned(*value),
+        BacnetWriteValue::Enumerated(value) => CommandValue::Unsigned(u64::from(*value)),
+    };
+
+    let now_ms = deps
+        .runtime_client
+        .monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?;
+    let now_ns = now_ms.saturating_mul(1_000_000);
+    let command_budget_ns = u64::try_from(
+        bacnet_worker_command_timeout(
+            "write_point",
+            &serde_json::json!({"timeout_ms": timeout_ms}),
+        )
+        .as_nanos(),
+    )
+    .unwrap_or(u64::MAX);
+    let deadline_monotonic_ns = now_ns
+        .saturating_add(command_budget_ns)
+        .saturating_add(5_000_000_000);
+    // The production authority resolves current Station LEASE, ARB and VALID
+    // evidence and persists the decision before Host Control can reserve or
+    // dispatch the physical command. Worker provisioning approval is separate.
+    let operation = if matches!(admission_value, CommandValue::Null) {
+        "relinquish"
+    } else {
+        "write"
+    };
+    let admission_request = PointCommandAdmissionRequest {
+        command_id: request_id.to_owned(),
+        installation_id: installation_id.to_owned(),
+        project_id: project_id.to_owned(),
+        station_id: station_id.to_owned(),
+        driver_instance_id: driver_instance_id.to_owned(),
+        principal_id: principal_id.to_owned(),
+        worker_id: worker_id.clone(),
+        artifact_id: active.artifact_id.clone(),
+        worker_session_id: active.session_id.clone(),
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+        point_id: point_id.to_owned(),
+        device_instance,
+        object_type,
+        object_instance,
+        property_id,
+        bacnet_priority: priority,
+        value: admission_value,
+        deadline_ns: deadline_monotonic_ns,
+        now_ns,
+    };
+    let admission = deps
+        .admission_authority
+        .point_command_admission(&admission_request)
+        .map_err(|_| "bacnet_point_command_admission_denied")?;
+    // Re-read the principal/point grant after obtaining the Station Point
+    // snapshot. The WAL owner and lease must still match the first admission
+    // evidence; a concurrent grant, revoke or owner transition invalidates it.
+    let authority_before = deps
+        .runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+    let is_relinquish = matches!(&protocol_value, BacnetWriteValue::Null);
+    let previous_owner = authority_before.owner.clone();
+    // The arbitration owner is the previous operator command owner. This
+    // Host route only admits authenticated operator commands; the BACnet
+    // Priority_Array slot remains a separate field in the durable owner WAL.
+    match (&previous_owner, &admission.arbitration.owner) {
+        (None, None) => {
+            if is_relinquish {
+                return Err("station_command_authority_relinquish_owner_missing");
+            }
+        }
+        (Some(durable), Some(arbitrated))
+            if durable.point_id == point_id
+                && durable.command_id == arbitrated.command_id
+                && durable.principal_id == arbitrated.principal_id
+                && durable.command_priority == arbitrated.priority
+                && ((durable.generation == record.prepared.artifact_generation
+                    && durable.fencing_epoch == active.epoch)
+                    || (is_relinquish
+                        && durable.generation <= record.prepared.artifact_generation
+                        && durable.fencing_epoch < active.epoch)) => {}
+        _ => return Err("station_command_authority_arbitration_mismatch"),
+    }
+    let durable_owner = if is_relinquish {
+        let existing = previous_owner
+            .clone()
+            .ok_or("station_command_authority_relinquish_owner_missing")?;
+        if existing.principal_id != principal_id || existing.priority != priority_slot {
+            return Err("station_command_authority_relinquish_owner_mismatch");
+        }
+        existing
+    } else {
+        crate::command_authority::PointCommandOwner {
+            point_id: point_id.to_owned(),
+            command_id: request_id.to_owned(),
+            lease_id: admission.lease.lease_id.clone(),
+            principal_id: principal_id.to_owned(),
+            priority: priority_slot,
+            command_priority: crate::command_admission::CommandPriority::Operator,
+            generation: record.prepared.artifact_generation,
+            fencing_epoch: active.epoch,
+            operation: operation.to_owned(),
+        }
+    };
+    let authority = deps
+        .runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let durable_lease = authority
+        .lease
+        .as_ref()
+        .ok_or("station_command_lease_missing_or_expired")?;
+    if authority.generation != record.prepared.artifact_generation
+        || authority.fencing_epoch != active.epoch
+        || durable_lease.lease_id != admission.lease.lease_id
+        || durable_lease.principal_id != principal_id
+        || durable_lease.station_id != station_id
+        || durable_lease.generation != record.prepared.artifact_generation
+        || durable_lease.fencing_epoch != active.epoch
+        || durable_lease.expires_at_ns <= now_ns
+        || !durable_lease.point_scope.contains(point_id)
+        || !durable_lease.operations.contains(operation)
+        || (operation == "write"
+            && !durable_lease
+                .allowed_bacnet_priorities
+                .contains(&priority_slot))
+    {
+        return Err("station_command_authority_lease_mismatch");
+    }
+    // The second Station snapshot must still name the same previous owner
+    // observed before admission; a concurrent command invalidates this attempt.
+    if authority.owner != previous_owner {
+        return Err("station_command_authority_owner_changed");
+    }
+    if admission.station_point.station_id != station_id
+        || admission.station_point.point_id != point_id
+        || admission.station_point.driver_id != driver_instance_id
+        || admission.station_point.generation != record.prepared.artifact_generation
+        || !admission.station_point.matches_bacnet_target(
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            priority,
+        )
+    {
+        return Err("bacnet_point_command_station_binding_mismatch");
+    }
+    // A relinquish is permitted only for the exact current owner's BACnet
+    // slot; its admission snapshot omits the already-validated current owner
+    // so the normal "higher priority preemption" rule does not reject release.
+    let arbitration_for_admission = if is_relinquish {
+        crate::command_admission::ArbitrationSnapshot {
+            active_generation: admission.arbitration.active_generation,
+            active_fencing_epoch: admission.arbitration.active_fencing_epoch,
+            owner: None,
+        }
+    } else {
+        admission.arbitration.clone()
+    };
+    let command_request = CommandRequest {
+        command_id: request_id.to_owned(),
+        principal_id: principal_id.to_owned(),
+        station_id: station_id.to_owned(),
+        point_id: point_id.to_owned(),
+        operation: if is_relinquish {
+            CommandOperation::Relinquish
+        } else {
+            CommandOperation::Write
+        },
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+        value: admission_value,
+        deadline_ns: deadline_monotonic_ns,
+    };
+    let admission_result = if is_relinquish {
+        // Existing slot ownership is sufficient to request relinquish; current
+        // new-write priority delegation is intentionally not required.
+        admit_command(
+            &command_request,
+            Some(&admission.lease),
+            &arbitration_for_admission,
+            &admission.station_point.contract,
+            admission.trusted_priority,
+            now_ns,
+        )
+    } else {
+        admit_bacnet_command(
+            &command_request,
+            Some(&admission.lease),
+            &arbitration_for_admission,
+            &admission.station_point.contract,
+            admission.trusted_priority,
+            priority,
+            now_ns,
+        )
+    };
+    let admitted = admission_result.map_err(|_| "bacnet_point_command_admission_denied")?;
+    // AccessLease.lease_id is the operator authorization lease. The separate
+    // Worker lease ID below is issued by Supervisor and cryptographically bound
+    // into the authenticated Worker session; worker_session_id remains the
+    // ephemeral process-session correlation used by admission/audit.
+    if admitted.lease_id.trim().is_empty()
+        || admitted.station_id != station_id
+        || admitted.point_id != point_id
+        || admitted.generation != record.prepared.artifact_generation
+        || admitted.fencing_epoch != active.epoch
+    {
+        return Err("bacnet_point_command_admission_scope_mismatch");
+    }
+    let trusted_binding = TrustedCommandBinding {
+        worker_id: active.worker_id().to_owned(),
+        driver_instance_id: active.driver_instance_id().to_owned(),
+        station_id: active.station_id().to_owned(),
+        artifact_id: active.artifact_id().to_owned(),
+        lease_id: active.lease_id().to_owned(),
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+    };
+    let frame = CommandDispatchFrame {
+        protocol_major: COMMAND_CHANNEL_MAJOR,
+        protocol_minor: COMMAND_CHANNEL_MINOR,
+        command_id: request_id.to_owned(),
+        correlation_id: request_id.to_owned(),
+        worker_id: active.worker_id().to_owned(),
+        driver_instance_id: active.driver_instance_id().to_owned(),
+        station_id: active.station_id().to_owned(),
+        artifact_id: active.artifact_id().to_owned(),
+        lease_id: active.lease_id().to_owned(),
+        point_id: point_id.to_owned(),
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+        deadline_monotonic_ns,
+        operation: ProtocolWrite::BacnetWriteProperty {
+            device_instance: u32::try_from(device_instance)
+                .map_err(|_| "bacnet_write_device_invalid")?,
+            object_type: u16::try_from(object_type)
+                .map_err(|_| "bacnet_write_object_type_invalid")?,
+            object_instance: u32::try_from(object_instance)
+                .map_err(|_| "bacnet_write_object_instance_invalid")?,
+            property_id: u32::try_from(property_id).map_err(|_| "bacnet_write_property_invalid")?,
+            array_index: None,
+            priority: u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?,
+            value: protocol_value.clone(),
+        },
+    };
+    if property_id != 85 || array_index != u64::from(u32::MAX) {
+        return Err("bacnet_write_property_not_supported");
+    }
+    let reservation_sequence = deps
+        .runtime_client
+        .reserve_command_before_dispatch(frame.clone(), trusted_binding.clone())
+        .map_err(|_| "station_runtime_command_reservation_failed")?;
+    // The admission snapshot above can become stale while ownership and the
+    // Priority_Array transition are persisted. Revalidate live Station authority
+    // immediately before crossing the Host -> Worker boundary. Failures flow
+    // through worker_result so an in-flight priority transition becomes uncertain.
+
+    // Roll back ownership only while this invocation's owner is still current.
+    // If this invocation transferred ownership, restore the exact previous owner
+    // with one atomic WAL transfer; never emulate rollback as release + acquire.
+    let previous_owner_for_rollback = previous_owner.clone();
+    let rollback_owner_before_dispatch = || -> Result<(), &'static str> {
+        if is_relinquish {
+            return Ok(());
+        }
+        let audit = deps.audit_chain.clone();
+        let audit_request_id = request_id.to_owned();
+        let audit_actor_id = principal_id.to_owned();
+        let audit_station_id = station_id.to_owned();
+        let audit_point_id = point_id.to_owned();
+        if let Some(previous) = previous_owner_for_rollback.clone() {
+            let expected_new = durable_owner.clone();
+            let expected_previous = previous.clone();
+            deps.runtime_client
+                .transfer_command_owner(
+                    expected_new.clone(),
+                    previous,
+                    now_ns,
+                    Box::new(move |old, restored| {
+                        if old != &expected_new || restored != &expected_previous {
+                            return Err(());
+                        }
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| ())?
+                            .as_secs();
+                        let seed = format!(
+                            "{audit_request_id}:bacnet_point_owner_rollback:{}:{}:{audit_actor_id}",
+                            old.command_id, restored.command_id
+                        );
+                        let digest = Sha256::digest(seed.as_bytes());
+                        let event_id = format!(
+                            "bacnet-owner-{}",
+                            digest
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        );
+                        audit
+                            .append(AuditEvent {
+                                event_id,
+                                occurred_at: format!("unix-seconds:{now}"),
+                                actor_id: audit_actor_id,
+                                action: "bacnet.point_owner.rollback_before_dispatch".to_owned(),
+                                resource_type: "bacnet_point_command_owner".to_owned(),
+                                resource_id: restored.command_id.clone(),
+                                outcome: "restored_previous_owner".to_owned(),
+                                details: serde_json::json!({
+                                    "station_id": audit_station_id,
+                                    "point_id": audit_point_id,
+                                    "rejected_command_id": old.command_id,
+                                    "restored_command_id": restored.command_id,
+                                    "generation": restored.generation,
+                                    "fencing_epoch": restored.fencing_epoch,
+                                }),
+                            })
+                            .map(|_| ())
+                            .map_err(|_| ())
+                    }),
+                )
+                .map_err(|_| "station_command_authority_owner_rollback_failed")
+        } else {
+            let expected_owner = durable_owner.clone();
+            let proof = crate::command_authority::PreDispatchOwnerReleaseProof::from_host_pre_dispatch_abort(
+                point_id.to_owned(),
+                durable_owner.command_id.clone(),
+                active.worker_id().to_owned(),
+                record.prepared.artifact_generation,
+                active.epoch,
+                reservation_sequence,
+            ).map_err(|_| "station_command_authority_predispatch_proof_invalid")?;
+            let expected_proof = proof.clone();
+            let audit_worker_id = active.worker_id().to_owned();
+            let audit_reservation_sequence = reservation_sequence;
+            deps.runtime_client.release_command_owner_before_dispatch(
+                proof,
+                Box::new(move |owner, proof| {
+                    if owner != &expected_owner || proof != &expected_proof { return Err(()); }
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                    let seed = format!("{audit_request_id}:bacnet_point_owner_pre_dispatch_release:{}:{audit_actor_id}", owner.command_id);
+                    let digest = Sha256::digest(seed.as_bytes());
+                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                    audit.append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id: audit_actor_id,
+                        action: "bacnet.point_owner.release_pre_dispatch".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: owner.command_id.clone(),
+                        outcome: "aborted_before_dispatch".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": audit_station_id,
+                            "point_id": audit_point_id,
+                            "lease_id": owner.lease_id,
+                            "priority": owner.priority,
+                            "command_priority": format!("{:?}", owner.command_priority).to_ascii_lowercase(),
+                            "generation": owner.generation,
+                            "fencing_epoch": owner.fencing_epoch,
+                            "worker_id": audit_worker_id,
+                            "reservation_sequence": audit_reservation_sequence,
+                        }),
+                    }).map(|_| ()).map_err(|_| ())
+                }),
+            ).map_err(|_| "station_command_authority_owner_pre_dispatch_release_failed")
+        }
+    };
+
+    if !is_relinquish {
+        let audit = deps.audit_chain.clone();
+        let audit_request_id = request_id.to_owned();
+        let audit_actor_id = principal_id.to_owned();
+        let audit_station_id = station_id.to_owned();
+        let audit_point_id = point_id.to_owned();
+        if let Some(previous) = authority.owner.clone() {
+            let expected_previous = previous.clone();
+            let expected_owner = durable_owner.clone();
+            deps.runtime_client
+                .transfer_command_owner(
+                    previous,
+                    durable_owner.clone(),
+                    now_ns,
+                    Box::new(move |old, new| {
+                        if old != &expected_previous || new != &expected_owner {
+                            return Err(());
+                        }
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| ())?
+                            .as_secs();
+                        let seed = format!(
+                            "{audit_request_id}:bacnet_point_owner_transfer:{}:{}:{audit_actor_id}",
+                            old.command_id, new.command_id
+                        );
+                        let digest = Sha256::digest(seed.as_bytes());
+                        let event_id = format!(
+                            "bacnet-owner-{}",
+                            digest
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        );
+                        audit
+                            .append(AuditEvent {
+                                event_id,
+                                occurred_at: format!("unix-seconds:{now}"),
+                                actor_id: audit_actor_id,
+                                action: "bacnet.point_owner.transfer".to_owned(),
+                                resource_type: "bacnet_point_command_owner".to_owned(),
+                                resource_id: new.command_id.clone(),
+                                outcome: "authorized".to_owned(),
+                                details: serde_json::json!({
+                                    "station_id": audit_station_id,
+                                    "point_id": audit_point_id,
+                                    "previous_command_id": old.command_id,
+                                    "previous_principal_id": old.principal_id,
+                                    "lease_id": new.lease_id,
+                                    "priority": new.priority,
+                                    "generation": new.generation,
+                                    "fencing_epoch": new.fencing_epoch,
+                                }),
+                            })
+                            .map(|_| ())
+                            .map_err(|_| ())
+                    }),
+                )
+                .map_err(|_| "station_command_authority_owner_transfer_failed")?;
+        } else {
+            let audit_owner = durable_owner.clone();
+            deps.runtime_client.acquire_command_owner(
+                durable_owner.clone(),
+                now_ns,
+                Box::new(move |owner| {
+                    if owner != &audit_owner { return Err(()); }
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                    let seed = format!("{audit_request_id}:bacnet_point_owner_acquire:{}:{audit_actor_id}", owner.command_id);
+                    let digest = Sha256::digest(seed.as_bytes());
+                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                    audit.append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id: audit_actor_id,
+                        action: "bacnet.point_owner.acquire".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: owner.command_id.clone(),
+                        outcome: "authorized".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": audit_station_id,
+                            "point_id": audit_point_id,
+                            "lease_id": owner.lease_id,
+                            "priority": owner.priority,
+                            "command_priority": format!("{:?}", owner.command_priority).to_ascii_lowercase(),
+                            "generation": owner.generation,
+                            "fencing_epoch": owner.fencing_epoch,
+                        }),
+                    }).map(|_| ()).map_err(|_| ())
+                }),
+            ).map_err(|_| "station_command_authority_owner_acquire_failed")?;
+        }
+    }
+    let authority_after_acquire = match deps
+        .runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+    {
+        Ok(snapshot) => snapshot,
+        Err(_) => {
+            rollback_owner_before_dispatch()?;
+            return Err("station_command_authority_unavailable");
+        }
+    };
+    if authority_after_acquire.owner.as_ref() != Some(&durable_owner) {
+        rollback_owner_before_dispatch()?;
+        return Err("station_command_authority_owner_not_durable");
+    }
+
+    let priority_transition = if manage_priority {
+        let priority_level = match u8::try_from(priority) {
+            Ok(level) => level,
+            Err(_) => {
+                rollback_owner_before_dispatch()?;
+                return Err("bacnet_write_priority_invalid");
+            }
+        };
+        let begin = if matches!(&protocol_value, &BacnetWriteValue::Null) {
+            deps.runtime_client.begin_bacnet_priority_relinquish(
+                point_id,
+                request_id,
+                priority_level,
+            )
+        } else {
+            let requested_value = match bacnet_priority_write_value(&protocol_value) {
+                Ok(value) => value,
+                Err(error) => {
+                    rollback_owner_before_dispatch()?;
+                    return Err(error);
+                }
+            };
+            deps.runtime_client.begin_bacnet_priority_write(
+                point_id,
+                request_id,
+                priority_level,
+                requested_value,
+            )
+        };
+        match begin {
+            Ok(transition) => Some(transition),
+            Err(_) => {
+                // A failed begin may have durably written a transition before
+                // returning an error. Release only when Station confirms that
+                // no transition exists for this point; inspection failure or
+                // any pending transition keeps the owner fail-closed.
+                match deps
+                    .runtime_client
+                    .pending_bacnet_priority_transition(point_id)
+                {
+                    Ok(Some(pending)) if pending.command_id == request_id => {
+                        let _ = deps
+                            .runtime_client
+                            .mark_bacnet_priority_uncertain(pending.token);
+                    }
+                    Ok(None) => rollback_owner_before_dispatch()?,
+                    Ok(Some(_)) | Err(_) => {}
+                }
+                return Err(if matches!(&protocol_value, &BacnetWriteValue::Null) {
+                    "station_runtime_bacnet_priority_relinquish_begin_failed"
+                } else {
+                    "station_runtime_bacnet_priority_begin_failed"
+                });
+            }
+        }
+    } else {
+        None
+    };
+
+    let worker_result = (|| {
+        let dispatch_now_ms = deps
+            .runtime_client
+            .monotonic_now_ms()
+            .map_err(|_| "station_runtime_clock_unavailable")?;
+        let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
+        if dispatch_now_ns >= deadline_monotonic_ns {
+            return Err("bacnet_write_command_deadline_expired");
+        }
+
+        let final_authority = deps
+            .runtime_client
+            .command_authority_snapshot_for_principal(
+                principal_id,
+                point_id,
+                operation,
+                dispatch_now_ns,
+            )
+            .map_err(|_| "station_command_authority_unavailable")?;
+        let final_lease = final_authority
+            .lease
+            .as_ref()
+            .ok_or("station_command_lease_missing_or_expired")?;
+        if final_authority.generation != record.prepared.artifact_generation
+            || final_authority.fencing_epoch != active.epoch
+            || final_authority.owner.as_ref() != Some(&durable_owner)
+            || final_lease.lease_id != admission.lease.lease_id
+            || final_lease.principal_id != principal_id
+            || final_lease.station_id != station_id
+            || final_lease.generation != record.prepared.artifact_generation
+            || final_lease.fencing_epoch != active.epoch
+            || final_lease.expires_at_ns <= dispatch_now_ns
+            || !final_lease.point_scope.contains(point_id)
+            || !final_lease.operations.contains(operation)
+            || (operation == "write"
+                && !final_lease
+                    .allowed_bacnet_priorities
+                    .contains(&priority_slot))
+        {
+            return Err("station_command_authority_changed_before_dispatch");
+        }
+
+        let final_arbitration = deps
+            .runtime_client
+            .station_command_arbitration_snapshot(point_id, operation, dispatch_now_ns)
+            .map_err(|_| "station_command_arbitration_unavailable")?;
+        let arbitration_owner_matches = final_arbitration.owner.as_ref().is_some_and(|owner| {
+            owner.command_id == durable_owner.command_id
+                && owner.principal_id == durable_owner.principal_id
+                && owner.priority == durable_owner.command_priority
+        });
+        if final_arbitration.active_generation != record.prepared.artifact_generation
+            || final_arbitration.active_fencing_epoch != active.epoch
+            || !arbitration_owner_matches
+        {
+            return Err("station_command_arbitration_changed_before_dispatch");
+        }
+
+        let final_point = deps
+            .runtime_client
+            .bacnet_point_command_snapshot(
+                point_id,
+                dispatch_now_ns,
+                crate::station_runtime::BACNET_POINT_COMMAND_MAX_AGE_NS,
+            )
+            .map_err(|_| "station_runtime_bacnet_command_snapshot_unavailable")?
+            .ok_or("station_runtime_bacnet_command_snapshot_missing")?;
+        if final_point.station_id != station_id
+            || final_point.point_id != point_id
+            || final_point.driver_id != driver_instance_id
+            || final_point.generation != record.prepared.artifact_generation
+            || !final_point.matches_bacnet_target(
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                priority,
+            )
+        {
+            return Err("bacnet_write_station_binding_changed_before_dispatch");
+        }
+
+        // The durable owner was matched above to this exact command. Re-run
+        // LEASE → ARB → VALID using the latest Station Point snapshot; the
+        // helper removes only that verified self-owner from arbitration.
+        admit_final_bacnet_point_command(
+            &command_request,
+            &admission.lease,
+            &final_arbitration,
+            &final_point.contract,
+            admission.trusted_priority,
+            priority,
+            dispatch_now_ns,
+            is_relinquish,
+        )
+        .map_err(|_| "bacnet_point_command_final_admission_denied")?;
+
+        run_bacnet_point_worker_write_command(
+            supervisor,
+            &worker_id,
+            &frame,
+            &trusted_binding,
+            reservation_sequence,
+            dispatch_now_ns,
+            serde_json::json!({
+                "command_id": request_id,
+                "reservation_sequence": reservation_sequence,
+                "device_instance": device_instance,
+                "object_type": object_type,
+                "object_instance": object_instance,
+                "property_id": property_id,
+                "array_index": array_index,
+                "priority": priority,
+                "value": value,
+                "timeout_ms": timeout_ms
+            }),
+            (object_type, object_instance),
+        )
+    })();
+
+    let command_result = match (priority_transition, worker_result) {
+        (Some(transition), Ok(result)) => {
+            let confirmation =
+                if transition.operation == crate::bacnet_priority::PriorityOperation::Relinquish {
+                    deps.runtime_client
+                        .confirm_bacnet_priority_previous_relinquished(transition.token)
+                } else {
+                    deps.runtime_client
+                        .confirm_bacnet_priority_new_slot(transition.token)
+                };
+            match confirmation {
+                Ok(confirmed) => Ok((result, Some(confirmed))),
+                Err(_) => {
+                    let _ = deps
+                        .runtime_client
+                        .mark_bacnet_priority_uncertain(transition.token);
+                    Err("station_runtime_bacnet_priority_confirmation_failed")
+                }
+            }
+        }
+        (Some(transition), Err(error)) => {
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(transition.token);
+            Err(error)
+        }
+        (None, Ok(result)) => Ok((result, None)),
+        (None, Err(error)) => Err(error),
+    };
+    // Inspect the Station-confirmed transition, not the pre-dispatch
+    // WriteNewSlot snapshot: confirm_new_slot may advance it to
+    // A successful non-NULL WriteProperty leaves the BACnet Priority_Array
+    // slot active. Keep Station ownership until a later authenticated NULL
+    // readback proof explicitly retires that owner. Ambiguous results also retain it.
+    command_result
+}
+
+fn bacnet_priority_slot_matches(
+    kind: &str,
+    requested: Option<&Value>,
+    slot: Option<&Value>,
+    object_type: Option<u64>,
+) -> bool {
+    let Some(slot) = slot else {
+        return false;
+    };
+    let actual_kind = slot.get("value_type").and_then(Value::as_str);
+    let actual_value = slot.get("value");
+    if kind == "null" {
+        return actual_kind == Some("null") && actual_value.is_some_and(Value::is_null);
+    }
+    // BACnet MultiStateOutput/MultiStateValue Present_Value and Priority_Array
+    // are encoded as BACnetUnsigned on the wire. Niagara exposes the same
+    // engineering value as an enumerated state; accept that exact typed alias
+    // only for object types 14 and 19.
+    let wire_kind_matches = actual_kind == Some(kind)
+        || (kind == "enumerated"
+            && matches!(object_type, Some(14 | 19))
+            && actual_kind == Some("unsigned"));
+    wire_kind_matches
+        && requested
+            .zip(actual_value)
+            .is_some_and(|(requested, actual)| {
+                bacnet_write_readback_matches(kind, requested, actual)
+            })
+}
+
+fn bacnet_write_readback_matches(kind: &str, requested: &Value, readback: &Value) -> bool {
+    match kind {
+        "real" => {
+            let Some(requested) = requested.as_f64() else {
+                return false;
+            };
+            let Some(readback) = readback.as_f64() else {
+                return false;
+            };
+            let requested_wire = requested as f32;
+            let readback_wire = readback as f32;
+            requested.is_finite()
+                && readback.is_finite()
+                && requested_wire.is_finite()
+                && readback_wire.is_finite()
+                && requested_wire.to_bits() == readback_wire.to_bits()
+        }
+        "boolean" => requested.as_bool().is_some() && requested == readback,
+        "signed" => requested.as_i64().is_some() && requested.as_i64() == readback.as_i64(),
+        "unsigned" | "enumerated" => {
+            requested.as_u64().is_some() && requested.as_u64() == readback.as_u64()
+        }
+        _ => false,
+    }
+}
+
+fn bacnet_read_result_matches(
+    payload: &Value,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+) -> bool {
+    payload.get("device_instance").and_then(Value::as_u64) == Some(device_instance)
+        && payload.get("object_type").and_then(Value::as_u64) == Some(object_type)
+        && payload.get("object_instance").and_then(Value::as_u64) == Some(object_instance)
+        && payload.get("property_id").and_then(Value::as_u64) == Some(property_id)
+        && payload.get("array_index").and_then(Value::as_u64) == Some(array_index)
+        && payload
+            .get("application_data_length")
+            .and_then(Value::as_u64)
+            .is_some_and(|length| (1..=65_535).contains(&length))
+        && payload
+            .get("readback_sequence")
+            .and_then(Value::as_u64)
+            .is_some_and(|sequence| sequence > 0)
+        && payload
+            .get("readback_observed_at_ns")
+            .and_then(Value::as_u64)
+            .is_some_and(|observed_at| observed_at > 0)
+        && payload.get("typed_value").is_some_and(Value::is_object)
+        && matches!(
+            payload.get("telemetry_delivery").and_then(Value::as_str),
+            Some("ingress_admitted" | "disabled" | "unmapped")
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_bacnet_point_worker_write_command(
+    supervisor: &mut crate::WorkerSupervisor,
+    worker_id: &str,
+    frame: &CommandDispatchFrame,
+    trusted_binding: &TrustedCommandBinding,
+    reservation_sequence: u64,
+    now_monotonic_ns: u64,
+    worker_payload: Value,
+    expected_object: (u64, u64),
+) -> Result<Value, &'static str> {
+    let binding = supervisor
+        .runtime_binding(worker_id)
+        .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+    if binding.generation != frame.generation
+        || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+    {
+        return Err("bacnet_write_worker_generation_mismatch");
+    }
+    let command_timeout = bacnet_worker_command_timeout("write_point", &worker_payload);
+    let response_frame = supervisor
+        .request_authorized_bacnet_write(
+            worker_id,
+            frame,
+            trusted_binding,
+            reservation_sequence,
+            now_monotonic_ns,
+            worker_payload.clone(),
+            command_timeout,
+        )
+        .map_err(|_| "bacnet_point_worker_command_failed")?;
+    let response = crate::ipc::IpcEnvelope::parse(&response_frame)
+        .map_err(|_| "bacnet_point_worker_response_invalid")?;
+    if response.kind != "write_result" {
+        return Err("bacnet_point_worker_rejected");
+    }
+    let payload = response.payload;
+    let command_id = worker_payload
+        .get("command_id")
+        .and_then(Value::as_str)
+        .ok_or("bacnet_write_command_id_missing")?;
+    let device_instance = worker_payload
+        .get("device_instance")
+        .and_then(Value::as_u64)
+        .ok_or("bacnet_write_device_missing")?;
+    let property_id = worker_payload
+        .get("property_id")
+        .and_then(Value::as_u64)
+        .ok_or("bacnet_write_property_missing")?;
+    let priority = worker_payload
+        .get("priority")
+        .and_then(Value::as_u64)
+        .ok_or("bacnet_write_priority_missing")?;
+    let value_kind = worker_payload
+        .get("value")
+        .and_then(|value| value.get("kind"))
+        .and_then(Value::as_str)
+        .ok_or("bacnet_write_value_kind_missing")?;
+    let readback = payload.get("readback");
+    let priority_slot = payload.get("priority_slot");
+    let readback_sequence = payload.get("readback_sequence").and_then(Value::as_u64);
+    let readback_observed_at_ns = payload
+        .get("readback_observed_at_ns")
+        .and_then(Value::as_u64);
+    let requested_value = worker_payload
+        .get("value")
+        .and_then(|value| value.get("value"));
+    let readback_valid = readback.is_some_and(|value| {
+        let actual_kind = value.get("value_type").and_then(Value::as_str);
+        let has_value = value.get("value").is_some();
+        let expected_kind = match expected_object.0 {
+            1 | 2 => actual_kind == Some("real"),
+            4 | 5 => actual_kind == Some("boolean"),
+            14 | 19 => matches!(actual_kind, Some("enumerated" | "unsigned")),
+            _ => false,
+        };
+        has_value && expected_kind
+    });
+    // The commanded slot, not Present_Value, proves that this command owns
+    // the requested priority. A higher-priority writer may determine PV.
+    let priority_slot_matches = bacnet_priority_slot_matches(
+        value_kind,
+        requested_value,
+        priority_slot,
+        Some(expected_object.0),
+    );
+    if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
+        || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
+        || readback_sequence.is_none_or(|sequence| sequence == 0)
+        || readback_observed_at_ns.is_none_or(|observed| observed == 0)
+        || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+        || payload.get("object_type").and_then(Value::as_u64) != Some(expected_object.0)
+        || payload.get("object_instance").and_then(Value::as_u64) != Some(expected_object.1)
+        || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
+        || payload.get("priority").and_then(Value::as_u64) != Some(priority)
+        || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
+        || !readback_valid
+        || !priority_slot_matches
+        || !matches!(
+            payload.get("telemetry_delivery").and_then(Value::as_str),
+            Some("ingress_admitted" | "disabled" | "unmapped")
+        )
+    {
+        return Err("bacnet_write_result_invalid");
+    }
+    Ok(serde_json::json!({
+        "worker_id": worker_id,
+        "runtime_generation": binding.generation,
+        "result": payload
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_bacnet_poll_batch(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    device_instance: u32,
+    items: &Value,
+    use_rpm: bool,
+    max_apdu: u32,
+) -> Result<Value, &'static str> {
+    run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "poll_batch",
+        "poll_batch_result",
+        serde_json::json!({
+            "device_instance": device_instance,
+            "use_rpm": use_rpm,
+            "max_apdu": max_apdu,
+            "items": items.clone(),
+            "timeout_ms": 10_000
+        }),
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+/// Dispatch one Station-owned Niagara PollList through the exact active
+/// DriverInstance and signed Point bindings. The queue carries Point identity
+/// only; BACnet object/property addressing is reconstructed from the Artifact.
+pub(crate) fn dispatch_bacnet_poll_list(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    runtime: &dyn StationRuntimeControlClient,
+    list: &NiagaraPollList,
+) -> Result<Value, &'static str> {
+    if list.device_instance > 4_194_302
+        || list.entries.is_empty()
+        || list.entries.len() > 128
+        || list.entries.iter().any(|entry| {
+            entry.device_instance != list.device_instance
+                || entry.network_number != list.network_number
+                || entry.point_id.trim().is_empty()
+        })
+    {
+        return Err("bacnet_poll_list_invalid");
+    }
+    let point_ids = list
+        .entries
+        .iter()
+        .map(|entry| entry.point_id.clone())
+        .collect::<Vec<_>>();
+    // A PollList is a set of distinct Station Points. Reject duplicates before
+    // resolving Artifact bindings or issuing network I/O; otherwise one Point
+    // could be read twice and make the response cease to be a bijection.
+    let unique_point_ids = point_ids.iter().collect::<std::collections::BTreeSet<_>>();
+    if unique_point_ids.len() != point_ids.len() {
+        return Err("bacnet_poll_list_duplicate_point");
+    }
+    let Some((installation_id, project_id, station_id, driver_instance_id, driver_id, items)) =
+        table.resolve_bacnet_poll_target(u64::from(list.device_instance), &point_ids)?
+    else {
+        return Err("bacnet_poll_target_not_active");
+    };
+    if discovery_observation_protocol_for_driver(&driver_id) != Some("bacnet") {
+        return Err("bacnet_poll_driver_protocol_mismatch");
+    }
+    let worker_id = table
+        .get(
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+        )
+        .map(|record| record.prepared.spec.id.clone())
+        .filter(|worker_id| !worker_id.trim().is_empty())
+        .ok_or("bacnet_poll_target_not_active")?;
+    let items = Value::Array(items);
+    // The device capability is Station-owned and survives Worker replacement.
+    // The C stack still owns the live I-Am source/APDU negotiation; 1476 here
+    // is only the bounded initial ceiling used by the Station capability record.
+    let capability =
+        runtime.bacnet_rpm_capability(list.network_number, list.device_instance, 1_476)?;
+    let first = run_bacnet_poll_batch(
+        supervisor,
+        table,
+        &installation_id,
+        &project_id,
+        &station_id,
+        &driver_instance_id,
+        list.device_instance,
+        &items,
+        capability.enabled,
+        capability.max_apdu,
+    )?;
+    let remote_max_apdu = first
+        .get("remote_max_apdu")
+        .or_else(|| {
+            first
+                .get("batch_error")
+                .and_then(|error| error.get("remote_max_apdu"))
+        })
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
+    if let Some(remote_max_apdu) = remote_max_apdu {
+        runtime.update_bacnet_rpm_remote_max_apdu(
+            list.network_number,
+            list.device_instance,
+            remote_max_apdu,
+        )?;
+    }
+    let result = if capability.enabled && bacnet_rpm_unrecognized_service(&first) {
+        runtime.record_bacnet_rpm_reject(
+            list.network_number,
+            list.device_instance,
+            NiagaraRpmReject::UnrecognizedService,
+        )?;
+        run_bacnet_poll_batch(
+            supervisor,
+            table,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+            list.device_instance,
+            &items,
+            false,
+            capability.max_apdu,
+        )?
+    } else if capability.enabled
+        && first
+            .get("batch_error")
+            .and_then(Value::as_object)
+            .is_some_and(|error| {
+                error.get("code").and_then(Value::as_str) == Some("BACNET_REJECT")
+                    && error.get("reject_reason").and_then(Value::as_u64) == Some(1)
+            })
+    {
+        // Niagara BBacnetPoll starts splitting after the first failed batch.
+        // Keep the downgrade per Device in Station and retry smaller lists;
+        // never discard the original scheduler obligation on a partial failure.
+        let recovery = runtime.record_bacnet_rpm_reject(
+            list.network_number,
+            list.device_instance,
+            NiagaraRpmReject::BufferOverflow,
+        )?;
+        if recovery == NiagaraRpmRecovery::UseReadPropertyFallback {
+            run_bacnet_poll_batch(
+                supervisor,
+                table,
+                &installation_id,
+                &project_id,
+                &station_id,
+                &driver_instance_id,
+                list.device_instance,
+                &items,
+                false,
+                capability.max_apdu,
+            )?
+        } else if let Some((left, right)) = niagara_split_failed_poll_list(list, 1, 0) {
+            // Settle both halves independently. If one half succeeds and the
+            // other fails transiently, requeue only the failed half; returning
+            // an error for the parent would poll the successful half twice.
+            let mut rows = Vec::new();
+            let mut used_rpm = false;
+            let mut partial_requeued_count = 0usize;
+            let mut partial_rejected_count = 0usize;
+            let mut partial_failures = Vec::new();
+            let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left);
+            let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right);
+            for (child, child_result) in [(left, left_result), (right, right_result)] {
+                match child_result {
+                    Ok(batch) => {
+                        if let Some(items) = batch.get("items").and_then(Value::as_array) {
+                            rows.extend(items.iter().cloned());
+                        }
+                        used_rpm |= batch
+                            .get("used_rpm")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        partial_requeued_count += batch
+                            .get("partial_requeued_count")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| usize::try_from(value).ok())
+                            .unwrap_or(0);
+                        partial_rejected_count += batch
+                            .get("partial_rejected_count")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| usize::try_from(value).ok())
+                            .unwrap_or(0);
+                        if let Some(failures) =
+                            batch.get("partial_failures").and_then(Value::as_array)
+                        {
+                            partial_failures.extend(failures.iter().cloned());
+                        }
+                    }
+                    Err(reason) => {
+                        partial_failures.push(serde_json::json!({ "reason": reason }));
+                        if reason == "bacnet_poll_requeue_failed" {
+                            return Err(reason);
+                        }
+                        if crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(
+                            reason,
+                        ) {
+                            runtime
+                                .requeue_bacnet_poll_list(child)
+                                .map_err(|_| "bacnet_poll_requeue_failed")?;
+                            partial_requeued_count += 1;
+                        } else {
+                            partial_rejected_count += 1;
+                        }
+                    }
+                }
+            }
+            serde_json::json!({
+                "device_instance": list.device_instance,
+                "item_count": rows.len(),
+                "used_rpm": used_rpm,
+                "items": rows,
+                "partial_requeued_count": partial_requeued_count,
+                "partial_rejected_count": partial_rejected_count,
+                "partial_failures": partial_failures
+            })
+        } else {
+            // A one-item PollList cannot be split any further. Niagara's
+            // adaptive path must finish that item with individual ReadProperty
+            // instead of requeueing the same impossible RPM request forever.
+            run_bacnet_poll_batch(
+                supervisor,
+                table,
+                &installation_id,
+                &project_id,
+                &station_id,
+                &driver_instance_id,
+                list.device_instance,
+                &items,
+                false,
+                capability.max_apdu,
+            )?
+        }
+    } else {
+        first
+    };
+
+    // A BACnet property/read/decode failure is a point-level state transition,
+    // not a reason to forceRead the whole PollList. Station checks Worker lane
+    // ownership and journals CommLost while preserving the last good value.
+    let (comm_lost_points, bad_points) = bacnet_poll_failed_point_ids(&result, &point_ids)?;
+    if !comm_lost_points.is_empty() {
+        runtime
+            .mark_bacnet_poll_points_quality(&worker_id, comm_lost_points, PointQuality::CommLost)
+            .map_err(|_| "bacnet_poll_quality_transition_failed")?;
+    }
+    if !bad_points.is_empty() {
+        runtime
+            .mark_bacnet_poll_points_quality(&worker_id, bad_points, PointQuality::Bad)
+            .map_err(|_| "bacnet_poll_quality_transition_failed")?;
+    }
+
+    // Preserve transport/protocol batch failures for the retry path, but do
+    // not turn a telemetry mapping/configuration failure into a DIBS loop.
+    // The normal Niagara bucket revisits those points on its next scheduled cycle.
+    if let Some(reason) = bacnet_poll_batch_failure(&result, list.entries.len()) {
+        return Err(reason);
+    }
+    Ok(result)
+}
+
+/// Drain one bounded Station DIBS turn and dispatch its Niagara PollLists.
+/// This is deliberately separate from IPC request dispatch: the Host owner loop
+/// calls it on its normal scheduler turn, never from a browser/API request.
+/// Failed transient work is returned to the Station queue; malformed or
+/// cross-protocol work is rejected rather than being retried forever.
+pub(crate) fn dispatch_due_bacnet_poll_lists(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    runtime: &dyn StationRuntimeControlClient,
+    max_items: usize,
+) -> Result<Value, &'static str> {
+    if max_items == 0 || max_items > 64 {
+        return Err("bacnet_poll_drain_limit_invalid");
+    }
+    let due = runtime
+        .take_due_bacnet_poll_lists(max_items)
+        .map_err(|_| "bacnet_poll_drain_failed")?;
+    let mut dispatched = 0usize;
+    let mut requeued = 0usize;
+    let mut rejected = 0usize;
+    let mut partial_requeued = 0usize;
+    let mut partial_rejected = 0usize;
+    let mut timing_failed = false;
+    let mut requeue_failed = false;
+    let mut failures = Vec::new();
+
+    for (frequency, list) in due {
+        let started = std::time::Instant::now();
+        let result = dispatch_bacnet_poll_list(supervisor, table, runtime, &list);
+        let duration_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+
+        // Timing is advisory telemetry. A failed timing journal must never
+        // discard a PollList already removed from the Station outbox.
+        if let Some(frequency) = frequency {
+            if runtime
+                .record_bacnet_poll_duration(frequency, duration_ms)
+                .is_err()
+            {
+                timing_failed = true;
+            }
+        }
+
+        match result {
+            Ok(batch) => {
+                dispatched += 1;
+                partial_requeued += batch
+                    .get("partial_requeued_count")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(0);
+                partial_rejected += batch
+                    .get("partial_rejected_count")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(0);
+                if let Some(partial_failures) =
+                    batch.get("partial_failures").and_then(Value::as_array)
+                {
+                    failures.extend(partial_failures.iter().cloned());
+                }
+            }
+            Err(reason) => {
+                if reason == "bacnet_poll_requeue_failed" {
+                    requeue_failed = true;
+                }
+                let permanent =
+                    !crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(reason);
+                if permanent {
+                    rejected += 1;
+                } else if runtime.requeue_bacnet_poll_list(list).is_err() {
+                    // Continue settling the remainder of this already-drained
+                    // batch. The Host owner will fail closed after this turn.
+                    requeue_failed = true;
+                } else {
+                    requeued += 1;
+                }
+                failures.push(serde_json::json!({ "reason": reason }));
+            }
+        }
+    }
+
+    // Poll execution and requeue outcomes are authoritative. Timing is
+    // adaptive-scheduler telemetry only: report its failure without turning
+    // already completed dispatches into a failed drain (which could cause a
+    // caller to retry work that has already reached the Worker).
+    if requeue_failed {
+        return Err("bacnet_poll_requeue_failed");
+    }
+    Ok(serde_json::json!({
+        "due_count": dispatched + requeued + rejected,
+        "dispatched_count": dispatched,
+        "requeued_count": requeued,
+        "rejected_count": rejected,
+        "partial_requeued_count": partial_requeued,
+        "partial_rejected_count": partial_rejected,
+        "timing_record_failed": timing_failed,
+        "failures": failures
+    }))
+}
+
+fn bacnet_poll_failed_point_ids(
+    result: &Value,
+    expected_point_ids: &[String],
+) -> Result<(Vec<String>, Vec<String>), &'static str> {
+    if result.get("batch_error").is_some() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let rows = result
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or("bacnet_poll_worker_batch_failed")?;
+    if rows.len() != expected_point_ids.len() {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+
+    // Treat the Worker response as a bijection over the Station-owned
+    // PollList. A matching row count alone is insufficient: duplicate or
+    // substituted Point IDs could otherwise leave a different Point stale.
+    let expected = expected_point_ids
+        .iter()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    if expected.len() != expected_point_ids.len() {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut comm_lost = Vec::new();
+    let mut bad = Vec::new();
+    for row in rows {
+        let point_id = row
+            .get("point_id")
+            .and_then(Value::as_str)
+            .filter(|id| expected.contains(*id))
+            .ok_or("bacnet_poll_worker_batch_failed")?;
+        if !seen.insert(point_id) {
+            return Err("bacnet_poll_worker_batch_failed");
+        }
+        let status = row
+            .get("status")
+            .and_then(Value::as_str)
+            .ok_or("bacnet_poll_worker_batch_failed")?;
+        match status {
+            // No usable BACnet response: Niagara communication fault.
+            "read_error" => comm_lost.push(point_id.to_owned()),
+            // A response arrived but the property/error payload is unusable.
+            "property_error" | "decode_error" => bad.push(point_id.to_owned()),
+            _ => {}
+        }
+    }
+    if seen.len() != expected.len() {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+    Ok((comm_lost, bad))
+}
+
+#[cfg(test)]
+fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
+    bacnet_poll_batch_failure(result, expected_count).is_none()
+}
+
+fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'static str> {
+    if result.get("batch_error").is_some() {
+        return Some("bacnet_poll_worker_batch_failed");
+    }
+    let Some(rows) = result.get("items").and_then(Value::as_array) else {
+        return Some("bacnet_poll_worker_batch_failed");
+    };
+    if rows.len() != expected_count {
+        return Some("bacnet_poll_worker_batch_failed");
+    }
+    if rows.iter().any(|row| {
+        matches!(
+            row.get("status").and_then(Value::as_str),
+            Some("read_error" | "property_error" | "decode_error")
+        )
+    }) {
+        return Some("bacnet_poll_point_read_failed");
+    }
+    if rows.iter().any(|row| {
+        row.get("status").and_then(Value::as_str) != Some("success")
+            || row.get("telemetry_delivery").and_then(Value::as_str) != Some("ingress_admitted")
+    }) {
+        return Some("bacnet_poll_telemetry_ingress_not_admitted");
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bacnet_priority_array_state_is_valid(
+    state: Option<&str>,
+    supported: Option<bool>,
+    error_class: Option<u64>,
+    error_code: Option<u64>,
+) -> bool {
+    match state {
+        Some("present") => supported == Some(true),
+        Some("absent") => {
+            supported == Some(false) && error_class == Some(2) && error_code == Some(32)
+        }
+        Some("unknown") => {
+            supported == Some(false) && !(error_class == Some(2) && error_code == Some(32))
+        }
+        _ => false,
+    }
+}
+
+/// Replay durable Station-owned client COV intent only after the Host has
+/// installed a new ACTIVE session and Supervisor binding. Every command is
+/// revalidated against that exact session before entering the mutating Worker RPC.
+#[cfg(test)]
+fn bacnet_cov_status_request_matches(result: &Value, request_id: u8) -> bool {
+    result.get("request_id").and_then(Value::as_u64) == Some(u64::from(request_id))
+}
+
+fn bacnet_cov_command_payload(
+    command: &crate::bacnet_client_cov::CovCommand,
+    timeout_ms: u64,
+) -> Value {
+    let operation = match command.operation {
+        crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
+        crate::bacnet_client_cov::CovOperation::Renew => "renew",
+        crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
+    };
+    let mut payload = serde_json::json!({
+        "request_id": command.request_id,
+        "operation": operation,
+        "device_instance": command.key.device_instance,
+        "object_type": command.key.object_type,
+        "object_instance": command.key.object_instance,
+        "process_identifier": command.key.process_identifier,
+        "confirmed": command.confirmed,
+        "lifetime_seconds": command.lifetime_seconds,
+        "timeout_ms": timeout_ms
+    });
+    if let Some(increment) = command.cov_increment {
+        payload["cov_increment"] = Value::from(f64::from(increment.value()));
+    }
+    if let Some(property_id) = command.key.property_identifier {
+        payload["property_id"] = Value::from(property_id);
+    }
+    if let Some(array_index) = command.key.array_index {
+        payload["array_index"] = Value::from(array_index);
+    }
+    payload
+}
+
+fn bacnet_cov_command_matches_session(
+    command: &crate::bacnet_client_cov::CovCommand,
+    driver_instance_id: &str,
+    station_generation: u64,
+    worker_epoch: u64,
+) -> bool {
+    command.station_generation == station_generation
+        && command.worker_epoch == worker_epoch
+        && command.key.driver_instance_id == driver_instance_id
+}
+
+fn bacnet_cov_ack_identity_matches(
+    result: Option<&Value>,
+    expected_operation: &str,
+    expected_key: &crate::bacnet_client_cov::CovKey,
+) -> bool {
+    result.is_some_and(|result| {
+        let property_subscription = expected_key.property_identifier.is_some();
+        result.get("state").and_then(Value::as_str) == Some("acknowledged")
+            && result.get("operation").and_then(Value::as_str) == Some(expected_operation)
+            && result.get("device_instance").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.device_instance))
+            && result.get("object_type").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.object_type))
+            && result.get("object_instance").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.object_instance))
+            && result.get("process_identifier").and_then(Value::as_u64)
+                == Some(u64::from(expected_key.process_identifier))
+            && result.get("property_subscription").and_then(Value::as_bool)
+                == Some(property_subscription)
+            && match expected_key.property_identifier {
+                Some(property_id) => {
+                    result.get("property_identifier").and_then(Value::as_u64)
+                        == Some(u64::from(property_id))
+                }
+                None => result.get("property_identifier").is_none(),
+            }
+            && match expected_key.array_index {
+                Some(array_index) => {
+                    result.get("array_index").and_then(Value::as_u64)
+                        == Some(u64::from(array_index))
+                }
+                None => result.get("array_index").is_none(),
+            }
+    })
+}
+
+fn bacnet_cov_status_ack_payload_is_valid(payload: &Value) -> bool {
+    matches!(
+        payload.get("operation").and_then(Value::as_str),
+        Some("subscribe" | "renew" | "unsubscribe")
+    ) && payload
+        .get("device_instance")
+        .and_then(Value::as_u64)
+        .is_some_and(|instance| instance <= 4_194_302)
+}
+
+const MAX_BACNET_COV_STATUS_POLLS_PER_CYCLE: usize = 16;
+
+pub(crate) struct PendingBacnetClientCovStatus {
+    request_id: u8,
+    operation: String,
+    key: crate::bacnet_client_cov::CovKey,
+    deadline: std::time::Instant,
+}
+
+fn bacnet_cov_status_error_is_retryable(error: &str) -> bool {
+    // A lost Host/Worker IPC response does not prove that the remote BACnet
+    // transaction failed. Keep its request ID and poll again until its bounded
+    // deadline; terminal protocol/identity errors still fail closed.
+    error == "bacnet_point_worker_command_failed"
+}
+
+/// Dispatch one bounded slice of Station-owned client COV work. Pending TSM
+/// transactions are polled once per Host cycle; no per-subscription sleep or
+/// long wait can stall the Supervisor owner loop.
+pub(crate) fn pump_bacnet_client_cov_for_session(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    runtime_client: &dyn StationRuntimeControlClient,
+    session: &crate::host_instance_table::ActiveRuntimeSession,
+    pending: &mut Vec<PendingBacnetClientCovStatus>,
+    restore_session_intent: bool,
+) -> Result<(usize, usize), &'static str> {
+    let Some((installation_id, project_id, station_id, driver_instance_id)) =
+        table.active_instance_scope(&session.worker_id)
+    else {
+        return Err("bacnet_cov_pump_active_scope_missing");
+    };
+    if station_id != session.station_id
+        || driver_instance_id != session.driver_instance_id
+        || table
+            .get(
+                &installation_id,
+                &project_id,
+                &station_id,
+                &driver_instance_id,
+            )
+            .and_then(|record| record.active_session.as_ref())
+            .is_none_or(|active| {
+                active.session_id != session.session_id
+                    || active.epoch != session.epoch
+                    || active.runtime_generation != session.runtime_generation
+            })
+    {
+        return Err("bacnet_cov_pump_session_mismatch");
+    }
+    let binding = supervisor
+        .runtime_binding(&session.worker_id)
+        .map_err(|_| "bacnet_cov_pump_binding_unavailable")?;
+    if binding.generation != session.runtime_generation
+        || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+    {
+        return Err("bacnet_cov_pump_binding_mismatch");
+    }
+
+    let now = runtime_client.monotonic_now_ms()?;
+    let commands = if restore_session_intent {
+        runtime_client.restart_bacnet_client_cov(&driver_instance_id, now, session.epoch)?
+    } else {
+        runtime_client.tick_bacnet_client_cov(&driver_instance_id, now, session.epoch)?
+    };
+    let configured_worker_timeout_ms = table
+        .get(
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+        )
+        .and_then(|record| record.prepared.spec.initial_config.as_ref())
+        .and_then(Value::as_object)
+        .and_then(|config| config.get("timeout_ms"))
+        .and_then(Value::as_u64)
+        .filter(|timeout| (100..=30_000).contains(timeout))
+        .ok_or("bacnet_cov_worker_timeout_missing")?;
+    let cov_timeout_ms =
+        configured_worker_timeout_ms.min(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS);
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS);
+    let mut dispatched = 0usize;
+    let mut failed = 0usize;
+    for command in commands {
+        if !bacnet_cov_command_matches_session(
+            &command,
+            &driver_instance_id,
+            session.runtime_generation,
+            session.epoch,
+        ) {
+            let _ = runtime_client.fail_bacnet_client_cov(
+                &driver_instance_id,
+                command.request_id,
+                "bacnet_cov_pump_command_fence_mismatch",
+                session.epoch,
+            );
+            failed += 1;
+            continue;
+        }
+        let operation = match command.operation {
+            crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
+            crate::bacnet_client_cov::CovOperation::Renew => "renew",
+            crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
+        };
+        let payload = bacnet_cov_command_payload(&command, cov_timeout_ms);
+        match run_bacnet_point_worker_command(
+            supervisor,
+            table,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+            "cov_subscription",
+            "cov_subscription_pending",
+            payload,
+            Some((
+                u64::from(command.key.object_type),
+                u64::from(command.key.object_instance),
+            )),
+        ) {
+            Ok(_) => {
+                dispatched += 1;
+                pending.push(PendingBacnetClientCovStatus {
+                    request_id: command.request_id,
+                    operation: operation.to_owned(),
+                    key: command.key.clone(),
+                    deadline,
+                });
+            }
+            Err(error) if bacnet_cov_status_error_is_retryable(error) => {
+                // The Worker may have accepted the subscription command even
+                // though its IPC response was lost. Preserve the Station
+                // correlation token and query status; never turn an ambiguous
+                // delivery into a terminal failure or resend the APDU.
+                pending.push(PendingBacnetClientCovStatus {
+                    request_id: command.request_id,
+                    operation: operation.to_owned(),
+                    key: command.key.clone(),
+                    deadline,
+                });
+            }
+            Err(error) => {
+                failed += 1;
+                let _ = runtime_client.fail_bacnet_client_cov(
+                    &driver_instance_id,
+                    command.request_id,
+                    error,
+                    session.epoch,
+                );
+            }
+        }
+    }
+
+    let mut remaining = Vec::with_capacity(pending.len());
+    let mut status_polls = 0usize;
+    for transaction in pending.drain(..) {
+        if transaction.deadline <= std::time::Instant::now() {
+            failed += 1;
+            let _ = runtime_client.fail_bacnet_client_cov(
+                &driver_instance_id,
+                transaction.request_id,
+                "bacnet_cov_transaction_timeout",
+                session.epoch,
+            );
+            continue;
+        }
+        // Bound per-cycle IPC so a Station with the full 255-subscription
+        // allowance cannot monopolize the Supervisor owner loop.
+        if status_polls >= MAX_BACNET_COV_STATUS_POLLS_PER_CYCLE {
+            remaining.push(transaction);
+            continue;
+        }
+        status_polls += 1;
+        match run_bacnet_point_worker_command(
+            supervisor,
+            table,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+            "cov_subscription_status",
+            "cov_subscription_status_result",
+            serde_json::json!({"request_id": u64::from(transaction.request_id)}),
+            None,
+        ) {
+            Ok(response) => {
+                let result = response.get("result");
+                let correlated = result
+                    .and_then(|value| value.get("request_id"))
+                    .and_then(Value::as_u64)
+                    == Some(u64::from(transaction.request_id));
+                if !correlated {
+                    failed += 1;
+                    let _ = runtime_client.fail_bacnet_client_cov(
+                        &driver_instance_id,
+                        transaction.request_id,
+                        "bacnet_cov_status_correlation_mismatch",
+                        session.epoch,
+                    );
+                    continue;
+                }
+                match result
+                    .and_then(|value| value.get("state"))
+                    .and_then(Value::as_str)
+                {
+                    Some("pending") => remaining.push(transaction),
+                    Some("acknowledged") => {
+                        if bacnet_cov_ack_identity_matches(
+                            result,
+                            &transaction.operation,
+                            &transaction.key,
+                        ) {
+                            if runtime_client
+                                .monotonic_now_ms()
+                                .and_then(|now| {
+                                    runtime_client.acknowledge_bacnet_client_cov(
+                                        &driver_instance_id,
+                                        transaction.request_id,
+                                        now,
+                                        session.epoch,
+                                    )
+                                })
+                                .is_err()
+                            {
+                                failed += 1;
+                                let _ = runtime_client.fail_bacnet_client_cov(
+                                    &driver_instance_id,
+                                    transaction.request_id,
+                                    "bacnet_cov_ack_commit_failed",
+                                    session.epoch,
+                                );
+                            }
+                        } else {
+                            failed += 1;
+                            let _ = runtime_client.fail_bacnet_client_cov(
+                                &driver_instance_id,
+                                transaction.request_id,
+                                "bacnet_cov_ack_identity_mismatch",
+                                session.epoch,
+                            );
+                        }
+                    }
+                    _ => {
+                        failed += 1;
+                        let reason = result
+                            .and_then(|value| value.get("code"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("bacnet_cov_worker_failed");
+                        let _ = runtime_client.fail_bacnet_client_cov(
+                            &driver_instance_id,
+                            transaction.request_id,
+                            reason,
+                            session.epoch,
+                        );
+                    }
+                }
+            }
+            Err(error) if bacnet_cov_status_error_is_retryable(error) => {
+                // The C Worker may have completed the APDU even if the status
+                // frame was lost. Retain the same Station request correlation
+                // and retry the read; never issue a duplicate subscription just
+                // because one status RPC failed transiently.
+                remaining.push(transaction);
+            }
+            Err(error) => {
+                failed += 1;
+                let _ = runtime_client.fail_bacnet_client_cov(
+                    &driver_instance_id,
+                    transaction.request_id,
+                    error,
+                    session.epoch,
+                );
+            }
+        }
+    }
+    *pending = remaining;
+    Ok((dispatched, failed))
+}
+
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2130,6 +6678,45 @@ fn run_bacnet_point_worker_command(
     } else {
         None
     };
+    let expected_write = if expected_kind == "write_result" {
+        Some((
+            worker_payload
+                .get("command_id")
+                .and_then(Value::as_str)
+                .ok_or("bacnet_write_command_id_missing")?
+                .to_owned(),
+            worker_payload
+                .get("reservation_sequence")
+                .and_then(Value::as_u64)
+                .filter(|sequence| *sequence > 0)
+                .ok_or("bacnet_write_reservation_sequence_missing")?,
+            worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_write_device_missing")?,
+            worker_payload
+                .get("property_id")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_write_property_missing")?,
+            worker_payload
+                .get("priority")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_write_priority_missing")?,
+            worker_payload
+                .get("value")
+                .and_then(|value| value.get("kind"))
+                .and_then(Value::as_str)
+                .ok_or("bacnet_write_value_kind_missing")?
+                .to_owned(),
+            worker_payload
+                .get("value")
+                .and_then(|value| value.get("value"))
+                .cloned()
+                .ok_or("bacnet_write_value_missing")?,
+        ))
+    } else {
+        None
+    };
     let expected_array_property = if expected_kind == "point_array_elements_result" {
         Some(
             worker_payload
@@ -2137,6 +6724,35 @@ fn run_bacnet_point_worker_command(
                 .and_then(Value::as_u64)
                 .ok_or("bacnet_array_property_missing")?,
         )
+    } else {
+        None
+    };
+    let expected_cov_request_id = if matches!(
+        expected_kind,
+        "cov_subscription_pending" | "cov_subscription_status_result"
+    ) {
+        Some(
+            worker_payload
+                .get("request_id")
+                .and_then(Value::as_u64)
+                .filter(|request_id| (1..=u64::from(u8::MAX)).contains(request_id))
+                .ok_or("bacnet_cov_request_id_missing")?,
+        )
+    } else {
+        None
+    };
+    let expected_cov_start = if expected_kind == "cov_subscription_pending" {
+        Some((
+            worker_payload
+                .get("operation")
+                .and_then(Value::as_str)
+                .ok_or("bacnet_cov_operation_missing")?
+                .to_owned(),
+            worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
+                .ok_or("bacnet_cov_device_missing")?,
+        ))
     } else {
         None
     };
@@ -2174,6 +6790,11 @@ fn run_bacnet_point_worker_command(
     let response = crate::ipc::IpcEnvelope::parse(&frame)
         .map_err(|_| "bacnet_point_worker_response_invalid")?;
     if response.kind != expected_kind {
+        if expected_kind.starts_with("cov_subscription")
+            && response.kind == "cov_subscription_error"
+        {
+            return Err("bacnet_cov_subscription_failed");
+        }
         if expected_kind == "poll_batch_result" && response.kind == "poll_batch_error" {
             let code = response.payload.get("code").and_then(Value::as_str);
             if matches!(
@@ -2200,29 +6821,111 @@ fn run_bacnet_point_worker_command(
     }
     let mut payload = response.payload;
     match expected_kind {
-        "read_result" => {
-            let (property_id, array_index, device_instance) =
-                expected_read.ok_or("bacnet_read_expectation_missing")?;
-            let (object_type, object_instance) =
-                expected_object.ok_or("bacnet_read_target_missing")?;
-            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
-                || payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
-                || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
+        "write_result" => {
+            let (
+                command_id,
+                reservation_sequence,
+                device_instance,
+                property_id,
+                priority,
+                value_kind,
+                requested_value,
+            ) = expected_write.ok_or("bacnet_write_expectation_missing")?;
+            let readback = payload.get("readback");
+            let priority_slot = payload.get("priority_slot");
+            let readback_valid = readback.is_some_and(|value| {
+                let actual_kind = value.get("value_type").and_then(Value::as_str);
+                let expected_kinds = match expected_object.map(|target| target.0) {
+                    Some(1 | 2) => &["real"][..],
+                    Some(4 | 5) => &["boolean"][..],
+                    Some(14 | 19) => &["enumerated", "unsigned"][..],
+                    _ => &[],
+                };
+                actual_kind.is_some_and(|kind| expected_kinds.contains(&kind))
+                    && value.get("value").is_some()
+            });
+            let priority_slot_valid = bacnet_priority_slot_matches(
+                value_kind.as_str(),
+                Some(&requested_value),
+                priority_slot,
+                expected_object.map(|target| target.0),
+            );
+            if payload.get("command_id").and_then(Value::as_str) != Some(command_id.as_str())
+                || payload.get("reservation_sequence").and_then(Value::as_u64)
+                    != Some(reservation_sequence)
+                || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+                || payload.get("object_type").and_then(Value::as_u64)
+                    != expected_object.map(|target| target.0)
+                || payload.get("object_instance").and_then(Value::as_u64)
+                    != expected_object.map(|target| target.1)
                 || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
-                || payload.get("array_index").and_then(Value::as_u64) != Some(array_index)
-                || payload
-                    .get("application_data_length")
-                    .and_then(Value::as_u64)
-                    .is_none_or(|length| length == 0 || length > 65_535)
-                || payload
-                    .get("typed_value")
-                    .is_none_or(|value| !value.is_object())
+                || payload.get("priority").and_then(Value::as_u64) != Some(priority)
+                || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
+                || !readback_valid
+                || !priority_slot_valid
                 || !matches!(
                     payload.get("telemetry_delivery").and_then(Value::as_str),
                     Some("ingress_admitted" | "disabled" | "unmapped")
                 )
             {
+                return Err("bacnet_write_result_invalid");
+            }
+        }
+        "read_result" => {
+            let (property_id, array_index, device_instance) =
+                expected_read.ok_or("bacnet_read_expectation_missing")?;
+            let (object_type, object_instance) =
+                expected_object.ok_or("bacnet_read_target_missing")?;
+            if !bacnet_read_result_matches(
+                &payload,
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
+            ) {
                 return Err("bacnet_read_result_invalid");
+            }
+        }
+        "cov_subscription_pending" => {
+            let request_id = expected_cov_request_id.ok_or("bacnet_cov_expectation_missing")?;
+            let (operation, device_instance) = expected_cov_start
+                .as_ref()
+                .ok_or("bacnet_cov_expectation_missing")?;
+            if payload.as_object().is_none_or(|fields| fields.len() != 5)
+                || payload.get("request_id").and_then(Value::as_u64) != Some(request_id)
+                || payload.get("operation").and_then(Value::as_str) != Some(operation.as_str())
+                || payload.get("device_instance").and_then(Value::as_u64) != Some(*device_instance)
+                || payload.get("state").and_then(Value::as_str) != Some("pending")
+                || payload
+                    .get("bacnet_invoke_id")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|invoke_id| !(1..=u64::from(u8::MAX)).contains(&invoke_id))
+            {
+                return Err("bacnet_cov_subscription_pending_invalid");
+            }
+        }
+        "cov_subscription_status_result" => {
+            let request_id = expected_cov_request_id.ok_or("bacnet_cov_expectation_missing")?;
+            let state = payload.get("state").and_then(Value::as_str);
+            if payload.get("request_id").and_then(Value::as_u64) != Some(request_id)
+                || payload
+                    .get("bacnet_invoke_id")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|invoke_id| !(1..=u64::from(u8::MAX)).contains(&invoke_id))
+                || !matches!(state, Some("pending" | "acknowledged" | "failed"))
+                || (state == Some("pending")
+                    && payload.as_object().is_none_or(|fields| fields.len() != 3))
+                || (state == Some("acknowledged")
+                    && (payload.as_object().is_none_or(|fields| fields.len() != 5)
+                        || !bacnet_cov_status_ack_payload_is_valid(&payload)))
+                || (state == Some("failed")
+                    && (payload
+                        .as_object()
+                        .is_none_or(|fields| !(4..=6).contains(&fields.len()))
+                        || payload.get("code").and_then(Value::as_str).is_none()))
+            {
+                return Err("bacnet_cov_subscription_status_invalid");
             }
         }
         "poll_batch_result" => {
@@ -2372,11 +7075,18 @@ fn run_bacnet_point_worker_command(
         "point_priority_array_result" => {
             let (object_type, object_instance) =
                 expected_object.ok_or("bacnet_priority_array_target_missing")?;
+            let supported = payload.get("supported").and_then(Value::as_bool);
+            let state = payload.get("state").and_then(Value::as_str);
+            let error_class = payload.get("error_class").and_then(Value::as_u64);
+            let error_code = payload.get("error_code").and_then(Value::as_u64);
+            let state_consistent =
+                bacnet_priority_array_state_is_valid(state, supported, error_class, error_code);
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
                 || payload.get("property_id").and_then(Value::as_u64) != Some(87)
-                || payload.get("supported").and_then(Value::as_bool).is_none()
-                || payload.get("strategy").and_then(Value::as_str) != Some("read_property_probe")
+                || !state_consistent
+                || error_class.is_none_or(|value| value > u8::MAX as u64)
+                || error_code.is_none_or(|value| value > u8::MAX as u64)
             {
                 return Err("bacnet_priority_array_result_invalid");
             }
@@ -2481,7 +7191,7 @@ fn run_bacnet_point_worker_command(
                                             }))
                                 })
                         });
-                        base_properties_valid && row.get("schedule_details").is_none()
+                        base_properties_valid
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
@@ -2538,10 +7248,18 @@ fn run_bacnet_point_worker_command(
                     .and_then(|value| value.get("exception_schedule"))
                     .filter(|value| value.get("status").and_then(Value::as_str) == Some("success"))
                     .and_then(|value| value.get("typed_value"));
-                let references_present = property_value(54).is_some();
-                let inferred = infer_bacnet_schedule_value_kind(
+                let reference_value = property_value(54);
+                let reference_asn_types = reference_value
+                    .map(bacnet_schedule_reference_property_asn_types)
+                    .unwrap_or_default();
+                // Niagara distinguishes an absent reference list from a present list
+                // whose entries have no PropertyInfo metadata. Keep that evidence
+                // even when every referenced (object, property) pair is unresolved.
+                let references_present = reference_value.is_some();
+                let inferred = infer_bacnet_schedule_value_kind_with_references(
                     property_value(174),
                     property_value(85),
+                    &reference_asn_types,
                     weekly,
                     exception,
                     references_present,
@@ -2561,6 +7279,9 @@ fn run_bacnet_point_worker_command(
                     BacnetScheduleTypeEvidence::PresentValue => "present_value",
                     BacnetScheduleTypeEvidence::WeeklySchedule => "weekly_schedule",
                     BacnetScheduleTypeEvidence::ExceptionSchedule => "exception_schedule",
+                    BacnetScheduleTypeEvidence::ReferencedObjectProperty => {
+                        "referenced_object_property"
+                    }
                     BacnetScheduleTypeEvidence::ReferenceList => "reference_list",
                     BacnetScheduleTypeEvidence::None => "none",
                 };
@@ -2600,8 +7321,17 @@ fn run_bacnet_point_worker_command(
             );
             let present_valid =
                 property_record_valid("present_value", 85, &["success", "read_error"]);
-            let weekly_valid =
-                property_record_valid("weekly_schedule", 123, &["success", "read_error"]);
+            let weekly_valid = payload.get("weekly_schedule").is_some_and(|detail| {
+                detail.get("property_id").and_then(Value::as_u64) == Some(123)
+                    && matches!(
+                        detail.get("status").and_then(Value::as_str),
+                        Some("success" | "read_error")
+                    )
+                    && (detail.get("status").and_then(Value::as_str) != Some("success")
+                        || detail.get("typed_value").is_some_and(|typed| {
+                            BacnetWeeklySchedule::from_worker_typed_value(typed).is_ok()
+                        }))
+            });
             let references_valid =
                 property_record_valid("reference_list", 54, &["success", "read_error"]);
             let exception_count = payload.get("exception_count").and_then(Value::as_u64);
@@ -2625,7 +7355,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetSpecialEvent::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
@@ -2674,7 +7406,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetCalendarEntry::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
@@ -2694,6 +7428,173 @@ fn run_bacnet_point_worker_command(
                 || !entries_valid
             {
                 return Err("bacnet_calendar_details_result_invalid");
+            }
+        }
+        "change_device_ids_result" => {
+            let current = worker_payload
+                .get("current_device_instances")
+                .and_then(Value::as_array);
+            let targets = worker_payload
+                .get("new_device_instances")
+                .and_then(Value::as_array);
+            let changed = payload.get("changed").and_then(Value::as_array);
+            let all_acknowledged = payload
+                .get("all_writes_acknowledged")
+                .and_then(Value::as_bool);
+            let rows_match =
+                current
+                    .zip(targets)
+                    .zip(changed)
+                    .is_some_and(|((current, targets), changed)| {
+                        current.len() == targets.len()
+                            && changed.len() <= current.len()
+                            && changed.iter().enumerate().all(|(index, row)| {
+                                row.as_object().is_some_and(|fields| fields.len() == 2)
+                                    && row.get("old_device_instance").and_then(Value::as_u64)
+                                        == current[index].as_u64()
+                                    && row.get("new_device_instance").and_then(Value::as_u64)
+                                        == targets[index].as_u64()
+                            })
+                    });
+            let all_readbacks_verified = payload
+                .get("all_readbacks_verified")
+                .and_then(Value::as_bool);
+            let complete = all_acknowledged == Some(true)
+                && all_readbacks_verified == Some(true)
+                && payload.as_object().is_some_and(|fields| {
+                    fields.len() == 3
+                        && fields.contains_key("changed")
+                        && fields.contains_key("all_writes_acknowledged")
+                        && fields.contains_key("all_readbacks_verified")
+                })
+                && changed
+                    .is_some_and(|rows| current.is_some_and(|sources| rows.len() == sources.len()));
+            let partial = all_acknowledged == Some(false)
+                && all_readbacks_verified != Some(true)
+                && payload.as_object().is_some_and(|fields| {
+                    fields.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "changed"
+                                | "all_writes_acknowledged"
+                                | "all_readbacks_verified"
+                                | "failed_index"
+                                | "reconciliation_required"
+                                | "failure_code"
+                                | "error_class"
+                                | "error_code"
+                                | "abort_or_reject_reason"
+                        )
+                    })
+                })
+                && payload
+                    .get("all_readbacks_verified")
+                    .is_none_or(Value::is_boolean)
+                && payload
+                    .get("reconciliation_required")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                && payload
+                    .get("failure_code")
+                    .and_then(Value::as_str)
+                    .is_some_and(|code| !code.is_empty())
+                && payload.get("failed_index").and_then(Value::as_u64)
+                    == changed.map(|rows| rows.len() as u64)
+                && current.zip(changed).is_some_and(|(current, changed)| {
+                    changed.len() < current.len()
+                        && payload
+                            .get("failed_index")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|index| index < current.len() as u64)
+                })
+                && ["error_class", "error_code", "abort_or_reject_reason"]
+                    .iter()
+                    .all(|key| payload.get(*key).is_none_or(Value::is_u64));
+            if !rows_match || !(complete || partial) {
+                return Err("bacnet_change_device_ids_result_invalid");
+            }
+        }
+        "time_synchronized" => {
+            let requested_mode = worker_payload.get("mode").and_then(Value::as_str);
+            let requested_scope = worker_payload.get("scope").and_then(Value::as_str);
+            if payload.as_object().is_none_or(|fields| fields.len() != 2)
+                || payload.get("mode").and_then(Value::as_str) != requested_mode
+                || payload.get("scope").and_then(Value::as_str) != requested_scope
+                || !matches!(requested_mode, Some("local" | "utc"))
+                || !matches!(
+                    requested_scope,
+                    Some("local_network_ports" | "global_broadcast")
+                )
+            {
+                return Err("bacnet_time_synchronization_result_invalid");
+            }
+        }
+        "who_has_result" => {
+            let results = payload.get("results").and_then(Value::as_array);
+            let truncated = payload.get("truncated").and_then(Value::as_bool);
+            let response_window_ms = payload.get("response_window_ms").and_then(Value::as_u64);
+            let valid_rows = results.is_some_and(|rows| {
+                rows.len() <= 128
+                    && rows.iter().all(|row| {
+                        row.get("device_instance")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|v| v <= 4_194_302)
+                            && row
+                                .get("object_type")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= 1023)
+                            && row
+                                .get("object_instance")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= 4_194_302)
+                            && row
+                                .get("object_name")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| !v.is_empty() && v.len() <= 255)
+                            && row
+                                .get("source_network")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= u16::MAX as u64)
+                            && row
+                                .get("source_mac_length")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= 7)
+                            && row
+                                .get("source_mac_hex")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| {
+                                    v.len() <= 14
+                                        && v.len() % 2 == 0
+                                        && v.bytes().all(|b| b.is_ascii_hexdigit())
+                                })
+                            && row
+                                .get("source_address_hex")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| {
+                                    v.len() <= 14
+                                        && v.len() % 2 == 0
+                                        && v.bytes().all(|b| b.is_ascii_hexdigit())
+                                })
+                            && row
+                                .get("source_address")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| {
+                                    !v.is_empty()
+                                        && v.len() <= 95
+                                        && v.bytes().all(|b| b.is_ascii_graphic())
+                                })
+                    })
+            });
+            let requested_response_window_ms = worker_payload
+                .get("response_window_ms")
+                .and_then(Value::as_u64);
+            if results.is_none()
+                || truncated.is_none()
+                || response_window_ms.is_none_or(|v| !(100..=30_000).contains(&v))
+                || response_window_ms != requested_response_window_ms
+                || !valid_rows
+            {
+                return Err("bacnet_who_has_result_invalid");
             }
         }
         "point_array_elements_result" => {
@@ -2770,8 +7671,19 @@ fn run_bacnet_point_worker_command(
 fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static str> {
     match driver_id {
         "modbus-tcp" | "modbus-rtu" => Some("modbus"),
-        "bacnet-ip" | "bacnet-mstp" => Some("bacnet"),
+        "bacnet-ip" => Some("bacnet"),
         _ => None,
+    }
+}
+
+fn stamp_discovery_observation_time(observations: &mut [Value], observed_at_unix_ms: u64) {
+    for observation in observations {
+        if let Some(fields) = observation.as_object_mut() {
+            fields.insert(
+                "observed_at_unix_ms".to_owned(),
+                Value::from(observed_at_unix_ms),
+            );
+        }
     }
 }
 
@@ -2848,6 +7760,49 @@ impl HostControlRequest {
             .ok_or(HostControlError::InvalidPayload)?;
 
         let operation = match operation {
+            "station_point_snapshot_page"
+                if (version == HOST_CONTROL_VERSION
+                    || version == HOST_CONTROL_MUTATION_VERSION)
+                    && payload.len() == 2
+                    && payload.contains_key("station_id")
+                    && payload.contains_key("point_ids") =>
+            {
+                let station_id = payload
+                    .get("station_id")
+                    .and_then(Value::as_str)
+                    .filter(|value| {
+                        !value.trim().is_empty()
+                            && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic())
+                    })
+                    .ok_or(HostControlError::InvalidPayload)?
+                    .to_owned();
+                let values = payload
+                    .get("point_ids")
+                    .and_then(Value::as_array)
+                    .filter(|values| !values.is_empty() && values.len() <= 4096)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let mut point_ids = Vec::with_capacity(values.len());
+                let mut unique = std::collections::BTreeSet::new();
+                for value in values {
+                    let point_id = value
+                        .as_str()
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 256
+                                && !value.bytes().any(|byte| byte.is_ascii_control())
+                        })
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    if !unique.insert(point_id) {
+                        return Err(HostControlError::InvalidPayload);
+                    }
+                    point_ids.push(point_id.to_owned());
+                }
+                HostControlOperation::StationPointSnapshotPage {
+                    station_id,
+                    point_ids,
+                }
+            }
             "ping" | "list_workers"
                 if payload.is_empty()
                     && (version == HOST_CONTROL_VERSION
@@ -3017,6 +7972,160 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "discover_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+
+            "who_has_bacnet_objects"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 5
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_who_has_probe(&probe)?;
+                HostControlOperation::WhoHasBacnetObjects {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    probe,
+                }
+            }
+            "who_has_bacnet_objects" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "who_has_bacnet_objects" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+
+            "time_synchronize_bacnet_device"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_time_sync_probe(&probe)?;
+                HostControlOperation::TimeSynchronizeBacnetDevice {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    probe,
+                }
+            }
+            "time_synchronize_bacnet_device" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "time_synchronize_bacnet_device" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+
+            "change_bacnet_device_ids"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_change_device_ids_probe(&probe)?;
+                HostControlOperation::ChangeBacnetDeviceIds {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    probe,
+                }
+            }
+            "change_bacnet_device_ids" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "change_bacnet_device_ids" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
 
@@ -3389,6 +8498,218 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
+            "bacnet_cov_subscription" if version == HOST_CONTROL_MUTATION_VERSION => {
+                if !(14..=17).contains(&payload.len())
+                    || ![
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "request_id",
+                        "operation",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "process_identifier",
+                        "confirmed",
+                        "lifetime_seconds",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key))
+                    || payload.keys().any(|key| {
+                        !matches!(
+                            key.as_str(),
+                            "installation_id"
+                                | "project_id"
+                                | "station_id"
+                                | "driver_instance_id"
+                                | "session_token"
+                                | "request_id"
+                                | "operation"
+                                | "device_instance"
+                                | "object_type"
+                                | "object_instance"
+                                | "process_identifier"
+                                | "property_id"
+                                | "array_index"
+                                | "cov_increment"
+                                | "confirmed"
+                                | "lifetime_seconds"
+                                | "timeout_ms"
+                        )
+                    })
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let request_id = number("request_id")?;
+                let operation = payload
+                    .get("operation")
+                    .and_then(Value::as_str)
+                    .filter(|value| matches!(*value, "subscribe" | "renew" | "unsubscribe"))
+                    .map(str::to_owned)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let process_identifier = number("process_identifier")?;
+                let confirmed = payload
+                    .get("confirmed")
+                    .and_then(Value::as_bool)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let lifetime_seconds = number("lifetime_seconds")?;
+                let timeout_ms = number("timeout_ms")?;
+                let property_id = payload
+                    .get("property_id")
+                    .map(|_| number("property_id"))
+                    .transpose()?;
+                let array_index = payload
+                    .get("array_index")
+                    .map(|_| number("array_index"))
+                    .transpose()?;
+                let cov_increment = payload
+                    .get("cov_increment")
+                    .map(|_| {
+                        let value = payload
+                            .get("cov_increment")
+                            .and_then(Value::as_f64)
+                            .ok_or(HostControlError::InvalidPayload)?;
+                        if !value.is_finite() || value < 0.0 || value > f64::from(f32::MAX) {
+                            return Err(HostControlError::InvalidPayload);
+                        }
+                        let real = value as f32;
+                        if value > 0.0 && real == 0.0 {
+                            return Err(HostControlError::InvalidPayload);
+                        }
+                        crate::bacnet_client_cov::CovIncrement::new(real)
+                            .map_err(|_| HostControlError::InvalidPayload)
+                    })
+                    .transpose()?;
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
+                )?;
+                if request_id == 0
+                    || request_id > u64::from(u8::MAX)
+                    || device_instance > 4_194_302
+                    || object_instance > 4_194_303
+                    || process_identifier > u64::from(u32::MAX)
+                    || lifetime_seconds > 86_400
+                    || timeout_ms > crate::bacnet_client_cov::REQUEST_TIMEOUT_MS
+                    || (operation == "unsubscribe" && lifetime_seconds != 0)
+                    || (operation == "renew" && lifetime_seconds == 0)
+                    || property_id.is_some_and(|value| value > 4_194_303)
+                    || array_index.is_some_and(|value| value > u64::from(u32::MAX))
+                    || (array_index.is_some() && property_id.is_none())
+                    || (cov_increment.is_some()
+                        && (property_id.is_none() || operation == "unsubscribe"))
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::BacnetCovSubscription {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    request_id,
+                    operation,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    process_identifier,
+                    property_id,
+                    array_index,
+                    cov_increment,
+                    confirmed,
+                    lifetime_seconds,
+                    timeout_ms,
+                }
+            }
+            "bacnet_cov_subscription_status"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "request_id",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key))
+                    && payload.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "installation_id"
+                                | "project_id"
+                                | "station_id"
+                                | "driver_instance_id"
+                                | "session_token"
+                                | "request_id"
+                        )
+                    }) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let request_id = payload
+                    .get("request_id")
+                    .and_then(Value::as_u64)
+                    .filter(|value| (1..=u64::from(u8::MAX)).contains(value))
+                    .ok_or(HostControlError::InvalidPayload)?;
+                HostControlOperation::BacnetCovSubscriptionStatus {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    request_id,
+                }
+            }
             "read_bacnet_point"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 10
@@ -3454,6 +8775,296 @@ impl HostControlRequest {
                     object_instance,
                     property_id,
                     array_index,
+                    timeout_ms,
+                }
+            }
+            "grant_bacnet_command_lease"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 8
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "point_ids",
+                        "allowed_priorities",
+                        "duration_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let point_values = payload
+                    .get("point_ids")
+                    .and_then(Value::as_array)
+                    .filter(|values| !values.is_empty() && values.len() <= 128)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let mut point_ids = Vec::with_capacity(point_values.len());
+                let mut unique = std::collections::BTreeSet::new();
+                for value in point_values {
+                    let point = value
+                        .as_str()
+                        .filter(|v| {
+                            !v.trim().is_empty()
+                                && v.len() <= 128
+                                && v.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .ok_or(HostControlError::InvalidPayload)?
+                        .to_owned();
+                    if !unique.insert(point.clone()) {
+                        return Err(HostControlError::InvalidPayload);
+                    }
+                    point_ids.push(point);
+                }
+                let priority_values = payload
+                    .get("allowed_priorities")
+                    .and_then(Value::as_array)
+                    .filter(|values| !values.is_empty() && values.len() <= 16)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let mut allowed_priorities = Vec::with_capacity(priority_values.len());
+                let mut priority_set = std::collections::BTreeSet::new();
+                for value in priority_values {
+                    let priority = value
+                        .as_u64()
+                        .and_then(|v| u8::try_from(v).ok())
+                        .filter(|v| (1..=16).contains(v))
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    if !priority_set.insert(priority) {
+                        return Err(HostControlError::InvalidPayload);
+                    }
+                    allowed_priorities.push(priority);
+                }
+                let duration_ms = payload
+                    .get("duration_ms")
+                    .and_then(Value::as_u64)
+                    .filter(|v| (1_000..=300_000).contains(v))
+                    .ok_or(HostControlError::InvalidPayload)?;
+                HostControlOperation::GrantBacnetCommandLease {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    point_ids,
+                    allowed_priorities,
+                    duration_ms,
+                }
+            }
+            "renew_bacnet_command_lease"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 8
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "lease_id",
+                        "point_id",
+                        "duration_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|v| {
+                            !v.trim().is_empty()
+                                && v.len() <= 128
+                                && v.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let duration_ms = payload
+                    .get("duration_ms")
+                    .and_then(Value::as_u64)
+                    .filter(|v| (1_000..=300_000).contains(v))
+                    .ok_or(HostControlError::InvalidPayload)?;
+                HostControlOperation::RenewBacnetCommandLease {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    lease_id: identifier("lease_id")?,
+                    point_id: identifier("point_id")?,
+                    duration_ms,
+                }
+            }
+            "revoke_bacnet_command_lease"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "session_token",
+                        "lease_id",
+                        "point_id",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|v| {
+                            !v.trim().is_empty()
+                                && v.len() <= 128
+                                && v.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::RevokeBacnetCommandLease {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    session_token,
+                    lease_id: identifier("lease_id")?,
+                    point_id: identifier("point_id")?,
+                }
+            }
+            "write_bacnet_point"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 14
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "point_id",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "property_id",
+                        "array_index",
+                        "priority",
+                        "value",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = number("device_instance")?;
+                let object_type = number("object_type")?;
+                let object_instance = number("object_instance")?;
+                let property_id = number("property_id")?;
+                let array_index = number("array_index")?;
+                let priority = number("priority")?;
+                let timeout_ms = number("timeout_ms")?;
+                let value = payload
+                    .get("value")
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let kind = value.get("kind").and_then(Value::as_str);
+                let typed_value = value.get("value").ok_or(HostControlError::InvalidPayload)?;
+                let valid_value = (kind == Some("null")
+                    && typed_value.is_null()
+                    && matches!(object_type, 1 | 2 | 4 | 5 | 14 | 19))
+                    || match object_type {
+                        1 | 2 => {
+                            kind == Some("real") && typed_value.as_f64().is_some_and(f64::is_finite)
+                        }
+                        4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
+                        14 | 19 => {
+                            // Niagara's MultiStateOutput/MultiStateValue
+                            // Present_Value is a 1-based state ordinal. The C
+                            // Worker also validates it against Number_Of_States.
+                            kind == Some("enumerated")
+                                && typed_value.as_u64().is_some_and(|number| number >= 1)
+                        }
+                        _ => false,
+                    };
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
+                )?;
+                if device_instance > 4_194_302
+                    || object_instance > 4_194_302
+                    || property_id != 85
+                    || array_index != u64::from(u32::MAX)
+                    || !(1..=16).contains(&priority)
+                    || !valid_value
+                    || value.as_object().is_none_or(|fields| fields.len() != 2)
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                HostControlOperation::WriteBacnetPoint {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    point_id: identifier("point_id")?,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    property_id,
+                    array_index,
+                    priority,
+                    value,
                     timeout_ms,
                 }
             }
@@ -3868,6 +9479,12 @@ impl HostControlRequest {
             "start_worker" | "stop_worker" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
+            // Known BACnet mutations with malformed or forged payloads are
+            // invalid requests, not unknown operations. Do not permit a caller
+            // to substitute principal_id for the required session_token.
+            "write_bacnet_point" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
             "ping" | "list_workers" | "worker_status" => {
                 return Err(HostControlError::InvalidPayload)
             }
@@ -3885,6 +9502,453 @@ impl HostControlRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cov_status_requires_matching_station_request_id() {
+        let result = serde_json::json!({"request_id": 17, "state": "pending"});
+        assert!(bacnet_cov_status_request_matches(&result, 17));
+        assert!(!bacnet_cov_status_request_matches(&result, 18));
+        assert!(!bacnet_cov_status_request_matches(
+            &serde_json::json!({"request_id": "17", "state": "pending"}),
+            17,
+        ));
+    }
+
+    #[test]
+    fn cov_status_ipc_transport_failure_is_retried_without_failing_intent() {
+        assert!(bacnet_cov_status_error_is_retryable(
+            "bacnet_point_worker_command_failed"
+        ));
+        assert!(!bacnet_cov_status_error_is_retryable(
+            "bacnet_cov_subscription_status_invalid"
+        ));
+        assert!(!bacnet_cov_status_error_is_retryable(
+            "bacnet_cov_status_correlation_mismatch"
+        ));
+    }
+
+    #[test]
+    fn cov_ack_payload_rejects_unknown_operations_and_reserved_device_instances() {
+        assert!(bacnet_cov_status_ack_payload_is_valid(&serde_json::json!({
+            "operation": "subscribe",
+            "device_instance": 4_194_302
+        })));
+        for operation in ["read", "write", "cancel"] {
+            assert!(!bacnet_cov_status_ack_payload_is_valid(
+                &serde_json::json!({
+                    "operation": operation,
+                    "device_instance": 123
+                })
+            ));
+        }
+        assert!(!bacnet_cov_status_ack_payload_is_valid(
+            &serde_json::json!({
+                "operation": "subscribe",
+                "device_instance": 4_194_303
+            })
+        ));
+        assert!(!bacnet_cov_status_ack_payload_is_valid(
+            &serde_json::json!({
+                "operation": "subscribe",
+                "device_instance": "123"
+            })
+        ));
+    }
+
+    #[test]
+    fn cov_ack_requires_matching_full_monitored_object_identity() {
+        let key = crate::bacnet_client_cov::CovKey {
+            driver_instance_id: "driver-1".into(),
+            device_instance: 4001,
+            object_type: 0,
+            object_instance: 7,
+            process_identifier: 3,
+            property_identifier: Some(85),
+            array_index: Some(2),
+        };
+        let result = serde_json::json!({
+            "request_id": 17,
+            "state": "acknowledged",
+            "operation": "subscribe",
+            "device_instance": 4001,
+            "object_type": 0,
+            "object_instance": 7,
+            "process_identifier": 3,
+            "property_subscription": true,
+            "property_identifier": 85,
+            "array_index": 2
+        });
+        assert!(bacnet_cov_ack_identity_matches(
+            Some(&result),
+            "subscribe",
+            &key
+        ));
+        assert!(!bacnet_cov_ack_identity_matches(
+            Some(&result),
+            "renew",
+            &key
+        ));
+        let mut wrong_object = result.clone();
+        wrong_object["object_instance"] = serde_json::json!(8);
+        assert!(!bacnet_cov_ack_identity_matches(
+            Some(&wrong_object),
+            "subscribe",
+            &key
+        ));
+        let mut wrong_process = result.clone();
+        wrong_process["process_identifier"] = serde_json::json!(4);
+        assert!(!bacnet_cov_ack_identity_matches(
+            Some(&wrong_process),
+            "subscribe",
+            &key
+        ));
+        let mut wrong_property = result.clone();
+        wrong_property["property_identifier"] = serde_json::json!(111);
+        assert!(!bacnet_cov_ack_identity_matches(
+            Some(&wrong_property),
+            "subscribe",
+            &key
+        ));
+        let mut wrong_index = result.clone();
+        wrong_index["array_index"] = serde_json::json!(3);
+        assert!(!bacnet_cov_ack_identity_matches(
+            Some(&wrong_index),
+            "subscribe",
+            &key
+        ));
+        assert!(!bacnet_cov_ack_identity_matches(None, "subscribe", &key));
+    }
+
+    #[test]
+    fn bacnet_priority_array_absence_requires_exact_unknown_property_error() {
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("present"),
+            Some(true),
+            Some(0),
+            Some(0),
+        ));
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("absent"),
+            Some(false),
+            Some(2),
+            Some(32),
+        ));
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("unknown"),
+            Some(false),
+            Some(2),
+            Some(31),
+        ));
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("unknown"),
+            Some(false),
+            Some(0),
+            Some(0),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("absent"),
+            Some(false),
+            Some(2),
+            Some(31),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("absent"),
+            Some(false),
+            Some(1),
+            Some(32),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("absent"),
+            Some(false),
+            None,
+            None,
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("unknown"),
+            Some(false),
+            Some(2),
+            Some(32),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("present"),
+            Some(false),
+            Some(0),
+            Some(0),
+        ));
+    }
+
+    #[test]
+    fn quarantined_stop_retry_skips_only_already_removed_endpoint() {
+        let quarantined = crate::host_instance_table::HostInstanceState::Quarantined;
+        let active = crate::host_instance_table::HostInstanceState::Active;
+        assert!(stop_can_skip_endpoint_fence(&quarantined, false, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, true, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, false, true));
+        assert!(!stop_can_skip_endpoint_fence(&active, false, false));
+    }
+
+    #[test]
+    fn final_bacnet_admission_rejects_latest_station_contract_changes_before_dispatch() {
+        let request = CommandRequest {
+            command_id: "cmd-final".into(),
+            principal_id: "operator-1".into(),
+            station_id: "station-1".into(),
+            point_id: "ahu.fan.enable".into(),
+            operation: CommandOperation::Write,
+            generation: 7,
+            fencing_epoch: 3,
+            value: CommandValue::Boolean(true),
+            deadline_ns: 900,
+        };
+        let lease = AccessLease {
+            lease_id: "lease-final".into(),
+            principal_id: "operator-1".into(),
+            station_id: "station-1".into(),
+            point_scope: ["ahu.fan.enable".into()].into_iter().collect(),
+            operations: [CommandOperation::Write].into_iter().collect(),
+            allowed_bacnet_priorities: (1..=16).collect(),
+            expires_at_ns: 1_000,
+            revoked: false,
+        };
+        let arbitration = ArbitrationSnapshot {
+            active_generation: 7,
+            active_fencing_epoch: 3,
+            owner: Some(crate::command_admission::CommandOwner {
+                command_id: "cmd-final".into(),
+                principal_id: "operator-1".into(),
+                priority: CommandPriority::Operator,
+            }),
+        };
+        let good = PointContract {
+            data_type: crate::command_admission::PointDataType::Boolean,
+            writable: true,
+            quality_good: true,
+            fresh: true,
+            interlocks_permissive: true,
+            minimum: None,
+            maximum: None,
+        };
+        assert!(admit_final_bacnet_point_command(
+            &request,
+            &lease,
+            &arbitration,
+            &good,
+            CommandPriority::Operator,
+            16,
+            100,
+            false
+        )
+        .is_ok());
+
+        let mut changed = good;
+        changed.quality_good = false;
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                false
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::PointQualityNotGood
+        );
+
+        changed = good;
+        changed.fresh = false;
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                false
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::PointStale
+        );
+
+        changed = good;
+        changed.interlocks_permissive = false;
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                false
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::InterlockNotPermissive
+        );
+        assert_eq!(
+            admit_final_bacnet_point_command(
+                &request,
+                &lease,
+                &arbitration,
+                &changed,
+                CommandPriority::Operator,
+                16,
+                100,
+                true
+            )
+            .unwrap_err()
+            .reason,
+            crate::command_admission::AdmissionDenial::InterlockNotPermissive
+        );
+    }
+
+    #[test]
+    fn priority_array_recovery_requires_one_exact_worker_and_runtime_generation() {
+        let readback = BacnetPriorityReadback {
+            generation: 44,
+            typed_value: serde_json::json!({"value_type":"null","value":null}),
+            worker_id: "bacnet-worker-a".into(),
+            sequence: 12,
+            observed_at_ns: 900,
+        };
+        assert!(
+            validate_bacnet_priority_readback_identity(&readback, "bacnet-worker-a", 44).is_ok()
+        );
+        assert_eq!(
+            validate_bacnet_priority_readback_identity(&readback, "bacnet-worker-b", 44),
+            Err("bacnet_priority_recovery_readback_worker_mismatch")
+        );
+        assert_eq!(
+            validate_bacnet_priority_readback_identity(&readback, "bacnet-worker-a", 45),
+            Err("bacnet_priority_worker_generation_changed")
+        );
+    }
+
+    #[test]
+    fn driver_instance_stop_is_restricted_to_bacnet_protocols() {
+        assert!(is_bacnet_driver_id("bacnet-ip"));
+        assert!(!is_bacnet_driver_id("bacnet-mstp"));
+        assert!(!is_bacnet_driver_id("modbus-tcp"));
+        assert!(!is_bacnet_driver_id("modbus-rtu"));
+        assert!(!is_bacnet_driver_id("knxnet-ip"));
+        assert!(!is_bacnet_driver_id("unknown"));
+    }
+
+    #[test]
+    fn niagara_poll_requires_every_point_to_reach_station_telemetry_ingress() {
+        let admitted = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "ingress_admitted"},
+                {"status": "success", "telemetry_delivery": "ingress_admitted"}
+            ]
+        });
+        assert!(bacnet_poll_batch_all_points_delivered(&admitted, 2));
+
+        let disabled = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "disabled"}
+            ]
+        });
+        assert!(!bacnet_poll_batch_all_points_delivered(&disabled, 1));
+
+        let unmapped = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "unmapped"}
+            ]
+        });
+        assert!(!bacnet_poll_batch_all_points_delivered(&unmapped, 1));
+
+        let partial = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "ingress_admitted"},
+                {"status": "read_error", "telemetry_delivery": "unmapped"}
+            ]
+        });
+        assert!(!bacnet_poll_batch_all_points_delivered(&partial, 2));
+        assert!(!bacnet_poll_batch_all_points_delivered(&admitted, 1));
+
+        assert_eq!(
+            bacnet_poll_batch_failure(&partial, 2),
+            Some("bacnet_poll_point_read_failed")
+        );
+        assert_eq!(
+            bacnet_poll_batch_failure(&disabled, 1),
+            Some("bacnet_poll_telemetry_ingress_not_admitted")
+        );
+        assert_eq!(
+            bacnet_poll_batch_failure(
+                &serde_json::json!({"batch_error": {"code": "BACNET_TIMEOUT"}}),
+                1
+            ),
+            Some("bacnet_poll_worker_batch_failed")
+        );
+        assert_eq!(bacnet_poll_batch_failure(&admitted, 2), None);
+
+        let point_failures = serde_json::json!({
+            "items": [
+                {"point_id":"ahu.sat","status":"read_error","telemetry_delivery":"unmapped"},
+                {"point_id":"ahu.rat","status":"success","telemetry_delivery":"ingress_admitted"},
+                {"point_id":"ahu.dat","status":"decode_error","telemetry_delivery":"unmapped"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_failed_point_ids(
+                &point_failures,
+                &["ahu.sat".into(), "ahu.rat".into(), "ahu.dat".into()]
+            )
+            .unwrap(),
+            (vec!["ahu.sat".to_owned()], vec!["ahu.dat".to_owned()])
+        );
+        let telemetry_failure = serde_json::json!({
+            "items": [
+                {"point_id":"ahu.sat","status":"telemetry_error","telemetry_delivery":"disabled"}
+            ]
+        });
+        assert!(
+            bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()]).unwrap()
+                == (Vec::<String>::new(), Vec::<String>::new())
+        );
+        let one_point = &["ahu.sat".to_owned(), "ahu.rat".to_owned()];
+        let success_row = |point_id| {
+            serde_json::json!({
+                "point_id": point_id,
+                "status": "success",
+                "telemetry_delivery": "ingress_admitted"
+            })
+        };
+        for malformed in [
+            serde_json::json!({"items":[success_row("ahu.sat"), success_row("ahu.sat")]}),
+            serde_json::json!({"items":[success_row("ahu.sat"), success_row("foreign")]}),
+            serde_json::json!({"items":[success_row("ahu.sat")]}),
+        ] {
+            assert_eq!(
+                bacnet_poll_failed_point_ids(&malformed, one_point),
+                Err("bacnet_poll_worker_batch_failed")
+            );
+        }
+        assert_eq!(
+            bacnet_poll_failed_point_ids(
+                &serde_json::json!({"items":[success_row("ahu.sat"), success_row("ahu.rat")]}),
+                one_point
+            ),
+            Ok((Vec::new(), Vec::new()))
+        );
+        assert_eq!(
+            bacnet_poll_failed_point_ids(
+                &serde_json::json!({"items":[{"point_id":"foreign","status":"read_error"}]}),
+                &["ahu.sat".into()]
+            ),
+            Err("bacnet_poll_worker_batch_failed")
+        );
+    }
 
     fn envelope(operation: &str, payload: Value) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
@@ -4388,6 +10452,110 @@ mod tests {
             Err(HostControlError::InvalidPayload)
         );
 
+        let write_point = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-point-write-01",
+            "operation": "write_bacnet_point",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "point_id": "plant.ao-1000",
+                "device_instance": 123,
+                "object_type": 1,
+                "object_instance": 1000,
+                "property_id": 85,
+                "array_index": u32::MAX,
+                "priority": 16,
+                "value": { "kind": "real", "value": 27.5 },
+                "timeout_ms": 10000
+            }
+        });
+        let mut forged_principal = write_point.clone();
+        forged_principal["payload"]
+            .as_object_mut()
+            .unwrap()
+            .remove("session_token");
+        forged_principal["payload"]["principal_id"] = Value::from("operator-1");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&forged_principal).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut malformed_session = write_point.clone();
+        malformed_session["payload"]["session_token"] = Value::from("not-a-session-token");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&malformed_session).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&write_point).unwrap())
+            .expect("bounded BACnet WriteProperty request");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::WriteBacnetPoint {
+                device_instance: 123,
+                object_type: 1,
+                object_instance: 1000,
+                property_id: 85,
+                array_index,
+                priority: 16,
+                timeout_ms: 10000,
+                ..
+            } if array_index == u64::from(u32::MAX)
+        ));
+        for priority in [1, 8, 16] {
+            let mut valid_priority = write_point.clone();
+            valid_priority["payload"]["priority"] = Value::from(priority);
+            assert!(
+                HostControlRequest::parse(&serde_json::to_vec(&valid_priority).unwrap()).is_ok()
+            );
+        }
+        let mut relinquish = write_point.clone();
+        relinquish["payload"]["value"]["kind"] = Value::String("null".into());
+        relinquish["payload"]["value"]["value"] = Value::Null;
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&relinquish).unwrap()).is_ok());
+        let mut zero_multistate = write_point.clone();
+        zero_multistate["payload"]["object_type"] = Value::from(14);
+        zero_multistate["payload"]["value"] =
+            serde_json::json!({ "kind": "enumerated", "value": 0 });
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&zero_multistate).unwrap()),
+            Err(HostControlError::InvalidPayload),
+            "Niagara MultiState Present_Value is a 1-based state ordinal"
+        );
+        let mut invalid_relinquish = relinquish.clone();
+        invalid_relinquish["payload"]["object_type"] = Value::from(0);
+        assert!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_relinquish).unwrap()).is_err()
+        );
+        let mut out_of_range_priority = write_point.clone();
+        out_of_range_priority["payload"]["priority"] = Value::from(17);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&out_of_range_priority).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut invalid_write = write_point.clone();
+        invalid_write["payload"]["priority"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_write).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut input_write = write_point.clone();
+        input_write["payload"]["object_type"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&input_write).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut mismatched_value = write_point;
+        mismatched_value["payload"]["value"] =
+            serde_json::json!({ "kind": "boolean", "value": true });
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&mismatched_value).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         let poll_batch = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
             "version": HOST_CONTROL_MUTATION_VERSION,
@@ -4613,6 +10781,140 @@ mod tests {
     }
 
     #[test]
+    fn v2_bacnet_who_has_accepts_only_one_selector_and_bounded_response_window() {
+        let valid = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "who-has-01",
+            "operation": "who_has_bacnet_objects",
+            "payload": {
+                "installation_id": "install-1", "project_id": "project-1",
+                "station_id": "station-1", "driver_instance_id": "bacnet-main",
+                "probe": {
+                    "object_identifier": {"object_type": 0, "object_instance": 1},
+                    "low_device_instance": 1, "high_device_instance": 1000,
+                    "response_window_ms": 5000
+                }
+            }
+        });
+        assert!(matches!(
+            HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap())
+                .unwrap()
+                .operation,
+            HostControlOperation::WhoHasBacnetObjects { .. }
+        ));
+        let mut both = valid.clone();
+        both["payload"]["probe"]["object_name"] = Value::String("AHU".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&both).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut too_long = valid.clone();
+        too_long["payload"]["probe"]["response_window_ms"] = Value::from(30_001u64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&too_long).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut extra = valid;
+        extra["payload"]["probe"]["object_identifier"]["extra"] = Value::Bool(true);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&extra).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn v2_bacnet_time_synchronization_requires_explicit_mode_and_scope() {
+        let valid = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-time-sync-01",
+            "operation": "time_synchronize_bacnet_device",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-main",
+                "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "probe": { "mode": "utc", "scope": "global_broadcast" }
+            }
+        });
+        assert!(matches!(
+            HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap())
+                .unwrap()
+                .operation,
+            HostControlOperation::TimeSynchronizeBacnetDevice { .. }
+        ));
+        let change_ids = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "change-device-id-01",
+            "operation": "change_bacnet_device_ids",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-main",
+                "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "probe": {
+                    "current_device_instances": [10, 11],
+                    "new_device_instances": [20, 21],
+                    "timeout_ms": 5000
+                }
+            }
+        });
+        assert!(matches!(
+            HostControlRequest::parse(&serde_json::to_vec(&change_ids).unwrap())
+                .unwrap()
+                .operation,
+            HostControlOperation::ChangeBacnetDeviceIds { .. }
+        ));
+        for invalid_probe in [
+            serde_json::json!({"current_device_instances":[10],"new_device_instances":[10],"timeout_ms":5000}),
+            serde_json::json!({"current_device_instances":[10,11],"new_device_instances":[20],"timeout_ms":5000}),
+            serde_json::json!({"current_device_instances":[10,11],"new_device_instances":[20,20],"timeout_ms":5000}),
+            serde_json::json!({"current_device_instances":[10],"new_device_instances":[20],"timeout_ms":4000}),
+        ] {
+            let mut invalid = change_ids.clone();
+            invalid["payload"]["probe"] = invalid_probe;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload)
+            );
+        }
+
+        let mut missing_session = valid.clone();
+        missing_session["payload"]
+            .as_object_mut()
+            .unwrap()
+            .remove("session_token");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&missing_session).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut malformed_session = valid.clone();
+        malformed_session["payload"]["session_token"] = Value::String("not-a-session".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&malformed_session).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        for invalid_probe in [
+            serde_json::json!({ "mode": "utc" }),
+            serde_json::json!({ "mode": "local", "scope": "all_networks" }),
+            serde_json::json!({ "mode": "local", "scope": "local_network_ports", "automatic": true }),
+            serde_json::json!({ "mode": "ntp", "scope": "global_broadcast" }),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["payload"]["probe"] = invalid_probe;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload)
+            );
+        }
+    }
+
+    #[test]
     fn v2_bacnet_discovery_accepts_only_bounded_instance_range_probe() {
         let valid = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -4665,6 +10967,48 @@ mod tests {
                 "worker_status",
                 serde_json::json!({"worker_id":"w1","pid":123})
             )),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn station_point_snapshot_page_is_bounded_and_rejects_duplicate_ids() {
+        let valid = envelope(
+            "station_point_snapshot_page",
+            serde_json::json!({
+                "station_id": "station-a",
+                "point_ids": ["ahu.sat", "ahu.rat"]
+            }),
+        );
+        assert_eq!(
+            HostControlRequest::parse(&valid).unwrap().operation,
+            HostControlOperation::StationPointSnapshotPage {
+                station_id: "station-a".to_owned(),
+                point_ids: vec!["ahu.sat".to_owned(), "ahu.rat".to_owned()],
+            }
+        );
+
+        let duplicate = envelope(
+            "station_point_snapshot_page",
+            serde_json::json!({
+                "station_id": "station-a",
+                "point_ids": ["ahu.sat", "ahu.sat"]
+            }),
+        );
+        assert_eq!(
+            HostControlRequest::parse(&duplicate),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let oversized = envelope(
+            "station_point_snapshot_page",
+            serde_json::json!({
+                "station_id": "station-a",
+                "point_ids": (0..=4096).map(|index| format!("point.{index}")).collect::<Vec<_>>()
+            }),
+        );
+        assert_eq!(
+            HostControlRequest::parse(&oversized),
             Err(HostControlError::InvalidPayload)
         );
     }
@@ -4749,10 +11093,48 @@ impl HostControlRequest {
         let request_id = self.request_id;
         let version = self.version;
         let result: Result<Value, &'static str> = match self.operation {
+            HostControlOperation::StationPointSnapshotPage { station_id, point_ids } => {
+                match provisioning_deps {
+                    Some(deps) => match deps.runtime_client.point_snapshot_page(point_ids) {
+                        Ok(snapshot) if snapshot.station_id == station_id => {
+                            let runtime_state = match snapshot.runtime_state {
+                                crate::station_runtime::StationRuntimeState::Prepared => "prepared",
+                                crate::station_runtime::StationRuntimeState::Running => "running",
+                                crate::station_runtime::StationRuntimeState::Stopped => "stopped",
+                                crate::station_runtime::StationRuntimeState::Faulted => "faulted",
+                            };
+                            let deployment_identity = snapshot.deployment_identity.as_ref().map(|identity| {
+                                serde_json::json!({
+                                    "installation_id": identity.installation_id(),
+                                    "project_id": identity.project_id(),
+                                    "station_id": identity.station_id(),
+                                    "generation": identity.generation(),
+                                })
+                            });
+                            let points = snapshot.points.into_iter().map(|point| {
+                                serde_json::json!({
+                                    "point_id": point.point_id,
+                                    "value": point.value,
+                                })
+                            }).collect::<Vec<_>>();
+                            Ok(serde_json::json!({
+                                "station_id": snapshot.station_id,
+                                "generation": snapshot.generation,
+                                "runtime_state": runtime_state,
+                                "deployment_identity": deployment_identity,
+                                "points": points,
+                            }))
+                        }
+                        Ok(_) => Err("station_runtime_identity_mismatch"),
+                        Err(_) => Err("station_runtime_point_snapshot_failed"),
+                    },
+                    None => Err("station_runtime_control_unavailable"),
+                }
+            }
             HostControlOperation::Ping => Ok(serde_json::json!({
                 "service": HOST_CONTROL_CONTRACT,
                 "api_version": version,
-                "driver_instance_provisioning_configured": provisioning_deps.is_some()
+                "driver_instance_provisioning_configured": provisioning_deps.is_some(),
             })),
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
@@ -4849,6 +11231,57 @@ impl HostControlRequest {
                     Err(_) => Err("supervisor_error"),
                 }
             }
+            HostControlOperation::WhoHasBacnetObjects {
+                installation_id, project_id, station_id, driver_instance_id, probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "who_has", "who_has_result",
+                        probe, None,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::TimeSynchronizeBacnetDevice {
+                installation_id, project_id, station_id, driver_instance_id,
+                session_token, probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    run_bacnet_time_synchronize(
+                        supervisor, table, deps, &request_id, &installation_id,
+                        &project_id, &station_id, &driver_instance_id,
+                        &session_token, probe,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ChangeBacnetDeviceIds {
+                installation_id, project_id, station_id, driver_instance_id,
+                session_token, probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    run_bacnet_change_device_ids(
+                        supervisor, table, deps, &request_id, &installation_id,
+                        &project_id, &station_id, &driver_instance_id,
+                        &session_token, probe,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
             HostControlOperation::DiscoverDriverInstance {
                 installation_id,
                 project_id,
@@ -4913,11 +11346,28 @@ impl HostControlRequest {
                                                                 });
                                                                 if valid {
                                                                     match stamp_discovery_observation_origin(observations, device_origin) {
-                                                                        Ok(trusted_observations) => Ok(serde_json::json!({
-                                                                            "worker_id": worker_id,
-                                                                            "runtime_generation": binding.generation,
-                                                                            "observations": trusted_observations
-                                                                        })),
+                                                                        Ok(mut trusted_observations) => {
+                                                                            let observed_at_unix_ms = SystemTime::now()
+                                                                                .duration_since(UNIX_EPOCH)
+                                                                                .ok()
+                                                                                .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                                                                                .filter(|value| *value > 0)
+                                                                                .ok_or("discovery_observation_clock_unavailable");
+                                                                            match observed_at_unix_ms {
+                                                                                Ok(observed_at_unix_ms) => {
+                                                                                    stamp_discovery_observation_time(
+                                                                                        &mut trusted_observations,
+                                                                                        observed_at_unix_ms,
+                                                                                    );
+                                                                                    Ok(serde_json::json!({
+                                                                                        "worker_id": worker_id,
+                                                                                        "runtime_generation": binding.generation,
+                                                                                        "observations": trusted_observations
+                                                                                    }))
+                                                                                }
+                                                                                Err(error) => Err(error),
+                                                                            }
+                                                                        },
                                                                         Err(error) => Err(error),
                                                                     }
                                                                 } else {
@@ -5136,6 +11586,373 @@ impl HostControlRequest {
                     Err("durable_instance_state_unavailable")
                 }
             }
+            HostControlOperation::BacnetCovSubscription {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                session_token,
+                request_id,
+                operation,
+                device_instance,
+                object_type,
+                object_instance,
+                process_identifier,
+                property_id,
+                array_index,
+                cov_increment,
+                confirmed,
+                lifetime_seconds,
+                timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    let auth_result = (|| -> Result<String, &'static str> {
+                        let now_unix = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| "operator_session_clock_unavailable")?
+                            .as_secs();
+                        let principal_id = deps
+                            .operator_identity_store
+                            .validate_session_read_only(&session_token, now_unix)
+                            .map_err(|_| "operator_session_validation_failed")?
+                            .ok_or("operator_session_invalid_or_expired")?;
+                        let principal = deps
+                            .operator_identity_store
+                            .principal_for_user(&principal_id)
+                            .map_err(|_| "operator_identity_unavailable")?;
+                        principal
+                            .require(
+                                "bacnet.cov.manage",
+                                Scope::Station,
+                                Some(&installation_id),
+                                Some(&project_id),
+                                Some(&station_id),
+                            )
+                            .map_err(|_| "operator_bacnet_cov_scope_denied")?;
+                        Ok(principal_id)
+                    })();
+                    match auth_result {
+                        Err(error) => Err(error),
+                        Ok(principal_id) => (|| -> Result<Value, &'static str> {
+                            let driver = table
+                                .get(
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                )
+                                .ok_or("driver_instance_not_registered")?;
+                            if driver.prepared.spec.expected_identity.driver_id != "bacnet-ip" {
+                                return Err("bacnet_cov_requires_bacnet_ip");
+                            }
+                            let cov_operation = match operation.as_str() {
+                                "subscribe" => crate::bacnet_client_cov::CovOperation::Subscribe,
+                                "unsubscribe" => crate::bacnet_client_cov::CovOperation::Unsubscribe,
+                                "renew" => crate::bacnet_client_cov::CovOperation::Renew,
+                                _ => return Err("bacnet_cov_operation_unsupported"),
+                            };
+                            let audit = |phase: &str, outcome: &str| -> Result<(), &'static str> {
+                                let now = SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .map_err(|_| "audit_clock_unavailable")?;
+                                let seed = format!(
+                                    "{request_id}:bacnet-cov:{phase}:{principal_id}:{}",
+                                    now.as_nanos()
+                                );
+                                let digest = Sha256::digest(seed.as_bytes());
+                                let event_id = format!(
+                                    "bacnet-cov-{}",
+                                    digest
+                                        .iter()
+                                        .map(|byte| format!("{byte:02x}"))
+                                        .collect::<String>()
+                                );
+                                deps.audit_chain
+                                    .append(AuditEvent {
+                                        event_id,
+                                        occurred_at: format!("unix-seconds:{}", now.as_secs()),
+                                        actor_id: principal_id.clone(),
+                                        action: "bacnet.client_cov.subscription".to_owned(),
+                                        resource_type: "bacnet_device_manager".to_owned(),
+                                        resource_id: driver_instance_id.clone(),
+                                        outcome: outcome.to_owned(),
+                                        details: serde_json::json!({
+                                            "installation_id": installation_id,
+                                            "project_id": project_id,
+                                            "station_id": station_id,
+                                            "device_instance": device_instance,
+                                            "object_type": object_type,
+                                            "object_instance": object_instance,
+                                            "process_identifier": process_identifier,
+                                            "cov_increment": cov_increment.map(|value| f64::from(value.value())),
+                                            "operation": operation,
+                                            "request_id": request_id,
+                                            "phase": phase
+                                        }),
+                                    })
+                                    .map(|_| ())
+                                    .map_err(|_| "audit_append_failed")
+                            };
+                            audit("requested", "requested")?;
+                            let configured_worker_timeout_ms = driver
+                                .prepared
+                                .spec
+                                .initial_config
+                                .as_ref()
+                                .and_then(Value::as_object)
+                                .and_then(|config| config.get("timeout_ms"))
+                                .and_then(Value::as_u64)
+                                .filter(|timeout| (100..=30_000).contains(timeout))
+                                .ok_or("bacnet_cov_worker_timeout_missing")?;
+                            if timeout_ms > configured_worker_timeout_ms
+                                || timeout_ms > crate::bacnet_client_cov::REQUEST_TIMEOUT_MS
+                            {
+                                return Err("bacnet_cov_timeout_exceeds_worker_or_station_deadline");
+                            }
+                            let worker_id = driver.prepared.spec.id.clone();
+                            let active = driver
+                                .active_session
+                                .as_ref()
+                                .ok_or("driver_instance_active_session_missing")?;
+                            let binding = supervisor
+                                .runtime_binding(&worker_id)
+                                .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                            if binding.generation != active.runtime_generation
+                                || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+                                || active.worker_id() != worker_id
+                                || active.station_id() != station_id
+                                || active.driver_instance_id() != driver_instance_id
+                            {
+                                return Err("bacnet_cov_worker_binding_mismatch");
+                            }
+                            let worker_epoch = active.epoch;
+                            let station_request = deps.runtime_client.begin_bacnet_client_cov_with_increment(
+                                crate::bacnet_client_cov::CovKey {
+                                    driver_instance_id: driver_instance_id.clone(),
+                                    device_instance: u32::try_from(device_instance)
+                                        .map_err(|_| "bacnet_cov_device_invalid")?,
+                                    object_type: u16::try_from(object_type)
+                                        .map_err(|_| "bacnet_cov_object_type_invalid")?,
+                                    object_instance: u32::try_from(object_instance)
+                                        .map_err(|_| "bacnet_cov_object_instance_invalid")?,
+                                    process_identifier: u32::try_from(process_identifier)
+                                        .map_err(|_| "bacnet_cov_process_invalid")?,
+                                    property_identifier: property_id
+                                        .map(u32::try_from)
+                                        .transpose()
+                                        .map_err(|_| "bacnet_cov_property_invalid")?,
+                                    array_index: array_index
+                                        .map(u32::try_from)
+                                        .transpose()
+                                        .map_err(|_| "bacnet_cov_array_index_invalid")?,
+                                },
+                                cov_operation,
+                                confirmed,
+                                u32::try_from(lifetime_seconds)
+                                    .map_err(|_| "bacnet_cov_lifetime_invalid")?,
+                                cov_increment,
+                                deps.runtime_client.monotonic_now_ms()?,
+                                worker_epoch,
+                            )?;
+                            let worker_payload = bacnet_cov_command_payload(&station_request, timeout_ms);
+                            let result = run_bacnet_point_worker_command(
+                                supervisor,
+                                table,
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                "cov_subscription",
+                                "cov_subscription_pending",
+                                worker_payload,
+                                Some((object_type, object_instance)),
+                            );
+                            match result {
+                                Ok(value) => {
+                                    let state = value
+                                        .get("result")
+                                        .and_then(|payload| payload.get("state"))
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("pending");
+                                    audit("submitted", state)?;
+                                    Ok(value)
+                                }
+                                Err(error) => {
+                                    let station_failure = deps.runtime_client.fail_bacnet_client_cov(
+                                        &driver_instance_id,
+                                        station_request.request_id,
+                                        error,
+                                        worker_epoch,
+                                    );
+                                    let audit_failure = audit("failed", "failed");
+                                    match (station_failure, audit_failure) {
+                                        (Err(station_error), _) => Err(station_error),
+                                        (_, Err(audit_error)) => Err(audit_error),
+                                        _ => Err(error),
+                                    }
+                                }
+                            }
+                        })(),
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::BacnetCovSubscriptionStatus {
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                session_token,
+                request_id,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    let auth_result = (|| -> Result<String, &'static str> {
+                        let now_unix = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| "operator_session_clock_unavailable")?
+                            .as_secs();
+                        let principal_id = deps
+                            .operator_identity_store
+                            .validate_session_read_only(&session_token, now_unix)
+                            .map_err(|_| "operator_session_validation_failed")?
+                            .ok_or("operator_session_invalid_or_expired")?;
+                        let principal = deps
+                            .operator_identity_store
+                            .principal_for_user(&principal_id)
+                            .map_err(|_| "operator_identity_unavailable")?;
+                        principal
+                            .require(
+                                "bacnet.cov.manage",
+                                Scope::Station,
+                                Some(&installation_id),
+                                Some(&project_id),
+                                Some(&station_id),
+                            )
+                            .map_err(|_| "operator_bacnet_cov_scope_denied")?;
+                        Ok(principal_id)
+                    })();
+                    match auth_result {
+                        Err(error) => Err(error),
+                        Ok(principal_id) => (|| -> Result<Value, &'static str> {
+                            let driver = table
+                                .get(
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                )
+                                .ok_or("driver_instance_not_registered")?;
+                            if driver.prepared.spec.expected_identity.driver_id != "bacnet-ip" {
+                                return Err("bacnet_cov_requires_bacnet_ip");
+                            }
+                            let result = run_bacnet_point_worker_command(
+                                supervisor,
+                                table,
+                                &installation_id,
+                                &project_id,
+                                &station_id,
+                                &driver_instance_id,
+                                "cov_subscription_status",
+                                "cov_subscription_status_result",
+                                serde_json::json!({ "request_id": request_id }),
+                                None,
+                            )?;
+                            let state = result
+                                .get("result")
+                                .and_then(|payload| payload.get("state"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("failed");
+                            if state == "pending" {
+                                return Ok(result);
+                            }
+                            let worker_id = driver.prepared.spec.id.clone();
+                            let active = driver
+                                .active_session
+                                .as_ref()
+                                .ok_or("driver_instance_active_session_missing")?;
+                            let binding = supervisor
+                                .runtime_binding(&worker_id)
+                                .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                            if binding.generation != active.runtime_generation
+                                || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+                                || active.worker_id() != worker_id
+                                || active.station_id() != station_id
+                                || active.driver_instance_id() != driver_instance_id
+                            {
+                                return Err("bacnet_cov_worker_binding_mismatch");
+                            }
+                            let worker_epoch = active.epoch;
+                            let station_request_id = u8::try_from(request_id)
+                                .map_err(|_| "bacnet_cov_request_id_invalid")?;
+                            let station_transition = if state == "acknowledged" {
+                                deps.runtime_client.acknowledge_bacnet_client_cov(
+                                    &driver_instance_id,
+                                    station_request_id,
+                                    deps.runtime_client.monotonic_now_ms()?,
+                                    worker_epoch,
+                                )
+                            } else {
+                                let reason = result
+                                    .get("result")
+                                    .and_then(|payload| payload.get("code"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("worker_cov_failed");
+                                deps.runtime_client.fail_bacnet_client_cov(
+                                    &driver_instance_id,
+                                    station_request_id,
+                                    reason,
+                                    worker_epoch,
+                                )
+                            };
+                            station_transition?;
+                            let now = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .map_err(|_| "audit_clock_unavailable")?;
+                            let seed = format!(
+                                "{request_id}:bacnet-cov:status:{principal_id}:{state}:{}",
+                                now.as_nanos()
+                            );
+                            let digest = Sha256::digest(seed.as_bytes());
+                            let event_id = format!(
+                                "bacnet-cov-{}",
+                                digest
+                                    .iter()
+                                    .map(|byte| format!("{byte:02x}"))
+                                    .collect::<String>()
+                            );
+                            deps.audit_chain
+                                .append(AuditEvent {
+                                    event_id,
+                                    occurred_at: format!("unix-seconds:{}", now.as_secs()),
+                                    actor_id: principal_id,
+                                    action: "bacnet.client_cov.subscription.status".to_owned(),
+                                    resource_type: "bacnet_device_manager".to_owned(),
+                                    resource_id: driver_instance_id.clone(),
+                                    outcome: state.to_owned(),
+                                    details: serde_json::json!({
+                                        "installation_id": installation_id,
+                                        "project_id": project_id,
+                                        "station_id": station_id,
+                                        "request_id": request_id
+                                    }),
+                                })
+                                .map_err(|_| "audit_append_failed")?;
+                            Ok(result)
+                        })(),
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
             HostControlOperation::ReadBacnetPoint {
                 installation_id, project_id, station_id, driver_instance_id,
                 device_instance, object_type, object_instance, property_id,
@@ -5161,6 +11978,69 @@ impl HostControlRequest {
                     Err("durable_instance_state_unavailable")
                 }
             }
+            HostControlOperation::GrantBacnetCommandLease {
+                installation_id, project_id, station_id, driver_instance_id, session_token,
+                point_ids, allowed_priorities, duration_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION { Err("unsupported_version") }
+                else if let (Some((table, _)), Some(deps)) = (instance_state.as_ref(), provisioning_deps) {
+                    run_grant_bacnet_command_lease(table, deps, &request_id, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, &session_token, point_ids, allowed_priorities, duration_ms)
+                } else { Err("durable_instance_state_unavailable") }
+            }
+            HostControlOperation::RenewBacnetCommandLease {
+                installation_id, project_id, station_id, driver_instance_id, session_token,
+                lease_id, point_id, duration_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION { Err("unsupported_version") }
+                else if let (Some((table, _)), Some(deps)) = (instance_state.as_ref(), provisioning_deps) {
+                    run_renew_bacnet_command_lease(table, deps, &request_id, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, &session_token, &lease_id, &point_id, duration_ms)
+                } else { Err("durable_instance_state_unavailable") }
+            }
+            HostControlOperation::RevokeBacnetCommandLease {
+                installation_id, project_id, station_id, session_token, lease_id, point_id,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION { Err("unsupported_version") }
+                else if let Some(deps) = provisioning_deps {
+                    run_revoke_bacnet_command_lease(deps, &request_id, &installation_id, &project_id,
+                        &station_id, &session_token, &lease_id, &point_id)
+                } else { Err("durable_instance_state_unavailable") }
+            }
+            HostControlOperation::WriteBacnetPoint {
+                installation_id, project_id, station_id, driver_instance_id, session_token,
+                point_id, device_instance, object_type, object_instance, property_id,
+                array_index, priority, value, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    run_bacnet_point_write_command(
+                        supervisor,
+                        table,
+                        deps,
+                        &request_id,
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                        &session_token,
+                        &point_id,
+                        device_instance,
+                        object_type,
+                        object_instance,
+                        property_id,
+                        array_index,
+                        priority,
+                        value,
+                        timeout_ms,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
             HostControlOperation::PollBacnetBatch {
                 installation_id, project_id, station_id, driver_instance_id,
                 device_instance, use_rpm, items, timeout_ms,
@@ -5170,7 +12050,7 @@ impl HostControlRequest {
                 } else if let Some((table, _)) = instance_state.as_ref() {
                     // Niagara BBacnetDevice.poll(): retry the same device-scoped
                     // PollList with ReadProperty only for Reject reason 9.
-                    run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
+                    match run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
                         run_bacnet_point_worker_command(
                             supervisor, table, &installation_id, &project_id,
                             &station_id, &driver_instance_id, "poll_batch",
@@ -5183,7 +12063,12 @@ impl HostControlRequest {
                             }),
                             None,
                         )
-                    })
+                    }) {
+                        Ok(result) if result.get("batch_error").is_some() => {
+                            Err("bacnet_poll_worker_batch_failed")
+                        }
+                        result => result,
+                    }
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
@@ -5270,12 +12155,7 @@ impl HostControlRequest {
                             ) {
                                 if record.state != HostInstanceState::Prepared {
                                     Err("driver_instance_not_prepared")
-                                } else if table.data_plane_provisioned(
-                                    &installation_id,
-                                    &project_id,
-                                    &station_id,
-                                    &driver_instance_id,
-                                ) {
+                                } else {
                                     match table.provisioning_manifest_matches(
                                         &installation_id,
                                         &project_id,
@@ -5290,24 +12170,22 @@ impl HostControlRequest {
                                             "manifest_sha256": manifest_sha256
                                         })),
                                         Some(false) => Err("driver_instance_manifest_conflict"),
-                                        None => Err("driver_instance_manifest_digest_unavailable"),
-                                    }
-                                } else {
-                                    match provisioning_deps {
-                                        Some(deps) => provision_driver_instance_transaction(
-                                            table,
-                                            ledger,
-                                            deps,
-                                            &installation_id,
-                                            &project_id,
-                                            &station_id,
-                                            &driver_instance_id,
-                                            &manifest_id,
-                                            &manifest_sha256,
-                                        ),
-                                        None => Err(
-                                            "driver_instance_provisioning_dependencies_unavailable",
-                                        ),
+                                        None => match provisioning_deps {
+                                            Some(deps) => provision_driver_instance_transaction(
+                                                table,
+                                                ledger,
+                                                deps,
+                                                &installation_id,
+                                                &project_id,
+                                                &station_id,
+                                                &driver_instance_id,
+                                                &manifest_id,
+                                                &manifest_sha256,
+                                            ),
+                                            None => Err(
+                                                "driver_instance_provisioning_dependencies_unavailable",
+                                            ),
+                                        },
                                     }
                                 }
                             } else {
@@ -5332,30 +12210,13 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, Some(ledger))) = instance_state {
-                    let worker_id = match table.get(
+                    let record = match table.get(
                         &installation_id,
                         &project_id,
                         &station_id,
                         &driver_instance_id,
                     ) {
-                        Some(record)
-                            if matches!(
-                                record.state,
-                                crate::host_instance_table::HostInstanceState::Active
-                                    | crate::host_instance_table::HostInstanceState::Quarantined
-                            ) =>
-                        {
-                            record.prepared.spec.id.clone()
-                        }
-                        Some(_) => {
-                            return host_control_error_response(
-                                &request_id,
-                                version,
-                                "driver_instance_not_active",
-                            )
-                            .to_string()
-                            .into_bytes()
-                        }
+                        Some(record) => record,
                         None => {
                             return host_control_error_response(
                                 &request_id,
@@ -5366,9 +12227,96 @@ impl HostControlRequest {
                             .into_bytes()
                         }
                     };
-                    let fence_result = provisioning_deps
-                        .ok_or("driver_instance_endpoint_fence_unavailable")
-                        .and_then(|deps| fence_worker_data_plane(deps, &worker_id));
+                    if !is_bacnet_driver_id(
+                        &record.prepared.spec.expected_identity.driver_id,
+                    ) {
+                        return host_control_error_response(
+                            &request_id,
+                            version,
+                            "driver_instance_protocol_not_bacnet",
+                        )
+                        .to_string()
+                        .into_bytes();
+                    }
+                    let worker_id = record.prepared.spec.id.clone();
+                    let instance_state = record.state.clone();
+                    if instance_state == crate::host_instance_table::HostInstanceState::Stopped {
+                        // Stop is idempotent after the durable transition: that
+                        // transition is written only after Supervisor reaps the
+                        // process and Runtime confirms the exact ProcessIdentity.
+                        // Verify Supervisor still reports Stopped before ACKing.
+                        return match supervisor.status(&worker_id) {
+                            Ok(status) if status.state == crate::WorkerState::Stopped => {
+                                host_control_success_response_bytes(
+                                    &request_id,
+                                    version,
+                                    worker_status_value(&status),
+                                )
+                            }
+                            _ => host_control_error_response_bytes(
+                                &request_id,
+                                version,
+                                "driver_instance_stopped_state_unconfirmed",
+                            ),
+                        };
+                    }
+                    if !matches!(
+                        &instance_state,
+                        crate::host_instance_table::HostInstanceState::Active
+                            | crate::host_instance_table::HostInstanceState::Quarantined
+                    ) {
+                        return host_control_error_response(
+                            &request_id,
+                            version,
+                            "driver_instance_not_active",
+                        )
+                        .to_string()
+                        .into_bytes();
+                    }
+                    // Keep the exact Runtime session identity until Supervisor has
+                    // synchronously stopped/reaped this Worker. Endpoint fencing alone
+                    // does not release the Runtime's process reservation.
+                    let runtime_session = table
+                        .active_runtime_sessions()
+                        .into_iter()
+                        .find(|session| session.worker_id == worker_id);
+                    if instance_state == crate::host_instance_table::HostInstanceState::Active
+                        && runtime_session.is_none()
+                    {
+                        return host_control_error_response(
+                            &request_id,
+                            version,
+                            "driver_instance_runtime_session_unavailable",
+                        )
+                        .to_string()
+                        .into_bytes();
+                    }
+                    // A Quarantined record may be retried after an earlier Stop
+                    // confirmed the exact process reap and cleared its session,
+                    // but failed before clearing the remaining descriptor state.
+                    let endpoint_attached = table.endpoint_descriptor_attached(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    );
+                    let skip_redundant_fence = stop_can_skip_endpoint_fence(
+                        &instance_state,
+                        runtime_session.is_some(),
+                        endpoint_attached,
+                    );
+                    let fence_result = if skip_redundant_fence {
+                        // A prior confirmed Stop may already have removed the
+                        // endpoint and Runtime session before persistence failed.
+                        // Retry only skips that completed endpoint cleanup.
+                        Ok(())
+                    } else if endpoint_attached {
+                        provisioning_deps
+                            .ok_or("driver_instance_endpoint_fence_unavailable")
+                            .and_then(|deps| fence_worker_data_plane(deps, &worker_id))
+                    } else {
+                        Err("driver_instance_endpoint_fence_unavailable")
+                    };
                     if fence_result.is_err() {
                         let _ = table.transition_durable(
                             &installation_id,
@@ -5387,17 +12335,69 @@ impl HostControlRequest {
                         .into_bytes();
                     }
                     match supervisor.stop(&worker_id) {
-                        Ok(status) if status.state == crate::WorkerState::Stopped => table
-                            .transition_durable(
-                                &installation_id,
-                                &project_id,
-                                &station_id,
-                                &driver_instance_id,
-                                crate::host_instance_table::HostInstanceState::Stopped,
-                                ledger,
-                            )
-                            .map(|_| worker_status_value(&status))
-                            .map_err(|_| "driver_instance_stop_persistence_failed"),
+                        Ok(status) if status.state == crate::WorkerState::Stopped => {
+                            let finalize_result = (|| -> Result<(), &'static str> {
+                                if let Some(session) = runtime_session.as_ref() {
+                                    let deps = provisioning_deps
+                                        .ok_or("driver_instance_endpoint_fence_unavailable")?;
+                                    deps.runtime_client
+                                        .confirm_process_reaped(
+                                            &session.session_id,
+                                            session.process_identity.clone(),
+                                        )
+                                        .map_err(|_| "driver_instance_runtime_reap_unconfirmed")?;
+                                } else if instance_state
+                                    != crate::host_instance_table::HostInstanceState::Quarantined
+                                {
+                                    return Err("driver_instance_runtime_session_unavailable");
+                                }
+                                table
+                                    .clear_active_runtime_session(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        true,
+                                        true,
+                                    )
+                                    .map_err(|_| "driver_instance_runtime_session_clear_failed")?;
+                                table
+                                    .clear_data_plane_provisioning(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        true,
+                                        true,
+                                    )
+                                    .map_err(|_| "driver_instance_endpoint_state_clear_failed")?;
+                                table
+                                    .transition_durable(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        crate::host_instance_table::HostInstanceState::Stopped,
+                                        ledger,
+                                    )
+                                    .map_err(|_| "driver_instance_stop_persistence_failed")?;
+                                Ok(())
+                            })();
+                            match finalize_result {
+                                Ok(()) => Ok(worker_status_value(&status)),
+                                Err(error) => {
+                                    let _ = table.transition_durable(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        crate::host_instance_table::HostInstanceState::Quarantined,
+                                        ledger,
+                                    );
+                                    Err(error)
+                                }
+                            }
+                        }
                         _ => {
                             let _ = table.transition_durable(
                                 &installation_id,
@@ -5601,6 +12601,20 @@ mod bacnet_worker_timeout_tests {
                 &serde_json::json!({"timeout_ms": 10_000, "limit": 8})
             ),
             Duration::from_secs(105)
+        );
+        assert_eq!(
+            bacnet_worker_command_timeout(
+                "who_has",
+                &serde_json::json!({ "response_window_ms": 30_000 })
+            ),
+            Duration::from_secs(35)
+        );
+        assert_eq!(
+            bacnet_worker_command_timeout(
+                "who_has",
+                &serde_json::json!({ "response_window_ms": 1_500 })
+            ),
+            Duration::from_secs(17)
         );
         assert_eq!(
             bacnet_worker_command_timeout("read", &serde_json::json!({})),
@@ -6006,6 +13020,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"}])
                 },
                 fbd_input_bindings: Vec::new(),
+                bacnet_port_dispatches: Vec::new(),
                 serial_config: None,
             })
         }
@@ -6039,6 +13054,124 @@ pub(crate) mod provisioning_fault_injection_tests {
             )
             .map_err(|_| "test admission failed")
         }
+
+        fn point_command_admission(
+            &self,
+            request: &PointCommandAdmissionRequest,
+        ) -> Result<PointCommandAdmissionContext, &'static str> {
+            let data_type = match request.value {
+                CommandValue::Null => match request.object_type {
+                    1 | 2 => crate::command_admission::PointDataType::Number,
+                    4 | 5 => crate::command_admission::PointDataType::Boolean,
+                    14 | 19 => crate::command_admission::PointDataType::Unsigned,
+                    _ => return Err("unsupported BACnet relinquish object type"),
+                },
+                CommandValue::Boolean(_) => crate::command_admission::PointDataType::Boolean,
+                CommandValue::Signed(_) => crate::command_admission::PointDataType::Signed,
+                CommandValue::Unsigned(_) => crate::command_admission::PointDataType::Unsigned,
+                CommandValue::Number(_) => crate::command_admission::PointDataType::Number,
+            };
+            Ok(PointCommandAdmissionContext {
+                lease: AccessLease {
+                    lease_id: format!("test-access-lease:{}", request.command_id),
+                    principal_id: request.principal_id.clone(),
+                    station_id: request.station_id.clone(),
+                    point_scope: [request.point_id.clone()].into_iter().collect(),
+                    operations: [CommandOperation::Write, CommandOperation::Relinquish]
+                        .into_iter()
+                        .collect(),
+                    allowed_bacnet_priorities: (1..=16).collect(),
+                    expires_at_ns: request.deadline_ns,
+                    revoked: false,
+                },
+                arbitration: ArbitrationSnapshot {
+                    active_generation: request.generation,
+                    active_fencing_epoch: request.fencing_epoch,
+                    owner: None,
+                },
+                station_point: StationPointCommandSnapshot {
+                    station_id: request.station_id.clone(),
+                    point_id: request.point_id.clone(),
+                    point_revision: 1,
+                    generation: request.generation,
+                    network_id: "test-network".into(),
+                    driver_id: request.driver_instance_id.clone(),
+                    device_id: "test-device".into(),
+                    proxy: avic_engineering_core::station_model::BacnetProxyExt {
+                        device_instance: u32::try_from(request.device_instance)
+                            .map_err(|_| "test device instance out of range")?,
+                        object_type: u32::try_from(request.object_type)
+                            .map_err(|_| "test object type out of range")?,
+                        object_instance: u32::try_from(request.object_instance)
+                            .map_err(|_| "test object instance out of range")?,
+                        property_id: u32::try_from(request.property_id)
+                            .map_err(|_| "test property id out of range")?,
+                        array_index: None,
+                        write_priority: u8::try_from(request.bacnet_priority)
+                            .map_err(|_| "test priority out of range")?,
+                    },
+                    contract: PointContract {
+                        data_type,
+                        writable: true,
+                        quality_good: true,
+                        fresh: true,
+                        interlocks_permissive: true,
+                        minimum: None,
+                        maximum: None,
+                    },
+                },
+                trusted_priority: CommandPriority::Operator,
+            })
+        }
+    }
+
+    struct ProvisioningOnlyAdmission;
+
+    impl DriverAdmissionAuthority for ProvisioningOnlyAdmission {
+        fn approve(
+            &self,
+            prepared: &PreparedWorkerInstance,
+            protocol: &DriverProtocol,
+        ) -> Result<DriverAdmissionApproval, &'static str> {
+            DriverAdmissionGate::evaluate(
+                prepared.spec.id.clone(),
+                protocol.clone(),
+                test_complete_evidence(),
+            )
+            .map_err(|_| "test admission failed")
+        }
+    }
+
+    #[test]
+    fn driver_provisioning_approval_alone_never_authorizes_a_point_write() {
+        let authority = ProvisioningOnlyAdmission;
+        let request = PointCommandAdmissionRequest {
+            command_id: "command-authorization-fail-closed".into(),
+            installation_id: INSTALL.into(),
+            project_id: PROJECT.into(),
+            station_id: STATION.into(),
+            driver_instance_id: INSTANCE.into(),
+            principal_id: "operator-1".into(),
+            worker_id: "worker-1".into(),
+            artifact_id: MANIFEST.into(),
+            worker_session_id: "worker-session-1".into(),
+            generation: 12,
+            fencing_epoch: 7,
+            point_id: "setpoint-1".into(),
+            device_instance: 1001,
+            object_type: 2,
+            object_instance: 1,
+            property_id: 85,
+            bacnet_priority: 8,
+            value: CommandValue::Number(21.5),
+            deadline_ns: 20_000_000,
+            now_ns: 10_000_000,
+        };
+
+        assert_eq!(
+            authority.point_command_admission(&request),
+            Err("point_command_admission_not_configured")
+        );
     }
 
     struct Lease(Arc<Mutex<Calls>>);
@@ -6292,6 +13425,8 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     pub(crate) fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
         HostControlProvisioningDeps {
+            audit_chain: test_audit_chain(),
+            operator_identity_store: test_identity_store(),
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
             handshake_authority: Arc::new(RejectingHandshakeAuthority),
@@ -6385,6 +13520,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: 12,
             epoch: 9,
             session_id: "session-fi".into(),
+            lease_id: "lease-fi".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 30_000,
@@ -6397,7 +13533,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 start_token: 99,
                 executable_sha256: "ab".repeat(32),
             }),
-            lease_deadline_ms: Some(10_000),
+            lease_deadline_ms: Some(clock.now_ms().saturating_add(10_000)),
             lease_revision: 1,
             authenticated_key_id: Some("service-key-v1".into()),
             authenticated_transcript_sha256: Some([0x22; 32]),
@@ -6410,7 +13546,10 @@ pub(crate) mod provisioning_fault_injection_tests {
             .unwrap();
         let calls_snapshot = calls.lock().unwrap();
         assert_eq!(calls_snapshot.create, 1);
-        assert!(calls_snapshot.last_now_ms.is_some_and(|now| now < 10_000));
+        assert!(calls_snapshot.last_now_ms.is_some_and(|now| {
+            now >= clock.now_ms().saturating_sub(1_000)
+                && now <= clock.now_ms().saturating_add(1_000)
+        }));
         drop(calls_snapshot);
 
         adapter.cleanup(&prepared.spec.id).unwrap();
@@ -6451,7 +13590,7 @@ pub(crate) mod provisioning_fault_injection_tests {
     #[test]
     fn signed_rtu_serial_settings_override_only_absent_worker_fields() {
         let serial = serde_json::json!({
-            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "N",
             "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
         });
         let mut worker = serde_json::json!({"protocol":"modbus-rtu"})
@@ -6462,7 +13601,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(endpoint, "/dev/ttyUSB0");
         assert_eq!(worker["serial_port"], "/dev/ttyUSB0");
         assert_eq!(worker["baud_rate"], 9600);
-        assert_eq!(worker["parity"], "E");
+        assert_eq!(worker["parity"], "N");
     }
 
     #[test]
@@ -6677,6 +13816,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: prepared.artifact_generation,
             epoch: 9,
             session_id: "session-fi".into(),
+            lease_id: "lease-fi".into(),
             control_revision: 7,
             protocol_version: 1,
             lease_duration_ms: 30_000,
@@ -6689,6 +13829,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
@@ -6735,6 +13876,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: attestation.descriptor.generation,
             epoch: attestation.descriptor.epoch,
             session_id: attestation.descriptor.session_id.clone(),
+            lease_id: attestation.descriptor.lease_id.clone(),
             control_revision: attestation.descriptor.control_revision,
             protocol_version: attestation.descriptor.protocol_version,
         };
@@ -7047,7 +14189,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(calls.create, 0);
         assert_eq!(calls.commit, 0);
         assert_eq!(calls.cleanup, 0);
-        assert!(table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
+        assert!(!table.data_plane_provisioned(INSTALL, PROJECT, STATION, INSTANCE));
         let record = table.get(INSTALL, PROJECT, STATION, INSTANCE).unwrap();
         assert_eq!(
             record.provisioned_manifest.as_ref().unwrap().manifest_id,
@@ -7476,6 +14618,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 generation: prepared.artifact_generation,
                 epoch: runtime_epoch,
                 session_id: format!("session-{}-{runtime_epoch}", prepared.spec.id),
+                lease_id: format!("lease-{}-{runtime_epoch}", prepared.spec.id),
                 control_revision: 1,
                 protocol_version: 1,
             };
@@ -7526,6 +14669,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     generation: context.generation,
                     epoch: context.epoch,
                     session_id: context.session_id.clone(),
+                    lease_id: context.lease_id.clone(),
                     control_revision: context.control_revision,
                     protocol_version: context.protocol_version,
                     lease_duration_ms: 30_000,
@@ -7720,6 +14864,8 @@ pub(crate) mod provisioning_fault_injection_tests {
 
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = HostControlProvisioningDeps {
+            audit_chain: test_audit_chain(),
+            operator_identity_store: test_identity_store(),
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
             handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
@@ -7884,8 +15030,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             let adapter =
                 HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
                     .unwrap();
-            let clock = adapter.monotonic_clock();
-
             let runtime_directory =
                 crate::worker_uds::WorkerUdsRuntimeDirectory::open(&endpoint_dir, unsafe {
                     libc::geteuid()
@@ -7903,7 +15047,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 .unwrap();
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
-                clock,
+                &adapter,
             ));
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
@@ -7924,6 +15068,8 @@ pub(crate) mod provisioning_fault_injection_tests {
             let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
             let calls = Arc::new(Mutex::new(Calls::default()));
             let dependencies = HostControlProvisioningDeps {
+                audit_chain: test_audit_chain(),
+                operator_identity_store: test_identity_store(),
                 manifest_resolver: Box::new(Resolver(calls.clone())),
                 admission_authority: Box::new(Admission),
                 handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
@@ -8154,6 +15300,8 @@ pub(crate) mod provisioning_fault_injection_tests {
             let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
             let calls = Arc::new(Mutex::new(Calls::default()));
             let dependencies = HostControlProvisioningDeps {
+                audit_chain: test_audit_chain(),
+                operator_identity_store: test_identity_store(),
                 manifest_resolver: Box::new(Resolver(calls.clone())),
                 admission_authority: Box::new(Admission),
                 handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
@@ -8355,7 +15503,7 @@ mod discovery_provenance_tests {
         );
         assert_eq!(
             discovery_observation_protocol_for_driver("bacnet-mstp"),
-            Some("bacnet")
+            None
         );
         assert_eq!(
             discovery_observation_protocol_for_driver("unknown-driver"),
@@ -8372,6 +15520,13 @@ mod discovery_provenance_tests {
     }
 
     #[test]
+    fn host_stamps_discovery_observation_time_at_trusted_ingress() {
+        let mut observations = vec![worker_observation()];
+        stamp_discovery_observation_time(&mut observations, 123_456);
+        assert_eq!(observations[0]["observed_at_unix_ms"], 123_456);
+    }
+
+    #[test]
     fn worker_cannot_claim_or_override_device_origin() {
         let mut forged = worker_observation();
         forged["origin"] = Value::String("real_device".into());
@@ -8383,91 +15538,199 @@ mod discovery_provenance_tests {
 }
 
 #[cfg(test)]
-mod bacnet_mstp_serial_manifest_tests {
+mod bacnet_network_port_dispatch_tests {
     use super::*;
 
     #[test]
-    fn staged_start_resolves_bacnet_mstp_to_its_own_protocol_identity() {
+    fn canonical_bacnet_port_dispatches_build_one_ip_plus_mstp_worker_config() {
+        use avic_engineering_core::bacnet_port_contract::{
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
+            MstpPortConfig, Rs485DirectionControl,
+        };
+        let dispatches = vec![
+            BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: "ip-main".to_owned(),
+                network_number: 100,
+                transport: BacnetPortTransport::Ip,
+                mstp: None,
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            },
+            BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: "mstp-east".to_owned(),
+                network_number: 200,
+                transport: BacnetPortTransport::Mstp,
+                mstp: Some(MstpPortConfig {
+                    serial_port: "/dev/ttyS4".to_owned(),
+                    baud_rate: 38400,
+                    node_role: MstpNodeRole::Master,
+                    station_mac: 5,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control: Rs485DirectionControl::KernelManaged,
+                }),
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            },
+            BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: "mstp-west".to_owned(),
+                network_number: 201,
+                transport: BacnetPortTransport::Mstp,
+                mstp: Some(MstpPortConfig {
+                    serial_port: "/dev/ttyS5".to_owned(),
+                    baud_rate: 76800,
+                    node_role: MstpNodeRole::Slave,
+                    station_mac: 128,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control: Rs485DirectionControl::None,
+                }),
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            },
+        ];
+        let mut config = serde_json::Map::new();
+        config.insert("network_number".to_owned(), Value::from(100));
+        config.insert("router_entry_lifetime_ms".to_owned(), Value::from(1));
+        let endpoints = merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
+        assert_eq!(config["router_entry_lifetime_ms"], 300_000);
         assert_eq!(
-            driver_protocol_for_id("bacnet-mstp"),
-            Some(DriverProtocol::BacnetMstp)
+            endpoints,
+            vec!["/dev/ttyS4".to_owned(), "/dev/ttyS5".to_owned()]
         );
-        assert_ne!(
-            driver_protocol_for_id("bacnet-mstp"),
-            driver_protocol_for_id("bacnet-ip")
+        assert_eq!(config["ip_port_id"], "ip-main");
+        assert_eq!(config["ports"][0]["port_id"], "mstp-east");
+        assert_eq!(config["ports"][0]["network_number"], 200);
+        assert_eq!(config["ports"][1]["network_number"], 201);
+        assert_eq!(config["ports"][0]["data_bits"], 8);
+        assert_eq!(config["ports"][0]["parity"], "N");
+    }
+
+    #[test]
+    fn canonical_mstp_only_dispatch_removes_template_ip_uplink_and_keeps_serial_lease() {
+        use avic_engineering_core::bacnet_port_contract::{
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
+            MstpPortConfig, Rs485DirectionControl,
+        };
+        let dispatches = vec![BacnetPortDispatch {
+            network_id: "network-A".to_owned(),
+            port_id: "mstp-only".to_owned(),
+            network_number: 200,
+            transport: BacnetPortTransport::Mstp,
+            mstp: Some(MstpPortConfig {
+                serial_port: "/dev/ttyS4".to_owned(),
+                baud_rate: 38400,
+                node_role: MstpNodeRole::Slave,
+                station_mac: 200,
+                max_master: 127,
+                max_info_frames: 1,
+                direction_control: Rs485DirectionControl::None,
+            }),
+            backend: BacnetPortWorkerBackend::BacnetCWorker,
+        }];
+        let mut config = serde_json::Map::new();
+        config.insert("host".to_owned(), Value::String("0.0.0.0".to_owned()));
+        config.insert("port".to_owned(), Value::from(47808));
+        config.insert("local_port".to_owned(), Value::from(47808));
+        config.insert("network_number".to_owned(), Value::from(100));
+        config.insert(
+            "ip_port_id".to_owned(),
+            Value::String("ip/default".to_owned()),
+        );
+
+        let endpoints = merge_bacnet_port_dispatches_config(&mut config, &dispatches).unwrap();
+
+        assert_eq!(endpoints, vec!["/dev/ttyS4".to_owned()]);
+        assert!(!config.contains_key("host"));
+        assert!(!config.contains_key("port"));
+        assert!(!config.contains_key("local_port"));
+        assert!(!config.contains_key("network_number"));
+        assert!(!config.contains_key("ip_port_id"));
+        assert_eq!(config["ports"].as_array().unwrap().len(), 1);
+        assert_eq!(config["ports"][0]["network_number"], 200);
+        assert_eq!(config["ports"][0]["station_mac"], 200);
+        assert_eq!(config["station_mac"], 200);
+    }
+
+    #[test]
+    fn niagara_router_entry_lifetime_defaults_in_worker_and_clamps_to_five_minutes() {
+        let mut default_config = serde_json::Map::new();
+        normalize_bacnet_router_entry_lifetime(&mut default_config).unwrap();
+        assert!(!default_config.contains_key("router_entry_lifetime_ms"));
+
+        let mut short_config = serde_json::Map::new();
+        short_config.insert("router_entry_lifetime_ms".to_owned(), Value::from(1));
+        normalize_bacnet_router_entry_lifetime(&mut short_config).unwrap();
+        assert_eq!(short_config["router_entry_lifetime_ms"], 300_000);
+
+        let mut normal_config = serde_json::Map::new();
+        normal_config.insert(
+            "router_entry_lifetime_ms".to_owned(),
+            Value::from(24 * 60 * 60 * 1000u64),
+        );
+        normalize_bacnet_router_entry_lifetime(&mut normal_config).unwrap();
+        assert_eq!(
+            normal_config["router_entry_lifetime_ms"],
+            24 * 60 * 60 * 1000u64
         );
     }
 
     #[test]
-    fn signed_mstp_serial_settings_are_injected_into_the_worker_config() {
-        let serial = serde_json::json!({
-            "endpoint": "/dev/ttyS4",
-            "baud_rate": 38400,
-            "node_role": "master",
-            "station_mac": 5,
-            "max_master": 127,
-            "max_info_frames": 1,
-            "data_bits": 8,
-            "stop_bits": 1,
-            "parity": "N",
-            "direction_control": "kernel_rs485"
-        });
-        let mut config = serde_json::Map::new();
-        let endpoint = merge_signed_mstp_config(&mut config, &serial).unwrap();
-        assert_eq!(endpoint, "/dev/ttyS4");
-        assert_eq!(config["serial_port"], "/dev/ttyS4");
-        assert_eq!(config["baud_rate"], 38400);
-        assert_eq!(config["node_role"], "master");
-        assert_eq!(config["station_mac"], 5);
-        assert_eq!(config["max_master"], 127);
-        assert_eq!(config["max_info_frames"], 1);
-        assert_eq!(config["data_bits"], 8);
-        assert_eq!(config["stop_bits"], 1);
-        assert_eq!(config["parity"], "N");
-        assert_eq!(config["direction_control"], "kernel_rs485");
+    fn niagara_router_entry_lifetime_rejects_negative_fractional_and_non_numeric_values() {
+        for invalid in [
+            Value::from(-1),
+            serde_json::json!(1.5),
+            Value::String("300000".into()),
+        ] {
+            let mut config = serde_json::Map::new();
+            config.insert("router_entry_lifetime_ms".to_owned(), invalid);
+            assert_eq!(
+                normalize_bacnet_router_entry_lifetime(&mut config),
+                Err("driver_instance_bacnet_router_lifetime_invalid")
+            );
+        }
     }
 
     #[test]
-    fn signed_mstp_settings_cannot_override_a_conflicting_worker_config() {
-        let serial = serde_json::json!({
-            "endpoint": "/dev/ttyS4",
-            "baud_rate": 38400,
-            "node_role": "master",
-            "station_mac": 5,
-            "max_master": 127,
-            "max_info_frames": 1,
-            "data_bits": 8,
-            "stop_bits": 1,
-            "parity": "N",
-            "direction_control": "none"
-        });
+    fn bacnet_network_rejects_more_serial_ports_than_supervisor_can_inherit() {
+        use avic_engineering_core::bacnet_port_contract::{
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
+            MstpPortConfig, Rs485DirectionControl,
+        };
+        let mut dispatches = vec![BacnetPortDispatch {
+            network_id: "network-A".to_owned(),
+            port_id: "ip-main".to_owned(),
+            network_number: 100,
+            transport: BacnetPortTransport::Ip,
+            mstp: None,
+            backend: BacnetPortWorkerBackend::BacnetCWorker,
+        }];
+        for index in 0..33u16 {
+            dispatches.push(BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: format!("mstp-{index}"),
+                network_number: 200 + index,
+                transport: BacnetPortTransport::Mstp,
+                mstp: Some(MstpPortConfig {
+                    serial_port: format!("/dev/ttyS{index}"),
+                    baud_rate: 38400,
+                    node_role: MstpNodeRole::Master,
+                    station_mac: 1 + index as u8,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control: Rs485DirectionControl::None,
+                }),
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            });
+        }
         let mut config = serde_json::Map::new();
-        config.insert("station_mac".to_owned(), Value::from(6));
+        config.insert("network_number".to_owned(), Value::from(100));
         assert_eq!(
-            merge_signed_mstp_config(&mut config, &serial),
-            Err("driver_instance_serial_config_mismatch")
+            merge_bacnet_port_dispatches_config(&mut config, &dispatches),
+            Err("driver_instance_bacnet_network_topology_invalid")
         );
     }
 
-    #[test]
-    fn signed_mstp_settings_require_a_physical_endpoint_and_complete_uart_shape() {
-        let missing_endpoint = serde_json::json!({
-            "baud_rate": 38400,
-            "node_role": "master",
-            "station_mac": 5,
-            "max_master": 127,
-            "max_info_frames": 1,
-            "data_bits": 8,
-            "stop_bits": 1,
-            "parity": "N",
-            "direction_control": "none"
-        });
-        let mut config = serde_json::Map::new();
-        assert_eq!(
-            merge_signed_mstp_config(&mut config, &missing_endpoint),
-            Err("driver_instance_serial_endpoint_missing")
-        );
-    }
     #[test]
     fn bacnet_learn_property_records_are_bound_to_their_object_and_niagara_property() {
         let object = serde_json::json!({
@@ -8545,5 +15808,730 @@ mod bacnet_mstp_serial_manifest_tests {
         assert_eq!(bacnet_learn_primary_value_property_id(25), 141);
         assert_eq!(bacnet_learn_primary_value_property_id(27), 141);
         assert_eq!(bacnet_learn_primary_value_property_id(29), 208);
+    }
+}
+
+#[cfg(test)]
+mod bacnet_write_readback_tests {
+    use super::{bacnet_read_result_matches, bacnet_write_readback_matches};
+    use serde_json::json;
+
+    #[test]
+    fn priority_slot_readback_is_authoritative_even_when_present_value_is_overridden() {
+        use super::bacnet_priority_slot_matches;
+
+        let requested = json!(27.5);
+        let slot = json!({"value_type": "real", "value": 27.5});
+        let overridden_present_value = json!({"value_type": "real", "value": 18.0});
+        assert!(bacnet_priority_slot_matches(
+            "real",
+            Some(&requested),
+            Some(&slot),
+            None
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "real",
+            &requested,
+            overridden_present_value.get("value").unwrap()
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "real",
+            Some(&requested),
+            Some(&json!({"value_type": "real", "value": 18.0})),
+            None
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "real",
+            Some(&requested),
+            None,
+            None
+        ));
+
+        let null_slot = json!({"value_type": "null", "value": null});
+        assert!(bacnet_priority_slot_matches(
+            "null",
+            Some(&serde_json::Value::Null),
+            Some(&null_slot),
+            None
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "null",
+            Some(&serde_json::Value::Null),
+            Some(&json!({"value_type": "real", "value": 0.0})),
+            None
+        ));
+        let multistate_slot = json!({"value_type": "unsigned", "value": 3});
+        assert!(bacnet_priority_slot_matches(
+            "enumerated",
+            Some(&json!(3)),
+            Some(&multistate_slot),
+            Some(14)
+        ));
+        assert!(bacnet_priority_slot_matches(
+            "enumerated",
+            Some(&json!(3)),
+            Some(&multistate_slot),
+            Some(19)
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "enumerated",
+            Some(&json!(3)),
+            Some(&multistate_slot),
+            Some(1)
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "enumerated",
+            Some(&json!(2)),
+            Some(&multistate_slot),
+            Some(14)
+        ));
+    }
+
+    #[test]
+    fn single_point_read_requires_matching_target_and_fresh_worker_evidence() {
+        let result = json!({
+            "device_instance": 123,
+            "object_type": 0,
+            "object_instance": 7,
+            "property_id": 85,
+            "array_index": u32::MAX,
+            "application_data_length": 5,
+            "readback_sequence": 1,
+            "readback_observed_at_ns": 10_000,
+            "typed_value": {"kind": "real", "value": 21.5},
+            "telemetry_delivery": "ingress_admitted"
+        });
+        assert!(bacnet_read_result_matches(
+            &result,
+            123,
+            0,
+            7,
+            85,
+            u64::from(u32::MAX)
+        ));
+
+        let mut missing_sequence = result.clone();
+        missing_sequence
+            .as_object_mut()
+            .unwrap()
+            .remove("readback_sequence");
+        assert!(!bacnet_read_result_matches(
+            &missing_sequence,
+            123,
+            0,
+            7,
+            85,
+            u64::from(u32::MAX)
+        ));
+
+        let mut stale_identity = result.clone();
+        stale_identity["object_instance"] = json!(8);
+        assert!(!bacnet_read_result_matches(
+            &stale_identity,
+            123,
+            0,
+            7,
+            85,
+            u64::from(u32::MAX)
+        ));
+    }
+
+    #[test]
+    fn write_result_requires_the_requested_value_in_independent_readback() {
+        assert!(bacnet_write_readback_matches(
+            "real",
+            &json!(27.5000001),
+            &json!(27.5)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "real",
+            &json!(27.5),
+            &json!(23.0)
+        ));
+        assert!(bacnet_write_readback_matches(
+            "boolean",
+            &json!(true),
+            &json!(true)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "boolean",
+            &json!(true),
+            &json!(false)
+        ));
+        assert!(bacnet_write_readback_matches(
+            "unsigned",
+            &json!(4),
+            &json!(4)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "enumerated",
+            &json!(4),
+            &json!(5)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "real",
+            &json!(27.5),
+            &json!("27.5")
+        ));
+    }
+}
+
+#[cfg(test)]
+mod bacnet_command_lease_request_tests {
+    use super::{
+        HostControlOperation, HostControlRequest, HOST_CONTROL_CONTRACT,
+        HOST_CONTROL_MUTATION_VERSION,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn lease_grant_requires_station_scope_and_valid_priorities() {
+        let request = json!({
+            "contract": HOST_CONTROL_CONTRACT, "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "lease-grant-01", "operation": "grant_bacnet_command_lease",
+            "payload": {
+                "installation_id":"install-1","project_id":"project-1","station_id":"station-1",
+                "driver_instance_id":"bacnet-driver-1","session_token":"a".repeat(64),
+                "point_ids":["point-1","point-2"],"allowed_priorities":[8,16],"duration_ms":60000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::GrantBacnetCommandLease {
+                duration_ms: 60000,
+                ..
+            }
+        ));
+        let mut invalid = request;
+        invalid["payload"]["allowed_priorities"] = json!([0, 17]);
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn lease_revoke_request_has_no_worker_dependency_fields() {
+        let request = json!({
+            "contract": HOST_CONTROL_CONTRACT, "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "lease-revoke-01", "operation": "revoke_bacnet_command_lease",
+            "payload": {
+                "installation_id":"install-1","project_id":"project-1","station_id":"station-1",
+                "session_token":"b".repeat(64),"lease_id":"lease-1","point_id":"point-1"
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::RevokeBacnetCommandLease { .. }
+        ));
+    }
+}
+
+#[cfg(test)]
+mod bacnet_owner_release_validation_tests {
+    use super::validate_bacnet_owner_release_snapshot;
+    use crate::command_authority::{
+        CommandAuthoritySnapshot, CommandLease, CommandPriority, PointCommandOwner,
+    };
+    use std::collections::BTreeSet;
+
+    fn snapshot() -> CommandAuthoritySnapshot {
+        let lease = CommandLease {
+            lease_id: "lease-1".into(),
+            principal_id: "principal-1".into(),
+            station_id: "station-1".into(),
+            point_scope: ["point-1".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+            operations: ["write".to_owned()].into_iter().collect(),
+            allowed_bacnet_priorities: [8].into_iter().collect(),
+            expires_at_ns: 10_000,
+            generation: 7,
+            fencing_epoch: 11,
+        };
+        let owner = PointCommandOwner {
+            point_id: "point-1".into(),
+            command_id: "command-1".into(),
+            lease_id: lease.lease_id.clone(),
+            principal_id: lease.principal_id.clone(),
+            priority: 8,
+            command_priority: CommandPriority::Operator,
+            generation: 7,
+            fencing_epoch: 11,
+            operation: "write".into(),
+        };
+        CommandAuthoritySnapshot {
+            generation: 7,
+            fencing_epoch: 11,
+            lease: Some(lease),
+            owner: Some(owner),
+        }
+    }
+
+    fn validate(authority: &CommandAuthoritySnapshot, now_ns: u64) -> Result<(), &'static str> {
+        validate_bacnet_owner_release_snapshot(
+            authority,
+            "principal-1",
+            "station-1",
+            "point-1",
+            8,
+            7,
+            11,
+            now_ns,
+        )
+    }
+
+    #[test]
+    fn release_requires_live_matching_station_lease_and_owner() {
+        assert_eq!(validate(&snapshot(), 9_999), Ok(()));
+    }
+
+    #[test]
+    fn release_rejects_expired_lease_without_mutating_owner_snapshot() {
+        let authority = snapshot();
+        assert_eq!(
+            validate(&authority, 10_000),
+            Err("station_command_authority_release_lease_mismatch")
+        );
+        assert!(authority.owner.is_some());
+    }
+
+    #[test]
+    fn release_rejects_scope_principal_station_and_owner_mismatches() {
+        let mut authority = snapshot();
+        authority.lease.as_mut().unwrap().point_scope.clear();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.lease.as_mut().unwrap().principal_id = "other".into();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.lease.as_mut().unwrap().station_id = "other".into();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.owner.as_mut().unwrap().lease_id = "other".into();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.owner.as_mut().unwrap().fencing_epoch += 1;
+        assert!(validate(&authority, 1).is_err());
+    }
+}
+
+#[cfg(test)]
+mod bacnet_owner_release_order_tests {
+    use super::confirm_then_release_bacnet_point_owner;
+    use std::cell::RefCell;
+
+    #[test]
+    fn owner_release_runs_only_after_station_confirmation() {
+        let events = RefCell::new(Vec::new());
+        let result = confirm_then_release_bacnet_point_owner(
+            "confirmation_failed",
+            || {
+                events.borrow_mut().push("station_confirm");
+                Ok(())
+            },
+            || {
+                events.borrow_mut().push("mark_uncertain");
+            },
+            || {
+                events.borrow_mut().push("owner_release");
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
+    }
+
+    #[test]
+    fn failed_station_confirmation_keeps_owner_and_marks_transition_uncertain() {
+        let events = RefCell::new(Vec::new());
+        let result = confirm_then_release_bacnet_point_owner(
+            "confirmation_failed",
+            || {
+                events.borrow_mut().push("station_confirm");
+                Err(())
+            },
+            || {
+                events.borrow_mut().push("mark_uncertain");
+            },
+            || {
+                events.borrow_mut().push("owner_release");
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("confirmation_failed"));
+        assert_eq!(*events.borrow(), vec!["station_confirm", "mark_uncertain"]);
+    }
+
+    #[test]
+    fn owner_release_failure_is_reported_after_station_confirmation() {
+        let events = RefCell::new(Vec::new());
+        let result = confirm_then_release_bacnet_point_owner(
+            "confirmation_failed",
+            || {
+                events.borrow_mut().push("station_confirm");
+                Ok(())
+            },
+            || {
+                events.borrow_mut().push("mark_uncertain");
+            },
+            || {
+                events.borrow_mut().push("owner_release");
+                Err(())
+            },
+        );
+        assert_eq!(result, Err("bacnet_confirmed_point_owner_release_failed"));
+        assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
+    }
+}
+
+#[cfg(test)]
+mod stop_retry_tests {
+    use super::*;
+
+    #[test]
+    fn quarantined_stop_retry_skips_only_already_removed_endpoint() {
+        let quarantined = crate::host_instance_table::HostInstanceState::Quarantined;
+        let active = crate::host_instance_table::HostInstanceState::Active;
+        assert!(stop_can_skip_endpoint_fence(&quarantined, false, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, true, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, false, true));
+        assert!(!stop_can_skip_endpoint_fence(&active, false, false));
+    }
+}
+
+#[cfg(test)]
+mod bacnet_cov_host_control_tests {
+    use super::*;
+
+    fn request(payload: Value) -> Value {
+        serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "cov-host-control-test",
+            "operation": "bacnet_cov_subscription",
+            "payload": payload
+        })
+    }
+
+    fn valid_payload() -> Value {
+        serde_json::json!({
+            "installation_id": "installation-1",
+            "project_id": "project-1",
+            "station_id": "station-1",
+            "driver_instance_id": "bacnet-main",
+            "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "request_id": 17,
+            "operation": "subscribe",
+            "device_instance": 123,
+            "object_type": 0,
+            "object_instance": 1,
+            "process_identifier": 0,
+            "confirmed": true,
+            "lifetime_seconds": 300,
+            "timeout_ms": 5000
+        })
+    }
+
+    #[test]
+    fn cov_command_is_fenced_by_driver_generation_and_worker_epoch() {
+        let command = crate::bacnet_client_cov::CovCommand {
+            request_id: 17,
+            operation: crate::bacnet_client_cov::CovOperation::Subscribe,
+            key: crate::bacnet_client_cov::CovKey {
+                driver_instance_id: "bacnet-main".to_owned(),
+                device_instance: 123,
+                object_type: 0,
+                object_instance: 1,
+                process_identifier: 0,
+                property_identifier: None,
+                array_index: None,
+            },
+            confirmed: true,
+            lifetime_seconds: 300,
+            cov_increment: None,
+            station_generation: 9,
+            worker_epoch: 4,
+        };
+        assert!(bacnet_cov_command_matches_session(
+            &command,
+            "bacnet-main",
+            9,
+            4
+        ));
+        assert!(!bacnet_cov_command_matches_session(
+            &command,
+            "other-driver",
+            9,
+            4
+        ));
+        assert!(!bacnet_cov_command_matches_session(
+            &command,
+            "bacnet-main",
+            10,
+            4
+        ));
+        assert!(!bacnet_cov_command_matches_session(
+            &command,
+            "bacnet-main",
+            9,
+            5
+        ));
+    }
+
+    #[test]
+    fn cov_status_correlation_rejects_wrong_or_missing_request_ids() {
+        let status = serde_json::json!({"request_id": 17, "state": "acknowledged"});
+        assert!(bacnet_cov_status_request_matches(&status, 17));
+        assert!(!bacnet_cov_status_request_matches(&status, 18));
+        assert!(!bacnet_cov_status_request_matches(
+            &serde_json::json!({"state":"acknowledged"}),
+            17
+        ));
+    }
+
+    #[test]
+    fn cov_ack_identity_rejects_object_level_vs_property_level_mismatch() {
+        let key = crate::bacnet_client_cov::CovKey {
+            driver_instance_id: "driver-1".into(),
+            device_instance: 123,
+            object_type: 0,
+            object_instance: 9,
+            process_identifier: 1,
+            property_identifier: None,
+            array_index: None,
+        };
+        let status_value = serde_json::json!({
+            "state": "acknowledged",
+            "operation": "subscribe",
+            "device_instance": 123,
+            "object_type": 0,
+            "object_instance": 9,
+            "process_identifier": 1,
+            "property_subscription": false
+        });
+        let status = Some(&status_value);
+        assert!(bacnet_cov_ack_identity_matches(status, "subscribe", &key));
+        assert!(!bacnet_cov_ack_identity_matches(status, "renew", &key));
+        let mut property_subscription = status_value.clone();
+        property_subscription["property_subscription"] = serde_json::json!(true);
+        property_subscription["property_identifier"] = serde_json::json!(85);
+        assert!(!bacnet_cov_ack_identity_matches(
+            Some(&property_subscription),
+            "subscribe",
+            &key
+        ));
+        assert!(!bacnet_cov_ack_identity_matches(None, "subscribe", &key));
+    }
+
+    #[test]
+    fn parses_object_level_and_property_level_cov_subscriptions() {
+        let parsed =
+            HostControlRequest::parse(&serde_json::to_vec(&request(valid_payload())).unwrap())
+                .unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscription {
+                request_id: 17,
+                operation,
+                property_id: None,
+                array_index: None,
+                ..
+            } if operation == "subscribe"
+        ));
+
+        let mut property = valid_payload();
+        property["property_id"] = Value::from(85);
+        property["array_index"] = Value::from(u32::MAX);
+        let parsed =
+            HostControlRequest::parse(&serde_json::to_vec(&request(property)).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscription {
+                property_id: Some(85),
+                array_index: Some(value),
+                ..
+            } if value == u64::from(u32::MAX)
+        ));
+    }
+
+    #[test]
+    fn parses_and_validates_optional_cov_increment() {
+        let mut property = valid_payload();
+        property["property_id"] = Value::from(85);
+        property["cov_increment"] = Value::from(0.25);
+        let parsed =
+            HostControlRequest::parse(&serde_json::to_vec(&request(property)).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscription {
+                cov_increment: Some(value),
+                property_id: Some(85),
+                ..
+            } if (value.value() - 0.25).abs() < f32::EPSILON
+        ));
+
+        let mut too_long = valid_payload();
+        too_long["timeout_ms"] = Value::from(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS + 1);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(too_long)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["property_id"] = Value::from(85);
+        invalid["cov_increment"] = Value::from(-0.25);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut object_level = valid_payload();
+        object_level["cov_increment"] = Value::from(0.25);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(object_level)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut cancellation = valid_payload();
+        cancellation["operation"] = Value::from("unsubscribe");
+        cancellation["lifetime_seconds"] = Value::from(0);
+        cancellation["property_id"] = Value::from(85);
+        cancellation["cov_increment"] = Value::from(0.25);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(cancellation)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+    #[test]
+    fn accepts_maximum_bacnet_object_instance_but_rejects_reserved_device_instance() {
+        let mut maximum_object = valid_payload();
+        maximum_object["object_instance"] = Value::from(4_194_303u64);
+        assert!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(maximum_object)).unwrap())
+                .is_ok()
+        );
+
+        let mut invalid_device = valid_payload();
+        invalid_device["device_instance"] = Value::from(4_194_303u64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid_device)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid_object = valid_payload();
+        invalid_object["object_instance"] = Value::from(4_194_304u64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid_object)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
+    fn parses_cov_subscription_status_request() {
+        let value = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "cov-status-test",
+            "operation": "bacnet_cov_subscription_status",
+            "payload": {
+                "installation_id": "installation-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-main",
+                "session_token": "a".repeat(64),
+                "request_id": 17
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscriptionStatus { request_id: 17, .. }
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_cov_request_ids_operations_and_property_shapes() {
+        let mut missing_session = valid_payload();
+        missing_session
+            .as_object_mut()
+            .unwrap()
+            .remove("session_token");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(missing_session)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut malformed_session = valid_payload();
+        malformed_session["session_token"] = Value::String("not-a-session".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(malformed_session)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["request_id"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["operation"] = Value::from("cancel");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["array_index"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["object_type"] = Value::from(64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["operation"] = Value::from("unsubscribe");
+        invalid["lifetime_seconds"] = Value::from(300);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+}
+
+#[cfg(test)]
+mod bacnet_cov_command_payload_tests {
+    use super::*;
+
+    #[test]
+    fn configured_increment_is_forwarded_as_bacnet_real_and_default_is_omitted() {
+        let key = crate::bacnet_client_cov::CovKey {
+            driver_instance_id: "driver-1".to_owned(),
+            device_instance: 123,
+            object_type: 0,
+            object_instance: 9,
+            process_identifier: 1,
+            property_identifier: Some(85),
+            array_index: None,
+        };
+        let mut registry = crate::bacnet_client_cov::CovRegistry::default();
+        let increment = crate::bacnet_client_cov::CovIncrement::new(0.25).unwrap();
+        let configured = registry
+            .subscribe_with_increment(key.clone(), true, 300, Some(increment), 0, 7, 3)
+            .unwrap();
+        let payload = bacnet_cov_command_payload(&configured, 5_000);
+        assert_eq!(payload["cov_increment"].as_f64(), Some(0.25));
+        assert_eq!(payload["property_id"].as_u64(), Some(85));
+        assert_eq!(payload["timeout_ms"].as_u64(), Some(5_000));
+
+        let mut default_registry = crate::bacnet_client_cov::CovRegistry::default();
+        let default_command = default_registry.subscribe(key, true, 300, 0, 7, 3).unwrap();
+        let default_payload = bacnet_cov_command_payload(&default_command, 5_000);
+        assert!(default_payload.get("cov_increment").is_none());
     }
 }

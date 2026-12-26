@@ -1,0 +1,129 @@
+// Niagara 4.7 Point Manager projection over AVIC's canonical Station Point
+// and Runtime sample. Missing model fields stay explicit; never infer them
+// from BACnet discovery cache or UI state.
+export const BACNET_POINT_MANAGER_COLUMNS = [
+  { id: "path", label: "Path", visible: false },
+  { id: "name", label: "Name", visible: true },
+  { id: "type", label: "Type", visible: false },
+  { id: "out", label: "Out", visible: true },
+  { id: "enabled", label: "Enabled", visible: false },
+  { id: "object_id", label: "Object ID", visible: true },
+  { id: "property_id", label: "Property", visible: true },
+  { id: "array_index", label: "Index", visible: true },
+  { id: "tuning_policy", label: "Tuning Policy", visible: false },
+  { id: "data_type", label: "Data Type (ASN)", visible: false },
+  { id: "read_status", label: "Read Status", visible: true },
+  { id: "write_status", label: "Write Status", visible: true },
+  { id: "device_facets", label: "Device Facets", visible: false },
+  { id: "facets", label: "Facets", visible: false },
+  { id: "conversion", label: "Conversion", visible: false },
+  { id: "read_value", label: "Read Value", visible: false },
+  { id: "write_value", label: "Write Value", visible: false },
+  { id: "fault_cause", label: "Fault Cause", visible: false },
+];
+
+export function bacnetPointManagerColumnIds() {
+  return BACNET_POINT_MANAGER_COLUMNS.map(column => column.id);
+}
+
+export function bacnetPointManagerCanWrite(row) {
+  return row?.write_status === "Writable · Priority Array managed"
+    || row?.write_status === "Writable · Priority Array absent";
+}
+
+export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
+  if (!point || !probe
+      || Number(probe.object_type) !== Number(point.object_type)
+      || Number(probe.object_instance) !== Number(point.object_instance)
+      || typeof probe.supported !== "boolean") {
+    return point;
+  }
+  // Worker state is authoritative only for a successful read (present) or
+  // BACnet PROPERTY/UNKNOWN_PROPERTY Error (absent). Legacy false-only
+  // responses and all unknown/error outcomes remain non-commandable.
+  const state = probe.state;
+  if (state === "present" && probe.supported === true) {
+    return { ...point, priority_array_checked: true,
+      priority_array_supported: true, priority_array_state: "present" };
+  }
+  // Do not trust a normalized "absent" label by itself. Require the exact
+  // BACnet Error evidence emitted by the C Worker for PROPERTY/UNKNOWN_PROPERTY.
+  if (state === "absent" && probe.supported === false
+      && probe.error_class === 2 && probe.error_code === 32) {
+    return { ...point, priority_array_checked: true,
+      priority_array_supported: false, priority_array_state: "absent" };
+  }
+  return { ...point, priority_array_checked: false,
+    priority_array_supported: false, priority_array_state: "unknown" };
+}
+
+function displayValue(value) {
+  return value === null || value === undefined ? "—"
+    : typeof value === "string" ? value : String(value);
+}
+
+export function bacnetPointManagerRow(point, sample) {
+  // The Station artifact stores the protocol address in BacnetProxyExt.
+  // Accept the canonical nested shape first; the flat fallback is retained
+  // only for older already-projected tree payloads.
+  const proxy = point?.bacnet_proxy || point || {};
+  const objectTypeValue = proxy.object_type ?? point?.object_type;
+  const objectInstanceValue = proxy.object_instance ?? point?.object_instance;
+  const propertyIdValue = proxy.property_id ?? point?.property_id;
+  const arrayIndexValue = proxy.array_index ?? point?.array_index;
+  // A BACnet application value of NULL is a real value, not a missing
+  // Runtime sample. Nullish coalescing here would incorrectly fall back to
+  // the entire sample object and render "[object Object]" in the table.
+  const hasSampleValue = sample !== null && typeof sample === "object"
+    && Object.prototype.hasOwnProperty.call(sample, "value");
+  const value = hasSampleValue ? sample.value : sample ?? null;
+  const quality = sample?.quality || (sample ? "unknown" : "no-runtime-sample");
+  const writablePresentValue = point?.access === "read_write"
+    && Number(propertyIdValue) === 85
+    && (arrayIndexValue === null || arrayIndexValue === undefined);
+  const objectType = Number(objectTypeValue);
+  const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
+  const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
+    && point?.priority_array_checked === true
+    && ((point?.priority_array_state === "present"
+        && point?.priority_array_supported === true)
+      || (point?.priority_array_state === "absent"
+        && point?.priority_array_supported === false));
+  // Keep the command surface fail-closed: only BACnet output objects with
+  // intrinsic Priority_Array semantics, or value objects with a completed
+  // live Priority_Array check, may be presented as writable.
+  const writeStatus = !writablePresentValue ? "readonly"
+    : priorityArrayManagedOutput ? "Writable · Priority Array managed"
+    : [2, 5, 19].includes(objectType)
+      ? !priorityArrayCheckedValue ? "readonly"
+        : point?.priority_array_state === "absent"
+          ? "Writable · Priority Array absent"
+          : "Writable · Priority Array managed"
+      : "readonly";
+
+  return {
+    path: point?.path || "—",
+    name: point?.name || point?.point_id || "—",
+    type: point?.niagara_type || "Not modeled",
+    out: displayValue(value),
+    enabled: point?.enabled === undefined || point?.enabled === null ? "Not modeled" : String(point.enabled),
+    object_id: objectTypeValue === undefined || objectInstanceValue === undefined
+      ? "—" : String(objectTypeValue) + ":" + String(objectInstanceValue),
+    property_id: String(propertyIdValue ?? "—"),
+    array_index: arrayIndexValue === null || arrayIndexValue === undefined
+      ? "—" : String(arrayIndexValue),
+    tuning_policy: point?.tuning_policy || "Not modeled",
+    // Niagara Data Type is BACnet ASN metadata; AVIC PointValueType.scalar
+    // is not an ASN type and must not be presented as one.
+    data_type: point?.asn_type === undefined || point?.asn_type === null
+      ? "Not modeled" : String(point.asn_type),
+    read_status: String(quality),
+    write_status: writeStatus,
+    device_facets: "Not modeled",
+    facets: point?.bacnet_facets || point?.facets || "Not modeled",
+    conversion: "Not modeled",
+    read_value: displayValue(value),
+    write_value: "Not modeled",
+    fault_cause: point?.fault_cause || "Not modeled",
+  };
+}

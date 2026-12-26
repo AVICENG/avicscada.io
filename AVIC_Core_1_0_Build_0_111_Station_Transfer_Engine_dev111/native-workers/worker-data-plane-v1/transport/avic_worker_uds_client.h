@@ -62,6 +62,18 @@ typedef struct avic_worker_retry_policy {
  *
  * ACK means Host ingress admission only. It does not mean field I/O/readback.
  */
+/* Synchronous single-request application RPC over the authenticated Worker channel.
+ * The request must use an application request extension kind; the response
+ * must use its matching response extension kind. No automatic retry is allowed
+ * after an uncertain outcome; the application owns idempotency and replay policy. */
+avic_worker_uds_status avic_worker_uds_exchange_rpc(
+    const avic_worker_uds_config *config,
+    const uint8_t *request_frame,
+    size_t request_length,
+    uint8_t *response_frame,
+    size_t response_capacity,
+    size_t *response_length);
+
 avic_worker_uds_status avic_worker_uds_send_telemetry(
     const avic_worker_uds_config *config,
     const uint8_t *frame,

@@ -1,7 +1,15 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
+#include "bacnet_network_ports.h"
+#include "bacnet_network_layer.h"
+#include "bacnet_network_link.h"
+#include "mstp/mstp_config.h"
+#include "mstp/mstp_dlmstp_port.h"
+#include "mstp/mstp_serial_hal.h"
 #include <stdint.h>
+#include <errno.h>
 #include <limits.h>
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,17 +23,40 @@
 #include <rpc.h>
 #else
 #include <uuid/uuid.h>
+#include <poll.h>
+#include <unistd.h>
 #endif
 
 #include "bacnet/bacdef.h"
+#include "bacnet/bacapp.h"
+#include "bacnet/bacaddr.h"
+#include "bacnet/npdu.h"
+#include "bacnet/bacdcode.h"
+#include "bacnet_source_address.h"
+#include "bacnet/cov.h"
+#include "bacnet/basic/service/h_ccov.h"
+#include "bacnet/basic/service/h_ucov.h"
+#include "bacnet/dcc.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
+#include "bacnet/ihave.h"
+#include "bacnet/whohas.h"
 #include "value_codec.h"
+#include "bacnet_status_flags.h"
+#include "bacnet_client_cov_registry.h"
 #include "bacnet_rpm_plan.h"
 
 extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
+
 #include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
+#include "bacnet_server_file_service.h"
+#include "bacnet_server_cov_service.h"
+#include "bacnet_server_device_service.h"
+#include "bacnet_server_object_service.h"
+#include "bacnet_schedule_wire.h"
+#include "bacnet_server_cov_transport.h"
+#include "bacnet_server_cov_worker.h"
 #include "bacnet/rp.h"
 #include "bacnet/rpm.h"
 #include "bacnet/readrange.h"
@@ -35,9 +66,17 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/service/h_iam.h"
+#include "bacnet/basic/service/h_ihave.h"
+#include "bacnet/basic/service/s_whohas.h"
+#include "bacnet/basic/service/h_whois.h"
 #include "bacnet/basic/service/s_whois.h"
+#include "bacnet/whois.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
+#include "bacnet/basic/service/s_wp.h"
+#include "bacnet/basic/service/s_cov.h"
+#include "bacnet/timesync.h"
+#include "bacnet_server_value_codec.h"
 #include "bacnet/basic/service/s_rpm.h"
 #include "bacnet/basic/service/s_readrange.h"
 #include "bacnet/basic/tsm/tsm.h"
@@ -48,6 +87,32 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 4096u
+#define COV_RESULT_RETENTION_MS 60000u
+/* Niagara BBacnetNetworkLayer defaults routerEntryLifetime to one day;
+ * its getter clamps configured values to at least five minutes. */
+#define AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS (24u * 60u * 60u * 1000u)
+#define AVIC_BACNET_ROUTER_ENTRY_MIN_LIFETIME_MS (5u * 60u * 1000u)
+static int monotonic_milliseconds(uint64_t *value);
+
+/* Monotonic per-process sequence for independently completed BACnet readbacks.
+ * Worker identity + Station generation fence the sequence across restarts. */
+static uint64_t worker_readback_sequence = 0u;
+
+static int next_worker_readback_evidence(
+    uint64_t *sequence, json_int_t *observed_at_ns)
+{
+    uint64_t observed_ms = 0u;
+    if (!sequence || !observed_at_ns ||
+        worker_readback_sequence == UINT64_MAX ||
+        !monotonic_milliseconds(&observed_ms) ||
+        observed_ms > (uint64_t)INT64_MAX / 1000000u) {
+        return 0;
+    }
+    worker_readback_sequence += 1u;
+    *sequence = worker_readback_sequence;
+    *observed_at_ns = (json_int_t)(observed_ms * 1000000u);
+    return 1;
+}
 
 /* Protocol deadlines use a monotonic clock, never loop-count estimates or wall time. */
 static int monotonic_milliseconds(uint64_t *value) {
@@ -64,14 +129,271 @@ static int monotonic_milliseconds(uint64_t *value) {
 }
 
 typedef struct {
+    char port_id[AVIC_BACNET_MAX_PORT_ID_BYTES + 1u];
+    uint16_t network_number;
+    intptr_t inherited_handle;
+    avic_mstp_dlmstp_port session;
+    avic_bacnet_network_link link;
+    int started;
+} mstp_runtime_port_t;
+
+#define AVIC_BACNET_WORKER_MAX_MSTP_PORTS AVIC_BACNET_MAX_NETWORK_PORTS
+
+typedef struct {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
     int initialized, supervisor_handshake, configured, started, stopping;
+    int ip_datalink_started;
     avic_bacnet_telemetry_publisher *telemetry;
     char host[64];
-    unsigned port, local_port, device_instance, timeout_ms;
+    unsigned port, local_port, network_number, device_instance, timeout_ms;
+    uint64_t router_entry_lifetime_ms;
+    avic_bacnet_network_ports network_ports;
+    avic_bacnet_network_layer network_layer;
+    avic_bacnet_network_link ip_network_link;
+    mstp_runtime_port_t *mstp_ports;
+    size_t mstp_port_count;
+    size_t receive_cursor;
 } worker_t;
+
+static worker_t *active_cov_worker;
+static worker_t *active_network_worker;
+static uint16_t active_receive_network;
+/* The receive pump records the next frame's port separately from the active
+ * APDU callback context. This keeps nested dispatch from losing its parent. */
+static uint16_t pending_receive_network;
+static unsigned active_receive_depth;
+
+static int worker_age_router_table(worker_t *worker)
+{
+    uint64_t now_ms = 0u;
+    if (worker == NULL || !monotonic_milliseconds(&now_ms)) return 0;
+    avic_bacnet_network_layer_set_time(&worker->network_layer, now_ms);
+    (void)avic_bacnet_network_layer_purge_expired(
+        &worker->network_layer, now_ms,
+        worker->router_entry_lifetime_ms != 0u ?
+            worker->router_entry_lifetime_ms :
+            AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
+    return 1;
+}
+
+uint16_t avic_bacnet_worker_active_receive_network(void)
+{
+    return active_receive_network;
+}
+
+static void worker_datalink_maintenance_timer(void)
+{
+    /* The BACnet/IP datalink owns UDP maintenance; MS/TP sessions are
+     * advanced by their per-port pollers and do not require an IP socket. */
+    if (active_network_worker == NULL ||
+        active_network_worker->ip_datalink_started) {
+        datalink_maintenance_timer(1u);
+    }
+}
+
+static void worker_disable_faulted_mstp_port(
+    worker_t *worker, mstp_runtime_port_t *port)
+{
+    if (worker == NULL || port == NULL || !port->started ||
+        !avic_mstp_dlmstp_port_faulted(&port->session))
+        return;
+    fprintf(stderr, "BACnet MS/TP port %s entered a faulted state\n",
+        port->port_id);
+    (void)avic_bacnet_network_layer_set_port_enabled(
+        &worker->network_layer, port->network_number, 0u);
+    (void)avic_bacnet_network_ports_set_enabled(
+        &worker->network_ports, port->network_number, 0u);
+    avic_mstp_dlmstp_port_stop(&port->session, worker->generation);
+    port->started = 0;
+}
+
+static uint16_t worker_datalink_receive(
+    BACNET_ADDRESS *source, uint8_t *npdu, uint16_t capacity,
+    unsigned timeout_ms)
+{
+    worker_t *worker = active_network_worker;
+    if (worker == NULL)
+        return datalink_receive(source, npdu, capacity, timeout_ms);
+    const size_t ip_offset = worker->ip_datalink_started ? 1u : 0u;
+    const size_t link_count = worker->mstp_port_count + ip_offset;
+    if (link_count == 0u) return 0u;
+    for (size_t offset = 0u; offset < link_count; ++offset) {
+        size_t index = (worker->receive_cursor + offset) % link_count;
+        uint16_t received = 0u;
+        if (ip_offset != 0u && index == 0u) {
+            received = avic_bacnet_network_link_receive(
+                &worker->ip_network_link, source, npdu, capacity);
+            if (received > 0u) {
+                pending_receive_network = (uint16_t)worker->network_number;
+                worker->receive_cursor = (index + 1u) % link_count;
+                return received;
+            }
+            continue;
+        }
+        const size_t mstp_index = index - ip_offset;
+        if (mstp_index >= worker->mstp_port_count) continue;
+        mstp_runtime_port_t *port = &worker->mstp_ports[mstp_index];
+        if (!port->started) continue;
+        received = avic_bacnet_network_link_receive(
+            &port->link, source, npdu, capacity);
+        worker_disable_faulted_mstp_port(worker, port);
+        if (received > 0u) {
+            pending_receive_network = port->network_number;
+            worker->receive_cursor = (index + 1u) % link_count;
+            return received;
+        }
+    }
+    pending_receive_network = worker->ip_datalink_started
+        ? (uint16_t)worker->network_number
+        : (worker->mstp_port_count != 0u
+            ? worker->mstp_ports[0].network_number
+            : (uint16_t)worker->network_number);
+    worker->receive_cursor = (worker->receive_cursor + 1u) % link_count;
+    /* Every configured ingress is polled through its registered Network
+     * Layer link above. Falling back to the legacy datalink receive path can
+     * consume a frame outside its registered port context and bypass the
+     * shared IP/MS-TP scheduler. The outer Worker loop owns the next poll. */
+    (void)timeout_ms;
+    return 0u;
+}
+
+/*
+ * The Stack's datalink hook has two legitimate payload forms: application
+ * APDUs (including TSM retries) and already encoded NPDUs. Distinguish the
+ * latter by version, reserved control bits and the typed network-message bit;
+ * never by an unqualified byte-prefix check.
+ */
+static int bacnet_station_pdu_is_encoded_npdu(
+    const BACNET_NPDU_DATA *npdu_data, const uint8_t *pdu, unsigned pdu_length)
+{
+    return npdu_data != NULL && pdu != NULL && pdu_length >= 2u &&
+        pdu[0] == 0x01u && (pdu[1] & 0x50u) == 0u &&
+        (((pdu[1] & 0x80u) != 0u) ==
+            (npdu_data->network_layer_message != 0u));
+}
+
+static int bacnet_station_network_send(
+    BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
+    uint8_t *pdu, unsigned pdu_length)
+{
+    int is_encoded_npdu;
+    if (active_network_worker == NULL || npdu_data == NULL ||
+        !worker_age_router_table(active_network_worker))
+        return 0;
+    is_encoded_npdu = bacnet_station_pdu_is_encoded_npdu(
+        npdu_data, pdu, pdu_length);
+    if (active_receive_network != 0u) {
+        if (is_encoded_npdu) {
+            return avic_bacnet_network_layer_send_npdu_from_network(
+                &active_network_worker->network_layer,
+                active_receive_network, destination, npdu_data,
+                pdu, pdu_length);
+        }
+        return avic_bacnet_network_layer_send_from_network(
+            &active_network_worker->network_layer,
+            active_receive_network, destination, npdu_data,
+            pdu, pdu_length);
+    }
+    if (is_encoded_npdu) {
+        return avic_bacnet_network_layer_send_npdu(
+            &active_network_worker->network_layer,
+            destination, npdu_data, pdu, pdu_length);
+    }
+    return avic_bacnet_network_layer_send(
+        &active_network_worker->network_layer,
+        destination, npdu_data, pdu, pdu_length);
+}
+
+
+static int bacnet_network_deliver_to_station(
+    void *context, const BACNET_ADDRESS *source,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    BACNET_ADDRESS station_source;
+    (void)context;
+    if (source == NULL || npdu == NULL || npdu_length == 0u) return 0;
+    station_source = *source;
+    npdu_handler(&station_source, (uint8_t *)npdu, npdu_length);
+    return 1;
+}
+
+static void dispatch_bacnet_network_npdu_on_port(
+    worker_t *worker, uint16_t ingress_network,
+    BACNET_ADDRESS *source, uint8_t *npdu, uint16_t npdu_length)
+{
+    avic_bacnet_network_result result;
+    uint16_t previous_receive_network;
+    if (worker == NULL || source == NULL || npdu == NULL ||
+        npdu_length == 0u) return;
+    if (!worker_age_router_table(worker)) {
+        fprintf(stderr, "BACnet Network Layer cannot age router entries: monotonic clock unavailable\n");
+        return;
+    }
+    /*
+     * Niagara routes every received APDU through the owning Network Layer
+     * port. Keep that ingress identity active while the APDU handler runs:
+     * server replies, COV peer identities and routed acknowledgements must
+     * use the same physical/network ingress, including frames consumed by
+     * the idle receive loop (not only synchronous client transactions).
+     * Keep link_source as a link-layer address; the ingress network is
+     * carried separately into the Network Layer and Station source builder.
+     */
+    previous_receive_network = active_receive_network;
+    ++active_receive_depth;
+    active_receive_network = ingress_network;
+    result = avic_bacnet_network_layer_receive(
+        &worker->network_layer, ingress_network,
+        source, npdu, npdu_length);
+    if (active_receive_depth > 0u) --active_receive_depth;
+    active_receive_network = active_receive_depth > 0u
+        ? previous_receive_network : 0u;
+    if (result != AVIC_BACNET_NETWORK_OK) {
+        fprintf(stderr, "BACnet Network Layer dropped NPDU on network %u: %s\n",
+            (unsigned)ingress_network,
+            avic_bacnet_network_result_string(result));
+    }
+}
+
+static void dispatch_bacnet_network_npdu(
+    BACNET_ADDRESS *source, uint8_t *npdu, uint16_t npdu_length)
+{
+    if (active_network_worker == NULL) {
+        npdu_handler(source, npdu, npdu_length);
+        return;
+    }
+    uint16_t ingress_network = pending_receive_network;
+    pending_receive_network = 0u;
+    if (ingress_network == 0u) {
+        ingress_network = active_network_worker->ip_datalink_started
+            ? (uint16_t)active_network_worker->network_number
+            : (active_network_worker->mstp_port_count != 0u
+                ? active_network_worker->mstp_ports[0].network_number
+                : (uint16_t)active_network_worker->network_number);
+    }
+    /* The pending ingress hint is now consumed. The port-aware handler owns
+     * active_receive_network for the callback and restores its parent value,
+     * including when a nested receive is dispatched synchronously. */
+    dispatch_bacnet_network_npdu_on_port(
+        active_network_worker, ingress_network, source, npdu, npdu_length);
+}
+static BACNET_ADDRESS active_cov_source;
+static int active_cov_source_valid;
+
+static void cov_notification_publish(BACNET_COV_DATA *notification);
+static void cov_confirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source,
+    BACNET_CONFIRMED_SERVICE_DATA *service_data);
+static void cov_unconfirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source);
+
+static BACNET_COV_NOTIFICATION confirmed_cov_callback = {
+    NULL, cov_notification_publish
+};
+static BACNET_COV_NOTIFICATION unconfirmed_cov_callback = {
+    NULL, cov_notification_publish
+};
 
 static BACNET_ADDRESS read_target;
 static uint8_t read_invoke_id;
@@ -80,6 +402,10 @@ static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
 static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
+static BACNET_ADDRESS write_target;
+static uint8_t write_invoke_id;
+static int write_state;
+static unsigned write_error_class, write_error_code, write_abort_reason, write_reject_reason;
 #define MAX_HISTORY_BYTES 65536u
 static BACNET_ADDRESS history_target;
 static uint8_t history_invoke_id;
@@ -135,14 +461,154 @@ static unsigned discovery_limit;
 static uint32_t discovery_low, discovery_high;
 static int discovery_overflow;
 
-static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
-    if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
-        a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
-    return a->net == b->net && a->len == b->len &&
-        a->mac_len == b->mac_len &&
-        memcmp(a->adr, b->adr, a->len) == 0 &&
-        memcmp(a->mac, b->mac, a->mac_len) == 0;
+#define BACNET_WHO_HAS_MAX_RESULTS 128u
+typedef struct {
+    uint32_t device_instance;
+    uint32_t object_type;
+    uint32_t object_instance;
+    BACNET_ADDRESS source;
+    char object_name[256];
+} who_has_entry_t;
+static who_has_entry_t who_has_entries[BACNET_WHO_HAS_MAX_RESULTS];
+static unsigned who_has_count;
+static int who_has_overflow;
+static int who_has_active;
+static int32_t who_has_low, who_has_high;
+static int who_has_filter_by_name;
+static BACNET_OBJECT_ID who_has_expected_object;
+static char who_has_expected_name[256];
+static unsigned who_has_i_have_received;
+static unsigned who_has_i_have_rejected_source;
+static unsigned who_has_i_have_decode_errors;
+static unsigned who_has_i_have_rejected_device;
+static unsigned who_has_i_have_rejected_object;
+static unsigned who_has_i_have_rejected_name;
+static unsigned who_has_i_have_invalid_name;
+
+#define MAX_COV_CLIENT_TRANSACTIONS 255u
+typedef struct {
+    int active;
+    BACNET_ADDRESS target;
+    uint8_t invoke_id;
+    uint8_t request_id;
+    uint32_t device_instance;
+    uint32_t timeout_ms;
+    uint64_t started_ms;
+    char operation[16];
+    int state;
+    unsigned error_class, error_code;
+    unsigned abort_reason, reject_reason;
+    uint32_t process_identifier;
+    uint32_t object_type;
+    uint32_t object_instance;
+    uint32_t property_identifier;
+    uint32_t array_index;
+    int property_subscription;
+} cov_client_transaction_t;
+
+static cov_client_transaction_t cov_client_transactions[MAX_COV_CLIENT_TRANSACTIONS];
+
+static cov_client_transaction_t *cov_client_find_request(uint8_t request_id)
+{
+    /* Request IDs remain unique while a transaction result is retained.
+     * Prefer a pending transaction defensively if corrupted/stale state ever
+     * creates a duplicate; normal submission rejects every retained ID. */
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->request_id == request_id &&
+            transaction->state == 0)
+            return transaction;
+    }
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->request_id == request_id)
+            return transaction;
+    }
+    return NULL;
 }
+
+/*
+ * A Station request ID is not reusable while its terminal result is retained.
+ * The status RPC is keyed only by request_id, so allowing a second transaction
+ * to coexist would make a later status read ambiguous (and could return the
+ * older transaction's ACK/error after both transactions become terminal).
+ */
+static int cov_client_has_request(uint8_t request_id)
+{
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        const cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->request_id == request_id)
+            return 1;
+    }
+    return 0;
+}
+
+static cov_client_transaction_t *cov_client_find_invoke(
+    const BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (!source) return NULL;
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->state == 0 &&
+            transaction->invoke_id == invoke_id &&
+            address_match(&transaction->target, source))
+            return transaction;
+    }
+    return NULL;
+}
+
+static cov_client_transaction_t *cov_client_allocate(void)
+{
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        if (!cov_client_transactions[i].active) {
+            memset(&cov_client_transactions[i], 0,
+                sizeof(cov_client_transactions[i]));
+            cov_client_transactions[i].active = 1;
+            return &cov_client_transactions[i];
+        }
+    }
+    return NULL;
+}
+
+static void cov_client_release(cov_client_transaction_t *transaction)
+{
+    if (!transaction) return;
+    if (transaction->invoke_id != 0u &&
+        !tsm_invoke_id_free(transaction->invoke_id))
+        tsm_free_invoke_id(transaction->invoke_id);
+    memset(transaction, 0, sizeof(*transaction));
+}
+
+/* Advance every outstanding client-side SubscribeCOV transaction from the
+ * shared BACnet receive loop. This must run during ordinary idle operation,
+ * not only while a discovery command happens to be executing. */
+static void cov_client_tick(uint64_t now_ms)
+{
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (!transaction->active) continue;
+        if (transaction->state == 0 &&
+            (now_ms < transaction->started_ms ||
+             now_ms - transaction->started_ms >= transaction->timeout_ms ||
+             tsm_invoke_id_failed(transaction->invoke_id))) {
+            transaction->state = -5;
+        }
+        if (transaction->state != 0 &&
+            now_ms >= transaction->started_ms &&
+            now_ms - transaction->started_ms >=
+                (uint64_t)transaction->timeout_ms + COV_RESULT_RETENTION_MS) {
+            cov_client_release(transaction);
+        }
+    }
+}
+
+static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b)
+{
+    return avic_bacnet_source_address_same(a, b);
+}
+
+static void who_has_i_have_handler(
+    uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src);
 
 static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_len,
                                    BACNET_ADDRESS *src) {
@@ -154,7 +620,7 @@ static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_le
             &device_instance, &max_apdu, &segmentation, &vendor_id) <= 0 ||
         device_instance > BACNET_MAX_INSTANCE ||
         device_instance < discovery_low || device_instance > discovery_high ||
-        src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN) return;
+        !avic_bacnet_source_address_is_unicast(src)) return;
 
     for (unsigned i = 0; i < discovery_count; ++i) {
         discovery_entry_t *entry = &discovery_entries[i];
@@ -301,8 +767,11 @@ static int object_has_only_keys(json_t *object,
 
 static int valid_bacnet_ip_config_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "protocol", "host", "port", "local_port", "device_instance", "timeout_ms",
-        "data_plane", "point_bindings"
+        "protocol", "host", "port", "local_port", "network_number", "device_instance", "timeout_ms",
+        "data_plane", "point_bindings", "ports", "ip_port_id",
+        "router_entry_lifetime_ms", "serial_port", "baud_rate",
+        "node_role", "station_mac", "max_master", "max_info_frames",
+        "data_bits", "stop_bits", "parity", "direction_control"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -315,7 +784,53 @@ static int valid_bacnet_read_keys(json_t *payload) {
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
+static int valid_bacnet_write_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance", "property_id",
+        "array_index", "priority", "value", "timeout_ms", "command_id",
+        "reservation_sequence"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
 
+static int valid_bacnet_point_write_value(
+    uint32_t object_type, const json_t *value)
+{
+    const char *kind;
+    if (!json_is_object(value) || json_object_size((json_t *)value) != 2u)
+        return 0;
+    kind = json_string_value(json_object_get((json_t *)value, "kind"));
+    if (!kind || !json_object_get((json_t *)value, "value")) return 0;
+    if (strcmp(kind, "null") == 0)
+        return json_is_null(json_object_get((json_t *)value, "value")) &&
+            (object_type == OBJECT_ANALOG_OUTPUT ||
+             object_type == OBJECT_ANALOG_VALUE ||
+             object_type == OBJECT_BINARY_OUTPUT ||
+             object_type == OBJECT_BINARY_VALUE ||
+             object_type == OBJECT_MULTI_STATE_OUTPUT ||
+             object_type == OBJECT_MULTI_STATE_VALUE);
+    switch (object_type) {
+        case OBJECT_ANALOG_OUTPUT:
+        case OBJECT_ANALOG_VALUE:
+            return strcmp(kind, "real") == 0 &&
+                json_is_number(json_object_get((json_t *)value, "value"));
+        case OBJECT_BINARY_OUTPUT:
+        case OBJECT_BINARY_VALUE:
+            return strcmp(kind, "boolean") == 0 &&
+                json_is_boolean(json_object_get((json_t *)value, "value"));
+        case OBJECT_MULTI_STATE_OUTPUT:
+        case OBJECT_MULTI_STATE_VALUE:
+            return strcmp(kind, "enumerated") == 0 &&
+                json_is_integer(json_object_get((json_t *)value, "value")) &&
+                json_integer_value(json_object_get((json_t *)value, "value")) >= 1;
+        default:
+            return 0;
+    }
+}
+
+/* Compare the independently decoded Priority_Array slot with the
+ * requested application value. Present_Value is not authoritative here:
+ * a higher-priority writer may legitimately determine the effective value. */
 static int valid_schedule_discovery_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "timeout_ms", "offset", "limit"
@@ -609,6 +1124,20 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_error_code = (unsigned)e;
         history_state = -2;
     }
+    if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
+        write_state == 0) {
+        write_error_class = (unsigned)c;
+        write_error_code = (unsigned)e;
+        write_state = -2;
+    }
+    cov_client_transaction_t *cov_error =
+        cov_client_find_invoke(src, invoke);
+    if (cov_error) {
+        cov_error->error_class = (unsigned)c;
+        cov_error->error_code = (unsigned)e;
+        cov_error->state = -2;
+    }
+    avic_bacnet_cov_transport_failure(src, invoke, (uint8_t)e);
 }
 
 static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
@@ -628,6 +1157,18 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_abort_reason = reason;
         history_state = -3;
     }
+    if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
+        write_state == 0) {
+        write_abort_reason = reason;
+        write_state = -3;
+    }
+    cov_client_transaction_t *cov_abort =
+        cov_client_find_invoke(src, invoke);
+    if (cov_abort) {
+        cov_abort->abort_reason = reason;
+        cov_abort->state = -3;
+    }
+    avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
 
 static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
@@ -645,39 +1186,560 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
         history_reject_reason = reason;
         history_state = -4;
     }
+    if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
+        write_state == 0) {
+        write_reject_reason = reason;
+        write_state = -4;
+    }
+    cov_client_transaction_t *cov_reject =
+        cov_client_find_invoke(src, invoke);
+    if (cov_reject) {
+        cov_reject->reject_reason = reason;
+        cov_reject->state = -4;
+    }
+    avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
+static void cov_client_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    cov_client_transaction_t *transaction =
+        cov_client_find_invoke(source, invoke_id);
+    if (!transaction) return;
+
+    /* Apply the subscription synchronously in the correlated ACK callback.
+     * Otherwise a notification arriving between SimpleACK and the next Host
+     * status poll would be incorrectly dropped as an unknown subscription. */
+    if (!avic_bacnet_cov_client_settle(
+            1,
+            &transaction->target,
+            transaction->device_instance,
+            transaction->process_identifier,
+            transaction->object_type,
+            transaction->object_instance,
+            transaction->property_subscription,
+            transaction->property_identifier,
+            transaction->array_index,
+            strcmp(transaction->operation, "unsubscribe") == 0)) {
+        transaction->state = -6;
+        return;
+    }
+    transaction->state = 1;
+}
+
+static void write_property_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (source && address_match(&write_target, source) &&
+        invoke_id == write_invoke_id && write_state == 0) {
+        write_state = 1;
+    }
+}
+
+static void cov_notification_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    avic_bacnet_cov_transport_simple_ack(source, invoke_id);
+}
+
+static const discovery_entry_t *cov_notification_device(
+    const BACNET_COV_DATA *notification)
+{
+    if (!notification || !active_cov_source_valid) return NULL;
+    const uint32_t device_instance = notification->initiatingDeviceIdentifier;
+    if (device_instance > BACNET_MAX_INSTANCE) return NULL;
+    if ((uint32_t)notification->monitoredObjectIdentifier.type >= MAX_BACNET_OBJECT_TYPE
+        || notification->monitoredObjectIdentifier.instance > BACNET_MAX_INSTANCE)
+        return NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        const discovery_entry_t *entry = &discovery_entries[i];
+        if (entry->device_instance == device_instance
+            && !entry->address_conflict
+            && address_match(&entry->source, &active_cov_source)) return entry;
+    }
+    return NULL;
+}
+
+static json_t *cov_application_value_json(
+    const BACNET_APPLICATION_DATA_VALUE *value)
+{
+    uint8_t encoded[MAX_VALUE_BYTES];
+    int length;
+    if (!value) return NULL;
+    length = bacapp_encode_data(encoded, value);
+    if (length <= 0 || (size_t)length > sizeof(encoded)) return NULL;
+    return avic_bacnet_decode_application_value_or_sequence(
+        encoded, (size_t)length);
+}
+
+static int cov_client_notification_matches_subscription(
+    const BACNET_COV_DATA *notification)
+{
+    if (!notification || !active_cov_source_valid ||
+        !cov_notification_device(notification)) return 0;
+    return avic_bacnet_cov_client_notification_matches(
+        &active_cov_source, notification);
+}
+
+static void cov_notification_publish(BACNET_COV_DATA *notification)
+{
+    if (!active_cov_worker || !active_cov_worker->telemetry || !notification)
+        return;
+    if (!cov_client_notification_matches_subscription(notification)) return;
+    const uint32_t device_instance = notification->initiatingDeviceIdentifier;
+    const uint32_t object_type = (uint32_t)notification->monitoredObjectIdentifier.type;
+    const uint32_t object_instance = notification->monitoredObjectIdentifier.instance;
+
+    /* Status_Flags is decoded first so values in the same notification inherit
+     * the exact object quality. A cold cache never invents GOOD: PollList will
+     * establish flags before a later COV value is admitted. */
+    for (BACNET_PROPERTY_VALUE *property = notification->listOfValues;
+         property; property = property->next) {
+        if ((uint32_t)property->propertyIdentifier != 111u) continue;
+        if (property->propertyArrayIndex != BACNET_ARRAY_ALL) return;
+        json_t *typed = cov_application_value_json(&property->value);
+        if (!typed) return;
+        uint32_t status_flags = 0u;
+        int valid = avic_bacnet_status_flags_decode(typed, &status_flags);
+        json_decref(typed);
+        if (!valid) return;
+        if (avic_bacnet_telemetry_update_status_flags(
+                active_cov_worker->telemetry, device_instance, object_type,
+                object_instance, status_flags) < 0) return;
+    }
+
+    for (BACNET_PROPERTY_VALUE *property = notification->listOfValues;
+         property; property = property->next) {
+        uint32_t property_id = (uint32_t)property->propertyIdentifier;
+        if (property_id == 111u) continue;
+        json_t *typed = cov_application_value_json(&property->value);
+        if (!typed) continue;
+        uint32_t array_index = property->propertyArrayIndex == BACNET_ARRAY_ALL
+            ? UINT32_MAX : (uint32_t)property->propertyArrayIndex;
+        int delivered = avic_bacnet_telemetry_publish_cov_read(
+            active_cov_worker->telemetry, device_instance, object_type,
+            object_instance, property_id, array_index, typed);
+        if (delivered < 0) {
+            fprintf(stderr, "BACnet COV: Station telemetry delivery failed for %u/%u property %u\\n",
+                object_type, object_instance, property_id);
+        }
+        json_decref(typed);
+    }
+}
+
+static void cov_confirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source,
+    BACNET_CONFIRMED_SERVICE_DATA *service_data)
+{
+    if (!source || !service_data) return;
+    active_cov_source = *source;
+    active_cov_source_valid = 1;
+    handler_ccov_notification(request, length, source, service_data);
+    active_cov_source_valid = 0;
+    memset(&active_cov_source, 0, sizeof(active_cov_source));
+}
+
+static void cov_unconfirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source)
+{
+    if (!source) return;
+    active_cov_source = *source;
+    active_cov_source_valid = 1;
+    handler_ucov_notification(request, length, source);
+    active_cov_source_valid = 0;
+    memset(&active_cov_source, 0, sizeof(active_cov_source));
+}
+
+static int parse_mstp_port_config(
+    json_t *value, size_t index, mstp_runtime_port_t *runtime,
+    uint16_t *network_number)
+{
+    static const char *const allowed[] = {
+        "port_id", "network_number", "serial_port", "baud_rate",
+        "node_role", "station_mac", "max_master", "max_info_frames",
+        "data_bits", "stop_bits", "parity", "direction_control"
+    };
+    json_int_t number;
+    const char *text;
+    avic_mstp_config *config;
+    if (!json_is_object(value) ||
+        !object_has_only_keys(value, allowed, sizeof(allowed) / sizeof(allowed[0])) ||
+        !runtime || !network_number)
+        return 0;
+    memset(runtime, 0, sizeof(*runtime));
+    config = &runtime->session.config;
+    if (!copystr(runtime->port_id, sizeof(runtime->port_id), value, "port_id") ||
+        !intval(value, "network_number", &number) ||
+        number < 1 || number > AVIC_BACNET_MAX_NETWORK_NUMBER)
+        return 0;
+    *network_number = (uint16_t)number;
+    runtime->network_number = *network_number;
+    if (!copystr(config->serial_port, sizeof(config->serial_port), value, "serial_port") ||
+        !intval(value, "baud_rate", &number) || number < 1 || number > UINT32_MAX)
+        return 0;
+    config->baud_rate = (uint32_t)number;
+    text = strval(value, "node_role");
+    if (text == NULL) return 0;
+    if (strcmp(text, "master") == 0) config->node_role = AVIC_MSTP_NODE_MASTER;
+    else if (strcmp(text, "slave") == 0) config->node_role = AVIC_MSTP_NODE_SLAVE;
+    else return 0;
+    if (!intval(value, "station_mac", &number) || number < 0 || number > 254)
+        return 0;
+    if ((config->node_role == AVIC_MSTP_NODE_MASTER && number > 127) ||
+        (config->node_role == AVIC_MSTP_NODE_SLAVE && number < 128))
+        return 0;
+    config->station_mac = (uint8_t)number;
+    if (!intval(value, "max_master", &number) || number < 1 || number > 127)
+        return 0;
+    config->max_master = (uint8_t)number;
+    if (!intval(value, "max_info_frames", &number) || number < 1 || number > 255)
+        return 0;
+    config->max_info_frames = (uint8_t)number;
+    if (!intval(value, "data_bits", &number) || number != 8)
+        return 0;
+    config->data_bits = (uint8_t)number;
+    if (!intval(value, "stop_bits", &number) || number != 1)
+        return 0;
+    config->stop_bits = (uint8_t)number;
+    text = strval(value, "parity");
+    if (text == NULL || strlen(text) != 1u || text[0] != 'N') return 0;
+    config->parity = text[0];
+    text = strval(value, "direction_control");
+    if (text == NULL) return 0;
+    if (strcmp(text, "none") == 0) config->direction_control = AVIC_MSTP_DIRECTION_NONE;
+    else if (strcmp(text, "rts_active_high") == 0) config->direction_control = AVIC_MSTP_DIRECTION_RTS_ACTIVE_HIGH;
+    else if (strcmp(text, "rts_active_low") == 0) config->direction_control = AVIC_MSTP_DIRECTION_RTS_ACTIVE_LOW;
+    else if (strcmp(text, "kernel_rs485") == 0) config->direction_control = AVIC_MSTP_DIRECTION_KERNEL_RS485;
+    else return 0;
+    if (avic_mstp_config_validate(config) != AVIC_MSTP_CONFIG_OK)
+        return 0;
+    if (avic_mstp_serial_parse_inherited_handle_at(
+            index, &runtime->inherited_handle) != AVIC_MSTP_SERIAL_OK)
+        return 0;
+    return 1;
+}
+
+static int configure_mstp_ports(worker_t *w, json_t *payload)
+{
+    avic_bacnet_network_ports next_network_ports;
+    json_t *array = json_object_get(payload, "ports");
+    size_t count = json_is_array(array) ? json_array_size(array) : 0u;
+    static const char *const legacy_keys[] = {
+        "serial_port", "baud_rate", "node_role", "station_mac",
+        "max_master", "max_info_frames", "data_bits", "stop_bits",
+        "parity", "direction_control"
+    };
+    if (count > AVIC_BACNET_WORKER_MAX_MSTP_PORTS) return 0;
+    /* Build the new port registry off to the side. A malformed later entry
+     * must not leave earlier ports partially registered for a retry. */
+    next_network_ports = w->network_ports;
+    if (count == 0u) {
+        if (array != NULL && !json_is_array(array)) return 0;
+        for (size_t key_index = 0u;
+             key_index < sizeof(legacy_keys) / sizeof(legacy_keys[0]);
+             ++key_index) {
+            if (json_object_get(payload, legacy_keys[key_index]) != NULL)
+                return 0;
+        }
+        size_t retained = 0u;
+        for (size_t i = 0u; i < next_network_ports.count; ++i) {
+            if (next_network_ports.items[i].transport != AVIC_BACNET_PORT_MSTP)
+                next_network_ports.items[retained++] = next_network_ports.items[i];
+        }
+        next_network_ports.count = retained;
+        w->network_ports = next_network_ports;
+        free(w->mstp_ports);
+        w->mstp_ports = NULL;
+        w->mstp_port_count = 0u;
+        return 1;
+    }
+    mstp_runtime_port_t *ports = calloc(count, sizeof(*ports));
+    if (ports == NULL) return 0;
+    json_t *first_port = json_array_get(array, 0u);
+    if (!json_is_object(first_port)) {
+        free(ports);
+        return 0;
+    }
+    for (size_t key_index = 0u;
+         key_index < sizeof(legacy_keys) / sizeof(legacy_keys[0]);
+         ++key_index) {
+        json_t *legacy_value = json_object_get(payload, legacy_keys[key_index]);
+        json_t *port_value = json_object_get(first_port, legacy_keys[key_index]);
+        if (legacy_value != NULL &&
+            (port_value == NULL || !json_equal(legacy_value, port_value))) {
+            free(ports);
+            return 0;
+        }
+    }
+    for (size_t i = 0u; i < count; ++i) {
+        uint16_t network_number = 0u;
+        if (!parse_mstp_port_config(
+                json_array_get(array, i), i, &ports[i], &network_number) ||
+            avic_bacnet_network_ports_add(
+                &next_network_ports, ports[i].port_id, network_number,
+                AVIC_BACNET_PORT_MSTP, ports[i].inherited_handle, 1u) !=
+                AVIC_BACNET_PORTS_OK) {
+            free(ports);
+            return 0;
+        }
+    }
+    w->network_ports = next_network_ports;
+    free(w->mstp_ports);
+    w->mstp_ports = ports;
+    w->mstp_port_count = count;
+    return 1;
+}
+
+static void worker_cleanup_ip_datalink(worker_t *worker)
+{
+    if (worker != NULL && worker->ip_datalink_started) {
+        datalink_cleanup();
+        worker->ip_datalink_started = 0;
+    }
+}
+
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
-    snprintf(local_port, sizeof(local_port), "%u", w->local_port);
-    snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
+    const avic_bacnet_network_port *ip_port = NULL;
+    if (avic_bacnet_network_ports_validate_runtime_topology(
+            &w->network_ports) != AVIC_BACNET_PORTS_OK)
+        return 0;
+    for (size_t i = 0u; i < w->network_ports.count; ++i) {
+        const avic_bacnet_network_port *candidate = &w->network_ports.items[i];
+        if (candidate->enabled == 0u ||
+            candidate->transport != AVIC_BACNET_PORT_IP) continue;
+        if (ip_port != NULL) return 0;
+        ip_port = candidate;
+    }
+    /* Disabled configured ports remain in the Station registry but must not
+     * be counted as live datalinks. Niagara keeps disabled network ports in
+     * the network configuration without starting their transport. */
+    if ((ip_port == NULL && w->mstp_port_count == 0u) ||
+        avic_bacnet_network_ports_enabled_count(&w->network_ports) !=
+            w->mstp_port_count + (ip_port != NULL ? 1u : 0u))
+        return 0;
+    if (ip_port != NULL) {
+        snprintf(local_port, sizeof(local_port), "%u", w->local_port);
+        snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
 #ifdef _WIN32
-    if (_putenv_s("BACNET_IP_PORT", local_port) != 0 ||
-        _putenv_s("BACNET_IP_BROADCAST_PORT", broadcast_port) != 0) return 0;
+        if (_putenv_s("BACNET_IP_PORT", local_port) != 0 ||
+            _putenv_s("BACNET_IP_BROADCAST_PORT", broadcast_port) != 0) return 0;
 #else
-    if (setenv("BACNET_IP_PORT", local_port, 1) != 0 ||
-        setenv("BACNET_IP_BROADCAST_PORT", broadcast_port, 1) != 0) return 0;
+        if (setenv("BACNET_IP_PORT", local_port, 1) != 0 ||
+            setenv("BACNET_IP_BROADCAST_PORT", broadcast_port, 1) != 0) return 0;
 #endif
-    Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
+    }
+    Device_Set_Object_Instance_Number(w->device_instance); Device_Init(NULL); address_init();
+    avic_bacnet_server_file_service_set_publisher(w->telemetry);
+    avic_bacnet_server_cov_service_set_publisher(w->telemetry);
+    avic_bacnet_server_device_service_set_publisher(w->telemetry);
+    avic_bacnet_server_object_service_set_publisher(w->telemetry);
+    avic_bacnet_server_file_service_register();
+    avic_bacnet_server_cov_service_register();
+    avic_bacnet_server_device_service_register();
+    avic_bacnet_server_object_service_register();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
+    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_HAVE,who_has_i_have_handler);
+    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_IS,handler_who_is);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
+    apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_WRITE_PROPERTY, write_property_simple_ack);
+    apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_SUBSCRIBE_COV, cov_client_simple_ack);
+    apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_COV_NOTIFICATION, cov_notification_simple_ack);
+    apdu_set_confirmed_handler(
+        SERVICE_CONFIRMED_COV_NOTIFICATION, cov_confirmed_notification_handler);
+    apdu_set_unconfirmed_handler(
+        SERVICE_UNCONFIRMED_COV_NOTIFICATION, cov_unconfirmed_notification_handler);
+    handler_ccov_notification_add(&confirmed_cov_callback);
+    handler_ucov_notification_add(&unconfirmed_cov_callback);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_WRITE_PROPERTY, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_SUBSCRIBE_COV, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_COV_NOTIFICATION, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
-    dlenv_init();
     BACNET_ADDRESS local_address = {0};
-    datalink_get_my_address(&local_address);
-    if (local_address.mac_len != 6u) {
-        datalink_cleanup();
+    if (ip_port != NULL) {
+        dlenv_init();
+        w->ip_datalink_started = 1;
+        datalink_get_my_address(&local_address);
+        if (local_address.mac_len != 6u) {
+            worker_cleanup_ip_datalink(w);
+            return 0;
+        }
+    }
+    avic_bacnet_network_layer_init(
+        &w->network_layer, bacnet_network_deliver_to_station, w);
+    if (ip_port != NULL) {
+        avic_bacnet_network_link_init_ip(&w->ip_network_link);
+        if (avic_bacnet_network_layer_add_port(
+                &w->network_layer, ip_port->network_number,
+                avic_bacnet_network_link_send,
+                &w->ip_network_link) != AVIC_BACNET_NETWORK_OK) {
+            worker_cleanup_ip_datalink(w);
+            return 0;
+        }
+    }
+    BACNET_ADDRESS station_source = { 0 };
+    if (ip_port != NULL) {
+        station_source.net = ip_port->network_number;
+        station_source.len = local_address.mac_len;
+        station_source.mac_len = local_address.mac_len;
+        memcpy(station_source.adr, local_address.mac,
+            local_address.mac_len);
+        memcpy(station_source.mac, local_address.mac,
+            local_address.mac_len);
+    } else {
+        /* The first MS/TP port supplies the default Station-originated source.
+         * Replies use the distinct per-ingress source identity registered
+         * for each link below. */
+        const uint8_t station_mac = w->mstp_ports[0].session.config.station_mac;
+        station_source.net = w->mstp_ports[0].network_number;
+        station_source.len = 1u;
+        station_source.mac_len = 1u;
+        station_source.adr[0] = station_mac;
+        station_source.mac[0] = station_mac;
+    }
+    if (ip_port != NULL &&
+        avic_bacnet_network_layer_set_port_source_address(
+            &w->network_layer, ip_port->network_number,
+            &station_source) != AVIC_BACNET_NETWORK_OK) {
+        worker_cleanup_ip_datalink(w);
+        memset(&w->network_layer, 0, sizeof(w->network_layer));
+        memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
         return 0;
     }
+    for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+        mstp_runtime_port_t *port = &w->mstp_ports[i];
+        if (avic_mstp_dlmstp_port_start(
+                &port->session, port->inherited_handle, w->generation,
+                &port->session.config) != AVIC_MSTP_SERIAL_OK) {
+            avic_mstp_dlmstp_port_stop(&port->session, w->generation);
+            for (size_t j = 0u; j < i; ++j) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[j].session, w->generation);
+                w->mstp_ports[j].started = 0;
+            }
+            worker_cleanup_ip_datalink(w);
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
+        port->started = 1;
+        avic_bacnet_network_link_init_mstp(
+            &port->link, &port->session, w->generation);
+        if (avic_bacnet_network_layer_add_port(
+                &w->network_layer, port->network_number,
+                avic_bacnet_network_link_send, &port->link) !=
+                AVIC_BACNET_NETWORK_OK) {
+            for (size_t j = 0u; j <= i; ++j) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[j].session, w->generation);
+                w->mstp_ports[j].started = 0;
+            }
+            worker_cleanup_ip_datalink(w);
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
+        BACNET_ADDRESS port_source = { 0 };
+        port_source.net = port->network_number;
+        port_source.len = 1u;
+        port_source.mac_len = 1u;
+        port_source.adr[0] = port->session.config.station_mac;
+        port_source.mac[0] = port->session.config.station_mac;
+        if (avic_bacnet_network_layer_set_port_source_address(
+                &w->network_layer, port->network_number,
+                &port_source) != AVIC_BACNET_NETWORK_OK) {
+            for (size_t j = 0u; j <= i; ++j) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[j].session, w->generation);
+                w->mstp_ports[j].started = 0;
+            }
+            worker_cleanup_ip_datalink(w);
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
+    }
+    /* All direct networks must be registered before selecting the local
+     * source network; set_source_address validates that the network exists. */
+    if (avic_bacnet_network_layer_set_source_address(
+            &w->network_layer, &station_source) != AVIC_BACNET_NETWORK_OK) {
+        for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+            if (w->mstp_ports[i].started) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[i].session, w->generation);
+                w->mstp_ports[i].started = 0;
+            }
+        }
+        worker_cleanup_ip_datalink(w);
+        memset(&w->network_layer, 0, sizeof(w->network_layer));
+        memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+        return 0;
+    }
+    for (size_t i = 0u; i < w->network_layer.port_count; ++i) {
+        uint16_t network_number = w->network_layer.ports[i].network_number;
+        if (avic_bacnet_network_layer_announce_port(
+                &w->network_layer, network_number) != AVIC_BACNET_NETWORK_OK) {
+            for (size_t j = 0u; j < w->mstp_port_count; ++j) {
+                if (w->mstp_ports[j].started) {
+                    avic_mstp_dlmstp_port_stop(
+                        &w->mstp_ports[j].session, w->generation);
+                    w->mstp_ports[j].started = 0;
+                }
+            }
+            worker_cleanup_ip_datalink(w);
+            memset(&w->network_layer, 0, sizeof(w->network_layer));
+            memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+            return 0;
+        }
+    }
+    active_network_worker = w;
+    active_cov_worker = w;
+    datalink_set_send_callback(bacnet_station_network_send);
     return 1;
 }
 static void stop_stack(worker_t *w) {
-    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0;
+    datalink_set_send_callback(NULL);
+    active_cov_worker = NULL;
+    active_network_worker = NULL;
+    active_receive_network = 0u;
+    pending_receive_network = 0u;
+    active_receive_depth = 0u;
+    active_cov_source_valid = 0;
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i)
+        cov_client_release(&cov_client_transactions[i]);
+    avic_bacnet_cov_client_reset();
+    avic_bacnet_server_file_service_set_publisher(NULL);
+    avic_bacnet_server_cov_service_set_publisher(NULL);
+    avic_bacnet_server_device_service_set_publisher(NULL);
+    avic_bacnet_server_object_service_set_publisher(NULL);
+    avic_bacnet_cov_transport_reset();
+    avic_bacnet_cov_worker_reset();
+    who_has_active = 0;
+    who_has_count = 0u;
+    for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+        if (w->mstp_ports[i].started) {
+            avic_mstp_dlmstp_port_stop(
+                &w->mstp_ports[i].session, w->generation);
+            w->mstp_ports[i].started = 0;
+        }
+    }
+    memset(&w->network_layer, 0, sizeof(w->network_layer));
+    memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+    worker_cleanup_ip_datalink(w); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
 }
+static void worker_release(worker_t *w)
+{
+    if (w == NULL) return;
+    if (w->started) stop_stack(w);
+    free(w->mstp_ports);
+    w->mstp_ports = NULL;
+    w->mstp_port_count = 0u;
+}
+
 static int valid_bacnet_discover_keys(json_t *payload) {
     static const char *const allowed[] = {
         "low_device_instance", "high_device_instance", "timeout_ms", "max_devices"
@@ -702,7 +1764,8 @@ static int read_object_property_raw(
     if (raw_length) *raw_length = 0u;
     if (!entry || !raw_output || !raw_length ||
         entry->device_instance > BACNET_MAX_INSTANCE ||
-        entry->source.mac_len != 6u || timeout_ms < 100u || timeout_ms > 30000u) {
+        !avic_bacnet_source_address_is_unicast(&entry->source) ||
+        timeout_ms < 100u || timeout_ms > 30000u) {
         return 0;
     }
     read_target = entry->source;
@@ -742,8 +1805,8 @@ static int read_object_property_raw(
             BACNET_ADDRESS source = {0};
             uint8_t rx[MAX_MPDU] = {0};
             uint16_t received =
-                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
-            if (received > 0) npdu_handler(&source, rx, received);
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 read_state = -6;
                 break;
@@ -753,7 +1816,7 @@ static int read_object_property_raw(
                 (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -790,6 +1853,54 @@ static json_t *read_object_property(
             property_id, array_index, timeout_ms,
             raw, sizeof(raw), &raw_length)) return NULL;
     return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+}
+
+/* Station point samples carry the source device's four BACnet Status_Flags.
+ * Never synthesize a GOOD-quality sample when the controller cannot provide
+ * a valid four-bit Status_Flags value. */
+static int read_object_status_flags(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    unsigned timeout_ms,
+    uint32_t *flags)
+{
+    if (!entry || !flags) return 0;
+    json_t *value = read_object_property(entry, object_type, object_instance,
+        PROP_STATUS_FLAGS, BACNET_ARRAY_ALL, timeout_ms);
+    if (!value) return 0;
+    int valid = avic_bacnet_status_flags_decode(value, flags);
+    json_decref(value);
+    return valid;
+}
+
+/* Read the live Number_Of_States property before accepting a non-NULL
+ * Multi-State Present_Value. The pure validator is shared with codec tests. */
+static int multistate_present_value_in_range(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    const json_t *write_value,
+    unsigned timeout_ms)
+{
+    const json_t *kind = json_object_get((json_t *)write_value, "kind");
+    const json_t *requested = json_object_get((json_t *)write_value, "value");
+    if (object_type != OBJECT_MULTI_STATE_OUTPUT &&
+        object_type != OBJECT_MULTI_STATE_VALUE) return 1;
+    if (json_is_string(kind) &&
+        strcmp(json_string_value(kind), "null") == 0 &&
+        json_is_null(requested)) {
+        return avic_bacnet_multistate_present_value_in_range(
+            object_type, write_value, NULL);
+    }
+
+    json_t *number_of_states = read_object_property(
+        entry, object_type, object_instance, 74u, BACNET_ARRAY_ALL, timeout_ms);
+    if (!number_of_states) return 0;
+    int valid = avic_bacnet_multistate_present_value_in_range(
+        object_type, write_value, number_of_states);
+    json_decref(number_of_states);
+    return valid;
 }
 
 /* Niagara Device Manager reads properties from the remote Device object. */
@@ -1024,8 +2135,8 @@ static json_t *read_object_values_rpm_group(
             BACNET_ADDRESS source = { 0 };
             uint8_t rx[MAX_MPDU] = { 0 };
             uint16_t received =
-                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
-            if (received > 0) npdu_handler(&source, rx, received);
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 rpm_state = -6;
                 break;
@@ -1035,7 +2146,7 @@ static json_t *read_object_values_rpm_group(
                 (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -1555,6 +2666,375 @@ static json_t *make_bacnet_discovery_observation(
     return observation;
 }
 
+
+static void who_has_i_have_handler(
+    uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src)
+{
+    BACNET_I_HAVE_DATA response = { 0 };
+    who_has_i_have_received++;
+    if (!who_has_active) {
+        who_has_i_have_rejected_source++;
+        return;
+    }
+    if (!avic_bacnet_source_address_is_unicast(src)) {
+        who_has_i_have_rejected_source++;
+        return;
+    }
+    if (ihave_decode_service_request(service_request, service_len, &response) <= 0) {
+        who_has_i_have_decode_errors++;
+        return;
+    }
+    if (response.device_id.type != OBJECT_DEVICE ||
+        response.device_id.instance > BACNET_MAX_INSTANCE ||
+        (who_has_low >= 0 && response.device_id.instance < (uint32_t)who_has_low) ||
+        (who_has_high >= 0 && response.device_id.instance > (uint32_t)who_has_high)) {
+        who_has_i_have_rejected_device++;
+        return;
+    }
+    if ((int)response.object_id.type < 0 ||
+        response.object_id.type > BACNET_MAX_OBJECT ||
+        response.object_id.instance > BACNET_MAX_INSTANCE ||
+        (!who_has_filter_by_name &&
+            (response.object_id.type != who_has_expected_object.type ||
+             response.object_id.instance != who_has_expected_object.instance))) {
+        who_has_i_have_rejected_object++;
+        return;
+    }
+    char object_name[256] = { 0 };
+    char *utf8_name = characterstring_utf8_strdup(&response.object_name);
+    if (!utf8_name) {
+        who_has_i_have_invalid_name++;
+        return;
+    }
+    size_t object_name_length = strlen(utf8_name);
+    if (object_name_length == 0u || object_name_length >= sizeof(object_name)) {
+        free(utf8_name);
+        who_has_i_have_invalid_name++;
+        return;
+    }
+    memcpy(object_name, utf8_name, object_name_length + 1u);
+    free(utf8_name);
+    if (who_has_filter_by_name && strcmp(object_name, who_has_expected_name) != 0) {
+        who_has_i_have_rejected_name++;
+        return;
+    }
+    for (size_t i = 0; i < object_name_length; ++i) {
+        unsigned char ch = (unsigned char)object_name[i];
+        if (ch < 0x20u || ch == 0x7fu) {
+            who_has_i_have_invalid_name++;
+            return;
+        }
+    }
+    for (unsigned i = 0; i < who_has_count; ++i) {
+        const who_has_entry_t *entry = &who_has_entries[i];
+        if (entry->device_instance == response.device_id.instance &&
+            entry->object_type == (uint32_t)response.object_id.type &&
+            entry->object_instance == response.object_id.instance &&
+            same_bacnet_source(&entry->source, src) &&
+            strcmp(entry->object_name, object_name) == 0) {
+            return;
+        }
+    }
+    if (who_has_count >= BACNET_WHO_HAS_MAX_RESULTS) {
+        who_has_overflow = 1;
+        return;
+    }
+    who_has_entry_t *entry = &who_has_entries[who_has_count++];
+    memset(entry, 0, sizeof(*entry));
+    entry->device_instance = response.device_id.instance;
+    entry->object_type = (uint32_t)response.object_id.type;
+    entry->object_instance = response.object_id.instance;
+    entry->source = *src;
+    memcpy(entry->object_name, object_name, object_name_length + 1u);
+}
+
+static int valid_who_has_keys(json_t *payload)
+{
+    static const char *const allowed[] = {
+        "object_identifier", "object_name", "low_device_instance",
+        "high_device_instance", "response_window_ms"
+    };
+    return object_has_only_keys(
+        payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int worker_send_whohas_all_ports(
+    worker_t *worker, int32_t low_limit, int32_t high_limit,
+    const BACNET_OBJECT_ID *object_id, const char *object_name);
+
+static json_t *do_who_has(
+    worker_t *worker, json_t *payload, const char **kind)
+{
+    json_t *identifier = json_object_get(payload, "object_identifier");
+    json_t *name_value = json_object_get(payload, "object_name");
+    json_t *low_value = json_object_get(payload, "low_device_instance");
+    json_t *high_value = json_object_get(payload, "high_device_instance");
+    json_t *window_value = json_object_get(payload, "response_window_ms");
+    json_int_t low = -1, high = -1, window = 0;
+    int low_missing = !low_value || json_is_null(low_value);
+    int high_missing = !high_value || json_is_null(high_value);
+    int has_range = json_is_integer(low_value) && json_is_integer(high_value);
+    int has_name = json_is_string(name_value);
+    int has_identifier = json_is_object(identifier);
+    if (!valid_who_has_keys(payload) ||
+        has_name == has_identifier ||
+        !json_is_integer(window_value) ||
+        (low_missing != high_missing) ||
+        (!low_missing && !has_range) ||
+        (has_range && (json_integer_value(low_value) < 0 ||
+            json_integer_value(low_value) > BACNET_MAX_INSTANCE ||
+            json_integer_value(high_value) < json_integer_value(low_value) ||
+            json_integer_value(high_value) > BACNET_MAX_INSTANCE)) ||
+        json_integer_value(window_value) < 100 ||
+        json_integer_value(window_value) > 30000) {
+        *kind = "who_has_error";
+        return error_payload("INVALID_WHO_HAS",
+            "Expected one object selector, paired optional device range and response_window_ms 100..30000");
+    }
+    window = json_integer_value(window_value);
+    if (has_range) {
+        low = json_integer_value(low_value);
+        high = json_integer_value(high_value);
+    }
+    BACNET_OBJECT_ID object_id = { 0 };
+    const char *object_name = NULL;
+    if (has_identifier) {
+        json_t *type_value = json_object_get(identifier, "object_type");
+        json_t *instance_value = json_object_get(identifier, "object_instance");
+        if (json_object_size(identifier) != 2u ||
+            !json_is_integer(type_value) || !json_is_integer(instance_value) ||
+            json_integer_value(type_value) < 0 ||
+            json_integer_value(type_value) > BACNET_MAX_OBJECT ||
+            json_integer_value(instance_value) < 0 ||
+            json_integer_value(instance_value) > BACNET_MAX_INSTANCE) {
+            *kind = "who_has_error";
+            return error_payload("INVALID_WHO_HAS_OBJECT",
+                "Object Identifier requires object_type 0..1023 and object_instance 0..4194303");
+        }
+        object_id.type = (BACNET_OBJECT_TYPE)json_integer_value(type_value);
+        object_id.instance = (uint32_t)json_integer_value(instance_value);
+    } else {
+        object_name = json_string_value(name_value);
+        size_t name_length = json_string_length(name_value);
+        if (!object_name || name_length == 0u || name_length > 255u ||
+            strlen(object_name) != name_length) {
+            *kind = "who_has_error";
+            return error_payload("INVALID_WHO_HAS_NAME",
+                "Object Name must contain 1..255 bytes and no embedded NUL");
+        }
+        for (size_t i = 0; i < name_length; ++i) {
+            unsigned char ch = (unsigned char)object_name[i];
+            if (ch < 0x20u || ch == 0x7fu) {
+                *kind = "who_has_error";
+                return error_payload("INVALID_WHO_HAS_NAME",
+                    "Object Name cannot contain control characters");
+            }
+        }
+    }
+
+    memset(who_has_entries, 0, sizeof(who_has_entries));
+    who_has_count = 0u;
+    who_has_overflow = 0;
+    who_has_i_have_received = 0u;
+    who_has_i_have_rejected_source = 0u;
+    who_has_i_have_decode_errors = 0u;
+    who_has_i_have_rejected_device = 0u;
+    who_has_i_have_rejected_object = 0u;
+    who_has_i_have_rejected_name = 0u;
+    who_has_i_have_invalid_name = 0u;
+    who_has_active = 0;
+    who_has_low = (int32_t)low;
+    who_has_high = (int32_t)high;
+    who_has_filter_by_name = !has_identifier;
+    memset(&who_has_expected_object, 0, sizeof(who_has_expected_object));
+    memset(who_has_expected_name, 0, sizeof(who_has_expected_name));
+    if (has_identifier) {
+        who_has_expected_object = object_id;
+    } else {
+        memcpy(who_has_expected_name, object_name, strlen(object_name) + 1u);
+    }
+
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+    if (!monotonic_milliseconds(&start_ms)) {
+        *kind = "who_has_error";
+        return error_payload("MONOTONIC_CLOCK_FAILED",
+            "Unable to read monotonic clock");
+    }
+    previous_ms = start_ms;
+    who_has_active = 1;
+    if (!worker_send_whohas_all_ports(
+            worker, (int32_t)low, (int32_t)high,
+            has_identifier ? &object_id : NULL,
+            has_identifier ? NULL : object_name)) {
+        who_has_active = 0;
+        *kind = "who_has_error";
+        return error_payload("WHO_HAS_SEND_FAILED",
+            "Who-Has could not be sent on the configured BACnet Network Layer ports");
+    }
+    while (!who_has_overflow) {
+        if (!monotonic_milliseconds(&now_ms) ||
+            now_ms < start_ms || now_ms < previous_ms) {
+            who_has_active = 0;
+            *kind = "who_has_error";
+            return error_payload("MONOTONIC_CLOCK_FAILED",
+                "Monotonic clock became unavailable or moved backwards");
+        }
+        uint64_t elapsed = now_ms - start_ms;
+        if (elapsed >= (uint64_t)window) break;
+        uint64_t remaining = (uint64_t)window - elapsed;
+        uint16_t receive_timeout =
+            (uint16_t)(remaining < 100u ? remaining : 100u);
+        BACNET_ADDRESS source = { 0 };
+        uint8_t rx[MAX_MPDU] = { 0 };
+        uint16_t received =
+            worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+        if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
+        if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+            who_has_active = 0;
+            *kind = "who_has_error";
+            return error_payload("MONOTONIC_CLOCK_FAILED",
+                "Monotonic clock became unavailable or moved backwards");
+        }
+        uint64_t delta_ms = now_ms - previous_ms;
+        tsm_timer_milliseconds(
+            (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        avic_bacnet_cov_transport_tick();
+        maintenance_ms += delta_ms;
+        while (maintenance_ms >= 1000u) {
+            worker_datalink_maintenance_timer();
+            maintenance_ms -= 1000u;
+        }
+        previous_ms = now_ms;
+    }
+    who_has_active = 0;
+
+    json_t *results = json_array();
+    if (!results) {
+        *kind = "who_has_error";
+        return error_payload("OUT_OF_MEMORY",
+            "Unable to allocate Who-Has response collection");
+    }
+    for (unsigned i = 0; i < who_has_count; ++i) {
+        const who_has_entry_t *entry = &who_has_entries[i];
+        char mac_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+        char adr_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+        for (unsigned j = 0; j < entry->source.mac_len; ++j) {
+            snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u,
+                "%02X", entry->source.mac[j]);
+        }
+        for (unsigned j = 0; j < entry->source.len; ++j) {
+            snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u,
+                "%02X", entry->source.adr[j]);
+        }
+        char source_address[96] = { 0 };
+        if (entry->source.net != 0u && entry->source.len != 0u) {
+            (void)snprintf(source_address, sizeof(source_address),
+                "network:%u/mac:%s", (unsigned)entry->source.net, adr_hex);
+        } else if (entry->source.mac_len == 6u) {
+            unsigned source_port =
+                ((unsigned)entry->source.mac[4] << 8) | entry->source.mac[5];
+            (void)snprintf(source_address, sizeof(source_address),
+                "%u.%u.%u.%u:%u",
+                (unsigned)entry->source.mac[0], (unsigned)entry->source.mac[1],
+                (unsigned)entry->source.mac[2], (unsigned)entry->source.mac[3],
+                source_port);
+        } else {
+            (void)snprintf(source_address, sizeof(source_address),
+                "network:%u/mac:%s", (unsigned)entry->source.net, mac_hex);
+        }
+        json_t *row = json_pack(
+            "{s:i,s:i,s:i,s:s,s:i,s:s,s:i,s:s,s:s}",
+            "device_instance", (int)entry->device_instance,
+            "object_type", (int)entry->object_type,
+            "object_instance", (int)entry->object_instance,
+            "object_name", entry->object_name,
+            "source_network", (int)entry->source.net,
+            "source_mac_hex", mac_hex,
+            "source_mac_length", (int)entry->source.mac_len,
+            "source_address_hex", adr_hex,
+            "source_address", source_address);
+        if (!row || json_array_append(results, row) != 0) {
+            if (row) json_decref(row);
+            json_decref(results);
+            *kind = "who_has_error";
+            return error_payload("OUT_OF_MEMORY",
+                "Unable to encode bounded Who-Has response collection");
+        }
+        json_decref(row);
+    }
+    *kind = "who_has_result";
+    json_t *result = json_pack(
+        "{s:O,s:b,s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
+        "results", results,
+        "truncated", who_has_overflow != 0,
+        "response_window_ms", (int)window,
+        "i_have_frames_seen", (int)who_has_i_have_received,
+        "i_have_rejected_source", (int)who_has_i_have_rejected_source,
+        "i_have_decode_errors", (int)who_has_i_have_decode_errors,
+        "i_have_rejected_device", (int)who_has_i_have_rejected_device,
+        "i_have_rejected_object", (int)who_has_i_have_rejected_object,
+        "i_have_rejected_name", (int)who_has_i_have_rejected_name,
+        "i_have_invalid_name", (int)who_has_i_have_invalid_name);
+    json_decref(results);
+    if (!result) {
+        *kind = "who_has_error";
+        return error_payload("OUT_OF_MEMORY",
+            "Unable to encode Who-Has result");
+    }
+    return result;
+}
+
+static int worker_send_whois_all_ports(
+    worker_t *worker, uint32_t low_limit, uint32_t high_limit)
+{
+    uint8_t apdu[MAX_APDU];
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    int apdu_length;
+    if (worker == NULL || low_limit > high_limit ||
+        high_limit > BACNET_MAX_INSTANCE)
+        return 0;
+    apdu_length = whois_encode_apdu(
+        apdu, (int32_t)low_limit, (int32_t)high_limit);
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu))
+        return 0;
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    return avic_bacnet_network_layer_send_local_broadcast_all_ports(
+        &worker->network_layer, &npdu_data, apdu,
+        (unsigned)apdu_length) > 0;
+}
+
+static int worker_send_whohas_all_ports(
+    worker_t *worker, int32_t low_limit, int32_t high_limit,
+    const BACNET_OBJECT_ID *object_id, const char *object_name)
+{
+    uint8_t apdu[MAX_APDU];
+    BACNET_WHO_HAS_DATA request = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    int apdu_length;
+    if (worker == NULL || low_limit < -1 || high_limit < -1 ||
+        (low_limit >= 0 && high_limit >= 0 && low_limit > high_limit) ||
+        ((object_id == NULL) == (object_name == NULL)))
+        return 0;
+    request.low_limit = low_limit;
+    request.high_limit = high_limit;
+    if (object_id != NULL) {
+        request.is_object_name = false;
+        request.object.identifier = *object_id;
+    } else {
+        request.is_object_name = true;
+        if (!characterstring_init_ansi(&request.object.name, object_name))
+            return 0;
+    }
+    apdu_length = whohas_encode_apdu(apdu, &request);
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu))
+        return 0;
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    return avic_bacnet_network_layer_send_local_broadcast_all_ports(
+        &worker->network_layer, &npdu_data, apdu,
+        (unsigned)apdu_length) > 0;
+}
+
 static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     json_int_t low, high, timeout, maximum;
     if (!valid_bacnet_discover_keys(p) ||
@@ -1576,7 +3056,11 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     discovery_low = (uint32_t)low;
     discovery_high = (uint32_t)high;
     discovery_overflow = 0;
-    Send_WhoIs((int32_t)low, (int32_t)high);
+    if (!worker_send_whois_all_ports(w, (uint32_t)low, (uint32_t)high)) {
+        *kind = "discover_error";
+        return error_payload("DISCOVERY_SEND_FAILED",
+            "Who-Is could not be sent on the configured BACnet Network Layer ports");
+    }
 
     uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
     uint64_t maintenance_ms = 0;
@@ -1597,17 +3081,19 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
-        uint16_t n = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
-        if (n > 0) npdu_handler(&source, rx, n);
+        uint16_t n = worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+        if (n > 0) dispatch_bacnet_network_npdu(&source, rx, n);
         if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
             *kind = "discover_error";
             return error_payload("MONOTONIC_CLOCK_FAILED", "Monotonic clock became unavailable or moved backwards");
         }
         uint64_t delta_ms = now_ms - previous_ms;
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        cov_client_tick(now_ms);
+        avic_bacnet_cov_transport_tick();
         maintenance_ms += delta_ms;
         while (maintenance_ms >= 1000u) {
-            datalink_maintenance_timer(1u);
+            worker_datalink_maintenance_timer();
             maintenance_ms -= 1000u;
         }
         previous_ms = now_ms;
@@ -1636,7 +3122,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
         for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
-        json_t *properties = entry->source.mac_len == 6u
+        json_t *properties = avic_bacnet_source_address_is_unicast(&entry->source)
             ? discover_device_properties(entry, (unsigned)timeout) : NULL;
         json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
             "device_instance", (int)entry->device_instance,
@@ -1667,18 +3153,55 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             return error_payload("OUT_OF_MEMORY", "Unable to build bounded discovery result");
         }
 
-        /* BACnet/IP source MAC is IPv4 octets followed by the UDP port. */
-        if (entry->source.mac_len != 6u) {
+        /* Keep the native BACnet link identity. IP uses IPv4:UDP; MS/TP and
+         * other datalinks use their routed BACnet network plus link MAC. */
+        /* A routed BACnet source is identified by SNET/SADR. The
+         * NPDU decoder may leave the link-layer MAC fields empty for that
+         * remote address; do not discard it before checking the routed form. */
+        const int has_routed_source =
+            entry->source.net != 0u &&
+            entry->source.net != BACNET_BROADCAST_NETWORK &&
+            entry->source.len != 0u;
+        if (entry->source.mac_len > MAX_MAC_LEN ||
+            entry->source.len > MAX_MAC_LEN ||
+            (entry->source.net == BACNET_BROADCAST_NETWORK) ||
+            (entry->source.mac_len == 0u && !has_routed_source) ||
+            (entry->source.net != 0u && entry->source.len == 0u)) {
             unsupported_source_count++;
             continue;
         }
         char protocol_address[96];
-        int address_length = snprintf(protocol_address, sizeof(protocol_address),
-            "%u.%u.%u.%u:%u/device-instance/%u",
-            (unsigned)entry->source.mac[0], (unsigned)entry->source.mac[1],
-            (unsigned)entry->source.mac[2], (unsigned)entry->source.mac[3],
-            ((unsigned)entry->source.mac[4] << 8) | (unsigned)entry->source.mac[5],
-            (unsigned)entry->device_instance);
+        int address_length;
+        if (entry->source.net != 0u && entry->source.len != 0u) {
+            char routed_mac_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+            for (unsigned j = 0u; j < entry->source.len; ++j) {
+                (void)snprintf(routed_mac_hex + j * 2u,
+                    sizeof(routed_mac_hex) - j * 2u,
+                    "%02X", entry->source.adr[j]);
+            }
+            address_length = snprintf(protocol_address, sizeof(protocol_address),
+                "network:%u/mac:%s/device-instance/%u",
+                (unsigned)entry->source.net, routed_mac_hex,
+                (unsigned)entry->device_instance);
+        } else if (entry->source.mac_len == 6u) {
+            unsigned source_port =
+                ((unsigned)entry->source.mac[4] << 8) | entry->source.mac[5];
+            address_length = snprintf(protocol_address, sizeof(protocol_address),
+                "%u.%u.%u.%u:%u/device-instance/%u",
+                (unsigned)entry->source.mac[0], (unsigned)entry->source.mac[1],
+                (unsigned)entry->source.mac[2], (unsigned)entry->source.mac[3],
+                source_port, (unsigned)entry->device_instance);
+        } else {
+            char mac_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+            for (unsigned j = 0u; j < entry->source.mac_len; ++j) {
+                (void)snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u,
+                    "%02X", entry->source.mac[j]);
+            }
+            address_length = snprintf(protocol_address, sizeof(protocol_address),
+                "network:%u/mac:%s/device-instance/%u",
+                (unsigned)entry->source.net, mac_hex,
+                (unsigned)entry->device_instance);
+        }
         time_t observed_seconds = time(NULL);
         if (address_length < 0 || (size_t)address_length >= sizeof(protocol_address)
             || observed_seconds < 0
@@ -1735,6 +3258,258 @@ static json_t *read_schedule_discovery_property(
     return decoded;
 }
 
+static int schedule_kind_from_typed_value(
+    const json_t *typed_value,
+    avic_bacnet_schedule_kind_t *schedule_kind)
+{
+    const json_t *type_value = typed_value
+        ? json_object_get(typed_value, "value_type") : NULL;
+    const char *type_name = json_is_string(type_value)
+        ? json_string_value(type_value) : NULL;
+    if (!type_name || !schedule_kind) return 0;
+    if (strcmp(type_name, "boolean") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
+    } else if (strcmp(type_name, "real") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_NUMERIC;
+    } else if (strcmp(type_name, "unsigned") == 0 ||
+        strcmp(type_name, "signed") == 0 ||
+        strcmp(type_name, "enumerated") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
+    } else if (strcmp(type_name, "character_string") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_STRING;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+static json_t *schedule_time_worker_value(
+    const json_t *row, avic_bacnet_schedule_kind_t schedule_kind)
+{
+    const json_t *time = json_object_get(row, "time");
+    const json_t *typed_value = json_object_get(row, "typed_value");
+    if (!json_is_object(time) || !json_is_object(typed_value)) return NULL;
+    json_t *time_value = json_pack("{s:i,s:i,s:i,s:i,s:b}",
+        "hour", (int)json_integer_value(json_object_get(time, "hour")),
+        "minute", (int)json_integer_value(json_object_get(time, "minute")),
+        "second", (int)json_integer_value(json_object_get(time, "second")),
+        "hundredths", (int)json_integer_value(json_object_get(time, "hundredths")),
+        "unspecified", json_is_true(json_object_get(time, "unspecified")));
+    if (!time_value) return NULL;
+    json_t *value_copy = NULL;
+    if (schedule_kind == AVIC_BACNET_SCHEDULE_KIND_BOOLEAN &&
+        json_string_value(json_object_get(typed_value, "value_type")) &&
+        strcmp(json_string_value(json_object_get(typed_value, "value_type")),
+            "enumerated") == 0) {
+        value_copy = json_pack("{s:s,s:o}",
+            "value_type", "boolean",
+            "value", json_deep_copy(json_object_get(row, "value")));
+    } else {
+        value_copy = json_deep_copy(typed_value);
+    }
+    json_t *result = json_object();
+    if (!value_copy || !result ||
+        json_object_set_new(result, "time", time_value) != 0 ||
+        json_object_set_new(result, "value", value_copy) != 0) {
+        if (value_copy) json_decref(value_copy);
+        if (result) json_decref(result);
+        else json_decref(time_value);
+        return NULL;
+    }
+    return result;
+}
+
+static json_t *schedule_weekly_worker_value(
+    const json_t *decoded, avic_bacnet_schedule_kind_t schedule_kind)
+{
+    const json_t *days = json_object_get(decoded, "days");
+    if (!json_is_array(days) || json_array_size(days) != 7u) return NULL;
+    json_t *week = json_array();
+    if (!week) return NULL;
+    for (size_t day_index = 0u; day_index < 7u; ++day_index) {
+        const json_t *day = json_array_get(days, day_index);
+        const json_t *rows = json_object_get(day, "time_values");
+        if (!json_is_array(rows) || json_array_size(rows) > 512u) {
+            json_decref(week);
+            return NULL;
+        }
+        json_t *day_values = json_array();
+        if (!day_values) {
+            json_decref(week);
+            return NULL;
+        }
+        for (size_t row_index = 0u; row_index < json_array_size(rows); ++row_index) {
+            json_t *row = schedule_time_worker_value(json_array_get(rows, row_index), schedule_kind);
+            if (!row || json_array_append_new(day_values, row) != 0) {
+                if (row) json_decref(row);
+                json_decref(day_values);
+                json_decref(week);
+                return NULL;
+            }
+        }
+        if (json_array_append_new(week, day_values) != 0) {
+            json_decref(day_values);
+            json_decref(week);
+            return NULL;
+        }
+    }
+    json_t *result = json_object();
+    if (!result ||
+        json_object_set_new(result, "value_type", json_string("weekly_schedule")) != 0 ||
+        json_object_set_new(result, "value", week) != 0) {
+        if (result) json_decref(result);
+        else json_decref(week);
+        return NULL;
+    }
+    return result;
+}
+
+static json_t *schedule_event_worker_value(
+    const json_t *event, avic_bacnet_schedule_kind_t schedule_kind)
+{
+    const json_t *period = json_object_get(event, "period");
+    const json_t *rows = json_object_get(event, "time_values");
+    const json_t *priority = json_object_get(event, "priority");
+    const char *period_kind = json_string_value(json_object_get(event, "period_kind"));
+    if (!json_is_object(period) || !json_is_array(rows) ||
+        !json_is_integer(priority) || !period_kind) return NULL;
+
+    json_t *period_value = NULL;
+    const char *kind = period_kind;
+    if (strcmp(period_kind, "calendar_reference") == 0) {
+        period_value = json_deep_copy(period);
+    } else if (strcmp(period_kind, "calendar_entry") == 0) {
+        kind = json_string_value(json_object_get(period, "kind"));
+        if (!kind) return NULL;
+        if (strcmp(kind, "date") == 0) {
+            period_value = json_deep_copy(json_object_get(period, "date"));
+        } else if (strcmp(kind, "date_range") == 0) {
+            period_value = json_pack("{s:o,s:o}",
+                "start", json_deep_copy(json_object_get(period, "start")),
+                "end", json_deep_copy(json_object_get(period, "end")));
+        } else if (strcmp(kind, "week_n_day") == 0) {
+            period_value = json_pack("{s:i,s:i,s:i}",
+                "month", (int)json_integer_value(json_object_get(period, "month")),
+                "week_of_month", (int)json_integer_value(json_object_get(period, "week_of_month")),
+                "day_of_week", (int)json_integer_value(json_object_get(period, "day_of_week")));
+        }
+    }
+    if (!period_value) return NULL;
+    json_t *period_envelope = json_pack("{s:s,s:o}",
+        "kind", kind, "value", period_value);
+    json_decref(period_value);
+    json_t *time_values = json_array();
+    if (!period_envelope || !time_values) {
+        if (period_envelope) json_decref(period_envelope);
+        if (time_values) json_decref(time_values);
+        return NULL;
+    }
+    for (size_t index = 0u; index < json_array_size(rows); ++index) {
+        json_t *row = schedule_time_worker_value(json_array_get(rows, index), schedule_kind);
+        if (!row || json_array_append_new(time_values, row) != 0) {
+            if (row) json_decref(row);
+            json_decref(period_envelope);
+            json_decref(time_values);
+            return NULL;
+        }
+    }
+    json_t *body = json_pack("{s:o,s:o,s:i}",
+        "period", period_envelope, "time_values", time_values,
+        "priority", (int)json_integer_value(priority));
+    json_decref(period_envelope);
+    json_decref(time_values);
+    if (!body) return NULL;
+    json_t *result = json_pack("{s:s,s:o}",
+        "value_type", "special_event", "value", body);
+    json_decref(body);
+    return result;
+}
+
+static json_t *calendar_entry_worker_value(const json_t *decoded)
+{
+    const json_t *entries = json_object_get(decoded, "entries");
+    const json_t *entry = json_is_array(entries) && json_array_size(entries) == 1u
+        ? json_array_get(entries, 0u) : NULL;
+    const char *kind = json_string_value(json_object_get(entry, "kind"));
+    if (!kind) return NULL;
+    json_t *value = NULL;
+    if (strcmp(kind, "date") == 0) {
+        value = json_deep_copy(json_object_get(entry, "date"));
+    } else if (strcmp(kind, "date_range") == 0) {
+        value = json_pack("{s:o,s:o}",
+            "start", json_deep_copy(json_object_get(entry, "start")),
+            "end", json_deep_copy(json_object_get(entry, "end")));
+    } else if (strcmp(kind, "week_n_day") == 0) {
+        value = json_pack("{s:i,s:i,s:i}",
+            "month", (int)json_integer_value(json_object_get(entry, "month")),
+            "week_of_month", (int)json_integer_value(json_object_get(entry, "week_of_month")),
+            "day_of_week", (int)json_integer_value(json_object_get(entry, "day_of_week")));
+    }
+    if (!value) return NULL;
+    json_t *choice = json_pack("{s:s,s:o}", "kind", kind, "value", value);
+    json_decref(value);
+    if (!choice) return NULL;
+    json_t *result = json_pack("{s:s,s:o}",
+        "value_type", "calendar_entry", "value", choice);
+    json_decref(choice);
+    return result;
+}
+
+static int schedule_reference_list_is_present(const json_t *value)
+{
+    if (json_is_array(value)) return 1;
+    if (!json_is_object(value)) return 0;
+    const char *value_type = json_string_value(json_object_get(value, "value_type"));
+    if (value_type && strcmp(value_type, "device_object_property_reference") == 0) {
+        return 1;
+    }
+    return value_type && strcmp(value_type, "sequence") == 0 &&
+        json_is_array(json_object_get(value, "value"));
+}
+
+static json_t *read_schedule_wire_property(
+    const discovery_entry_t *entry, uint32_t object_type,
+    uint32_t object_instance, uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index, unsigned timeout_ms,
+    avic_bacnet_schedule_kind_t schedule_kind)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(entry, object_type, object_instance,
+            property_id, array_index, timeout_ms,
+            raw, sizeof(raw), &raw_length)) return NULL;
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_WEEKLY_SCHEDULE) {
+        json_t *decoded = avic_bacnet_decode_weekly_schedule(
+            raw, raw_length, schedule_kind);
+        json_t *worker_value = decoded
+            ? schedule_weekly_worker_value(decoded, schedule_kind) : NULL;
+        if (decoded) json_decref(decoded);
+        return worker_value;
+    }
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_EFFECTIVE_PERIOD) {
+        return avic_bacnet_decode_effective_period(raw, raw_length);
+    }
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_EXCEPTION_SCHEDULE) {
+        json_t *decoded = avic_bacnet_decode_exception_schedule(
+            raw, raw_length, schedule_kind);
+        const json_t *events = decoded ? json_object_get(decoded, "events") : NULL;
+        json_t *worker_value = json_is_array(events) && json_array_size(events) == 1u
+            ? schedule_event_worker_value(json_array_get(events, 0u), schedule_kind) : NULL;
+        if (decoded) json_decref(decoded);
+        return worker_value;
+    }
+    if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
+        json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, raw_length);
+        json_t *worker_value = decoded ? calendar_entry_worker_value(decoded) : NULL;
+        if (decoded) json_decref(decoded);
+        return worker_value;
+    }
+    return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+}
+
 static json_t *do_discover_schedules(
     worker_t *w, json_t *payload, const char **kind)
 {
@@ -1745,7 +3520,7 @@ static json_t *do_discover_schedules(
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
-        (unsigned)timeout_value != w->timeout_ms ||
+        (unsigned)timeout_value > w->timeout_ms ||
         !intval(payload, "offset", &offset_value) ||
         offset_value < 0 || offset_value > 4096 ||
         !intval(payload, "limit", &limit_value) ||
@@ -2014,9 +3789,38 @@ static json_t *do_read_schedule_details(
             (uint32_t)object_value, PROP_SCHEDULE_DEFAULT,
             (unsigned)timeout_value)
         : NULL;
-    json_t *weekly = read_schedule_discovery_property(
+    json_t *present_value = read_schedule_discovery_property(
         entry, OBJECT_SCHEDULE, (uint32_t)object_value,
-        PROP_WEEKLY_SCHEDULE, (unsigned)timeout_value);
+        PROP_PRESENT_VALUE, (unsigned)timeout_value);
+    json_t *references = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, (unsigned)timeout_value);
+    avic_bacnet_schedule_kind_t schedule_kind;
+    if (!schedule_kind_from_typed_value(schedule_default, &schedule_kind) &&
+        !schedule_kind_from_typed_value(present_value, &schedule_kind)) {
+        /* Niagara's type inference can be based on referenced PropertyInfo.
+         * Preserve enumerated wire values here; the Rust importer resolves the
+         * component type from the ordered reference list and normalizes binary
+         * enumerations to Boolean only after that evidence is known. */
+        if (schedule_reference_list_is_present(references)) {
+            schedule_kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
+        } else {
+            if (schedule_default) json_decref(schedule_default);
+            if (present_value) json_decref(present_value);
+            if (references) json_decref(references);
+            *kind = "schedule_details_error";
+            return error_payload("SCHEDULE_VALUE_TYPE_UNRESOLVED",
+                "Schedule type requires Schedule_Default, Present_Value or Niagara reference-list evidence");
+        }
+    }
+    json_t *weekly = read_schedule_wire_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_WEEKLY_SCHEDULE, BACNET_ARRAY_ALL, (unsigned)timeout_value,
+        schedule_kind);
+    json_t *effective_period = read_schedule_wire_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_EFFECTIVE_PERIOD, BACNET_ARRAY_ALL, (unsigned)timeout_value,
+        schedule_kind);
     json_t *exception_count_value = read_object_property(entry,
         OBJECT_SCHEDULE, (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
         0u, (unsigned)timeout_value);
@@ -2024,8 +3828,11 @@ static json_t *do_read_schedule_details(
         ? json_object_get(exception_count_value, "value") : NULL;
     if (!json_is_integer(exception_count_json)) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
         if (exception_count_value) json_decref(exception_count_value);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("EXCEPTION_SCHEDULE_COUNT_READ_FAILED",
             "Niagara Schedule expansion requires Exception_Schedule array index zero");
@@ -2035,7 +3842,10 @@ static json_t *do_read_schedule_details(
     if (exception_count < 0 || exception_count > 512 ||
         exception_offset > exception_count) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("EXCEPTION_SCHEDULE_COUNT_OUT_OF_RANGE",
             "Exception_Schedule count or requested offset exceeds the bounded range");
@@ -2043,23 +3853,20 @@ static json_t *do_read_schedule_details(
     json_t *events = json_array();
     if (!events) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Exception_Schedule page");
     }
     json_int_t exception_end = exception_offset + exception_limit;
     if (exception_end > exception_count) exception_end = exception_count;
     for (json_int_t index = exception_offset + 1; index <= exception_end; ++index) {
-        uint8_t raw[MAX_VALUE_BYTES];
-        size_t raw_length = 0u;
-        json_t *typed = NULL;
-        if (read_object_property_raw(entry, OBJECT_SCHEDULE,
-                (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
-                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
-                raw, sizeof(raw), &raw_length)) {
-            typed = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
-            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
-        }
+        json_t *typed = read_schedule_wire_property(entry, OBJECT_SCHEDULE,
+            (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
+            (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value, schedule_kind);
+
         json_t *event = json_pack("{s:i,s:s}",
             "array_index", (int)index,
             "status", typed ? "success" : "read_error");
@@ -2071,7 +3878,10 @@ static json_t *do_read_schedule_details(
         if (!event || json_array_append_new(events, event) != 0) {
             if (event) json_decref(event);
             if (schedule_default) json_decref(schedule_default);
+            if (present_value) json_decref(present_value);
             if (weekly) json_decref(weekly);
+            if (effective_period) json_decref(effective_period);
+            if (references) json_decref(references);
             json_decref(events);
             *kind = "schedule_details_error";
             return error_payload("OUT_OF_MEMORY", "Unable to append Exception_Schedule event");
@@ -2083,7 +3893,10 @@ static json_t *do_read_schedule_details(
             : (schedule_default ? "success" : "read_error"));
     if (!default_record) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule_Default record");
@@ -2092,6 +3905,9 @@ static json_t *do_read_schedule_details(
         json_object_set_new(default_record, "typed_value", schedule_default) != 0) {
         json_decref(default_record);
         if (weekly) json_decref(weekly);
+        if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule_Default value");
@@ -2103,24 +3919,29 @@ static json_t *do_read_schedule_details(
     if (!weekly_record) {
         json_decref(default_record);
         if (weekly) json_decref(weekly);
+        if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Weekly_Schedule record");
     }
     if (weekly && json_object_set_new(weekly_record, "typed_value", weekly) != 0) {
         json_decref(default_record); json_decref(weekly_record); json_decref(events);
+        if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
     }
 
-    json_t *present_value = read_schedule_discovery_property(
-        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
-        PROP_PRESENT_VALUE, (unsigned)timeout_value);
     json_t *present_record = json_pack("{s:i,s:s}",
         "property_id", (int)PROP_PRESENT_VALUE,
         "status", present_value ? "success" : "read_error");
     if (!present_record) {
         if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(default_record); json_decref(weekly_record); json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule Present_Value record");
@@ -2129,13 +3950,12 @@ static json_t *do_read_schedule_details(
         json_object_set_new(present_record, "typed_value", present_value) != 0) {
         json_decref(present_record); json_decref(default_record);
         json_decref(weekly_record); json_decref(events);
+        if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule Present_Value");
     }
 
-    json_t *references = read_schedule_discovery_property(
-        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
-        PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, (unsigned)timeout_value);
     json_t *reference_record = json_pack("{s:i,s:s}",
         "property_id", (int)PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
         "status", references ? "success" : "read_error");
@@ -2143,6 +3963,7 @@ static json_t *do_read_schedule_details(
         if (references) json_decref(references);
         json_decref(default_record); json_decref(weekly_record);
         json_decref(present_record); json_decref(events);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule reference-list record");
     }
@@ -2150,6 +3971,7 @@ static json_t *do_read_schedule_details(
         json_object_set_new(reference_record, "typed_value", references) != 0) {
         json_decref(reference_record); json_decref(default_record);
         json_decref(weekly_record); json_decref(present_record); json_decref(events);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule reference list");
     }
@@ -2172,9 +3994,23 @@ static json_t *do_read_schedule_details(
         json_decref(weekly_record);
         json_decref(reference_record);
         json_decref(events);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to build Schedule detail response");
     }
+    if (effective_period) {
+        if (json_object_set_new(result, "effective_period", effective_period) != 0) {
+            json_decref(result);
+            *kind = "schedule_details_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule Effective_Period");
+        }
+    } else {
+        json_object_set_new(result, "effective_period", json_null());
+    }
+    json_object_set_new(result, "schedule_kind",
+        json_string(schedule_kind == AVIC_BACNET_SCHEDULE_KIND_BOOLEAN ? "boolean" :
+            schedule_kind == AVIC_BACNET_SCHEDULE_KIND_NUMERIC ? "numeric" :
+            schedule_kind == AVIC_BACNET_SCHEDULE_KIND_ENUM ? "enum" : "string"));
     *kind = "schedule_details_result";
     return result;
 }
@@ -2247,16 +4083,10 @@ static json_t *do_read_calendar_details(
     json_int_t end_index = offset_value + limit_value;
     if (end_index > entry_count) end_index = entry_count;
     for (json_int_t index = offset_value + 1; index <= end_index; ++index) {
-        uint8_t raw[MAX_VALUE_BYTES];
-        size_t raw_length = 0u;
-        json_t *typed = NULL;
-        if (read_object_property_raw(entry, OBJECT_CALENDAR,
-                (uint32_t)object_value, PROP_DATE_LIST,
-                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
-                raw, sizeof(raw), &raw_length)) {
-            typed = avic_bacnet_decode_application_value(raw, raw_length);
-            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
-        }
+        json_t *typed = read_schedule_wire_property(entry, OBJECT_CALENDAR,
+            (uint32_t)object_value, PROP_DATE_LIST,
+            (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
+            AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
         json_t *record = json_pack("{s:i,s:s}",
             "array_index", (int)index,
             "status", typed ? "success" : "read_error");
@@ -2294,6 +4124,8 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
     json_int_t device_value, type_value, instance_value, property_value, timeout_value;
     json_int_t array_index_value = (json_int_t)BACNET_ARRAY_ALL;
     BACNET_ARRAY_INDEX array_index = BACNET_ARRAY_ALL;
+    uint64_t readback_sequence = 0u;
+    json_int_t readback_observed_at_ns = 0;
     const discovery_entry_t *entry = NULL;
     json_t *array_index_json = json_object_get(payload, "array_index");
     if (array_index_json) {
@@ -2359,11 +4191,25 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
         return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
             "ReadProperty ACK did not contain supported BACnet application data");
     }
+    if (!next_worker_readback_evidence(&readback_sequence, &readback_observed_at_ns)) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("READBACK_EVIDENCE_UNAVAILABLE",
+            "ReadProperty succeeded but trusted readback evidence could not be stamped");
+    }
 
+    uint32_t status_flags = 0u;
+    if (!read_object_status_flags(entry, (uint32_t)type_value,
+            (uint32_t)instance_value, (unsigned)timeout_value, &status_flags)) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("STATUS_FLAGS_READ_FAILED",
+            "ReadProperty succeeded but the device Status_Flags property could not be established");
+    }
     int delivery = avic_bacnet_telemetry_publish_read(
         w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
         (uint32_t)instance_value, (uint32_t)property_value,
-        (uint32_t)array_index, decoded, 0u);
+        (uint32_t)array_index, decoded, status_flags);
     if (delivery < 0) {
         json_decref(decoded);
         *kind = "read_error";
@@ -2371,12 +4217,14 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
             "BACnet value decoded but trusted Station Runtime rejected the telemetry batch");
     }
 
-    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:I,s:i,s:o,s:s}",
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:I,s:I,s:I,s:i,s:o,s:s}",
         "device_instance", (int)device_value,
         "object_type", (int)type_value,
         "object_instance", (int)instance_value,
         "property_id", (int)property_value,
         "array_index", (json_int_t)array_index,
+        "readback_sequence", (json_int_t)readback_sequence,
+        "readback_observed_at_ns", readback_observed_at_ns,
         "application_data_length", (int)raw_length,
         "typed_value", decoded,
         "telemetry_delivery",
@@ -2390,13 +4238,283 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
     return result;
 }
 
+static int probe_priority_array(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    unsigned timeout_ms);
+
+static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, type_value, instance_value, property_value;
+    json_int_t array_index_value, priority_value, timeout_value, reservation_sequence;
+    uint64_t readback_sequence = 0u;
+    json_int_t readback_observed_at_ns = 0;
+    const discovery_entry_t *entry = NULL;
+    json_t *value = json_object_get(payload, "value");
+    uint8_t encoded[MAX_VALUE_BYTES];
+    uint8_t readback_raw[MAX_VALUE_BYTES];
+    uint8_t priority_slot_raw[MAX_VALUE_BYTES];
+    size_t readback_length = 0u;
+    size_t priority_slot_length = 0u;
+    int encoded_length;
+    json_t *readback = NULL;
+    json_t *priority_slot = NULL;
+
+    if (!valid_bacnet_write_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &type_value) ||
+        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+        !intval(payload, "object_instance", &instance_value) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "property_id", &property_value) ||
+        property_value != PROP_PRESENT_VALUE ||
+        !intval(payload, "array_index", &array_index_value) ||
+        (uint64_t)array_index_value != (uint64_t)BACNET_ARRAY_ALL ||
+        !intval(payload, "priority", &priority_value) ||
+        priority_value < 1 || priority_value > 16 ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !strval(payload, "command_id") ||
+        strlen(strval(payload, "command_id")) > 128u ||
+        !intval(payload, "reservation_sequence", &reservation_sequence) ||
+        reservation_sequence <= 0 ||
+        !valid_bacnet_point_write_value((uint32_t)type_value, value)) {
+        *kind = "write_error";
+        return error_payload("INVALID_WRITE",
+            "WriteProperty accepts typed Present_Value writes or NULL priority-slot relinquish for commandable AV/AO, BV/BO or MSV/MSO");
+    }
+
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "write_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "WriteProperty requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict ||
+        !avic_bacnet_source_address_is_unicast(&entry->source)) {
+        *kind = "write_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "WriteProperty requires a previously discovered, unambiguous BACnet device");
+    }
+
+    if (!probe_priority_array(entry, (uint32_t)type_value,
+            (uint32_t)instance_value, (unsigned)timeout_value)) {
+        *kind = "write_error";
+        return error_payload("PRIORITY_ARRAY_UNAVAILABLE",
+            "Remote object does not expose a readable Priority_Array; command was not sent");
+    }
+
+    if (!multistate_present_value_in_range(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            value, (unsigned)timeout_value)) {
+        *kind = "write_error";
+        return error_payload("MULTISTATE_PRESENT_VALUE_OUT_OF_RANGE",
+            "Multi-State Present_Value must be within 1..Number_Of_States; unreadable limits fail closed");
+    }
+
+    encoded_length = avic_bacnet_server_encode_point_write_value(
+        (uint32_t)type_value, PROP_PRESENT_VALUE,
+        value, encoded, sizeof(encoded));
+    if (encoded_length <= 0 || (size_t)encoded_length > sizeof(encoded)) {
+        *kind = "write_error";
+        return error_payload("INVALID_WRITE_VALUE",
+            "Typed command value could not be encoded as BACnet application data");
+    }
+
+    BACNET_ADDRESS destination = entry->source;
+    write_target = entry->source;
+    write_state = 0;
+    write_invoke_id = 0;
+    write_error_class = write_error_code = write_abort_reason = write_reject_reason = 0;
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+    write_invoke_id = Send_Write_Property_Request_Data_Address(
+        &destination,
+        (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
+        (BACNET_OBJECT_TYPE)type_value,
+        (uint32_t)instance_value,
+        PROP_PRESENT_VALUE,
+        encoded,
+        encoded_length,
+        (uint8_t)priority_value,
+        BACNET_ARRAY_ALL);
+    if (!write_invoke_id) {
+        *kind = "write_error";
+        return error_payload("WRITE_REQUEST_NOT_SENT",
+            "BACnet Stack could not allocate or transmit a WriteProperty request");
+    }
+
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0, maintenance_ms = 0;
+    if (!monotonic_milliseconds(&start_ms)) {
+        write_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (write_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_value) break;
+            uint64_t remaining = (uint64_t)timeout_value - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received =
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                worker_datalink_maintenance_timer();
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(write_invoke_id) && write_state == 0)
+                write_state = -5;
+        }
+    }
+
+    int acknowledged = write_state == 1;
+    if (write_invoke_id && !tsm_invoke_id_free(write_invoke_id))
+        tsm_free_invoke_id(write_invoke_id);
+    write_invoke_id = 0;
+    if (!acknowledged) {
+        *kind = "write_error";
+        if (write_state == -2)
+            return json_pack("{s:s,s:s,s:i,s:i}",
+                "code", "BACNET_ERROR", "message", "Remote BACnet device rejected WriteProperty",
+                "error_class", (int)write_error_class, "error_code", (int)write_error_code);
+        if (write_state == -3)
+            return json_pack("{s:s,s:s,s:i}",
+                "code", "BACNET_ABORT", "message", "Remote BACnet device aborted WriteProperty",
+                "abort_reason", (int)write_abort_reason);
+        if (write_state == -4)
+            return json_pack("{s:s,s:s,s:i}",
+                "code", "BACNET_REJECT", "message", "Remote BACnet device rejected WriteProperty APDU",
+                "reject_reason", (int)write_reject_reason);
+        return error_payload(write_state == -5 ? "WRITE_TIMEOUT" : "WRITE_ACK_MISSING",
+            "WriteProperty did not receive a valid SimpleACK before its deadline");
+    }
+
+    /* Verify the exact commanded Priority_Array slot for every write.
+     * Present_Value may legitimately differ when a higher-priority slot owns
+     * the effective value; for relinquish, the selected slot must be BACnet NULL. */
+    if (!read_object_property_raw(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            87u, (uint32_t)priority_value, (unsigned)timeout_value,
+            priority_slot_raw, sizeof(priority_slot_raw), &priority_slot_length)) {
+        *kind = "write_error";
+        return error_payload("PRIORITY_SLOT_READBACK_FAILED",
+            "WriteProperty was acknowledged but the selected Priority_Array slot could not be read");
+    }
+    priority_slot = avic_bacnet_decode_application_value_or_sequence(
+        priority_slot_raw, priority_slot_length);
+    if (!priority_slot) {
+        *kind = "write_error";
+        return error_payload("PRIORITY_SLOT_READBACK_DECODE_FAILED",
+            "WriteProperty was acknowledged but the selected Priority_Array slot could not be decoded");
+    }
+    if (!avic_bacnet_priority_slot_matches_write_value(
+            (uint32_t)type_value, priority_slot, value)) {
+        json_decref(priority_slot);
+        *kind = "write_error";
+        return error_payload("PRIORITY_SLOT_VALUE_MISMATCH",
+            "WriteProperty was acknowledged but the selected Priority_Array slot does not contain the requested value");
+    }
+
+    if (!read_object_property_raw(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            PROP_PRESENT_VALUE, BACNET_ARRAY_ALL, (unsigned)timeout_value,
+            readback_raw, sizeof(readback_raw), &readback_length)) {
+        *kind = "write_error";
+        return error_payload("WRITE_ACK_READBACK_FAILED",
+            "Remote controller acknowledged WriteProperty but Present_Value readback failed");
+    }
+    readback = avic_bacnet_decode_application_value_or_sequence(
+        readback_raw, readback_length);
+    if (!readback) {
+        *kind = "write_error";
+        return error_payload("WRITE_ACK_READBACK_DECODE_FAILED",
+            "Remote controller acknowledged WriteProperty but readback could not be decoded");
+    }
+
+    uint32_t status_flags = 0u;
+    if (!read_object_status_flags(entry, (uint32_t)type_value,
+            (uint32_t)instance_value, (unsigned)timeout_value, &status_flags)) {
+        json_decref(priority_slot);
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("WRITE_READBACK_STATUS_FLAGS_FAILED",
+            "WriteProperty was acknowledged but Status_Flags could not be read for the verified value");
+    }
+    int delivery = avic_bacnet_telemetry_publish_read(
+        w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
+        (uint32_t)instance_value, PROP_PRESENT_VALUE, (uint32_t)BACNET_ARRAY_ALL,
+        readback, status_flags);
+    if (delivery < 0) {
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("WRITE_READBACK_INGRESS_REJECTED",
+            "WriteProperty succeeded but Station Runtime rejected the readback value");
+    }
+
+    if (!next_worker_readback_evidence(&readback_sequence, &readback_observed_at_ns)) {
+        json_decref(priority_slot);
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("READBACK_EVIDENCE_UNAVAILABLE",
+            "WriteProperty readback succeeded but trusted readback evidence could not be stamped");
+    }
+
+    json_t *result = json_pack("{s:s,s:I,s:I,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:o,s:s}",
+        "command_id", strval(payload, "command_id"),
+        "reservation_sequence", (json_int_t)reservation_sequence,
+        "readback_sequence", (json_int_t)readback_sequence,
+        "readback_observed_at_ns", readback_observed_at_ns,
+        "device_instance", (int)device_value,
+        "object_type", (int)type_value,
+        "object_instance", (int)instance_value,
+        "property_id", PROP_PRESENT_VALUE,
+        "priority", (int)priority_value,
+        "acknowledged", 1,
+        "priority_slot", priority_slot,
+        "readback", readback,
+        "telemetry_delivery",
+        delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
+    if (!result) {
+        json_decref(priority_slot);
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build WriteProperty result");
+    }
+    *kind = "write_result";
+    return result;
+}
+
 /* Stage 1 of Niagara Point Manager discovery: enumerate Device.Object_List.
  * Niagara treats an unreadable Object_List as a failed discovery job; never
  * publish a partial object inventory as a successful result. */
 
 static int valid_poll_batch_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "device_instance", "items", "use_rpm", "timeout_ms"
+        "device_instance", "items", "use_rpm", "timeout_ms", "max_apdu"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -2414,9 +4532,10 @@ static int valid_poll_batch_item(json_t *item) {
  * transport strategy and returns one correlated result per requested point. */
 static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
 {
-    json_int_t device_value, timeout_value;
+    json_int_t device_value, timeout_value, max_apdu_value = 0;
     json_t *items = json_object_get(payload, "items");
     json_t *use_rpm_json = json_object_get(payload, "use_rpm");
+    json_t *max_apdu_json = json_object_get(payload, "max_apdu");
     if (!valid_poll_batch_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
@@ -2424,6 +4543,9 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value != w->timeout_ms ||
         !json_is_boolean(use_rpm_json) ||
+        (max_apdu_json && (!json_is_integer(max_apdu_json) ||
+            (max_apdu_value = json_integer_value(max_apdu_json)) < 50 ||
+            (uint64_t)max_apdu_value > UINT16_MAX)) ||
         !json_is_array(items) || json_array_size(items) == 0u ||
         json_array_size(items) > BACNET_RPM_MAX_SPECS) {
         *kind = "poll_batch_error";
@@ -2447,6 +4569,13 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         return error_payload("DEVICE_NOT_UNIQUE",
             "PollList requires a discovered device with a unique source address and APDU");
     }
+
+    // Station supplies the per-device adaptive ceiling. Clamp it to the
+    // remote I-Am maximum already held by this Worker; never enlarge the peer's APDU.
+    discovery_entry_t effective_entry = *entry;
+    if (max_apdu_json && (unsigned)max_apdu_value < effective_entry.max_apdu)
+        effective_entry.max_apdu = (unsigned)max_apdu_value;
+    const discovery_entry_t *poll_entry = &effective_entry;
 
     size_t count = json_array_size(items);
     for (size_t i = 0; i < count; ++i) {
@@ -2484,10 +4613,10 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
     if (use_rpm) {
         rpm_last_state = 0;
         rpm_last_error_class = rpm_last_error_code = rpm_last_abort_reason = rpm_last_reject_reason = 0u;
-        rows = read_object_values_rpm_group(entry, items, 0u,
+        rows = read_object_values_rpm_group(poll_entry, items, 0u,
             (unsigned)count, (unsigned)timeout_value, 3);
         if (!rows) {
-            json_t *failure = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i}",
+            json_t *failure = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i,s:i}",
                 "code", rpm_last_state == -4 ? "BACNET_REJECT" :
                     (rpm_last_state == -2 ? "BACNET_ERROR" :
                     (rpm_last_state == -3 ? "BACNET_ABORT" : "RPM_BATCH_FAILED")),
@@ -2495,7 +4624,8 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
                 "error_class", (int)rpm_last_error_class,
                 "error_code", (int)rpm_last_error_code,
                 "abort_reason", (int)rpm_last_abort_reason,
-                "protocol_state", rpm_last_state);
+                "protocol_state", rpm_last_state,
+                "remote_max_apdu", (int)entry->max_apdu);
             *kind = "poll_batch_error";
             return failure ? failure : error_payload("RPM_BATCH_FAILED",
                 "ReadPropertyMultiple did not return a valid PollList response");
@@ -2519,6 +4649,9 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         json_t *typed = NULL;
         json_t *row = NULL;
         const char *status = "success";
+        const char *status_flags_status = "not_attempted";
+        uint32_t status_flags = 0u;
+        int status_flags_valid = 0;
         int delivery = 0;
         unsigned raw_length = 0u;
 
@@ -2540,7 +4673,7 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         } else {
             uint8_t raw[MAX_VALUE_BYTES];
             size_t length = 0u;
-            if (read_object_property_raw(entry, (uint32_t)type, (uint32_t)instance,
+            if (read_object_property_raw(poll_entry, (uint32_t)type, (uint32_t)instance,
                     (uint32_t)property, (BACNET_ARRAY_INDEX)(uint32_t)array_index,
                     (unsigned)timeout_value, raw, sizeof(raw), &length)) {
                 typed = avic_bacnet_decode_application_value_or_sequence(raw, length);
@@ -2552,10 +4685,25 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         }
 
         if (typed) {
-            delivery = avic_bacnet_telemetry_publish_read(w->telemetry,
-                (uint32_t)device_value, (uint32_t)type, (uint32_t)instance,
-                (uint32_t)property, (uint32_t)array_index, typed, 0u);
-            if (delivery < 0) status = "telemetry_error";
+            json_t *status_value = read_object_property(poll_entry,
+                (uint32_t)type, (uint32_t)instance, PROP_STATUS_FLAGS,
+                BACNET_ARRAY_ALL, (unsigned)timeout_value);
+            if (status_value) {
+                status_flags_valid =
+                    avic_bacnet_status_flags_decode(status_value, &status_flags);
+                json_decref(status_value);
+            }
+            status_flags_status = status_flags_valid ? "success" : "read_error";
+            if (!status_flags_valid) {
+                /* Do not publish a fresh GOOD sample when the standard
+                 * Status_Flags property could not be established. */
+                status = "status_flags_error";
+            } else {
+                delivery = avic_bacnet_telemetry_publish_read(w->telemetry,
+                    (uint32_t)device_value, (uint32_t)type, (uint32_t)instance,
+                    (uint32_t)property, (uint32_t)array_index, typed, status_flags);
+                if (delivery < 0) status = "telemetry_error";
+            }
         }
 
         row = json_pack("{s:s,s:s,s:i,s:I,s:i,s:I,s:s,s:i}",
@@ -2565,9 +4713,21 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
             "object_instance", (json_int_t)instance,
             "property_id", (int)property,
             "array_index", (json_int_t)array_index,
-            "telemetry_delivery", delivery == 1 ? "ingress_admitted" :
-                (delivery == 2 ? "disabled" : "unmapped"),
+            "telemetry_delivery", !status_flags_valid && typed ? "not_attempted" :
+                (delivery == 1 ? "ingress_admitted" :
+                (delivery == 2 ? "disabled" : "unmapped")),
             "application_data_length", (int)raw_length);
+        if (row && json_object_set_new(row, "status_flags_status",
+                json_string(status_flags_status)) != 0) {
+            json_decref(row);
+            row = NULL;
+        }
+        if (row && status_flags_valid &&
+            json_object_set_new(row, "status_flags",
+                json_integer((json_int_t)status_flags)) != 0) {
+            json_decref(row);
+            row = NULL;
+        }
         if (row && typed && json_object_set(row, "typed_value", typed) != 0) {
             json_decref(row);
             row = NULL;
@@ -2591,11 +4751,12 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
     }
     if (rows) json_decref(rows);
 
-    json_t *result = json_pack("{s:i,s:I,s:b,s:o}",
+    json_t *result = json_pack("{s:i,s:I,s:b,s:o,s:i}",
         "device_instance", (int)device_value,
         "item_count", (json_int_t)count,
         "used_rpm", use_rpm,
-        "items", results);
+        "items", results,
+        "remote_max_apdu", (int)entry->max_apdu);
     if (!result) {
         json_decref(results);
         *kind = "poll_batch_error";
@@ -3286,8 +5447,8 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
             uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
             BACNET_ADDRESS source = { 0 };
             uint8_t rx[MAX_MPDU] = { 0 };
-            uint16_t received = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
-            if (received > 0) npdu_handler(&source, rx, received);
+            uint16_t received = worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
                 history_state = -6;
                 break;
@@ -3296,7 +5457,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
             tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
             maintenance_ms += delta_ms;
             while (maintenance_ms >= 1000u) {
-                datalink_maintenance_timer(1u);
+                worker_datalink_maintenance_timer();
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
@@ -3693,14 +5854,25 @@ static json_t *do_check_point_priority_array(
     json_t *error = NULL;
     if (!resolve_point_target(w, payload, kind, &entry,
             &object_type, &object_instance, &timeout_ms, &error)) return error;
+
+    /* Niagara probes Priority_Array with ReadProperty(property=87,index=0).
+     * Only BACnet's explicit PROPERTY/UNKNOWN_PROPERTY Error confirms that
+     * the property is absent. Timeout, access-denied, abort, reject, malformed
+     * response and every other failure remain unknown and fail closed. */
     int supported = probe_priority_array(
         entry, object_type, object_instance, timeout_ms);
-    json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s}",
+    const char *state = supported ? "present"
+        : (read_error_class == ERROR_CLASS_PROPERTY &&
+           read_error_code == ERROR_CODE_UNKNOWN_PROPERTY)
+            ? "absent" : "unknown";
+    json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s,s:i,s:i}",
         "object_type", (int)object_type,
         "object_instance", (json_int_t)object_instance,
         "property_id", 87,
         "supported", supported,
-        "strategy", "read_property_probe");
+        "state", state,
+        "error_class", (int)read_error_class,
+        "error_code", (int)read_error_code);
     if (!result) {
         *kind = "point_priority_array_error";
         return error_payload("OUT_OF_MEMORY", "Unable to build Priority_Array probe result");
@@ -3720,6 +5892,794 @@ static int valid_heartbeat_nonce(json_t *nonce) {
     }
     return 1;
 }
+static int bacnet_initiation_blocked(void)
+{
+    return dcc_communication_disabled()
+        || dcc_communication_initiation_disabled();
+}
+
+
+/* Device Manager TimeSynchronization is an explicit Supervisor command.
+ * The worker never chooses the clock source or broadcast scope implicitly. */
+static int send_device_time_synchronization(
+    worker_t *worker, const char *mode, const char *scope)
+{
+    time_t now = time(NULL);
+    struct tm broken_down;
+    BACNET_DATE date = { 0 };
+    BACNET_TIME time_value = { 0 };
+    BACNET_ADDRESS destination = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    uint8_t apdu[MAX_NPDU];
+    int apdu_length;
+    int sent;
+
+    if (worker == NULL || now == (time_t)-1 || !mode || !scope ||
+        (strcmp(mode, "local") != 0 && strcmp(mode, "utc") != 0) ||
+        (strcmp(scope, "local_network_ports") != 0 &&
+         strcmp(scope, "global_broadcast") != 0) ||
+        !dcc_communication_enabled()) {
+        return 0;
+    }
+
+#ifdef _WIN32
+    if ((strcmp(mode, "utc") == 0
+            ? gmtime_s(&broken_down, &now)
+            : localtime_s(&broken_down, &now)) != 0) {
+        return 0;
+    }
+#else
+    if (!(strcmp(mode, "utc") == 0
+            ? gmtime_r(&now, &broken_down)
+            : localtime_r(&now, &broken_down))) {
+        return 0;
+    }
+#endif
+
+    if (broken_down.tm_year < 0 || broken_down.tm_year > 254 ||
+        broken_down.tm_mon < 0 || broken_down.tm_mon > 11 ||
+        broken_down.tm_mday < 1 || broken_down.tm_mday > 31 ||
+        broken_down.tm_hour < 0 || broken_down.tm_hour > 23 ||
+        broken_down.tm_min < 0 || broken_down.tm_min > 59 ||
+        broken_down.tm_sec < 0 || broken_down.tm_sec > 59) {
+        return 0;
+    }
+
+    date.year = (uint16_t)(broken_down.tm_year + 1900);
+    date.month = (uint8_t)(broken_down.tm_mon + 1);
+    date.day = (uint8_t)broken_down.tm_mday;
+    date.wday = (uint8_t)(broken_down.tm_wday == 0
+        ? 7 : broken_down.tm_wday);
+    time_value.hour = (uint8_t)broken_down.tm_hour;
+    time_value.min = (uint8_t)broken_down.tm_min;
+    time_value.sec = (uint8_t)broken_down.tm_sec;
+    time_value.hundredths = 0u;
+
+    if (strcmp(scope, "local_network_ports") == 0) {
+        /* DNET 0 with an empty DADR is a local-network broadcast.
+         * datalink_get_broadcast_address() is global (DNET 0xFFFF). */
+        memset(&destination, 0, sizeof(destination));
+    } else {
+        /* DNET 0xFFFF with an empty DADR is BACnet global broadcast. */
+        destination.net = BACNET_BROADCAST_NETWORK;
+        destination.len = 0u;
+    }
+
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    if (strcmp(mode, "utc") == 0) {
+        apdu_length = timesync_utc_encode_apdu(
+            apdu, &date, &time_value);
+    } else {
+        apdu_length = timesync_encode_apdu(
+            apdu, &date, &time_value);
+    }
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu))
+        return 0;
+    if (strcmp(scope, "local_network_ports") == 0) {
+        sent = avic_bacnet_network_layer_send_local_broadcast_all_ports(
+            &worker->network_layer, &npdu_data, apdu,
+            (unsigned)apdu_length);
+    } else {
+        sent = avic_bacnet_network_layer_send(
+            &worker->network_layer, &destination, &npdu_data,
+            apdu, (unsigned)apdu_length);
+    }
+    return sent > 0;
+}
+
+static int change_device_id_probe(
+    worker_t *worker, uint32_t target_instance, unsigned timeout_ms)
+{
+    discovery_entry_t saved_entries[BACNET_DISCOVERY_MAX];
+    unsigned saved_count = discovery_count;
+    unsigned saved_limit = discovery_limit;
+    uint32_t saved_low = discovery_low, saved_high = discovery_high;
+    int saved_overflow = discovery_overflow;
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+
+    memcpy(saved_entries, discovery_entries, sizeof(saved_entries));
+    memset(discovery_entries, 0, sizeof(discovery_entries));
+    discovery_count = 0u;
+    discovery_limit = BACNET_DISCOVERY_MAX;
+    discovery_low = target_instance;
+    discovery_high = target_instance;
+    discovery_overflow = 0;
+    if (!worker_send_whois_all_ports(
+            worker, target_instance, target_instance)) {
+        memcpy(discovery_entries, saved_entries, sizeof(saved_entries));
+        discovery_count = saved_count;
+        discovery_limit = saved_limit;
+        discovery_low = saved_low;
+        discovery_high = saved_high;
+        discovery_overflow = saved_overflow;
+        return 0;
+    }
+
+    int clock_ok = monotonic_milliseconds(&start_ms);
+    previous_ms = start_ms;
+    while (clock_ok && discovery_count == 0u && !discovery_overflow) {
+        if (!monotonic_milliseconds(&now_ms) ||
+            now_ms < start_ms || now_ms < previous_ms) {
+            clock_ok = 0;
+            break;
+        }
+        uint64_t elapsed = now_ms - start_ms;
+        if (elapsed >= timeout_ms) break;
+        uint64_t remaining = timeout_ms - elapsed;
+        uint16_t receive_timeout =
+            (uint16_t)(remaining < 100u ? remaining : 100u);
+        BACNET_ADDRESS source = {0};
+        uint8_t rx[MAX_MPDU] = {0};
+        uint16_t received =
+            worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+        if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
+        if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+            clock_ok = 0;
+            break;
+        }
+        uint64_t delta_ms = now_ms - previous_ms;
+        tsm_timer_milliseconds(
+            (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        maintenance_ms += delta_ms;
+        while (maintenance_ms >= 1000u) {
+            worker_datalink_maintenance_timer();
+            maintenance_ms -= 1000u;
+        }
+        previous_ms = now_ms;
+    }
+
+    int available = clock_ok && discovery_count == 0u && !discovery_overflow;
+    memcpy(discovery_entries, saved_entries, sizeof(saved_entries));
+    discovery_count = saved_count;
+    discovery_limit = saved_limit;
+    discovery_low = saved_low;
+    discovery_high = saved_high;
+    discovery_overflow = saved_overflow;
+    return available;
+}
+
+static int change_device_id_write(
+    const discovery_entry_t *entry,
+    uint32_t new_instance,
+    unsigned timeout_ms,
+    unsigned *error_class,
+    unsigned *error_code,
+    unsigned *abort_reason,
+    unsigned *reject_reason)
+{
+    uint8_t encoded[8] = {0};
+    BACNET_APPLICATION_DATA_VALUE object_identifier = {0};
+    int encoded_length;
+    if (!entry || !error_class || !error_code ||
+        !abort_reason || !reject_reason) return 0;
+
+    object_identifier.tag = BACNET_APPLICATION_TAG_OBJECT_ID;
+    object_identifier.type.Object_Id.type = OBJECT_DEVICE;
+    object_identifier.type.Object_Id.instance = new_instance;
+    encoded_length = bacapp_encode_data(encoded, &object_identifier);
+    if (encoded_length <= 0 || (size_t)encoded_length > sizeof(encoded))
+        return 0;
+
+    BACNET_ADDRESS destination = entry->source;
+    write_target = entry->source;
+    write_state = 0;
+    write_invoke_id = 0;
+    write_error_class = write_error_code = write_abort_reason = write_reject_reason = 0;
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+    write_invoke_id = Send_Write_Property_Request_Data_Address(
+        &destination,
+        (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
+        OBJECT_DEVICE,
+        entry->device_instance,
+        PROP_OBJECT_IDENTIFIER,
+        encoded,
+        encoded_length,
+        0u,
+        BACNET_ARRAY_ALL);
+    if (!write_invoke_id) return 0;
+
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+    if (!monotonic_milliseconds(&start_ms)) {
+        write_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (write_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= timeout_ms) break;
+            uint64_t remaining = timeout_ms - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received =
+                worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                worker_datalink_maintenance_timer();
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(write_invoke_id) && write_state == 0)
+                write_state = -5;
+        }
+    }
+
+    int acknowledged = write_state == 1;
+    if (write_invoke_id && !tsm_invoke_id_free(write_invoke_id))
+        tsm_free_invoke_id(write_invoke_id);
+    write_invoke_id = 0;
+    *error_class = write_error_class;
+    *error_code = write_error_code;
+    *abort_reason = write_abort_reason;
+    *reject_reason = write_reject_reason;
+    return acknowledged;
+}
+
+/* Execute Niagara's preflight-before-write sequence. The response contains
+ * only readback-confirmed changes; a failed item is marked for reconciliation
+ * because a lost BACnet ACK cannot prove that the remote device stayed put. */
+static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **kind)
+{
+    json_t *current = json_object_get(payload, "current_device_instances");
+    json_t *targets = json_object_get(payload, "new_device_instances");
+    json_int_t timeout_value = 0;
+    json_t *changed = NULL;
+    discovery_entry_t *entries[ BACNET_DISCOVERY_MAX ] = {0};
+    uint32_t target_ids[BACNET_DISCOVERY_MAX] = {0};
+    size_t count;
+
+    if (!json_is_object(payload) ||
+        json_object_size(payload) != 3u ||
+        !json_is_array(current) || !json_is_array(targets) ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100u || timeout_value > 30000u ||
+        (unsigned)timeout_value != 5000u) {
+        *kind = "change_device_ids_error";
+        return error_payload("INVALID_CHANGE_DEVICE_IDS",
+            "Expected current_device_instances, new_device_instances and timeout_ms=5000");
+    }
+    count = json_array_size(current);
+    if (count == 0u || count > BACNET_DISCOVERY_MAX ||
+        json_array_size(targets) != count) {
+        *kind = "change_device_ids_error";
+        return error_payload("INVALID_CHANGE_DEVICE_ID_BATCH",
+            "Change Device ID requires equally sized non-empty batches within the Worker limit");
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        json_t *old_value = json_array_get(current, i);
+        json_t *new_value = json_array_get(targets, i);
+        if (!json_is_integer(old_value) || !json_is_integer(new_value) ||
+            json_integer_value(old_value) < 0 ||
+            json_integer_value(old_value) >= BACNET_MAX_INSTANCE ||
+            json_integer_value(new_value) < 0 ||
+            json_integer_value(new_value) >= BACNET_MAX_INSTANCE) {
+            *kind = "change_device_ids_error";
+            return error_payload("INVALID_DEVICE_INSTANCE",
+                "Device instances must be within the BACnet Device Instance range");
+        }
+        uint32_t old_id = (uint32_t)json_integer_value(old_value);
+        uint32_t new_id = (uint32_t)json_integer_value(new_value);
+        if (w && old_id == w->device_instance) {
+            *kind = "change_device_ids_error";
+            return error_payload("LOCAL_DEVICE_ID_CHANGE_FORBIDDEN",
+                "Device Manager cannot change the BACnet C Worker's own Device Instance");
+        }
+        if (w && new_id == w->device_instance) {
+            *kind = "change_device_ids_error";
+            return error_payload("TARGET_DEVICE_INSTANCE_IS_LOCAL",
+                "Target Device Instance is already owned by the BACnet C Worker");
+        }
+        if (old_id == new_id) {
+            *kind = "change_device_ids_error";
+            return error_payload("UNCHANGED_DEVICE_INSTANCE",
+                "Old and new Device Instance values must differ");
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (target_ids[j] == new_id ||
+                (uint32_t)json_integer_value(json_array_get(current, j)) == old_id) {
+                *kind = "change_device_ids_error";
+                return error_payload("DUPLICATE_DEVICE_INSTANCE",
+                    "Change Device ID batch contains duplicate source or target instances");
+            }
+        }
+        target_ids[i] = new_id;
+        for (unsigned j = 0; j < discovery_count; ++j) {
+            if (discovery_entries[j].device_instance == old_id &&
+                !discovery_entries[j].address_conflict &&
+                avic_bacnet_source_address_is_unicast(&discovery_entries[j].source)) {
+                if (entries[i]) {
+                    *kind = "change_device_ids_error";
+                    return error_payload("AMBIGUOUS_SOURCE_DEVICE",
+                        "Source Device Instance has multiple BACnet addresses");
+                }
+                entries[i] = &discovery_entries[j];
+            }
+            if (discovery_entries[j].device_instance == new_id) {
+                *kind = "change_device_ids_error";
+                return error_payload("TARGET_DEVICE_INSTANCE_IN_USE",
+                    "Target Device Instance is already present in the discovered network");
+            }
+        }
+        if (!entries[i]) {
+            *kind = "change_device_ids_error";
+            return error_payload("SOURCE_DEVICE_NOT_UNIQUE",
+                "Every source Device Instance must be discovered with one unambiguous address");
+        }
+    }
+
+    /* Niagara preflights every proposed ID with a global Who-Is and waits
+     * five seconds before sending any WriteProperty. Do the complete preflight
+     * first so a collision never leaves a partially renamed batch. */
+    for (size_t i = 0; i < count; ++i) {
+        if (!change_device_id_probe(w, target_ids[i], 5000u)) {
+            *kind = "change_device_ids_error";
+            return error_payload("TARGET_DEVICE_INSTANCE_ALREADY_IN_USE",
+                "Global Who-Is found the target Device Instance or the collision probe could not complete");
+        }
+    }
+
+    changed = json_array();
+    if (!changed) {
+        *kind = "change_device_ids_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Change Device ID result");
+    }
+    for (size_t i = 0; i < count; ++i) {
+        unsigned error_class = 0u, error_code = 0u;
+        unsigned abort_reason = 0u, reject_reason = 0u;
+        if (!change_device_id_write(entries[i], target_ids[i], 5000u,
+                &error_class, &error_code, &abort_reason, &reject_reason)) {
+            *kind = "change_device_ids_result";
+            const char *failure_code = error_class || error_code ? "BACNET_ERROR" :
+                abort_reason ? "BACNET_ABORT" :
+                reject_reason ? "BACNET_REJECT" : "CHANGE_DEVICE_ID_WRITE_FAILED";
+            return json_pack("{s:o,s:b,s:b,s:I,s:b,s:s,s:i,s:i,s:i}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
+                "failed_index", (json_int_t)i,
+                "reconciliation_required", 1,
+                "failure_code", failure_code,
+                "error_class", (int)error_class,
+                "error_code", (int)error_code,
+                "abort_or_reject_reason",
+                    (int)(abort_reason ? abort_reason : reject_reason));
+        }
+        json_t *identifier = read_object_property(
+            entries[i], OBJECT_DEVICE, target_ids[i],
+            PROP_OBJECT_IDENTIFIER, BACNET_ARRAY_ALL, 5000u);
+        json_t *identifier_value = identifier
+            ? json_object_get(identifier, "value") : NULL;
+        json_t *identifier_type = json_is_object(identifier_value)
+            ? json_object_get(identifier_value, "object_type") : NULL;
+        json_t *identifier_instance = json_is_object(identifier_value)
+            ? json_object_get(identifier_value, "instance") : NULL;
+        int readback_matches = json_is_string(
+                identifier ? json_object_get(identifier, "kind") : NULL) &&
+            strcmp(json_string_value(json_object_get(identifier, "kind")),
+                "object_identifier") == 0 &&
+            json_is_integer(identifier_type) &&
+            json_integer_value(identifier_type) == OBJECT_DEVICE &&
+            json_is_integer(identifier_instance) &&
+            (uint32_t)json_integer_value(identifier_instance) == target_ids[i];
+        if (identifier) json_decref(identifier);
+        if (!readback_matches) {
+            *kind = "change_device_ids_result";
+            return json_pack("{s:o,s:b,s:b,s:I,s:b,s:s}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
+                "failed_index", (json_int_t)i,
+                "reconciliation_required", 1,
+                "failure_code", "DEVICE_INSTANCE_READBACK_MISMATCH");
+        }
+        uint32_t old_instance = entries[i]->device_instance;
+        /* Readback has confirmed the remote identity. Record it before
+         * mutating local caches so every later local failure returns the
+         * complete confirmed prefix for Station reconciliation. */
+        json_t *mapping = json_pack("{s:i,s:i}",
+            "old_device_instance", (int)old_instance,
+            "new_device_instance", (int)target_ids[i]);
+        if (!mapping || json_array_append(changed, mapping) != 0) {
+            if (mapping) json_decref(mapping);
+            *kind = "change_device_ids_result";
+            return json_pack("{s:o,s:b,s:b,s:b,s:s,s:I}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
+                "reconciliation_required", 1,
+                "failure_code", "CHANGE_RESULT_ALLOCATION_FAILED",
+                "failed_index", (json_int_t)i);
+        }
+        json_decref(mapping);
+        address_remove_device(old_instance);
+        entries[i]->device_instance = target_ids[i];
+        address_add(target_ids[i],
+            entries[i]->max_apdu ? entries[i]->max_apdu : MAX_APDU,
+            &entries[i]->source);
+        address_set_device_TTL(target_ids[i], 0u, true);
+        if (w && w->telemetry &&
+            avic_bacnet_telemetry_remap_device_instance(
+                w->telemetry, old_instance, target_ids[i]) < 0) {
+            *kind = "change_device_ids_result";
+            return json_pack("{s:o,s:b,s:b,s:I,s:b,s:s}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
+                "failed_index", (json_int_t)i,
+                "reconciliation_required", 1,
+                "failure_code", "TELEMETRY_BINDING_REMAP_CONFLICT");
+        }
+    }
+
+    *kind = "change_device_ids_result";
+    return json_pack("{s:o,s:b,s:b}",
+        "changed", changed,
+        "all_writes_acknowledged", 1,
+        "all_readbacks_verified", 1);
+}
+
+static json_t *do_time_synchronize(
+    worker_t *worker, json_t *payload, const char **kind)
+{
+    json_t *mode_value = json_object_get(payload, "mode");
+    json_t *scope_value = json_object_get(payload, "scope");
+    const char *mode = json_is_string(mode_value)
+        ? json_string_value(mode_value) : NULL;
+    const char *scope = json_is_string(scope_value)
+        ? json_string_value(scope_value) : NULL;
+
+    if (!json_is_object(payload) || json_object_size(payload) != 2u ||
+        !mode || !scope ||
+        (strcmp(mode, "local") != 0 && strcmp(mode, "utc") != 0) ||
+        (strcmp(scope, "local_network_ports") != 0 &&
+         strcmp(scope, "global_broadcast") != 0)) {
+        *kind = "time_synchronize_error";
+        return error_payload("INVALID_TIME_SYNCHRONIZATION",
+            "Expected exactly mode=local|utc and scope=local_network_ports|global_broadcast");
+    }
+    if (!send_device_time_synchronization(worker, mode, scope)) {
+        *kind = "time_synchronize_error";
+        return error_payload("TIME_SYNCHRONIZATION_SEND_FAILED",
+            "BACnet Network Layer TimeSynchronization send failed or the system clock is unavailable");
+    }
+    *kind = "time_synchronized";
+    return json_pack("{s:s,s:s}", "mode", mode, "scope", scope);
+}
+
+static int valid_cov_subscription_keys(json_t *payload)
+{
+    static const char *const allowed[] = {
+        "request_id", "operation", "device_instance", "object_type",
+        "object_instance", "process_identifier", "property_id",
+        "array_index", "cov_increment", "confirmed", "lifetime_seconds", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed,
+        sizeof(allowed) / sizeof(allowed[0]));
+}
+
+/*
+ * COV client requests use the pinned BACnet Stack TSM. Rust request_id is a
+ * Station correlation token only; BACnet invoke IDs are allocated by the
+ * stack and are never supplied by the caller.
+ *
+ * The command starts one bounded TSM transaction and returns immediately.
+ * The idle loop services BACnet/IP, TSM retries, DCC and inbound COV traffic;
+ * Supervisor polls the result by Station request ID. Renewal is another
+ * SubscribeCOV request with a refreshed lifetime.
+ */
+static json_t *do_cov_subscription(worker_t *w, json_t *payload,
+                                   const char **kind)
+{
+    json_int_t request_id, device_value, object_type_value, object_value;
+    json_int_t process_value, lifetime_value, timeout_value;
+    json_int_t property_value = -1;
+    json_int_t array_value = -1;
+    double cov_increment_value = 0.0;
+    json_t *cov_increment_json = json_object_get(payload, "cov_increment");
+    const char *operation = strval(payload, "operation");
+    json_t *confirmed_json = json_object_get(payload, "confirmed");
+    const discovery_entry_t *entry = NULL;
+    BACNET_ADDRESS target = {0};
+    BACNET_SUBSCRIBE_COV_DATA subscription = {0};
+    cov_client_transaction_t *transaction = NULL;
+    uint8_t invoke_id = 0u;
+    uint64_t start_ms = 0u;
+    int is_unsubscribe = operation && strcmp(operation, "unsubscribe") == 0;
+
+    if (!valid_cov_subscription_keys(payload) ||
+        !intval(payload, "request_id", &request_id) ||
+        request_id < 1 || request_id > UINT8_MAX ||
+        !operation ||
+        (strcmp(operation, "subscribe") != 0 &&
+         strcmp(operation, "renew") != 0 &&
+         strcmp(operation, "unsubscribe") != 0) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE - 1 ||
+        !intval(payload, "object_type", &object_type_value) ||
+        object_type_value < 0 || object_type_value >= 64 ||
+        !intval(payload, "object_instance", &object_value) ||
+        object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "process_identifier", &process_value) ||
+        process_value < 0 || (uint64_t)process_value > UINT32_MAX ||
+        !json_is_boolean(confirmed_json) ||
+        !intval(payload, "lifetime_seconds", &lifetime_value) ||
+        lifetime_value < 0 || lifetime_value > 86400 ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value > w->timeout_ms ||
+        (is_unsubscribe && lifetime_value != 0) ||
+        (!is_unsubscribe && lifetime_value < 300)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_SUBSCRIPTION",
+            "Invalid COV request, operation, identity, lifetime or correlation token");
+    }
+
+    if (cov_client_has_request((uint8_t)request_id)) {
+        *kind = "cov_subscription_error";
+        return error_payload("COV_REQUEST_ID_IN_USE",
+            "Station request ID is still retained by an active or terminal COV transaction");
+    }
+
+    json_t *property_json = json_object_get(payload, "property_id");
+    json_t *array_json = json_object_get(payload, "array_index");
+    if (property_json &&
+        (!json_is_integer(property_json) ||
+         (property_value = json_integer_value(property_json)) < 0 ||
+         (uint64_t)property_value > (uint64_t)INT_MAX)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_PROPERTY",
+            "property_id must be an unsigned BACnet property identifier");
+    }
+    if (array_json &&
+        (!json_is_integer(array_json) ||
+         (array_value = json_integer_value(array_json)) < 0 ||
+         (uint64_t)array_value > UINT32_MAX || !property_json)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_ARRAY_INDEX",
+            "array_index requires property_id and an unsigned value");
+    }
+    /* COV Increment is SubscribeCOVProperty-only. Keep omission distinct
+     * from REAL 0.0 so the remote object retains its configured default. */
+    if (cov_increment_json &&
+        (!property_json || is_unsubscribe ||
+         !(json_is_real(cov_increment_json) || json_is_integer(cov_increment_json)) ||
+         (cov_increment_value = json_number_value(cov_increment_json)) < 0.0 ||
+         !isfinite(cov_increment_value) || cov_increment_value > FLT_MAX)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_INCREMENT",
+            "cov_increment must be a finite non-negative BACnet REAL on a property subscription");
+    }
+
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "cov_subscription_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "COV requires one unambiguous discovered BACnet source");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "cov_subscription_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "COV requires a previously discovered, unambiguous BACnet device");
+    }
+    target = entry->source;
+    if (target.mac_len > MAX_MAC_LEN || target.len > MAX_MAC_LEN) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_DEVICE_ADDRESS",
+            "Discovered BACnet address exceeds the supported address size");
+    }
+
+    subscription.subscriberProcessIdentifier = (uint32_t)process_value;
+    subscription.monitoredObjectIdentifier.type =
+        (BACNET_OBJECT_TYPE)object_type_value;
+    subscription.monitoredObjectIdentifier.instance = (uint32_t)object_value;
+    subscription.cancellationRequest = is_unsubscribe;
+    subscription.issueConfirmedNotifications =
+        json_is_true(confirmed_json) ? true : false;
+    subscription.lifetime = is_unsubscribe ? 0u : (uint32_t)lifetime_value;
+    subscription.covSubscribeToProperty = property_json != NULL;
+    if (property_json) {
+        subscription.monitoredProperty.property_identifier =
+            (BACNET_PROPERTY_ID)property_value;
+        subscription.monitoredProperty.property_array_index =
+            array_json ? (BACNET_ARRAY_INDEX)array_value : BACNET_ARRAY_ALL;
+    }
+    if (cov_increment_json) {
+        subscription.covIncrementPresent = true;
+        subscription.covIncrement = (float)cov_increment_value;
+    }
+
+    /*
+     * Establish the monotonic deadline before sending the APDU. If the clock
+     * is unavailable, do not create a remote subscription that cannot be
+     * timed out or retained for a retryable status lookup.
+     */
+    if (!monotonic_milliseconds(&start_ms)) {
+        *kind = "cov_subscription_error";
+        return error_payload("COV_CLOCK_UNAVAILABLE",
+            "Monotonic clock is unavailable; COV request was not sent");
+    }
+
+    transaction = cov_client_allocate();
+    if (!transaction) {
+        *kind = "cov_subscription_error";
+        return error_payload("COV_CAPACITY",
+            "All bounded COV client transaction slots are in use");
+    }
+    transaction->target = target;
+    transaction->request_id = (uint8_t)request_id;
+    transaction->device_instance = (uint32_t)device_value;
+    transaction->timeout_ms = (uint32_t)timeout_value;
+    transaction->process_identifier = (uint32_t)process_value;
+    transaction->object_type = (uint32_t)object_type_value;
+    transaction->object_instance = (uint32_t)object_value;
+    transaction->property_subscription = property_json != NULL;
+    transaction->property_identifier = property_json ? (uint32_t)property_value : 0u;
+    transaction->array_index = array_json ? (uint32_t)array_value : BACNET_ARRAY_ALL;
+    (void)snprintf(transaction->operation, sizeof(transaction->operation), "%s", operation);
+    transaction->started_ms = start_ms;
+    invoke_id = Send_COV_Subscribe_Address(
+        &target,
+        (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
+        &subscription);
+    if (!invoke_id) {
+        cov_client_release(transaction);
+        *kind = "cov_subscription_error";
+        return error_payload("COV_TSM_UNAVAILABLE",
+            "BACnet Stack could not allocate or send a COV transaction");
+    }
+    transaction->invoke_id = invoke_id;
+
+    *kind = "cov_subscription_pending";
+    return json_pack("{s:i,s:i,s:s,s:i,s:s}",
+        "request_id", (int)request_id,
+        "bacnet_invoke_id", (int)invoke_id,
+        "operation", operation,
+        "device_instance", (int)device_value,
+        "state", "pending");
+}
+
+static int valid_cov_subscription_status_keys(json_t *payload)
+{
+    static const char *const allowed[] = { "request_id" };
+    return object_has_only_keys(payload, allowed, 1u);
+}
+
+static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
+{
+    json_int_t request_id;
+    json_t *result = NULL;
+    cov_client_transaction_t *transaction = NULL;
+    int state;
+
+    if (!valid_cov_subscription_status_keys(payload) ||
+        !intval(payload, "request_id", &request_id) ||
+        request_id < 1 || request_id > UINT8_MAX ||
+        (transaction = cov_client_find_request((uint8_t)request_id)) == NULL) {
+        *kind = "cov_subscription_error";
+        return error_payload("COV_REQUEST_NOT_FOUND",
+            "No pending COV operation matches this Station request ID");
+    }
+
+    state = transaction->state;
+    *kind = "cov_subscription_status_result";
+    if (state == 0) {
+        return json_pack("{s:i,s:i,s:s}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "pending");
+    }
+    if (state == 1) {
+        result = json_pack("{s:i,s:i,s:s,s:s,s:i,s:i,s:i,s:i,s:b}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "acknowledged",
+            "operation", transaction->operation,
+            "device_instance", (int)transaction->device_instance,
+            "object_type", (int)transaction->object_type,
+            "object_instance", (int)transaction->object_instance,
+            "process_identifier", (int)transaction->process_identifier,
+            "property_subscription", transaction->property_subscription != 0);
+        if (result && transaction->property_subscription) {
+            json_object_set_new(result, "property_identifier",
+                json_integer((json_int_t)transaction->property_identifier));
+            if (transaction->array_index != BACNET_ARRAY_ALL) {
+                json_object_set_new(result, "array_index",
+                    json_integer((json_int_t)transaction->array_index));
+            }
+        }
+    } else if (state == -2) {
+        result = json_pack("{s:i,s:i,s:s,s:s,s:i,s:i}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "failed",
+            "code", "BACNET_ERROR",
+            "error_class", (int)transaction->error_class,
+            "error_code", (int)transaction->error_code);
+    } else if (state == -3) {
+        result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "failed",
+            "code", "BACNET_ABORT",
+            "abort_reason", (int)transaction->abort_reason);
+    } else if (state == -4) {
+        result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "failed",
+            "code", "BACNET_REJECT",
+            "reject_reason", (int)transaction->reject_reason);
+    } else if (state == -5) {
+        result = json_pack("{s:i,s:i,s:s,s:s}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "failed",
+            "code", "BACNET_TIMEOUT");
+    } else if (state == -6) {
+        result = json_pack("{s:i,s:i,s:s,s:s}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "failed",
+            "code", "COV_ACTIVE_SUBSCRIPTION_CAPACITY");
+    } else {
+        result = json_pack("{s:i,s:i,s:s,s:s}",
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
+            "state", "failed",
+            "code", "COV_TRANSACTION_FAILED");
+    }
+
+    /*
+     * Do not consume terminal results on read. The IPC response can be lost
+     * after this function returns; keeping the result until the bounded
+     * retention deadline lets Supervisor retry the status lookup safely.
+     * cov_client_tick() releases the record and its TSM invoke ID later.
+     */
+    return result;
+}
+
 static int process(worker_t *w,json_t *r) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -3740,7 +6700,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s,s,s,s]","point.read","point.poll_batch","history.read","schedule.discover","schedule.details.read","schedule.calendar.read","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","schedule.discover","schedule.details.read","schedule.calendar.read","diagnostics.read","cov.client.subscription"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -3754,84 +6714,236 @@ static int process(worker_t *w,json_t *r) {
     }
     else if(!strcmp(kind,"configure")){
         if(w->started||has_secret(p)){out=error_payload("INVALID_CONFIGURATION","Worker running or secret field supplied");}
-        else {const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,dev,to;
-            if(!valid_bacnet_ip_config_keys(p)||
-               !proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
-               !intval(p,"port",&port)||port<1||port>65535||
-               !intval(p,"local_port",&local_port)||local_port<1||local_port>65535||
-               !intval(p,"device_instance",&dev)||dev<0||dev>BACNET_MAX_INSTANCE||
-               !intval(p,"timeout_ms",&to)||to<100||to>30000){
-                out=error_payload("INVALID_CONFIGURATION","Expected bacnet-ip, IPv4 endpoint, remote port, local_port, device_instance and timeout_ms 100..30000");
-            }else{BACNET_ADDRESS endpoint={0};
-                if (!parse_ipv4(host,(unsigned)port,&endpoint)) {
-                    out=error_payload("INVALID_CONFIGURATION","BACnet/IP host must be a valid IPv4 address");
+        else {
+            /* A failed reconfiguration must never leave a previous Station
+             * topology startable. Invalidate only after confirming the Worker
+             * is stopped; the complete success path sets configured again. */
+            w->configured = 0;
+            avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+            w->telemetry = NULL;
+            const char *proto = strval(p, "protocol");
+            const char *host = strval(p, "host");
+            const char *ip_port_id = strval(p, "ip_port_id");
+            json_int_t port = 0, local_port = 0, network_number = 0, dev = 0, to = 0;
+            json_int_t configured_router_lifetime = 0;
+            json_t *router_lifetime_value =
+                json_object_get(p, "router_entry_lifetime_ms");
+            uint64_t router_lifetime_ms = AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS;
+            int router_lifetime_invalid = router_lifetime_value != NULL &&
+                (!json_is_integer(router_lifetime_value) ||
+                 (configured_router_lifetime =
+                    json_integer_value(router_lifetime_value)) < 0);
+            if (!router_lifetime_invalid && router_lifetime_value != NULL) {
+                router_lifetime_ms = (uint64_t)configured_router_lifetime;
+                /* Niagara BBacnetNetworkLayer clamps configured lifetimes
+                 * below five minutes instead of disabling route aging. */
+                if (router_lifetime_ms <
+                    AVIC_BACNET_ROUTER_ENTRY_MIN_LIFETIME_MS)
+                    router_lifetime_ms =
+                        AVIC_BACNET_ROUTER_ENTRY_MIN_LIFETIME_MS;
+            }
+            int ip_port_id_invalid =
+                json_object_get(p, "ip_port_id") != NULL && ip_port_id == NULL;
+            int has_ip = json_object_get(p, "host") != NULL ||
+                json_object_get(p, "port") != NULL ||
+                json_object_get(p, "local_port") != NULL ||
+                json_object_get(p, "network_number") != NULL ||
+                json_object_get(p, "ip_port_id") != NULL;
+            if (ip_port_id == NULL) ip_port_id = "ip/default";
+            if (router_lifetime_invalid) {
+                out = error_payload("BACNET_ROUTER_LIFETIME_INVALID",
+                    "router_entry_lifetime_ms must be a non-negative integer");
+            } else if (ip_port_id_invalid) {
+                out = error_payload("BACNET_IP_PORT_ID_INVALID", "ip_port_id must be a string");
+            } else if (!valid_bacnet_ip_config_keys(p) ||
+                !proto || strcmp(proto, "bacnet-ip") != 0 ||
+                !intval(p, "device_instance", &dev) ||
+                dev < 0 || dev > BACNET_MAX_INSTANCE ||
+                !intval(p, "timeout_ms", &to) || to < 100 || to > 30000 ||
+                (has_ip && (!ip_port_id[0] ||
+                    strlen(ip_port_id) > AVIC_BACNET_MAX_PORT_ID_BYTES ||
+                    !host || strlen(host) >= sizeof(w->host) ||
+                    !intval(p, "port", &port) || port < 1 || port > 65535 ||
+                    !intval(p, "local_port", &local_port) ||
+                    local_port < 1 || local_port > 65535 ||
+                    !intval(p, "network_number", &network_number) ||
+                    network_number < 1 ||
+                    network_number > AVIC_BACNET_MAX_NETWORK_NUMBER)) ||
+                (!has_ip && (!json_is_array(json_object_get(p, "ports")) ||
+                    json_array_size(json_object_get(p, "ports")) == 0u))) {
+                out = error_payload("INVALID_CONFIGURATION",
+                    "Expected bacnet-ip worker identity, device_instance and timeout_ms; provide either a complete IP uplink or one or more Supervisor-owned MS/TP ports");
+            } else {
+                BACNET_ADDRESS endpoint = {0};
+                if (has_ip && !parse_ipv4(host, (unsigned)port, &endpoint)) {
+                    out = error_payload("INVALID_CONFIGURATION",
+                        "BACnet/IP host must be a valid IPv4 address");
                 } else {
                     avic_bacnet_telemetry_publisher_destroy(w->telemetry);
                     w->telemetry = NULL;
-                    int telemetry_configured = avic_bacnet_telemetry_publisher_configure(
-                        &w->telemetry, p, w->worker_id, w->generation);
+                    int telemetry_configured =
+                        avic_bacnet_telemetry_publisher_configure(
+                            &w->telemetry, p, w->worker_id, w->generation);
                     if (telemetry_configured < 0) {
-                        out=error_payload("INVALID_DATA_PLANE_CONFIGURATION",
+                        out = error_payload("INVALID_DATA_PLANE_CONFIGURATION",
                             "Data Plane descriptor and point_bindings must be complete, unique and valid");
                     } else {
-                        strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
-                        out_kind="configured";out=json_pack("{s:b,s:s,s:b}",
-                            "configured",1,"protocol","bacnet-ip",
-                            "telemetry_enabled",telemetry_configured == 1);
+                        free(w->mstp_ports);
+                        w->mstp_ports = NULL;
+                        w->mstp_port_count = 0u;
+                        avic_bacnet_network_ports_init(&w->network_ports);
+                        avic_bacnet_ports_status port_status = AVIC_BACNET_PORTS_OK;
+                        if (has_ip) {
+                            port_status = avic_bacnet_network_ports_add(
+                                &w->network_ports, ip_port_id,
+                                (uint16_t)network_number, AVIC_BACNET_PORT_IP,
+                                (intptr_t)-1, 1u);
+                        }
+                        if (port_status != AVIC_BACNET_PORTS_OK) {
+                            avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+                            w->telemetry = NULL;
+                            out = error_payload("BACNET_NETWORK_PORT_INVALID",
+                                avic_bacnet_ports_status_string(port_status));
+                        } else if (!configure_mstp_ports(w, p)) {
+                            free(w->mstp_ports);
+                            w->mstp_ports = NULL;
+                            w->mstp_port_count = 0u;
+                            avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+                            w->telemetry = NULL;
+                            out = error_payload("BACNET_MSTP_PORT_CONFIGURATION_INVALID",
+                                "Each MS/TP port requires a unique port_id/network_number and a Supervisor-inherited serial handle");
+                        } else if (!has_ip && w->mstp_port_count == 0u) {
+                            avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+                            w->telemetry = NULL;
+                            out = error_payload("BACNET_NETWORK_PORT_INVALID",
+                                "At least one enabled BACnet Network Layer port is required");
+                        } else {
+                            if (has_ip) {
+                                strcpy(w->host, host);
+                                w->port = (unsigned)port;
+                                w->local_port = (unsigned)local_port;
+                                w->network_number = (unsigned)network_number;
+                            } else {
+                                w->host[0] = '\0';
+                                w->port = 0u;
+                                w->local_port = 0u;
+                                w->network_number =
+                                    w->mstp_ports[0].network_number;
+                            }
+                            w->device_instance = (unsigned)dev;
+                            w->timeout_ms = (unsigned)to;
+                            w->router_entry_lifetime_ms = router_lifetime_ms;
+                            w->configured = 1;
+                            out_kind = "configured";
+                            out = json_pack("{s:b,s:s,s:b,s:s,s:b,s:I,s:I}",
+                                "configured", 1,
+                                "protocol", "bacnet-ip",
+                                "ip_enabled", has_ip,
+                                "network_mode", has_ip
+                                    ? (w->mstp_port_count != 0u ? "mixed" : "ip-only")
+                                    : "mstp-only",
+                                "telemetry_enabled", telemetry_configured == 1,
+                                "registered_port_count",
+                                    (json_int_t)w->network_ports.count,
+                                "router_entry_lifetime_ms",
+                                    (json_int_t)w->router_entry_lifetime_ms);
+                        }
                     }
                 }
             }
         }
-    } else if(!strcmp(kind,"start")){
+} else if(!strcmp(kind,"start")){
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
-        else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED","BACnet/IP datalink initialization failed");
-        else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",0);}
+        else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED",
+            "BACnet Network could not start every configured IP/MS-TP port");
+        else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",1);}
+    } else if(!strcmp(kind,"who_has")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_who_has(w,p,&out_kind);
+    } else if(!strcmp(kind,"time_synchronize")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_time_synchronize(w,p,&out_kind);
+    } else if(!strcmp(kind,"change_device_ids")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_change_device_ids(w,p,&out_kind);
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover(w,p,&out_kind);
     } else if(!strcmp(kind,"read")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
+    } else if(!strcmp(kind,"write_point")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_write_point(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_schedules")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_schedules(w,p,&out_kind);
     } else if(!strcmp(kind,"read_schedule_details")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_schedule_details(w,p,&out_kind);
     } else if(!strcmp(kind,"read_calendar_details")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_calendar_details(w,p,&out_kind);
+    } else if(!strcmp(kind,"cov_subscription")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_cov_subscription(w,p,&out_kind);
+    } else if(!strcmp(kind,"cov_subscription_status")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_cov_subscription_status(p,&out_kind);
     } else if(!strcmp(kind,"poll_batch")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_poll_batch(w,p,&out_kind);
     } else if(!strcmp(kind,"enumerate_point_objects")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_enumerate_point_objects(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_properties")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_properties(w,p,&out_kind);
     } else if(!strcmp(kind,"read_history")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_history(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_array_elements")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_array_elements(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_facets")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_facets(w,p,&out_kind);
     } else if(!strcmp(kind,"check_point_priority_array")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_check_point_priority_array(w,p,&out_kind);
     } else if(!strcmp(kind,"stop")){
@@ -3848,9 +6960,9 @@ static int process(worker_t *w,json_t *r) {
             out=json_pack("{s:i,s:s}","stop_version",1,"lifecycle_attempt_id",attempt_id);
         }
     }
-    else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",0);}
+    else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",1);}
     else if(!strcmp(kind,"shutdown"))out=error_payload("STOP_ACK_REQUIRED","Legacy uncorrelated shutdown is forbidden; use STOP v1");
-    else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
+    else if(!strcmp(kind,"write"))out=error_payload("UNSUPPORTED_COMMAND","Use the fenced write_point command");
     else out=error_payload("UNKNOWN_COMMAND","Unsupported IPC command");
     if (!out) {
         fprintf(stderr, "BACnet C Worker: command %s produced no response payload\\n", kind);
@@ -3868,14 +6980,139 @@ static int process(worker_t *w,json_t *r) {
     }
     return ok;
 }
+/*
+ * The Supervisor IPC stream is the command plane; BACnet/IP is an independent
+ * continuously serviced data plane. Do not block forever in read_frame(): an
+ * idle Worker must still receive confirmed server requests (including COV
+ * subscriptions) and run the BACnet TSM/maintenance timers.
+ */
+static int supervisor_input_ready(int timeout_ms)
+{
+#ifdef _WIN32
+    (void)timeout_ms;
+    DWORD available = 0;
+    if (PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0, NULL,
+            &available, NULL)) {
+        if (available > 0u) return 1;
+        if (timeout_ms > 0) Sleep((DWORD)timeout_ms);
+        return 0;
+    }
+    return GetLastError() == ERROR_BROKEN_PIPE ? 1 : -1;
+#else
+    struct pollfd descriptor = { STDIN_FILENO, POLLIN, 0 };
+    int result;
+    do {
+        result = poll(&descriptor, 1, timeout_ms);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) return -1;
+    if (result == 0) return 0;
+    if (descriptor.revents & (POLLIN | POLLHUP)) return 1;
+    if (descriptor.revents & (POLLERR | POLLNVAL)) return -1;
+    return 0;
+#endif
+}
+
+static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
+                                    uint64_t *maintenance_ms)
+{
+    uint64_t now_ms = 0;
+    if (!w || !previous_ms || !maintenance_ms) return 0;
+    if (!monotonic_milliseconds(&now_ms) || now_ms < *previous_ms) return 0;
+    uint64_t delta_ms = now_ms - *previous_ms;
+    if (w->started) {
+        BACNET_ADDRESS source = {0};
+        uint8_t rx[MAX_MPDU] = {0};
+        uint16_t received = 0u;
+        if (w->ip_datalink_started) {
+            received = avic_bacnet_network_link_receive(
+                &w->ip_network_link, &source, rx, MAX_MPDU);
+            if (received > 0u) {
+                dispatch_bacnet_network_npdu_on_port(
+                    w, (uint16_t)w->network_number, &source, rx, received);
+            }
+        }
+        for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+            mstp_runtime_port_t *port = &w->mstp_ports[i];
+            if (!port->started) continue;
+            memset(&source, 0, sizeof(source));
+            received = avic_bacnet_network_link_receive(
+                &port->link, &source, rx, MAX_MPDU);
+            if (received > 0u) {
+                dispatch_bacnet_network_npdu_on_port(
+                    w, port->network_number, &source, rx, received);
+            }
+            worker_disable_faulted_mstp_port(w, port);
+        }
+        tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        cov_client_tick(now_ms);
+        avic_bacnet_cov_transport_tick();
+        if (w->telemetry && !avic_bacnet_cov_worker_pump(
+                w->telemetry, w->device_instance, now_ms)) return 0;
+    }
+    *maintenance_ms += delta_ms;
+    while (*maintenance_ms >= 1000u) {
+        if (w->started) {
+            /* Niagara's router-table and pending-route maintenance is
+             * periodic, not traffic-driven. Keep it on the Worker maintenance
+             * clock so idle networks still expire routes and retry discovery. */
+            avic_bacnet_network_layer_set_time(&w->network_layer, now_ms);
+            (void)avic_bacnet_network_layer_purge_expired(
+                &w->network_layer, now_ms,
+                w->router_entry_lifetime_ms != 0u ?
+                    w->router_entry_lifetime_ms :
+                    AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
+            worker_datalink_maintenance_timer();
+        }
+        /* DCC duration is a Station-issued mirror and continues while the
+         * Worker is stopped, so a finite disable cannot become permanent. */
+        dcc_timer_seconds(1u);
+        *maintenance_ms -= 1000u;
+    }
+    *previous_ms = now_ms;
+    return 1;
+}
+
 int main(int argc,char **argv) {
     (void)argv;if(argc!=1)return 64;
 #ifdef _WIN32
     if(_setmode(_fileno(stdin),_O_BINARY)==-1||_setmode(_fileno(stdout),_O_BINARY)==-1)return 4;
 #endif
     worker_t w;memset(&w,0,sizeof(w));
-    for(;;){json_t *r=NULL;int rc=read_frame(&r);if(rc==0)break;if(rc<0){if(w.started)stop_stack(&w);return 2;}
-        int ok=process(&w,r);json_decref(r);if(!ok){if(w.started)stop_stack(&w);return 3;}}
-    if (w.started) stop_stack(&w);
+    uint64_t previous_ms = 0, maintenance_ms = 0;
+    if (!monotonic_milliseconds(&previous_ms)) return 5;
+    for (;;) {
+        int ready = supervisor_input_ready(1);
+        if (ready < 0) {
+            worker_release(&w);
+            return 2;
+        }
+        if (ready > 0) {
+            json_t *r = NULL;
+            int rc = read_frame(&r);
+            if (rc == 0) break;
+            if (rc < 0) {
+                worker_release(&w);
+                return 2;
+            }
+            int ok = process(&w, r);
+            json_decref(r);
+            if (!ok) {
+                worker_release(&w);
+                return 3;
+            }
+            /* A synchronous command may have spent time in its own receive
+             * loop. Rebase the idle timer before returning to multiplexing. */
+            if (!monotonic_milliseconds(&previous_ms)) {
+                worker_release(&w);
+                return 5;
+            }
+            maintenance_ms = 0;
+        }
+        if (!bacnet_idle_receive_tick(&w, &previous_ms, &maintenance_ms)) {
+            worker_release(&w);
+            return 5;
+        }
+    }
+    worker_release(&w);
     return 0;
 }

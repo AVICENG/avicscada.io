@@ -31,12 +31,20 @@ pub enum TreeNodeKind {
     Station,
     NetworksFolder,
     Network,
+    BacnetNetwork,
+    BacnetPortsFolder,
+    BacnetPort,
+    BacnetDeviceFolder,
     BacnetManager,
     DriverInstance,
     Device,
     PointsFolder,
     SchedulesFolder,
     Schedule,
+    Calendar,
+    NotificationClass,
+    EventEnrollment,
+    TrendLog,
     VirtualPointsFolder,
     DerivedPointsFolder,
     Point,
@@ -63,21 +71,64 @@ pub enum ConfigState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TreeNode {
+    /// Exact Niagara component type established by source descriptors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub niagara_component_type_id: Option<String>,
+    /// All exact Niagara component/extension types composed on this node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_component_type_ids: Vec<String>,
+    /// Source-declared agent/on registrations; these are evidence, not actions or RBAC grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_extensions: Vec<NiagaraTreeExtension>,
     pub node_id: String,
     pub parent_id: Option<String>,
     pub kind: TreeNodeKind,
     /// Present only for physical Device nodes; Unknown is explicit and safe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_origin: Option<crate::station_model::DeviceOrigin>,
-    /// Protocol-native address from the canonical Station Device record.
+    /// Protocol-native address from the canonical Station Device record or discovery observation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_address: Option<String>,
+    /// Canonical BACnet link-port identity and transport; populated only for port tree nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_transport: Option<crate::bacnet_port_contract::BacnetPortTransport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_enabled: Option<bool>,
+    /// BACnet network number configured on this physical link port (0 is invalid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_network_number: Option<u16>,
+    /// Read-only discovery evidence; never implies that device identity is verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_observed_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_confidence_basis_points: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovery_identity_evidence: Vec<crate::station_model::IdentityEvidence>,
     pub display_name: String,
     pub has_children: bool,
     pub object_revision: u64,
     pub project_revision: u64,
     pub config_state: ConfigState,
     pub capabilities: Vec<TreeCapability>,
+}
+
+/// A Niagara agent/on registration projected as read-only source evidence.
+/// It is not an executable AVIC command and grants no AVIC permission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NiagaraTreeExtension {
+    pub stable_id: String,
+    pub module_id: String,
+    pub module_version: Option<String>,
+    pub manager_name: String,
+    pub class_name: Option<String>,
+    pub required_permissions: Option<String>,
+    pub source_path: Option<String>,
+    pub source_blob_sha: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -312,8 +363,19 @@ fn node(
         node_id,
         parent_id,
         kind,
+        niagara_component_type_id: None,
+        niagara_component_type_ids: Vec::new(),
+        niagara_extensions: Vec::new(),
         device_origin: None,
         protocol_address: None,
+        bacnet_port_id: None,
+        bacnet_port_network_number: None,
+        bacnet_port_transport: None,
+        bacnet_port_enabled: None,
+        discovery_protocol: None,
+        discovery_observed_at_unix_ms: None,
+        discovery_confidence_basis_points: None,
+        discovery_identity_evidence: Vec::new(),
         display_name,
         has_children,
         object_revision,

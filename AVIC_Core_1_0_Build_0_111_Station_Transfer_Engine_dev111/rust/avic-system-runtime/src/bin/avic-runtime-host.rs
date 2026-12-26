@@ -4,8 +4,38 @@
 //! Supervisor epoch, trusted Worker registry, authenticated Host Control
 //! listener and all Worker process lifecycles.
 
+#[cfg(target_os = "linux")]
+use avic_system_runtime::driver_admission::SignedDriverAdmissionAuthority;
+#[cfg(target_os = "linux")]
+use avic_system_runtime::host_control::HostControlProvisioningDeps;
 use avic_system_runtime::host_control_runtime::HostControlRuntime;
+#[cfg(target_os = "linux")]
+use avic_system_runtime::station_artifact_resolver::{
+    FsStationArtifactManifestResolver, TrustStoreConfig,
+};
+#[cfg(target_os = "linux")]
+use avic_system_runtime::station_control_handshake::{
+    EphemeralStationControlSecretStore, PinnedStationControlCredentialProvider,
+    StationControlCredentialProvider, StationControlSecretStore,
+};
+#[cfg(target_os = "linux")]
+use avic_system_runtime::station_control_service::StationMonotonicClock;
+#[cfg(target_os = "linux")]
+use avic_system_runtime::station_control_uds::{StationControlUdsConfig, StationUdsPeerPolicy};
+#[cfg(target_os = "linux")]
+use avic_system_runtime::station_runtime_bootstrap::{
+    StationRuntimeBootstrapBundle, MAX_STATION_RUNTIME_BOOTSTRAP_BYTES,
+};
+#[cfg(target_os = "linux")]
+use avic_system_runtime::supervisor_session_credentials_linux::{
+    current_linux_process_start_token, start_linux_station_runtime_host_composition,
+    start_linux_station_runtime_host_composition_with_bacnet_server, LinuxHostProvisioningConfig,
+};
+#[cfg(target_os = "linux")]
+use avic_system_runtime::supervisor_station_transport_linux::LinuxStationRuntimeTransportConfig;
 use avic_system_runtime::worker_registry::WorkerRegistry;
+#[cfg(target_os = "linux")]
+use avic_system_runtime::worker_uds::WorkerUdsRuntimeDirectory;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,6 +43,69 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(target_os = "linux")]
+fn station_bacnet_file_modification_clock() -> (
+    avic_engineering_core::bacnet_server_calendar::BacnetCalendarDate,
+    avic_engineering_core::bacnet_server_calendar::BacnetTime,
+) {
+    use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let timestamp: libc::time_t = match now.as_secs().try_into() {
+        Ok(value) => value,
+        Err(_) => {
+            return (
+                BacnetCalendarDate {
+                    year: 255,
+                    month: 255,
+                    day: 255,
+                    weekday: 255,
+                },
+                BacnetTime {
+                    hour: 255,
+                    minute: 255,
+                    second: 255,
+                    hundredths: 255,
+                },
+            );
+        }
+    };
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&timestamp, &mut local) }.is_null() {
+        return (
+            BacnetCalendarDate {
+                year: 255,
+                month: 255,
+                day: 255,
+                weekday: 255,
+            },
+            BacnetTime {
+                hour: 255,
+                minute: 255,
+                second: 255,
+                hundredths: 255,
+            },
+        );
+    }
+    let date = BacnetCalendarDate {
+        year: u8::try_from(local.tm_year).unwrap_or(255),
+        month: u8::try_from(local.tm_mon + 1).unwrap_or(255),
+        day: u8::try_from(local.tm_mday).unwrap_or(255),
+        weekday: u8::try_from((local.tm_wday + 6).rem_euclid(7) + 1).unwrap_or(255),
+    };
+    let time = BacnetTime {
+        hour: u8::try_from(local.tm_hour).unwrap_or(255),
+        minute: u8::try_from(local.tm_min).unwrap_or(255),
+        second: u8::try_from(local.tm_sec).unwrap_or(255),
+        hundredths: (now.subsec_nanos() / 10_000_000) as u8,
+    };
+    (date, time)
+}
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
@@ -66,6 +159,20 @@ impl Arguments {
     }
 
     #[cfg(target_os = "linux")]
+    fn optional_path(&self, key: &str) -> io::Result<Option<PathBuf>> {
+        self.values
+            .get(key)
+            .map(|value| {
+                let path = PathBuf::from(value);
+                if !path.is_absolute() {
+                    return Err(invalid(format!("{key} must be an absolute path")));
+                }
+                Ok(path)
+            })
+            .transpose()
+    }
+
+    #[cfg(target_os = "linux")]
     fn number<T: std::str::FromStr>(&self, key: &str) -> io::Result<T> {
         self.required(key)?
             .parse()
@@ -77,9 +184,14 @@ fn print_help() {
     println!(
         "AVIC Runtime Host\n\
          Required: --config PATH --config-sha256 HEX --state-dir PATH --runtime-dir PATH --installation-id ID\n\
-         Linux:    --core-uid UID --core-gid GID\n\
+         Linux: --station-bootstrap PATH --deployment-key-id ID --deployment-public-key-hex HEX\n\
+         --trust-root PATH --manifest-key-ids ID[,ID] --admission-catalog PATH\n\
+         --admission-key-id ID --admission-public-key-hex HEX --scan-period-ms N\n\
+         --execution-budget-ms N --lease-duration-ms N --identity-store PATH --core-uid UID --core-gid GID\n\
+         Optional Linux BACnet Server (read-only): --engineering-store-dir PATH\n\
          Windows:  --host-sid SID --core-sid SID\n\
-         Host Control v1 is read-only; v2 is DriverInstance-scoped. This binary is control-only: provisioning dependencies are not configured, so DriverInstance start is unavailable."
+         Linux opens the durable Station command-authority WAL in --state-dir before Host Control starts.\n\
+         Host Control v1 is read-only; v2 is DriverInstance-scoped. Windows provisioning composition is not yet available."
     );
 }
 
@@ -111,7 +223,7 @@ fn run() -> io::Result<()> {
     let state_dir = args.path("--state-dir")?;
     let runtime_dir = args.path("--runtime-dir")?;
     let config_digest = args.required("--config-sha256")?;
-    let _installation_id = args.required("--installation-id")?.to_owned();
+    let installation_id = args.required("--installation-id")?.to_owned();
     #[cfg(windows)]
     let host_sid = args.required("--host-sid")?.to_owned();
 
@@ -148,8 +260,39 @@ fn run() -> io::Result<()> {
     // audit-journal failure can stop both the owner thread and IPC listener.
     let bridge = ShutdownBridge::start()?;
     let shutdown = bridge.shutdown.clone();
+    let host_client_slot =
+        avic_system_runtime::host_control_runtime::HostControlClientSlot::default();
+    #[cfg(target_os = "linux")]
+    let (host, runtime_owner) = {
+        let (runtime_owner, provisioning) = build_linux_station_provisioning(
+            &args,
+            &state_dir,
+            &runtime_dir,
+            &installation_id,
+            Arc::clone(&shutdown),
+            host_client_slot.clone(),
+        )?;
+        let host = match HostControlRuntime::start_production_with_provisioning(
+            &state_dir,
+            registry,
+            Arc::clone(&shutdown),
+            provisioning,
+        ) {
+            Ok(host) => host,
+            Err(error) => {
+                let _ = runtime_owner.shutdown();
+                return Err(error);
+            }
+        };
+        (host, runtime_owner)
+    };
+
+    #[cfg(windows)]
     let host = HostControlRuntime::start_production(&state_dir, registry, Arc::clone(&shutdown))?;
     let client = host.client();
+    host_client_slot.attach(client.clone()).map_err(|error| {
+        io::Error::other(format!("Station BACnet Host bridge attach failed: {error}"))
+    })?;
 
     #[cfg(target_os = "linux")]
     let result = {
@@ -177,7 +320,7 @@ fn run() -> io::Result<()> {
             connection_workers: 4,
             request_timeout: std::time::Duration::from_secs(5),
         })?;
-        eprintln!("AVIC Runtime Host control endpoint ready: transport=linux-uds; driver_instance_provisioning=disabled");
+        eprintln!("AVIC Runtime Host control endpoint ready: transport=linux-uds; signed_station_deployment=verified; driver_instance_provisioning=enabled");
         mark_windows_service_running()?;
         server.run(client, shutdown.clone())
     };
@@ -189,13 +332,13 @@ fn run() -> io::Result<()> {
         };
         let core_sid = args.required("--core-sid")?.to_owned();
         let server = NamedPipeHostControlServer::bind(NamedPipeHostControlConfig {
-            pipe_name: format!(r"\\.\pipe\avic-runtime-host-{_installation_id}"),
+            pipe_name: format!(r"\\.\pipe\avic-runtime-host-{installation_id}"),
             host_sid,
             allowed_client_sids: vec![core_sid],
             connection_workers: 4,
             request_timeout: std::time::Duration::from_secs(5),
         })?;
-        eprintln!("AVIC Runtime Host control endpoint ready: transport=windows-named-pipe; driver_instance_provisioning=disabled");
+        eprintln!("AVIC Runtime Host control endpoint ready: transport=windows-named-pipe; driver_instance_provisioning=disabled; reason=windows_provisioning_composition_unavailable");
         mark_windows_service_running()?;
         server.run(client, shutdown.clone())
     };
@@ -221,7 +364,409 @@ fn run() -> io::Result<()> {
     let shutdown_result = host
         .shutdown()
         .map_err(|_| io::Error::other("Supervisor owner thread panicked"));
-    result.and(shutdown_result)
+    #[cfg(target_os = "linux")]
+    let runtime_shutdown_result = runtime_owner.shutdown().map_err(|error| {
+        io::Error::other(format!("Station Runtime owner shutdown failed: {error}"))
+    });
+    #[cfg(not(target_os = "linux"))]
+    let runtime_shutdown_result: io::Result<()> = Ok(());
+    result.and(shutdown_result).and(runtime_shutdown_result)
+}
+
+#[cfg(target_os = "linux")]
+fn build_linux_station_provisioning(
+    args: &Arguments,
+    state_dir: &Path,
+    runtime_dir: &Path,
+    installation_id: &str,
+    shutdown: Arc<AtomicBool>,
+    host_client_slot: avic_system_runtime::host_control_runtime::HostControlClientSlot,
+) -> io::Result<(
+    avic_system_runtime::station_runtime_owner_linux::LinuxStationRuntimeOwner,
+    HostControlProvisioningDeps,
+)> {
+    use ed25519_dalek::VerifyingKey;
+    use std::io::Cursor;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let bootstrap_path = args.path("--station-bootstrap")?;
+    let bootstrap_bytes = read_service_file(&bootstrap_path, MAX_STATION_RUNTIME_BOOTSTRAP_BYTES)?;
+    let bundle = StationRuntimeBootstrapBundle::read_from(Cursor::new(bootstrap_bytes)).map_err(
+        |error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Station bootstrap rejected: {error:?}"),
+            )
+        },
+    )?;
+    if bundle.signed_deployment.envelope.payload.installation_id != installation_id {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "signed Station deployment installation does not match Host installation",
+        ));
+    }
+
+    let deployment_key_id = args.required("--deployment-key-id")?;
+    let deployment_key = decode_public_key(args.required("--deployment-public-key-hex")?)?;
+    let mut deployment_keys = BTreeMap::new();
+    if deployment_keys
+        .insert(
+            deployment_key_id.to_owned(),
+            VerifyingKey::from_bytes(&deployment_key)
+                .map_err(|_| invalid("deployment public key is invalid"))?,
+        )
+        .is_some()
+    {
+        return Err(invalid("duplicate deployment signing key"));
+    }
+
+    let trust_root = args.path("--trust-root")?;
+    let manifest_key_ids = args
+        .required("--manifest-key-ids")?
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let trust_store = TrustStoreConfig::new(&trust_root, manifest_key_ids).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("manifest trust store rejected: {error:?}"),
+        )
+    })?;
+    let resolver =
+        FsStationArtifactManifestResolver::new(trust_store.clone()).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("manifest resolver rejected: {error:?}"),
+            )
+        })?;
+    let verified_deployment = bundle
+        .resolve_verified_deployment(&deployment_keys, &resolver)
+        .map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("signed Station deployment rejected: {error:?}"),
+            )
+        })?;
+
+    let scan_period_ms: u64 = args.number("--scan-period-ms")?;
+    let execution_budget_ms: u64 = args.number("--execution-budget-ms")?;
+    let lease_duration_ms: u64 = args.number("--lease-duration-ms")?;
+    if scan_period_ms == 0
+        || scan_period_ms > 60_000
+        || execution_budget_ms == 0
+        || execution_budget_ms > scan_period_ms
+        || lease_duration_ms == 0
+        || lease_duration_ms > 60_000
+    {
+        return Err(invalid(
+            "Station scan, execution budget, or lease duration is outside safe bounds",
+        ));
+    }
+    let scan_period = Duration::from_millis(scan_period_ms);
+    let execution_budget = Duration::from_millis(execution_budget_ms);
+    let first_deadline = Instant::now()
+        .checked_add(scan_period)
+        .ok_or_else(|| invalid("Station first scan deadline overflow"))?;
+    let mut runtime = verified_deployment
+        .build_station_runtime(scan_period, first_deadline, execution_budget)
+        .map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Station Runtime build rejected: {error:?}"),
+            )
+        })?;
+
+    let clock = StationMonotonicClock::new();
+    let bacnet_server_dispatcher = if let Some(engineering_store_dir) =
+        args.optional_path("--engineering-store-dir")?
+    {
+        let engineering_store =
+            avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore::open(
+                &engineering_store_dir,
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Engineering Store rejected: {error:?}"),
+                )
+            })?;
+        let station_id = runtime.station_id().to_owned();
+        let station_generation = runtime.generation();
+        let store_generation = engineering_store
+            .load_current_station_generation()
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Engineering Store generation recovery failed: {error:?}"),
+                )
+            })?;
+        if store_generation != Some(station_generation) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "BACnet Engineering Store Station generation does not match verified Runtime",
+            ));
+        }
+        engineering_store
+            .load_bacnet_server_lifecycle_audit(&station_id)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Server lifecycle audit recovery failed: {error:?}"),
+                )
+            })?;
+        engineering_store
+            .load_bacnet_server_write_audit(&station_id)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Server WriteProperty audit recovery failed: {error:?}"),
+                )
+            })?;
+        let device = engineering_store
+            .load_bacnet_server_projection(&station_id)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Server projection recovery failed: {error:?}"),
+                )
+            })?
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "BACnet Server projection is not configured for the active Station",
+                )
+            })?;
+        let peer_registry_store = Arc::new(
+            avic_system_runtime::bacnet_peer_registry_store::BacnetPeerRegistryStore::open(
+                state_dir.join("bacnet-peer-registry.json"),
+                &station_id,
+                station_generation,
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Peer Registry recovery failed: {error:?}"),
+                )
+            })?,
+        );
+        let dispatcher_clock = clock.clone();
+        let file_authorization_clock = clock.clone();
+        let file_peer_registry = peer_registry_store.shared_registry();
+        let file_store =
+            avic_system_runtime::station_bacnet_file_store::StationBacnetFileStore::open(
+                state_dir.join("bacnet-files"),
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Station FileStore recovery failed: {error:?}"),
+                )
+            })?;
+        let station_file_resources =
+            avic_engineering_core::station_file_resource::StationFileResourceStore::open(
+                engineering_store_dir.join("station-files"),
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Station File Resource recovery failed: {error:?}"),
+                )
+            })?;
+        Some(Box::new(
+            avic_system_runtime::bacnet_server_dispatch::BacnetServerRuntimeDispatcher::new_read_only_with_owned_station_peer_registry_store(
+                device,
+                peer_registry_store,
+                move || dispatcher_clock.now_ms(),
+            )
+            .with_station_file_store_and_peer_registry(
+                file_store,
+                station_file_resources,
+                file_peer_registry,
+                move || file_authorization_clock.now_ms(),
+                station_bacnet_file_modification_clock,
+            )
+            .with_host_control_client_slot(host_client_slot)
+            .with_transactional_server_write_store(Arc::new(
+                avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore::open(
+                    &engineering_store_dir,
+                )
+                .map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("BACnet Server write store rejected: {error:?}"),
+                    )
+                })?,
+            ))
+            // WriteProperty reaches this gate only after the Station owner has
+            // run preflight_station_command_authority (lease, point scope,
+            // generation, fencing, priority, value and interlocks). The same
+            // dispatch then re-checks the live peer binding above and routes
+            // the physical write through Host Control; this callback is not
+            // itself a grant or an alternate write path.
+            .with_command_authority_preflight_write_gate()
+            .with_station_generation_guard(engineering_store, station_generation),
+        ) as Box<dyn avic_system_runtime::station_control_service::BacnetServerRpcDispatcher>)
+    } else {
+        None
+    };
+    runtime
+        .attach_command_ledger(state_dir.join("command-ledger.log"))
+        .map_err(|error| {
+            io::Error::other(format!("Station command ledger recovery failed: {error:?}"))
+        })?;
+    runtime
+        .attach_bacnet_cov_delivery_journal(
+            state_dir.join("bacnet-cov-delivery.log"),
+            clock.now_ms(),
+        )
+        .map_err(|error| {
+            io::Error::other(format!("Station COV journal recovery failed: {error:?}"))
+        })?;
+
+    let admission_catalog_path = args.path("--admission-catalog")?;
+    let admission_catalog = read_service_file(&admission_catalog_path, 1024 * 1024)?;
+    let admission_authority = SignedDriverAdmissionAuthority::from_signed_catalog(
+        &admission_catalog,
+        args.required("--admission-key-id")?,
+        decode_public_key(args.required("--admission-public-key-hex")?)?,
+    )
+    .map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("signed Worker admission catalog rejected: {error}"),
+        )
+    })?;
+
+    // The owner service accepts only a Running Station Runtime. Both durable
+    // journals and every signed trust input are ready before this activation.
+    runtime.start().map_err(|error| {
+        io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+    })?;
+
+    let worker_runtime_dir = runtime_dir.join("workers");
+    std::fs::create_dir_all(&worker_runtime_dir)?;
+    std::fs::set_permissions(&worker_runtime_dir, std::fs::Permissions::from_mode(0o700))?;
+    let worker_runtime_directory =
+        WorkerUdsRuntimeDirectory::open(&worker_runtime_dir, unsafe { libc::geteuid() })?;
+
+    let socket_path = runtime_dir.join("station-control.sock");
+    let host_uid = unsafe { libc::geteuid() };
+    let host_gid = unsafe { libc::getegid() };
+    let host_pid = std::process::id();
+    let credential_store = Arc::new(EphemeralStationControlSecretStore::new());
+    let credential_store: Arc<dyn StationControlSecretStore> = credential_store;
+    // The composition replaces this empty bootstrap provider with the shared
+    // ephemeral credential store before binding the Station UDS listener.
+    let credentials: Arc<dyn StationControlCredentialProvider> = Arc::new(
+        PinnedStationControlCredentialProvider::new(credential_store),
+    );
+    let runtime_uds_config = StationControlUdsConfig {
+        socket_path: socket_path.clone(),
+        host_uid,
+        allowed_peers: vec![StationUdsPeerPolicy {
+            uid: host_uid,
+            gid: host_gid,
+            expected_pid: Some(host_pid),
+        }],
+        credentials,
+        connection_workers: 4,
+        request_timeout: Duration::from_secs(5),
+    };
+    let runtime_transport = LinuxStationRuntimeTransportConfig {
+        socket_path,
+        expected_runtime_pid: host_pid,
+        expected_runtime_start_token: current_linux_process_start_token()?,
+        expected_runtime_uid: host_uid,
+        expected_runtime_gid: host_gid,
+        absolute_deadline: Duration::from_secs(5),
+    };
+    let host_config = LinuxHostProvisioningConfig {
+        trust_store,
+        operator_identity_store_path: args.path("--identity-store")?,
+        runtime_transport,
+        worker_runtime_directory,
+        command_authority_journal_path: state_dir.join("command-authority.wal"),
+        audit_journal_path: state_dir.join("audit.wal"),
+        lease_duration_ms,
+    };
+    match bacnet_server_dispatcher {
+        Some(dispatcher) => start_linux_station_runtime_host_composition_with_bacnet_server(
+            runtime,
+            clock,
+            runtime_uds_config,
+            shutdown,
+            host_config,
+            Box::new(admission_authority.clone()),
+            admission_authority,
+            dispatcher,
+        ),
+        None => start_linux_station_runtime_host_composition(
+            runtime,
+            clock,
+            runtime_uds_config,
+            shutdown,
+            host_config,
+            Box::new(admission_authority.clone()),
+            admission_authority,
+        ),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_service_file(path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let canonical = path.canonicalize()?;
+    if canonical.as_path() != path {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "trusted Host input path must be canonical and must not traverse symlinks",
+        ));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || (metadata.uid() != unsafe { libc::geteuid() } && metadata.uid() != 0)
+        || metadata.mode() & 0o022 != 0
+        || metadata.len() > max_bytes as u64
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "trusted Host input file owner, type, permissions, or size is invalid",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take((max_bytes + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.is_empty() || bytes.len() > max_bytes {
+        return Err(invalid(
+            "trusted Host input file is empty or exceeds its size limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn decode_public_key(value: &str) -> io::Result<[u8; 32]> {
+    if value.len() != 64 || !value.is_ascii() {
+        return Err(invalid(
+            "public key must be exactly 32 bytes encoded as 64 hex characters",
+        ));
+    }
+    let mut output = [0u8; 32];
+    for (index, chunk) in value.as_bytes().chunks_exact(2).enumerate() {
+        let pair = std::str::from_utf8(chunk).map_err(|_| invalid("public key hex is invalid"))?;
+        output[index] =
+            u8::from_str_radix(pair, 16).map_err(|_| invalid("public key hex is invalid"))?;
+    }
+    Ok(output)
 }
 
 struct ShutdownBridge {

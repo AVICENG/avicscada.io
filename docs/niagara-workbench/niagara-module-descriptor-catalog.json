@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "source_archive": "niagara.zip",
+  "source_archive_description": "Tridium Niagara 4.7 module archive supplied in the project conversation",
+  "extraction_note": "The committed files are UTF-8 XML text extracts from the saved module descriptor views. Their blob hashes identify these committed text extracts, not original JAR bytes.",
+  "modules": [
+    {
+      "module_id": "bacnet-rt",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.26",
+      "source_path": "docs/niagara-workbench/source-descriptors/bacnet-rt.xml",
+      "source_blob_sha": "51f5301e793725fc842a88c51351421a976d4a07",
+      "declared_type_count": 312,
+      "agent_binding_count": 29,
+      "evidence": "saved_library_xml_text_extract"
+    },
+    {
+      "module_id": "bacnet-ux",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.32",
+      "source_path": "docs/niagara-workbench/source-descriptors/bacnet-ux.xml",
+      "source_blob_sha": "39ae8264b5bfe8ec643ab36af7a35653ffed79af",
+      "declared_type_count": 44,
+      "agent_binding_count": 42,
+      "evidence": "saved_library_xml_text_extract"
+    },
+    {
+      "module_id": "bacnet-wb",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.26",
+      "source_path": "docs/niagara-workbench/source-descriptors/bacnet-wb.xml",
+      "source_blob_sha": "a1442c906ace6e2d0a45c421781b8fde603c3af0",
+      "declared_type_count": 41,
+      "agent_binding_count": 31,
+      "evidence": "saved_library_xml_text_extract"
+    },
+    {
+      "module_id": "baja",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.32",
+      "source_path": "docs/niagara-workbench/source-descriptors/baja.xml",
+      "source_blob_sha": "ddb89c57fedbe5e10de42d549155e1a08fbc5808",
+      "declared_type_count": 309,
+      "agent_binding_count": 16,
+      "evidence": "saved_library_xml_text_extract"
+    },
+    {
+      "module_id": "bajaui-wb",
+      "vendor": "Tridium",
+      "vendor_version": "4.7.110.32",
+      "source_path": "docs/niagara-workbench/source-descriptors/bajaui-wb.xml",
+      "source_blob_sha": "46071e98fe0105c617a97393e233a1936ad08edd",
+      "declared_type_count": 161,
+      "agent_binding_count": 2,
+      "evidence": "saved_library_xml_text_extract"
+    }
+  ]
+}

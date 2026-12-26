@@ -7,7 +7,6 @@
 #[serde(deny_unknown_fields)]
 pub enum DriverProtocol {
     BacnetIp,
-    BacnetMstp,
     ModbusTcp,
     ModbusRtu,
     Mqtt,
@@ -187,12 +186,9 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_mstp_has_its_own_signed_transport_admission_identity() {
-        assert_eq!(
-            parse_protocol("bacnet-mstp"),
-            Some(DriverProtocol::BacnetMstp)
-        );
-        assert_ne!(parse_protocol("bacnet-mstp"), parse_protocol("bacnet-ip"));
+    fn bacnet_mstp_is_a_port_transport_not_a_separate_driver_protocol() {
+        assert_eq!(parse_protocol("bacnet-ip"), Some(DriverProtocol::BacnetIp));
+        assert_eq!(parse_protocol("bacnet-mstp"), None);
     }
 
     #[test]
@@ -299,7 +295,7 @@ struct VerifiedAdmissionEntry {
 /// exact executable digest. The caller must load catalog bytes from a
 /// service-owned, non-user-writable location; this type never accepts paths
 /// from Host Control requests and never trusts unsigned CI status flags.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SignedDriverAdmissionAuthority {
     release_id: String,
     expires_at_unix: u64,
@@ -394,7 +390,11 @@ impl SignedDriverAdmissionAuthority {
         &self.release_id
     }
 
-    fn approve_exact(
+    /// Re-evaluate a bounded remote registration request against this Station's
+    /// already-verified, service-pinned signed release catalog. This method
+    /// creates the unforgeable approval locally; callers must bind worker_id
+    /// to the authenticated session before invoking it.
+    pub fn approve_station_request(
         &self,
         worker_id: &str,
         profile_id: &str,
@@ -431,7 +431,7 @@ impl crate::host_control::DriverAdmissionAuthority for SignedDriverAdmissionAuth
         prepared: &crate::worker_registry::PreparedWorkerInstance,
         protocol: &DriverProtocol,
     ) -> Result<DriverAdmissionApproval, &'static str> {
-        self.approve_exact(
+        self.approve_station_request(
             &prepared.spec.id,
             &prepared.profile_id,
             protocol,
@@ -443,7 +443,6 @@ impl crate::host_control::DriverAdmissionAuthority for SignedDriverAdmissionAuth
 fn parse_protocol(value: &str) -> Option<DriverProtocol> {
     match value {
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
-        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "mqtt" => Some(DriverProtocol::Mqtt),
@@ -553,6 +552,49 @@ mod signed_admission_tests {
     }
 
     #[test]
+    fn signed_driver_release_approval_does_not_authorize_physical_point_writes() {
+        let (bytes, signing_key) = signed_catalog(complete_evidence());
+        let authority = SignedDriverAdmissionAuthority::from_signed_catalog(
+            &bytes,
+            "avic-release-key-1",
+            signing_key.verifying_key().to_bytes(),
+        )
+        .unwrap();
+        let request = crate::host_control::PointCommandAdmissionRequest {
+            command_id: "cmd-1".into(),
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
+            principal_id: "engineer-1".into(),
+            worker_id: "modbus-worker-a".into(),
+            artifact_id: "artifact-1".into(),
+            worker_session_id: "worker-session-1".into(),
+            generation: 1,
+            fencing_epoch: 1,
+            point_id: "point-1".into(),
+            device_instance: 1,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            bacnet_priority: 8,
+            value: crate::command_admission::CommandValue::Boolean(true),
+            deadline_ns: 10_000,
+            now_ns: 1_000,
+        };
+
+        // A signed release catalog proves that this exact Worker binary may
+        // run. It is not operator LEASE, Station ARB, point VALID or write
+        // audit evidence. The production implementation must stay fail-closed.
+        assert_eq!(
+            crate::host_control::DriverAdmissionAuthority::point_command_admission(
+                &authority, &request,
+            ),
+            Err("point_command_admission_not_configured")
+        );
+    }
+
+    #[test]
     fn signed_release_evidence_approves_only_exact_worker_profile_protocol_and_binary() {
         let (bytes, signing_key) = signed_catalog(complete_evidence());
         let authority = SignedDriverAdmissionAuthority::from_signed_catalog(
@@ -563,7 +605,7 @@ mod signed_admission_tests {
         .unwrap();
 
         let approval = authority
-            .approve_exact(
+            .approve_station_request(
                 "modbus-worker-a",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusTcp,
@@ -573,7 +615,7 @@ mod signed_admission_tests {
         assert_eq!(approval.worker_id(), "modbus-worker-a");
 
         assert_eq!(
-            authority.approve_exact(
+            authority.approve_station_request(
                 "other-worker",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusTcp,
@@ -582,7 +624,7 @@ mod signed_admission_tests {
             Err("admission_worker_not_in_signed_release")
         );
         assert_eq!(
-            authority.approve_exact(
+            authority.approve_station_request(
                 "modbus-worker-a",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusRtu,
@@ -591,7 +633,7 @@ mod signed_admission_tests {
             Err("admission_release_scope_mismatch")
         );
         assert_eq!(
-            authority.approve_exact(
+            authority.approve_station_request(
                 "modbus-worker-a",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusTcp,
@@ -648,5 +690,394 @@ mod signed_admission_tests {
             .unwrap_err(),
             "admission_catalog_key_id_untrusted"
         );
+    }
+}
+/// Production point admission: combines the signed Worker release authority
+/// with current Station LEASE, ARB and VALID evidence and a durable audit record.
+pub struct StationBackedDriverAdmissionAuthority {
+    worker: Box<dyn crate::host_control::DriverAdmissionAuthority>,
+    station: std::sync::Arc<dyn crate::host_control::StationRuntimeControlClient>,
+    audit: std::sync::Arc<avic_security_core::audit::AuditChain>,
+    max_point_age_ns: u64,
+}
+
+impl StationBackedDriverAdmissionAuthority {
+    pub fn new(
+        worker: Box<dyn crate::host_control::DriverAdmissionAuthority>,
+        station: std::sync::Arc<dyn crate::host_control::StationRuntimeControlClient>,
+        audit: std::sync::Arc<avic_security_core::audit::AuditChain>,
+        max_point_age_ns: u64,
+    ) -> Result<Self, &'static str> {
+        if max_point_age_ns == 0 {
+            return Err("command_admission_point_age_policy_invalid");
+        }
+        Ok(Self {
+            worker,
+            station,
+            audit,
+            max_point_age_ns,
+        })
+    }
+
+    fn decide(
+        &self,
+        r: &crate::host_control::PointCommandAdmissionRequest,
+    ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
+        use crate::command_admission::{
+            AccessLease, CommandOperation, CommandPriority, CommandRequest,
+        };
+        use std::collections::BTreeSet;
+
+        if r.command_id.trim().is_empty()
+            || r.station_id.trim().is_empty()
+            || r.driver_instance_id.trim().is_empty()
+            || r.principal_id.trim().is_empty()
+            || r.point_id.trim().is_empty()
+            || r.generation == 0
+            || r.fencing_epoch == 0
+            || r.now_ns == 0
+            || r.deadline_ns <= r.now_ns
+            || !(1..=16).contains(&r.bacnet_priority)
+        {
+            return Err("bacnet_point_command_admission_request_invalid");
+        }
+
+        let op = if matches!(r.value, crate::command_admission::CommandValue::Null) {
+            "relinquish"
+        } else {
+            "write"
+        };
+        let auth = self.station.command_authority_snapshot_for_principal(
+            &r.principal_id,
+            &r.point_id,
+            op,
+            r.now_ns,
+        )?;
+        if auth.generation != r.generation || auth.fencing_epoch != r.fencing_epoch {
+            return Err("station_command_authority_generation_fenced");
+        }
+        let durable = auth
+            .lease
+            .as_ref()
+            .ok_or("station_command_lease_missing_or_expired")?;
+        if durable.station_id != r.station_id
+            || durable.principal_id != r.principal_id
+            || durable.generation != r.generation
+            || durable.fencing_epoch != r.fencing_epoch
+            || durable.expires_at_ns <= r.now_ns
+            || !durable.point_scope.contains(&r.point_id)
+            || !durable.operations.contains(op)
+        {
+            return Err("station_command_lease_scope_mismatch");
+        }
+
+        let arbitration =
+            self.station
+                .station_command_arbitration_snapshot(&r.point_id, op, r.now_ns)?;
+        if arbitration.active_generation != r.generation
+            || arbitration.active_fencing_epoch != r.fencing_epoch
+        {
+            return Err("station_command_arbitration_generation_fenced");
+        }
+        match (&auth.owner, &arbitration.owner) {
+            (None, None) => {}
+            (Some(d), Some(a))
+                if d.point_id == r.point_id
+                    && d.command_id == a.command_id
+                    && d.principal_id == a.principal_id
+                    && d.command_priority == a.priority => {}
+            _ => return Err("station_command_authority_arbitration_mismatch"),
+        }
+
+        let point = self
+            .station
+            .bacnet_point_command_snapshot(&r.point_id, r.now_ns, self.max_point_age_ns)?
+            .ok_or("station_bacnet_point_command_snapshot_missing")?;
+        if point.station_id != r.station_id
+            || point.point_id != r.point_id
+            || point.driver_id != r.driver_instance_id
+            || point.generation != r.generation
+            || !point.matches_bacnet_target(
+                r.device_instance,
+                r.object_type,
+                r.object_instance,
+                r.property_id,
+                r.bacnet_priority,
+            )
+        {
+            return Err("station_bacnet_proxy_binding_mismatch");
+        }
+
+        let mut operations = BTreeSet::new();
+        for value in &durable.operations {
+            operations.insert(match value.as_str() {
+                "write" => CommandOperation::Write,
+                "start" => CommandOperation::Start,
+                "stop" => CommandOperation::Stop,
+                "relinquish" => CommandOperation::Relinquish,
+                _ => return Err("station_command_lease_operation_invalid"),
+            });
+        }
+        let lease = AccessLease {
+            lease_id: durable.lease_id.clone(),
+            principal_id: durable.principal_id.clone(),
+            station_id: durable.station_id.clone(),
+            point_scope: durable.point_scope.clone(),
+            operations,
+            allowed_bacnet_priorities: durable.allowed_bacnet_priorities.clone(),
+            expires_at_ns: durable.expires_at_ns,
+            revoked: false,
+        };
+        let command = CommandRequest {
+            command_id: r.command_id.clone(),
+            principal_id: r.principal_id.clone(),
+            station_id: r.station_id.clone(),
+            point_id: r.point_id.clone(),
+            operation: if op == "write" {
+                CommandOperation::Write
+            } else {
+                CommandOperation::Relinquish
+            },
+            generation: r.generation,
+            fencing_epoch: r.fencing_epoch,
+            value: r.value,
+            deadline_ns: r.deadline_ns,
+        };
+        // This Host endpoint is the authenticated operator path; the Station
+        // source registry independently constrains it to Operator ownership.
+        let priority = CommandPriority::Operator;
+        let admitted = if op == "write" {
+            crate::command_admission::admit_bacnet_command(
+                &command,
+                Some(&lease),
+                &arbitration,
+                &point.contract,
+                priority,
+                r.bacnet_priority,
+                r.now_ns,
+            )
+        } else {
+            crate::command_admission::admit_command(
+                &command,
+                Some(&lease),
+                &arbitration,
+                &point.contract,
+                priority,
+                r.now_ns,
+            )
+        }
+        .map_err(|_| "bacnet_point_command_admission_denied")?;
+        if admitted.lease_id != durable.lease_id
+            || admitted.station_id != r.station_id
+            || admitted.point_id != r.point_id
+            || admitted.generation != r.generation
+            || admitted.fencing_epoch != r.fencing_epoch
+        {
+            return Err("bacnet_point_command_admission_scope_mismatch");
+        }
+        Ok(crate::host_control::PointCommandAdmissionContext {
+            lease,
+            arbitration,
+            station_point: point,
+            trusted_priority: priority,
+        })
+    }
+
+    fn audit(
+        &self,
+        r: &crate::host_control::PointCommandAdmissionRequest,
+        result: &Result<crate::host_control::PointCommandAdmissionContext, &'static str>,
+    ) -> Result<(), &'static str> {
+        use sha2::Digest as _;
+        let seed = format!("{}:{}:{}", r.station_id, r.command_id, r.now_ns);
+        let hash = sha2::Sha256::digest(seed.as_bytes());
+        let event_id = format!(
+            "bacnet-admission-{}",
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+        let (outcome, reason) = match result {
+            Ok(_) => ("authorized", None),
+            Err(e) => ("denied", Some(*e)),
+        };
+        self.audit
+            .append(avic_security_core::audit::AuditEvent {
+                event_id,
+                occurred_at: format!("station-monotonic-ns:{}", r.now_ns),
+                actor_id: if r.principal_id.trim().is_empty() {
+                    "unauthenticated".into()
+                } else {
+                    r.principal_id.clone()
+                },
+                action: "bacnet.point_command.admission".into(),
+                resource_type: "bacnet_point_command".into(),
+                resource_id: if r.point_id.trim().is_empty() {
+                    "invalid-point".into()
+                } else {
+                    r.point_id.clone()
+                },
+                outcome: outcome.into(),
+                details: serde_json::json!({
+                    "command_id": r.command_id, "driver_instance_id": r.driver_instance_id,
+                    "worker_id": r.worker_id, "artifact_id": r.artifact_id, "point_id": r.point_id,
+                    "generation": r.generation, "fencing_epoch": r.fencing_epoch,
+                    "device_instance": r.device_instance, "object_type": r.object_type,
+                    "object_instance": r.object_instance, "property_id": r.property_id,
+                    "bacnet_priority": r.bacnet_priority, "value": format!("{:?}", r.value),
+                    "reason": reason
+                }),
+            })
+            .map(|_| ())
+            .map_err(|_| "bacnet_point_command_admission_audit_failed")
+    }
+}
+
+impl crate::host_control::DriverAdmissionAuthority for StationBackedDriverAdmissionAuthority {
+    fn approve(
+        &self,
+        prepared: &crate::worker_registry::PreparedWorkerInstance,
+        protocol: &DriverProtocol,
+    ) -> Result<DriverAdmissionApproval, &'static str> {
+        self.worker.approve(prepared, protocol)
+    }
+
+    fn point_command_admission(
+        &self,
+        request: &crate::host_control::PointCommandAdmissionRequest,
+    ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
+        let result = self.decide(request);
+        self.audit(request, &result)?;
+        result
+    }
+}
+
+#[cfg(test)]
+mod station_backed_admission_tests {
+    use super::*;
+    use crate::command_admission::CommandValue;
+    use crate::host_control::{
+        DriverAdmissionAuthority, PointCommandAdmissionRequest, StationRuntimeControlClient,
+    };
+    use avic_security_core::audit::AuditChain;
+    use std::sync::Arc;
+
+    struct TestWorkerAuthority;
+    impl DriverAdmissionAuthority for TestWorkerAuthority {
+        fn approve(
+            &self,
+            prepared: &crate::worker_registry::PreparedWorkerInstance,
+            protocol: &DriverProtocol,
+        ) -> Result<super::DriverAdmissionApproval, &'static str> {
+            DriverAdmissionGate::evaluate(
+                prepared.spec.id.clone(),
+                protocol.clone(),
+                test_complete_evidence(),
+            )
+            .map_err(|_| "test_worker_admission_failed")
+        }
+    }
+
+    struct UnconfiguredStation;
+    impl StationRuntimeControlClient for UnconfiguredStation {
+        fn register_worker_lane(
+            &self,
+            _approval: super::DriverAdmissionApproval,
+            _source_id: &str,
+            _allowed_point_ids: Vec<String>,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn unregister_worker_lane(&self, _worker_id: &str) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn prepare_binding(
+            &self,
+            _descriptor: crate::control_sync::BindingDescriptor,
+            _verified_session: crate::session_auth::VerifiedSession,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn worker_ready(
+            &self,
+            _session_id: &str,
+            _process_identity: crate::control_sync::ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn activate_binding(
+            &self,
+            _session_id: &str,
+        ) -> Result<crate::worker_ingress::TrustedWorkerIngressBinding, &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn confirm_process_reaped(
+            &self,
+            _session_id: &str,
+            _process_identity: crate::control_sync::ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+    }
+
+    #[test]
+    fn station_snapshot_failure_is_audited_and_denied() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-bacnet-admission-audit-{}.wal",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let audit = Arc::new(AuditChain::open(&path).unwrap());
+        let authority = StationBackedDriverAdmissionAuthority::new(
+            Box::new(TestWorkerAuthority),
+            Arc::new(UnconfiguredStation),
+            Arc::clone(&audit),
+            5_000_000_000,
+        )
+        .unwrap();
+        let request = PointCommandAdmissionRequest {
+            command_id: "command-audit-deny".into(),
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "bacnet-a".into(),
+            principal_id: "operator-a".into(),
+            worker_id: "worker-a".into(),
+            artifact_id: "artifact-a".into(),
+            worker_session_id: "session-a".into(),
+            generation: 7,
+            fencing_epoch: 3,
+            point_id: "plant.room.temp".into(),
+            device_instance: 1001,
+            object_type: 2,
+            object_instance: 1,
+            property_id: 85,
+            bacnet_priority: 8,
+            value: CommandValue::Number(21.5),
+            deadline_ns: 20_000_000,
+            now_ns: 10_000_000,
+        };
+
+        assert_eq!(
+            authority.point_command_admission(&request),
+            Err("station_principal_command_authority_snapshot_not_configured")
+        );
+        let verification = audit.verify().unwrap();
+        assert_eq!(verification.records, 1);
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("\"outcome\":\"denied\""));
+        assert!(content.contains("bacnet.point_command.admission"));
+        let _ = std::fs::remove_file(path);
     }
 }

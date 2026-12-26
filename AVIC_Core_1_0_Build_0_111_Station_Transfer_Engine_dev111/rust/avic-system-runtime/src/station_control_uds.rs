@@ -5,9 +5,17 @@
 //! handshake, then submits bounded AVCS v1 frames through the Runtime owner.
 //! The legacy serve_one_control_stream path is intentionally not used here.
 
-use crate::session_auth::SessionReplayGuard;
+use crate::control_protocol::{
+    read_control_stream_frame, write_control_stream_frame, ControlEnvelope, ControlMessageType,
+};
+use crate::session_auth::{generate_nonce, SessionContext, SessionReplayGuard};
 use crate::station_control_handshake::{
-    serve_authenticated_control_stream_until, StationControlCredentialProvider,
+    perform_supervisor_handshake_with_key, serve_authenticated_control_stream_until,
+    StationControlCredentialProvider,
+};
+use crate::station_control_rpc::{
+    StationControlRpcOperation, StationControlRpcRequest, StationControlRpcResponse,
+    StationControlRpcStatus, StationControlRuntimeIdentity, STATION_CONTROL_RPC_VERSION,
 };
 use crate::station_control_service::StationRuntimeControlClient;
 use std::ffi::CString;
@@ -444,17 +452,386 @@ fn connection_worker(
                     stream: &mut stream,
                     deadline,
                 };
-                let _ = serve_authenticated_control_stream_until(
+                let _result = serve_authenticated_control_stream_until(
                     &mut io,
                     &client,
                     credentials.as_ref(),
                     &replay_guard,
                     deadline,
                 );
+                #[cfg(test)]
+                if let Err(error) = _result {
+                    eprintln!("Station UDS test connection rejected: {error:?}");
+                }
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
         }
     }
+}
+
+/// Perform one authenticated read-only Station Runtime identity RPC over
+/// the existing UDS/AVCS channel. The caller owns the replay guard for the
+/// lifetime of the Supervisor process; session key material never leaves the
+/// zeroizing handshake object and is used only to authenticate this frame.
+#[cfg(target_os = "linux")]
+pub fn call_station_runtime_identity_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+) -> io::Result<StationControlRuntimeIdentity> {
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context.clone(),
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::RuntimeIdentity,
+        Vec::new(),
+    )?;
+    let identity: StationControlRuntimeIdentity =
+        serde_json::from_slice(&response.body).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Station Runtime identity response body",
+            )
+        })?;
+    if identity.station_id != context.station_id || identity.generation != context.generation {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime identity response is outside authenticated generation",
+        ));
+    }
+    Ok(identity)
+}
+
+/// Send one bounded BACnet poll timing measurement over the existing authenticated
+/// Station UDS/AVCS channel. The Station owner remains the only scheduler writer.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+pub fn call_station_runtime_record_bacnet_poll_duration_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+    frequency: &str,
+    duration_ms: u64,
+) -> io::Result<()> {
+    let body = serde_json::to_vec(
+        &crate::station_control_rpc::StationControlRecordPollDuration {
+            frequency: frequency.to_owned(),
+            duration_ms,
+        },
+    )
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "cannot encode BACnet poll timing",
+        )
+    })?;
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::RecordBacnetPollDuration,
+        body,
+    )?;
+    if !response.body.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected BACnet poll timing response body",
+        ));
+    }
+    Ok(())
+}
+
+/// Register the Worker lane using the signed Station-side admission catalog.
+/// Worker identity is taken from the authenticated session. Station resolves
+/// source ID and the complete point allowlist from its sealed manifest identity.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+pub fn call_station_runtime_register_worker_lane_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+    profile_id: &str,
+    protocol: &str,
+    executable_sha256: &str,
+) -> io::Result<()> {
+    let dto = crate::station_control_rpc::StationControlRegisterWorkerLane {
+        profile_id: profile_id.to_owned(),
+        protocol: protocol.to_owned(),
+        executable_sha256: executable_sha256.to_owned(),
+    };
+    let body = serde_json::to_vec(&dto).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "cannot encode Worker lane registration",
+        )
+    })?;
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::RegisterWorkerLane,
+        body,
+    )?;
+    if !response.body.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected Worker lane registration response body",
+        ));
+    }
+    Ok(())
+}
+
+/// Remove the Worker lane bound to the authenticated Station session.
+/// The worker identity is taken from SessionContext, never from caller input.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+pub fn call_station_runtime_unregister_worker_lane_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+) -> io::Result<()> {
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::UnregisterWorkerLane,
+        Vec::new(),
+    )?;
+    if !response.body.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected Worker lane unregister response body",
+        ));
+    }
+    Ok(())
+}
+
+/// Open a fresh UDS connection, mutually authenticate, and submit one bounded
+/// Station RPC. The response is accepted only when every AVCS fencing field
+/// matches the authenticated request context.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn call_station_runtime_rpc_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+    operation: StationControlRpcOperation,
+    body: Vec<u8>,
+) -> io::Result<StationControlRpcResponse> {
+    if timeout.is_zero() || timeout > Duration::from_secs(30) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Station RPC timeout",
+        ));
+    }
+    let mut stream = UnixStream::connect(socket_path)?;
+    stream.set_nonblocking(true)?;
+    let deadline = Instant::now() + timeout;
+    let mut io = DeadlineUnixStream {
+        stream: &mut stream,
+        deadline,
+    };
+    call_station_runtime_rpc_on_stream(
+        &mut io,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        operation,
+        body,
+    )
+}
+
+/// Stream-level implementation shared by the UDS client and deterministic
+/// authenticated transport tests. The stream must already enforce the same
+/// absolute I/O deadline as the caller.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn call_station_runtime_rpc_on_stream<S: Read + Write>(
+    io: &mut S,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+    operation: StationControlRpcOperation,
+    body: Vec<u8>,
+) -> io::Result<StationControlRpcResponse> {
+    if timeout.is_zero()
+        || timeout > Duration::from_secs(30)
+        || capability_digest.iter().all(|b| *b == 0)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Station RPC timeout or capability scope",
+        ));
+    }
+    let (verified, session_key) =
+        perform_supervisor_handshake_with_key(io, key_id, secret, context.clone(), replay_guard)?;
+    if verified.context() != &context || session_key.context() != &context {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC handshake context changed",
+        ));
+    }
+
+    let nonce = generate_nonce()
+        .map_err(|_| io::Error::other("Station RPC request entropy unavailable"))?;
+    let mut request_id = [0u8; 16];
+    request_id.copy_from_slice(&nonce[..16]);
+    if request_id.iter().all(|byte| *byte == 0) {
+        return Err(io::Error::other("Station RPC request identifier is zero"));
+    }
+    let now_ns = station_control_monotonic_ns()?;
+    let deadline_ns = now_ns
+        .checked_add(timeout.as_nanos().min(u64::MAX as u128) as u64)
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Station RPC deadline overflow")
+        })?;
+    let request = StationControlRpcRequest {
+        version: STATION_CONTROL_RPC_VERSION,
+        request_id,
+        sequence: 1,
+        deadline_monotonic_ns: deadline_ns,
+        station_id: context.station_id.clone(),
+        generation: context.generation,
+        epoch: context.epoch,
+        operation,
+        body,
+    };
+    let envelope = ControlEnvelope {
+        message_type: ControlMessageType::StationRpcRequest,
+        message_id: request_id,
+        correlation_id: request_id,
+        control_revision: context.control_revision,
+        sequence: 1,
+        deadline_monotonic_ns: deadline_ns,
+        station_id: context.station_id.clone(),
+        worker_id: context.worker_id.clone(),
+        driver_instance_id: context.driver_instance_id.clone(),
+        artifact_id: context.artifact_id.clone(),
+        generation: context.generation,
+        epoch: context.epoch,
+        session_id: context.session_id.clone(),
+        key_id: key_id.to_owned(),
+        capability_digest,
+        payload: request.encode()?,
+    };
+    let frame = envelope.encode_authenticated(&session_key).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC request authentication failed",
+        )
+    })?;
+    write_control_stream_frame(io, &frame)?;
+    io.flush()?;
+
+    let reply = read_control_stream_frame(io)?.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "Station Runtime closed before RPC response",
+        )
+    })?;
+    let reply = ControlEnvelope::decode_authenticated(
+        &reply,
+        &session_key,
+        station_control_monotonic_ns()?,
+    )
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC response authentication failed",
+        )
+    })?;
+    if reply.message_type != ControlMessageType::StationRpcResponse
+        || reply.correlation_id != request_id
+        || reply.sequence != 1
+        || reply.control_revision != context.control_revision
+        || reply.capability_digest != capability_digest
+        || reply.station_id != context.station_id
+        || reply.worker_id != context.worker_id
+        || reply.driver_instance_id != context.driver_instance_id
+        || reply.artifact_id != context.artifact_id
+        || reply.generation != context.generation
+        || reply.epoch != context.epoch
+        || reply.session_id != context.session_id
+        || reply.key_id != key_id
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC response correlation or fencing mismatch",
+        ));
+    }
+    let response = StationControlRpcResponse::decode(&reply.payload)?;
+    if response.request_id != request_id
+        || response.sequence != 1
+        || response.status != StationControlRpcStatus::Ok
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            response
+                .error_code
+                .unwrap_or_else(|| "Station Runtime RPC rejected".to_owned()),
+        ));
+    }
+    Ok(response)
+}
+
+#[cfg(target_os = "linux")]
+fn station_control_monotonic_ns() -> io::Result<u64> {
+    let mut value: libc::timespec = unsafe { std::mem::zeroed() };
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut value) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if value.tv_sec < 0 || value.tv_nsec < 0 || value.tv_nsec >= 1_000_000_000 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid monotonic clock value",
+        ));
+    }
+    (value.tv_sec as u64)
+        .checked_mul(1_000_000_000)
+        .and_then(|seconds| seconds.checked_add(value.tv_nsec as u64))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "monotonic clock overflow"))
 }
 
 fn peer_credentials(stream: &UnixStream) -> io::Result<StationUdsPeerCredentials> {
@@ -573,13 +950,10 @@ impl Write for DeadlineUnixStream<'_> {
 mod tests {
     use super::*;
     use crate::session_auth::{SessionContext, SessionReplayGuard};
-    use crate::station_control_handshake::{
-        perform_supervisor_handshake, StationControlCredential,
-    };
+    use crate::station_control_handshake::StationControlCredential;
     use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
     use crate::station_runtime::StationRuntime;
     use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::net::UnixStream;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct TestCredentials {
@@ -615,6 +989,7 @@ mod tests {
             generation: 4,
             epoch: 2,
             session_id: "session-uds-test".into(),
+            lease_id: "lease-uds-test".into(),
             control_revision: 1,
             protocol_version: 1,
         }
@@ -678,28 +1053,36 @@ mod tests {
                 .run(client, server_shutdown, worker_replay_guard)
                 .unwrap()
         });
-        let mut stream = UnixStream::connect(base.join("station-control.sock")).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        stream
-            .set_write_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let mut io = DeadlineUnixStream {
-            stream: &mut stream,
-            deadline: Instant::now() + Duration::from_secs(3),
-        };
         let mut client_guard = SessionReplayGuard::new(16).unwrap();
-        let verified = perform_supervisor_handshake(
-            &mut io,
+        let identity = call_station_runtime_identity_uds(
+            &base.join("station-control.sock"),
             "uds-test-key-v1",
             vec![0x4a; 32],
             ctx.clone(),
+            [0x66; 32],
             &mut client_guard,
+            Duration::from_secs(3),
         )
         .unwrap();
-        assert_eq!(verified.context(), &ctx);
-        drop(stream);
+        assert_eq!(identity.station_id, ctx.station_id);
+        assert_eq!(identity.generation, ctx.generation);
+        assert_eq!(identity.runtime_state, "Running");
+        assert!(identity
+            .capabilities
+            .iter()
+            .any(|capability| capability == "station-control.v1"));
+        call_station_runtime_record_bacnet_poll_duration_uds(
+            &base.join("station-control.sock"),
+            "uds-test-key-v1",
+            vec![0x4a; 32],
+            ctx.clone(),
+            [0x66; 32],
+            &mut client_guard,
+            Duration::from_secs(3),
+            "fast",
+            125,
+        )
+        .unwrap();
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
         service.shutdown().unwrap();

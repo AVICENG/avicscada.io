@@ -1,6 +1,46 @@
+import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
+import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./bacnet-runtime-readback.js";
+import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
+export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
-const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
+const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), bacnetCommandLeases: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map(), runtimeRefreshTimer: null, runtimeRefreshInFlight: false, runtimeRefreshPending: false };
+const BACNET_LEASE_SESSION_KEY = "avic.engineering.bacnet-command-leases.v1";
+function restoreBacnetCommandLeases() {
+  try {
+    const raw = window.sessionStorage?.getItem(BACNET_LEASE_SESSION_KEY);
+    if (!raw) return;
+    const records = JSON.parse(raw);
+    if (!Array.isArray(records)) return;
+    const nowNs = Date.now() * 1_000_000;
+    for (const record of records) {
+      if (!Array.isArray(record) || record.length !== 2) continue;
+      const [key, lease] = record;
+      if (typeof key !== "string" || !lease || typeof lease.lease_id !== "string"
+          || !lease.lease_id || !Number.isInteger(lease.priority)
+          || lease.priority < 1 || lease.priority > 16
+          || !Number.isFinite(lease.expires_at_ns) || lease.expires_at_ns <= nowNs) continue;
+      state.bacnetCommandLeases.set(key, lease);
+    }
+  } catch {
+    // Storage is only a UI recovery hint. Station remains authoritative.
+  }
+}
+function persistBacnetCommandLeases() {
+  try {
+    window.sessionStorage?.setItem(
+      BACNET_LEASE_SESSION_KEY,
+      JSON.stringify([...state.bacnetCommandLeases.entries()])
+    );
+  } catch {
+    // A storage failure must not grant or revoke Station command authority.
+  }
+}
+function forgetBacnetCommandLease(key) {
+  state.bacnetCommandLeases.delete(key);
+  persistBacnetCommandLeases();
+}
+restoreBacnetCommandLeases();
+const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",notification_class:"♧",event_enrollment:"⚑",trend_log:"▥",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
@@ -10,7 +50,46 @@ function setStatus(message, connected = null) {
   }
 }
 function apiUrl(path) { return path; }
+function stopRuntimeAutoRefresh() {
+  if (state.runtimeRefreshTimer !== null) {
+    window.clearInterval(state.runtimeRefreshTimer);
+    state.runtimeRefreshTimer = null;
+  }
+  state.runtimeRefreshPending = false;
+}
+function selectedRuntimeIdentity(node) {
+  if (!node) return null;
+  if (node.kind === "station") {
+    const match = node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
+    return match ? { appId: match[1], stationId: match[2] } : null;
+  }
+  if (node.kind === "point") {
+    const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
+    return match ? { appId: match[1], stationId: match[2] } : null;
+  }
+  if (node.kind === "bacnet_manager" && node.node_id.endsWith("/manager/bacnet-point")) {
+    const learned = state.bacnetPointLearnResults.get(node.node_id);
+    const context = learned?.context;
+    return context?.appId && context?.stationId
+      ? { appId: context.appId, stationId: context.stationId }
+      : null;
+  }
+  return null;
+}
+function startRuntimeAutoRefresh() {
+  stopRuntimeAutoRefresh();
+  if (!selectedRuntimeIdentity(state.selected)) return;
+  void refreshRuntime(true);
+  state.runtimeRefreshTimer = window.setInterval(() => {
+    if (!selectedRuntimeIdentity(state.selected)) {
+      stopRuntimeAutoRefresh();
+      return;
+    }
+    void refreshRuntime(true);
+  }, 3000);
+}
 function beginViewTransition() {
+  stopRuntimeAutoRefresh();
   state.activeController?.abort();
   state.activeController = new AbortController();
   state.viewEpoch += 1;
@@ -19,12 +98,28 @@ function beginViewTransition() {
 }
 function isCurrentView(epoch) { return epoch === state.viewEpoch; }
 function isAbortError(error) { return error?.name === "AbortError"; }
+function authorizationHeaders(extra = {}) {
+  const headers = { "Accept":"application/json", ...extra };
+  if (state.accessToken) headers.Authorization = "Bearer " + state.accessToken;
+  return headers;
+}
+function requireLogin(message = "Требуется повторный вход.") {
+  stopRuntimeAutoRefresh();
+  state.accessToken = null;
+  $("login-form").hidden = false;
+  $("project-form").hidden = true;
+  if ($("logout-button")) $("logout-button").hidden = true;
+  $("tree-root").replaceChildren();
+  $("login-error").textContent = message;
+  setStatus(message, false);
+}
 async function getJson(path) {
-  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:{ "Accept":"application/json" }, cache:"no-store", signal:state.activeController?.signal });
+  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:authorizationHeaders(), cache:"no-store", signal:state.activeController?.signal });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     const error = new Error(detail || `HTTP ${response.status}`);
     error.status = response.status;
+    if (response.status === 401) requireLogin("Сессия истекла. Войдите снова.");
     throw error;
   }
   return response.json();
@@ -33,7 +128,7 @@ async function postJson(path, body) {
   const response = await fetch(apiUrl(path), {
     method:"POST",
     credentials:"same-origin",
-    headers:{ "Accept":"application/json", "Content-Type":"application/json" },
+    headers:authorizationHeaders({ "Content-Type":"application/json" }),
     cache:"no-store",
     signal:state.activeController?.signal,
     body:JSON.stringify(body)
@@ -42,9 +137,60 @@ async function postJson(path, body) {
     const detail = await response.text().catch(() => "");
     const error = new Error(detail || `HTTP ${response.status}`);
     error.status = response.status;
+    if (response.status === 401) requireLogin("Сессия истекла. Войдите снова.");
     throw error;
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
+}
+function bacnetRuntimePointsPath(context) {
+  return "/api/v1/projects/"+encodeURIComponent(context.projectId)
+    +"/applications/"+encodeURIComponent(context.appId)
+    +"/stations/"+encodeURIComponent(context.stationId)+"/runtime/points";
+}
+async function captureBacnetRuntimeBaseline(context, pointId) {
+  const key=context.appId+"::"+context.stationId;
+  // Always establish the command baseline from a fresh Station snapshot.
+  // A cached sample could have been superseded before this command starts.
+  const snapshot=await getJson(bacnetRuntimePointsPath(context));
+  const baseline=bacnetRuntimeReadbackBaseline(snapshot,pointId);
+  if(!baseline) throw new Error("Station Runtime has no sequenced baseline; BACnet command was not sent.");
+  state.runtimeByStation.set(key,snapshot);
+  return { key, baseline };
+}
+function applyBacnetRuntimeSnapshot(context, snapshot) {
+  const key=context.appId+"::"+context.stationId;
+  state.runtimeByStation.set(key,snapshot);
+  document.querySelectorAll(".tree-row").forEach(row=>{
+    const node=state.nodes.get(row.dataset.nodeId);
+    if(!node) return;
+    const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)/);
+    if(!match || match[1]+"::"+match[2]!==key) return;
+    const live=row.querySelector(".node-live");
+    if(live) updateNodeLive(node,live);
+  });
+  const selected=state.selected;
+  const pointIdentity=selected?.kind==="point"
+    ?selected.node_id.match(/^point\/([^/]+)\/([^/]+)\//):null;
+  if(pointIdentity && pointIdentity[1]===context.appId && pointIdentity[2]===context.stationId) {
+    renderNodeDetails(selected);
+  }
+}
+async function waitForBacnetRuntimeReadback(context, pointId, expectedValue, baseline) {
+  const deadline=Date.now()+3000;
+  let snapshot=null;
+  do {
+    try {
+      snapshot=await getJson(bacnetRuntimePointsPath(context));
+    } catch(error) {
+      if(isAbortError(error)) throw error;
+      return { snapshot, confirmed:false };
+    }
+    if(bacnetRuntimeReadbackMatches(snapshot,pointId,expectedValue,baseline)) {
+      return { snapshot, confirmed:true };
+    }
+    await new Promise(resolve=>setTimeout(resolve,100));
+  } while(Date.now()<deadline);
+  return { snapshot, confirmed:false };
 }
 function makeTreeUrl(parentId, offset = 0) {
   const q = new URLSearchParams({ parent_id:parentId, offset:String(offset), limit:"100" });
@@ -178,38 +324,246 @@ function nodePath(node) {
   while(parent && guard++<32) { const item=state.nodes.get(parent); if(!item) break; parts.unshift(item.display_name); parent=item.parent_id; }
   return parts.join(" / ");
 }
-async function discoverBacnetFromManager(node) {
-  const networkNodeId=node.parent_id||"";
-  const match=networkNodeId.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)$/);
+
+async function whoHasBacnetFromManager(node,request) {
+  const match=(node.parent_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
   if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
-    throw new Error("Не удалось определить Network для BACnet Device Manager.");
+    throw new Error("Не удалось определить BACnetNetwork для Who-Has.");
   }
   const projectId=state.projectId;
-  const appId=match[1], stationId=match[2], networkId=match[3];
-  const drivers=[];
-  let offset=0;
-  while(true) {
-    const page=await getJson(makeTreeUrl(networkNodeId,offset));
-    for(const child of page.nodes||[]) if(child.kind==="driver_instance") drivers.push(child);
-    offset+=(page.nodes||[]).length;
-    if(offset>=page.total || !(page.nodes||[]).length) break;
-  }
-  const bacnetDrivers=[];
-  for(const driverNode of drivers) {
-    const driverId=driverNode.node_id.split("/driver/").pop();
-    const detailUrl="/api/v1/projects/"+encodeURIComponent(projectId)
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
       +"/applications/"+encodeURIComponent(appId)
       +"/stations/"+encodeURIComponent(stationId)
       +"/networks/"+encodeURIComponent(networkId)
-      +"/drivers/"+encodeURIComponent(driverId);
-    const detail=await getJson(detailUrl);
-    if(detail.manifest?.protocol==="bacnet" && detail.driver?.transport?.kind==="ip") {
-      bacnetDrivers.push({driverId:detail.driver.id});
-    }
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Who-Has разрешён только для BACnet/IP Driver.");
   }
-  if(bacnetDrivers.length===0) throw new Error("В Network не найден BACnet/IP Driver.");
-  if(bacnetDrivers.length!==1) throw new Error("В Network несколько BACnet/IP Drivers. Откройте нужный Driver Interface для выбора.");
-  const driverId=bacnetDrivers[0].driverId;
+  return postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/device-manager/who-has",
+    request
+  );
+}
+function addBacnetWhoHasForm(node,host,note) {
+  const title=document.createElement("h4");title.textContent="Who-Has · поиск объекта";host.append(title);
+  const form=document.createElement("form");form.className="manager-command-form";
+  const makeField=(labelText,type,placeholder)=>{
+    const label=document.createElement("label");label.className="manager-command-field";
+    const caption=document.createElement("span");caption.textContent=labelText;
+    const input=document.createElement("input");input.type=type;input.placeholder=placeholder||"";
+    if(type==="number")input.min="0";
+    label.append(caption,input);form.append(label);return input;
+  };
+  const objectName=makeField("Object Name","text","Например AHU Supply Fan");
+  const objectType=makeField("Object Type","number","0");
+  const objectInstance=makeField("Object Instance","number","1");
+  const low=makeField("Low Device Instance (optional)","number","");
+  const high=makeField("High Device Instance (optional)","number","");
+  const window=makeField("Response window (ms)","number","5000");window.value="5000";
+  const submit=document.createElement("button");submit.type="submit";
+  submit.className="discovery-action";submit.textContent="Who-Has";
+  form.append(submit);host.append(form);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    submit.disabled=true;submit.textContent="Who-Has…";
+    try {
+      const name=objectName.value.trim();
+      const typeText=objectType.value.trim(),instanceText=objectInstance.value.trim();
+      const hasType=typeText!=="",hasInstance=instanceText!=="";
+      if(name && (hasType||hasInstance))throw new Error("Укажите Object Name либо Object Type + Object Instance.");
+      if(!name && !(hasType&&hasInstance))throw new Error("Укажите Object Name либо оба поля Object Identifier.");
+      if((low.value.trim()==="")!==(high.value.trim()===""))throw new Error("Low и High Device Instance должны быть указаны вместе.");
+      const request={
+        object_identifier:!name?{object_type:Number(typeText),object_instance:Number(instanceText)}:null,
+        object_name:name||null,
+        low_device_instance:low.value.trim()===""?null:Number(low.value),
+        high_device_instance:high.value.trim()===""?null:Number(high.value),
+        response_window_ms:Number(window.value)
+      };
+      if(!Number.isSafeInteger(request.response_window_ms))throw new Error("Некорректное окно ответа.");
+      const projectId=state.projectId;
+      const response=await whoHasBacnetFromManager(node,request);
+      if(state.projectId!==projectId)return;
+      const result=response.who_has||{};
+      const rows=Array.isArray(result.results)?result.results:[];
+      const table=document.createElement("table");table.className="driver-detail-table";
+      const head=document.createElement("tr");
+      for(const label of ["Device Instance","Object Identifier","Object Name","Source Address"]) {
+        const th=document.createElement("th");th.textContent=label;head.append(th);
+      }
+      const thead=document.createElement("thead");thead.append(head);table.append(thead);
+      const body=document.createElement("tbody");
+      for(const row of rows) {
+        const tr=document.createElement("tr");
+        const values=[row.device_instance,String(row.object_type)+":"+String(row.object_instance),
+          row.object_name,row.source_mac_hex||row.source_address_hex||"—"];
+        for(const value of values){const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);}
+        body.append(tr);
+      }
+      table.append(body);
+      const previous=host.querySelector(".bacnet-who-has-results");previous?.remove();
+      const resultsHost=document.createElement("div");resultsHost.className="bacnet-who-has-results";
+      const summary=document.createElement("p");summary.className="notice";
+      summary.textContent="Who-Has: "+String(rows.length)+" I-Have response(s)"
+        +(result.truncated?" · result cap reached":"")
+        +" · window "+String(result.response_window_ms)+" ms";
+      resultsHost.append(summary,table);host.append(resultsHost);
+      note.textContent=rows.length?"Who-Has завершён; ответы получены от BACnet устройств."
+        :"Who-Has завершён; подходящих I-Have ответов не получено.";
+      setStatus("BACnet Who-Has · ответов: "+String(rows.length),true);
+    } catch(error) {
+      if(!isAbortError(error)){note.textContent="Who-Has не выполнен: "+error.message;setStatus("BACnet Who-Has: "+error.message);}
+    } finally {submit.disabled=false;submit.textContent="Повторить Who-Has";}
+  });
+}
+
+async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note) {
+  const match=(node.parent_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    throw new Error("Не удалось определить BACnetNetwork для Change Device ID.");
+  }
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet") {
+    throw new Error("Change Device ID разрешён только для BACnet Driver.");
+  }
+  const parseInstances=(text,label)=>{
+    const values=text.split(",").map(value=>value.trim()).filter(Boolean);
+    if(!values.length) throw new Error(label+": укажите хотя бы один Device Instance.");
+    const parsed=values.map(value=>{
+      if(!/^(?:0|[1-9]\d{0,6})$/.test(value)) throw new Error(label+": допустимы только целые Device Instance.");
+      const number=Number(value);
+      if(!Number.isSafeInteger(number)||number>4194302) throw new Error(label+": диапазон 0..4194302.");
+      return number;
+    });
+    if(new Set(parsed).size!==parsed.length) throw new Error(label+": повторяющиеся значения запрещены.");
+    return parsed;
+  };
+  const current_device_instances=parseInstances(currentText,"Текущие ID");
+  const new_device_instances=parseInstances(targetText,"Новые ID");
+  if(current_device_instances.length!==new_device_instances.length) {
+    throw new Error("Количество текущих и новых Device Instance должно совпадать.");
+  }
+  const mapping=current_device_instances.map((oldId,index)=>String(oldId)+" → "+String(new_device_instances[index])).join("\n");
+  if(!window.confirm(
+    "Изменить BACnet Device Instance на удалённых устройствах?\n\n"+mapping
+      +"\n\nОперация выполняет глобальный Who-Is, WriteProperty Object_Identifier и удалённый readback. "
+      +"Устройства должны поддерживать изменение Object_Identifier."
+  )) return;
+  const response=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/device-manager/change-device-ids",
+    {current_device_instances,new_device_instances}
+  );
+  if(state.projectId!==projectId) return;
+  if(response.station_configuration_committed!==true) {
+    const failure=String(response.change?.failure_code||"unknown");
+    const changed=Array.isArray(response.change?.changed)?response.change.changed:[];
+    const confirmed=changed.map(item=>
+      String(item.old_device_instance)+" → "+String(item.new_device_instance)
+    ).join("; ");
+    const failedIndex=Number.isInteger(response.change?.failed_index)
+      ?String(response.change.failed_index+1):"не определён";
+    note.textContent="Пакет Change Device ID не зафиксирован в Station. "
+      +(confirmed
+        ?"Удалённые устройства с подтверждённым readback: "+confirmed+". "
+        :"Подтверждённый readback для завершённых элементов отсутствует. ")
+      +"Возможное частичное изменение удалённой сети требует сверки через Discovery; "
+      +"не повторяйте пакет до проверки. Ошибка на элементе №"+failedIndex+": "+failure+".";
+    setStatus("BACnet Change Device ID: частичный результат; требуется reconciliation.");
+    return;
+  }
+  await openProject(projectId);
+  if(response.all_writes_acknowledged!==true || response.all_readbacks_verified!==true) {
+    throw new Error("API не подтвердил полный ACK и readback для всего пакета; Station Tree не должен показывать операцию как завершённую.");
+  }
+  note.textContent="Change Device ID завершён: все удалённые WriteProperty подтверждены, Object_Identifier прочитан обратно и Station Tree, ProxyExt и BACnet resource references сохранены одной транзакцией.";
+  setStatus("BACnet Change Device ID committed · "+mapping.replace(/\n/g,"; "),true);
+}
+function addBacnetChangeDeviceIdForm(node,host,note) {
+  const title=document.createElement("h4");
+  title.textContent="Change Device ID · Niagara Device Manager";
+  host.append(title);
+  const form=document.createElement("form");
+  form.className="manager-command-form";
+  const makeField=(labelText,placeholder)=>{
+    const label=document.createElement("label");
+    label.className="manager-command-field";
+    const caption=document.createElement("span");
+    caption.textContent=labelText;
+    const input=document.createElement("input");
+    input.type="text";
+    input.placeholder=placeholder;
+    input.autocomplete="off";
+    label.append(caption,input);
+    form.append(label);
+    return input;
+  };
+  const current=makeField("Current Device Instance(s)","Например 1001,1002");
+  const targets=makeField("New Device Instance(s)","Например 2001,2002");
+  const submit=document.createElement("button");
+  submit.type="submit";
+  submit.className="discovery-action";
+  submit.textContent="Change Device ID";
+  form.append(submit);
+  const hint=document.createElement("p");
+  hint.className="notice";
+  hint.textContent="Требуется роль с bacnet.change_device_id. Все цели проверяются до записи; для каждого устройства обязателен ACK и readback.";
+  host.append(form,hint);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    submit.disabled=true;
+    submit.textContent="Changing Device ID…";
+    try {
+      await changeBacnetDeviceIdsFromManager(node,current.value,targets.value,note);
+    } catch(error) {
+      if(!isAbortError(error)) {
+        note.textContent="Change Device ID не выполнен: "+error.message;
+        setStatus("BACnet Change Device ID: "+error.message);
+      }
+    } finally {
+      submit.disabled=false;
+      submit.textContent="Change Device ID";
+    }
+  });
+}
+
+async function discoverBacnetFromManager(node) {
+  const networkNodeId=node.parent_id||"";
+  const match=networkNodeId.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
+  if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    throw new Error("Не удалось определить BACnetNetwork для Device Manager.");
+  }
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detailUrl="/api/v1/projects/"+encodeURIComponent(projectId)
+    +"/applications/"+encodeURIComponent(appId)
+    +"/stations/"+encodeURIComponent(stationId)
+    +"/networks/"+encodeURIComponent(networkId)
+    +"/drivers/"+encodeURIComponent(driverId);
+  const detail=await getJson(detailUrl);
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Device Manager разрешён только для канонического BACnet/IP Driver.");
+  }
   const transactionId=globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID()
     :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
   const result=await postJson(
@@ -239,7 +593,7 @@ async function resolveBacnetDeviceContext(managerNode) {
   }
   const deviceMatch=deviceNode.protocol_address.match(/^(?:device:|.*\/device-instance\/)(\d+)$/);
   const driverMatch=(deviceNode.parent_id||"").match(
-    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)\/devices$/
   );
   if(!deviceMatch || !driverMatch) {
     throw new Error("Не удалось определить BACnet Device Instance и Driver из Station-дерева.");
@@ -260,6 +614,43 @@ async function resolveBacnetDeviceContext(managerNode) {
     deviceInstance:Number(deviceMatch[1]), deviceNodeId:deviceNode.node_id,
     deviceId:deviceNode.node_id.split("/").pop()
   };
+}
+async function withBacnetCommandLease(context,point,priority,activeLease,writeOperation) {
+  const base="/api/v1/projects/"+encodeURIComponent(context.projectId)
+    +"/applications/"+encodeURIComponent(context.appId)
+    +"/stations/"+encodeURIComponent(context.stationId)
+    +"/drivers/"+encodeURIComponent(context.driverId)+"/points/leases";
+  if(typeof activeLease?.lease_id!=="string"||!activeLease.lease_id) {
+    throw new Error("An active Station-owned BACnet lease is required before WriteProperty");
+  }
+  if(Number(activeLease.priority)!==Number(priority)) {
+    throw new Error("BACnet lease priority changed; renew or reacquire control before writing");
+  }
+  // Reuse the lease already shown in Point Manager. A second grant for the
+  // same point could create competing command ownership during WriteProperty.
+  let renewed;
+  try {
+    renewed=await postJson(base+"/renew",{
+      lease_id:activeLease.lease_id,
+      point_id:point.point_id,
+      duration_ms:60000
+    });
+  } catch(error) {
+    // Drop stale or foreign browser recovery state; never retry a write with it.
+    forgetBacnetCommandLease(context.appId+"::"+context.stationId+"::"+point.point_id);
+    throw error;
+  }
+  const leaseId=renewed.lease_id||activeLease.lease_id;
+  if(leaseId!==activeLease.lease_id) {
+    throw new Error("Station changed the BACnet lease identity during renewal");
+  }
+  const leaseKey=context.appId+"::"+context.stationId+"::"+point.point_id;
+  state.bacnetCommandLeases.set(leaseKey,{
+    ...activeLease,lease_id:leaseId,priority,
+    expires_at_ns:renewed.expires_at_ns??activeLease.expires_at_ns
+  });
+  persistBacnetCommandLeases();
+  return writeOperation();
 }
 function bacnetResultValue(record) {
   if(!record) return "—";
@@ -284,16 +675,21 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
   state.bacnetPointDiscoverResults.set(bacnetLearnBranchKey(managerNode,object),{context,object,result});
   /* Niagara doDiscover() obtains one BFacets set and attaches it to every
    * BDiscoveryPoint whose PropertyInfo.facetControl is not "no". */
+  let facetsError=null;
   try {
     await runBacnetPointManagerAction(managerNode,context,object,"facets");
   } catch(error) {
-    if(!isAbortError(error)) {
-      setStatus("BACnet Point Discover завершён; Facets не получены: "+error.message);
-    }
+    if(isAbortError(error)) throw error;
+    facetsError=error;
   }
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
-  setStatus("BACnet Point Discover завершён · свойств: "
-    +String(result.worker?.result?.properties?.length||0),true);
+  const propertyCount=String(result.worker?.result?.properties?.length||0);
+  if(facetsError) {
+    setStatus("BACnet Point Discover: свойства получены ("+propertyCount
+      +"), Facets не получены: "+facetsError.message);
+  } else {
+    setStatus("BACnet Point Discover завершён · свойств: "+propertyCount,true);
+  }
 }
 async function runBacnetPointManagerAction(managerNode,context,object,action) {
   const endpoint=action==="facets" ? "facets" : "priority-array/check";
@@ -317,7 +713,11 @@ async function runBacnetPointManagerAction(managerNode,context,object,action) {
   if(action==="facets") {
     setStatus("BACnet Facets завершён · свойств: "+String(result.worker?.result?.facets?.length||0),true);
   } else {
-    setStatus("BACnet Priority Array: "+(result.worker?.result?.supported ? "поддерживается" : "не подтверждён"),true);
+    const probe=result.worker?.result||{};
+    const state=probe.state==="present"&&probe.supported===true
+      ?"поддерживается":probe.state==="absent"&&probe.supported===false
+        ?"явно отсутствует":"не подтверждён — запись закрыта";
+    setStatus("BACnet Priority Array: "+state,true);
   }
 }
 async function expandBacnetPointArray(managerNode,context,object,propertyId) {
@@ -370,7 +770,10 @@ async function learnBacnetPointsFromManager(managerNode) {
      * will show an explicit no-sample state rather than fabricating values. */
     if(isAbortError(error)) throw error;
   }
-  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  if(state.selected?.node_id===managerNode.node_id) {
+    renderNodeDetails(managerNode);
+    startRuntimeAutoRefresh();
+  }
   const payload=result.worker?.result;
   setStatus("BACnet Point Manager Learn завершён · объектов: "
     +String(payload?.objects?.length||0)
@@ -497,7 +900,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
   host.append(title);
   const note=document.createElement("p");
   note.className="notice";
-  note.textContent="Выберите строки и Niagara Point type. Сейчас Station Import создаёт только read-only points: BACnet WriteProperty остаётся закрыт до полного Command Engine пути Authority/Lease/Priority/Fencing/Audit/Readback. Повторно найденные точки отмечаются как Existing и не добавляются второй раз.";
+  note.textContent="Выберите строки и Niagara Point type. Read/Write доступ выдаётся только для commandable Present_Value после успешной проверки Priority_Array. Команда проходит Station Runtime reservation, Worker fencing, BACnet ACK и обязательный удалённый readback; остальные точки остаются read-only.";
   host.append(note);
 
   const makeField=(label,control)=>{
@@ -736,29 +1139,6 @@ export function bacnetLearnExistingPoint(existingPoints,object,propertyId,arrayI
     && (point.array_index??null)===(arrayIndex??null)
   )||null;
 }
-const BACNET_POINT_MANAGER_COLUMNS=[
-  {id:"path",label:"Path",visible:false},
-  {id:"name",label:"Name",visible:true},
-  {id:"type",label:"Type",visible:false},
-  {id:"out",label:"Out",visible:true},
-  {id:"enabled",label:"Enabled",visible:false},
-  {id:"object_id",label:"Object ID",visible:true},
-  {id:"property_id",label:"Property",visible:true},
-  {id:"array_index",label:"Index",visible:true},
-  {id:"tuning_policy",label:"Tuning Policy",visible:false},
-  {id:"data_type",label:"Data Type",visible:false},
-  {id:"read_status",label:"Read Status",visible:true},
-  {id:"write_status",label:"Write Status",visible:true},
-  {id:"device_facets",label:"Device Facets",visible:false},
-  {id:"facets",label:"Facets",visible:false},
-  {id:"conversion",label:"Conversion",visible:false},
-  {id:"read_value",label:"Read Value",visible:false},
-  {id:"write_value",label:"Write Value",visible:false},
-  {id:"fault_cause",label:"Fault Cause",visible:false}
-];
-export function bacnetPointManagerColumnIds() {
-  return BACNET_POINT_MANAGER_COLUMNS.map(column=>column.id);
-}
 function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const points=entry.result.worker?.result?.existing_points||[];
   const title=document.createElement("h3");title.className="section-title";
@@ -789,9 +1169,6 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const body=document.createElement("tbody");
   const runtimeKey=entry.context.appId+"::"+entry.context.stationId;
   const runtime=state.runtimeByStation.get(runtimeKey);
-  const scalarLabel=value=>({
-    bool:"Boolean",i32:"Int32",i64:"Int64",u32:"UInt32",u64:"UInt64",f32:"Float32",f64:"Float64",string:"String"
-  })[String(value||"")]||String(value||"—");
   const runtimeValue=point=>{
     const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
     return sample?.value??sample??null;
@@ -802,37 +1179,212 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     row.append(cell);body.append(row);
   }
   for(const point of points) {
-    const value=runtimeValue(point);
     const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
-    const quality=sample?.quality||"unsubscribed";
-    const scalar=scalarLabel(point.point_scalar);
-    const dimension=String(point.point_dimension||"—");
-    const unit=String(point.unit_code||"—");
-    const cells={
-      path:point.path||"—",
-      name:point.name||point.point_id,
-      type:scalar+" Point",
-      out:value===null||value===undefined?"—":String(value),
-      enabled:"Not modeled",
-      object_id:String(point.object_type)+":"+String(point.object_instance),
-      property_id:String(point.property_id),
-      array_index:point.array_index===null||point.array_index===undefined?"—":String(point.array_index),
-      tuning_policy:"Not modeled",
-      data_type:scalar,
-      read_status:String(quality),
-      write_status:point.access==="read_write"?"write capability not enabled":"readonly",
-      device_facets:"Not stored",
-      facets:dimension+" · "+unit,
-      conversion:"Not modeled",
-      read_value:value===null||value===undefined?"—":String(value),
-      write_value:"WRITE_DISABLED",
-      fault_cause:quality==="ok"||quality==="good"?"—":String(quality)
-    };
+    const priorityRecord=state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(
+      managerNode,{object_type:point.object_type,object_instance:point.object_instance}
+    ));
+    const projectedPoint=bacnetPointManagerWithPriorityArrayProbe(
+      point,priorityRecord?.result?.worker?.result
+    );
+    const cells=bacnetPointManagerRow(projectedPoint,sample);
     const row=document.createElement("tr");
+    row.dataset.runtimePointId=point.point_id;
     const icon=document.createElement("td");icon.textContent="●";icon.title="BACnet Station point";row.append(icon);
     for(const column of BACNET_POINT_MANAGER_COLUMNS) {
       const cell=document.createElement("td");cell.dataset.column=column.id;
       cell.textContent=String(cells[column.id]??"—");cell.hidden=!visibility.get(column.id);
+      if(column.id==="write_status" && bacnetPointManagerCanWrite(cells)) {
+        const context=entry.context;
+        const leaseKey=context.appId+"::"+context.stationId+"::"+point.point_id;
+        const leasePath="/api/v1/projects/"+encodeURIComponent(context.projectId)
+          +"/applications/"+encodeURIComponent(context.appId)
+          +"/stations/"+encodeURIComponent(context.stationId)
+          +"/drivers/"+encodeURIComponent(context.driverId)+"/points/leases";
+        const leaseState=state.bacnetCommandLeases.get(leaseKey);
+        const leaseButton=document.createElement("button");leaseButton.type="button";
+        leaseButton.className="secondary-button";
+        leaseButton.textContent=leaseState?"Продлить lease":"Взять управление";
+        leaseButton.title="Station-owned command lease · RBAC + audit + generation/fencing";
+        leaseButton.addEventListener("click",async event=>{
+          event.stopPropagation();
+          let priority=leaseState?.priority;
+          if(!leaseState) {
+            const priorityText=window.prompt("BACnet priority для управления (1..16)","16");
+            if(priorityText===null) return;
+            if(!/^(?:[1-9]|1[0-6])$/.test(priorityText.trim())) {
+              setStatus("BACnet priority must be an integer from 1 to 16.");return;
+            }
+            priority=Number(priorityText.trim());
+          }
+          leaseButton.disabled=true;
+          try {
+            const result=await postJson(leasePath+(leaseState?"/renew":""),leaseState
+              ?{lease_id:leaseState.lease_id,point_id:point.point_id,duration_ms:60000}
+              :{point_ids:[point.point_id],allowed_priorities:[priority],duration_ms:60000});
+            const leaseId=result.lease_id||leaseState?.lease_id;
+            if(!leaseId) throw new Error("Host did not return a Station lease id");
+            state.bacnetCommandLeases.set(leaseKey,{lease_id:leaseId,priority,expires_at_ns:result.expires_at_ns});
+            persistBacnetCommandLeases();
+            setStatus(leaseState?"BACnet command lease продлён":"BACnet command lease получен · "+String(point.name||point.point_id),true);
+            if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+          } catch(error) {
+            if(leaseState) forgetBacnetCommandLease(leaseKey);
+            setStatus("BACnet lease: "+error.message);
+          } finally { leaseButton.disabled=false; }
+        });
+        cell.append(document.createTextNode(" "),leaseButton);
+        if(leaseState) {
+          const release=document.createElement("button");release.type="button";
+          release.className="secondary-button";release.textContent="Освободить";
+          release.addEventListener("click",async event=>{
+            event.stopPropagation();release.disabled=true;
+            try {
+              await postJson(leasePath+"/revoke",{lease_id:leaseState.lease_id,point_id:point.point_id});
+              forgetBacnetCommandLease(leaseKey);
+              setStatus("BACnet command lease отозван · "+String(point.name||point.point_id),true);
+              if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+            } catch(error) { setStatus("BACnet lease revoke: "+error.message); }
+            finally { release.disabled=false; }
+          });
+          cell.append(document.createTextNode(" "),release);
+        }
+        const write=document.createElement("button");write.type="button";
+        write.className="secondary-button";write.textContent="Write";
+        write.title="BACnet WriteProperty · selectable priority 1..16 · ACK + remote readback";
+        write.addEventListener("click",async event=>{
+          event.stopPropagation();
+          const scalar=String(point.point_scalar||"");
+          const objectType=Number(point.object_type);
+          const kind=[1,2].includes(objectType)&&(scalar==="f32"||scalar==="f64")?"real":
+            [4,5].includes(objectType)&&scalar==="bool"?"boolean":
+            [14,19].includes(objectType)&&(scalar==="i32"||scalar==="u32"||scalar==="u64")
+              ?"enumerated":null;
+          if(!kind) {
+            setStatus("Write закрыт: тип точки не поддержан для BACnet Present_Value.");
+            return;
+          }
+          const current=runtimeValue(point);
+          const entered=window.prompt(
+            "Write "+String(point.name||point.point_id)+" · BACnet Present_Value",
+            current===null||current===undefined?"":String(current)
+          );
+          if(entered===null) return;
+          const activeLease=state.bacnetCommandLeases.get(leaseKey);
+          if(!activeLease) { setStatus("Сначала нажмите «Взять управление» и получите активный Station lease."); return; }
+          const priority=activeLease.priority;
+          let typed;
+          if(kind==="boolean") {
+            if(!["true","false"].includes(entered.trim().toLowerCase())) {
+              setStatus("Для Binary Value введите true или false.");
+              return;
+            }
+            typed={kind,value:entered.trim().toLowerCase()==="true"};
+          } else if(kind==="real") {
+            const numeric=Number(entered);
+            if(!Number.isFinite(numeric)) { setStatus("Введите конечное числовое значение."); return; }
+            typed={kind,value:numeric};
+
+          } else {
+            if(!/^[0-9]+$/.test(entered.trim())) { setStatus("Введите целое положительное значение."); return; }
+            const numeric=Number(entered.trim());
+            if(!Number.isSafeInteger(numeric)||numeric<0) { setStatus("Значение вне допустимого диапазона."); return; }
+            typed={kind,value:numeric};
+          }
+          write.disabled=true;write.textContent="Writing…";
+          try {
+            const context=entry.context;
+            const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
+            const result=await withBacnetCommandLease(context,point,priority,activeLease,()=>postJson(
+              "/api/v1/projects/"+encodeURIComponent(context.projectId)
+                +"/applications/"+encodeURIComponent(context.appId)
+                +"/stations/"+encodeURIComponent(context.stationId)
+                +"/drivers/"+encodeURIComponent(context.driverId)+"/points/write",
+              {
+                point_id:point.point_id,
+                device_instance:context.deviceInstance,
+                object_type:point.object_type,
+                object_instance:point.object_instance,
+                priority,
+                value:typed
+              }
+            ));
+            const readback=result.result?.readback;
+            const prioritySlot=result.result?.priority_slot;
+            if(result.result?.acknowledged!==true||!readback||!prioritySlot) {
+              throw new Error("BACnet WriteProperty did not return ACK and selected-slot readback");
+            }
+            const runtimeProof=await waitForBacnetRuntimeReadback(
+              context,point.point_id,readback.value,baseline
+            );
+            if(runtimeProof.snapshot) applyBacnetRuntimeSnapshot(context,runtimeProof.snapshot);
+            if(runtimeProof.confirmed) {
+              setStatus("BACnet WriteProperty ACK · Priority_Array["+priority+"] verified = "+String(prioritySlot.value)
+                +" · Present_Value = "+String(readback.value)+" · "+String(point.name||point.point_id)
+                +" · Station Runtime sample confirmed",true);
+            } else {
+              setStatus("BACnet WriteProperty ACK + remote readback verified · Station Runtime has not published a newer matching sample yet. Do not retry the command; refresh Runtime.",true);
+            }
+            if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+          } catch(error) {
+            setStatus("BACnet WriteProperty: "+error.message);
+          } finally {
+            write.disabled=false;write.textContent="Write";
+          }
+        });
+        cell.append(document.createTextNode(" "),write);
+        const relinquish=document.createElement("button");relinquish.type="button";
+        relinquish.className="secondary-button";relinquish.textContent="Relinquish";
+        relinquish.title="BACnet WriteProperty NULL · only the Station-owned lastWriteLevel can be relinquished";
+        relinquish.addEventListener("click",async event=>{
+          event.stopPropagation();
+          const activeLease=state.bacnetCommandLeases.get(leaseKey);
+          if(!activeLease) { setStatus("Для Relinquish сначала получите Station lease."); return; }
+          const priority=activeLease.priority;
+          relinquish.disabled=true;relinquish.textContent="Relinquishing…";
+          try {
+            const context=entry.context;
+            const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
+            const result=await withBacnetCommandLease(context,point,priority,activeLease,()=>postJson(
+              "/api/v1/projects/"+encodeURIComponent(context.projectId)
+                +"/applications/"+encodeURIComponent(context.appId)
+                +"/stations/"+encodeURIComponent(context.stationId)
+                +"/drivers/"+encodeURIComponent(context.driverId)+"/points/write",
+              {
+                point_id:point.point_id,
+                device_instance:context.deviceInstance,
+                object_type:point.object_type,
+                object_instance:point.object_instance,
+                priority,
+                value:{kind:"null",value:null}
+              }
+            ));
+            const readback=result.result?.readback;
+            const prioritySlot=result.result?.priority_slot;
+            if(result.result?.acknowledged!==true||!readback
+                ||prioritySlot?.value_type!=="null"||prioritySlot?.value!==null) {
+              throw new Error("BACnet relinquish did not return ACK and verified NULL slot readback");
+            }
+            const runtimeProof=await waitForBacnetRuntimeReadback(
+              context,point.point_id,readback.value,baseline
+            );
+            if(runtimeProof.snapshot) {
+              state.runtimeByStation.set(context.appId+"::"+context.stationId,runtimeProof.snapshot);
+            }
+            if(runtimeProof.confirmed) {
+              setStatus("BACnet priority "+priority+" relinquished · Priority_Array slot verified NULL · "+String(point.name||point.point_id)
+                +" · Present_Value = "+String(readback.value)+" · Station Runtime sample confirmed",true);
+            } else {
+              setStatus("BACnet relinquish ACK + remote readback verified · Station Runtime has not published a newer matching sample yet. Do not retry the command; refresh Runtime.",true);
+            }
+            if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+          } catch(error) {
+            setStatus("BACnet Relinquish: "+error.message);
+          } finally {
+            relinquish.disabled=false;relinquish.textContent="Relinquish";
+          }
+        });
+        cell.append(document.createTextNode(" "),relinquish);
+      }
       if(column.id==="name") {
         const open=document.createElement("button");open.type="button";
         open.className="secondary-button";open.textContent="Open";open.title="Открыть эту точку в Station Tree";
@@ -942,7 +1494,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       const propertyTable=document.createElement("table");
       propertyTable.className="driver-detail-table bacnet-learn-property-tree";
       const propertyHead=document.createElement("tr");
-      for(const label of ["Property","Niagara Type","Value","Read Status","Facets","Children"]) {
+      for(const label of ["","Object Name","Object ID","Property Identifier","Index","Value","Description"]) {
         const th=document.createElement("th"); th.textContent=label; propertyHead.append(th);
       }
       const propertyThead=document.createElement("thead"); propertyThead.append(propertyHead);
@@ -950,24 +1502,39 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       const propertyBody=document.createElement("tbody");
       const facets=state.bacnetPointFacetResults.get(branchKey);
       const deviceFacets=facets?.result.worker?.result?.facets||[];
+      const objectNameRow=names.find(item=>
+        item.object?.object_type===objectType
+        && item.object?.object_instance===objectInstance
+        && item.property_id===77);
+      const objectDescriptionRow=properties.find(item=>
+        item.object?.object_type===objectType
+        && item.object?.object_instance===objectInstance
+        && item.property_id===28);
+      const objectName=bacnetResultValue(objectNameRow);
+      const objectDescription=bacnetResultValue(objectDescriptionRow);
       for(const property of resultRows) {
         const metadata=property.property_metadata||{};
         const propertyId=property.property_id;
         const propertyRow=document.createElement("tr");
-        const values=[String(metadata.name||propertyId),
-          String(metadata.type||("ASN "+String(metadata.asn_type??"—"))),
-          bacnetResultValue(property),String(property.status||"—")];
+        const iconCell=document.createElement("td"); iconCell.textContent="●";
+        iconCell.title="BACnet discovered property"; propertyRow.append(iconCell);
+        const values=[objectName,String(objectType)+":"+String(objectInstance),
+          String(metadata.name||propertyId)];
         for(const value of values) {
           const td=document.createElement("td"); td.textContent=value; propertyRow.append(td);
         }
-        const facetCell=document.createElement("td");
+        const indexCell=document.createElement("td");
+        const valueCell=document.createElement("td");
+        valueCell.textContent=bacnetResultValue(property);
         const applicableFacets=bacnetLearnPropertyFacetRows(metadata,deviceFacets);
-        facetCell.textContent=applicableFacets.length
-          ?applicableFacets.map(item=>String(item.name||item.property_id)+": "
-            +bacnetResultValue({status:item.status,typed_value:item.typed_value})).join("; ")
-          :"—";
-        propertyRow.append(facetCell);
-        const childrenCell=document.createElement("td");
+        valueCell.title="Read status: "+String(property.status||"—")
+          +" · ASN: "+String(metadata.asn_type??"—")
+          +" · Facets: "+(applicableFacets.length
+            ?applicableFacets.map(item=>String(item.name||item.property_id)+": "
+              +bacnetResultValue({status:item.status,typed_value:item.typed_value})).join("; ")
+            :"—");
+        const descriptionCell=document.createElement("td");
+        descriptionCell.textContent=objectDescription;
         const arrayKey=bacnetLearnArrayKey(managerNode,object,propertyId);
         const arrayResult=state.bacnetPointArrayElementResults.get(arrayKey);
         if(metadata.is_array===true) {
@@ -975,7 +1542,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
           expand.className="secondary-button"; expand.textContent=arrayResult?"Collapse elements":"Expand elements";
           expand.setAttribute("aria-expanded",arrayResult?"true":"false");
           const elementRow=document.createElement("tr"); elementRow.hidden=!arrayResult;
-          const elementCell=document.createElement("td"); elementCell.colSpan=6;
+          const elementCell=document.createElement("td"); elementCell.colSpan=7;
           if(arrayResult) {
             const elementsTable=document.createElement("table");
             elementsTable.className="driver-detail-table bacnet-learn-array-tree";
@@ -1009,12 +1576,13 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
             catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
             finally { expand.disabled=false; }
           });
-          childrenCell.append(expand);
+          indexCell.append(expand);
           propertyBody.append(propertyRow,elementRow);
         } else {
-          childrenCell.textContent="—"; propertyBody.append(propertyRow);
+          indexCell.textContent="—";
+          propertyBody.append(propertyRow);
         }
-        propertyRow.append(childrenCell);
+        propertyRow.append(indexCell,valueCell,descriptionCell);
       }
       propertyTable.append(propertyBody); branch.append(propertyTable);
       if(facets) {
@@ -1025,8 +1593,15 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       const priority=state.bacnetPriorityArrayResults.get(branchKey);
       if(priority) {
         const note=document.createElement("p"); note.className="notice";
-        note.textContent="Priority_Array (87): "+(priority.result.worker?.result?.supported
-          ?"чтение успешно — поддерживается":"чтение не подтверждено");
+        const probe=priority.result.worker?.result||{};
+        const state=probe.state==="present"&&probe.supported===true
+          ?"present":probe.state==="absent"&&probe.supported===false
+            ?"absent":"unknown";
+        note.textContent="Priority_Array (87): "+({
+          present:"чтение успешно — свойство поддерживается",
+          absent:"свойство явно отсутствует (UNKNOWN_PROPERTY)",
+          unknown:"состояние не подтверждено — запись закрыта"
+        }[state]);
         branch.append(note);
       }
       addBacnetPointImportForm(managerNode,branch,entry,detail,resultRows,branchKey);
@@ -1093,8 +1668,22 @@ async function readBacnetScheduleDetailsFromManager(managerNode,context,item,exc
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Schedule "+String(item.object_instance)+" · exceptions "+String(events.length),true);
 }
+async function refreshBacnetScheduleManager(context,managerNode) {
+  await openProject(context.projectId);
+  await revealDriverDevice(
+    context.projectId,context.appId,context.stationId,context.networkId,context.driverId
+  );
+  await expandTreeNode(managerNode.node_id);
+}
 async function importBacnetScheduleFromManager(managerNode,context,item,notice) {
   if(item.object_type!==17) throw new Error("Import is available only for BACnet Schedule objects.");
+  const detailKey=managerNode.node_id+":"+String(item.object_instance);
+  const detailEntry=state.bacnetScheduleDetailResults.get(detailKey);
+  if(!detailEntry?.complete) throw new Error("Read the complete Weekly_Schedule and Exception_Schedule before importing.");
+  const discovered=state.bacnetScheduleResults.get(managerNode.node_id);
+  const calendarCandidates=bacnetScheduleCalendarCandidates(
+    context,detailEntry.payload,discovered,state.nodes
+  );
   const transactionId="bacnet-schedule-"+crypto.randomUUID().replaceAll("-","");
   const scheduleId="bacnet.schedule."+String(context.deviceInstance)+"."+String(item.object_instance);
   const scheduleName=String(item.name?.value??item.name?.typed_value?.value??("Schedule "+item.object_instance));
@@ -1109,16 +1698,39 @@ async function importBacnetScheduleFromManager(managerNode,context,item,notice) 
       schedule_id:scheduleId,
       schedule_name:scheduleName,
       device_instance:context.deviceInstance,
-      object_instance:item.object_instance
+      object_instance:item.object_instance,
+      calendars:calendarCandidates
     }
   );
   if(state.projectId!==context.projectId) return;
-  state.bacnetScheduleImportResults.set(
+  state.bacnetScheduleImportResults.set(detailKey,result);
+  notice.textContent="Schedule "+scheduleName+" and "+String(result.calendar_ids?.length||0)
+    +" referenced Calendar(s) imported atomically into canonical Station. Generation: "+String(result.generation);
+  await refreshBacnetScheduleManager(context,managerNode);
+  setStatus("BACnet Schedule + Calendar import committed · "+String(item.object_instance),true);
+}
+async function importBacnetCalendarFromManager(managerNode,context,item,notice) {
+  if(Number(item.object_type)!==6) throw new Error("Calendar import requires a BACnet Calendar object.");
+  const candidate=bacnetCalendarImportCandidate(context,item);
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/calendars/import",
+    {
+      transaction_id:"bacnet-calendar-"+crypto.randomUUID().replaceAll("-",""),
+      device_id:context.deviceId,
+      device_instance:context.deviceInstance,
+      ...candidate
+    }
+  );
+  if(state.projectId!==context.projectId) return;
+  state.bacnetCalendarImportResults.set(
     managerNode.node_id+":"+String(item.object_instance),result
   );
-  notice.textContent="Schedule "+scheduleName+" imported into canonical Station configuration. Generation: "+String(result.generation);
-  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
-  setStatus("BACnet Schedule imported into Station · "+String(item.object_instance),true);
+  notice.textContent="Calendar "+candidate.calendar_name+" imported into canonical Station. Generation: "+String(result.generation);
+  await refreshBacnetScheduleManager(context,managerNode);
+  setStatus("BACnet Calendar imported into Station · "+String(item.object_instance),true);
 }
 async function readBacnetCalendarDetailsFromManager(managerNode,context,item,offset=0) {
   const result=await postJson(
@@ -1193,14 +1805,19 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
           const importedNote=document.createElement("span");
           importedNote.className="notice";importedNote.textContent="Imported · "+String(imported.generation);
           detailCell.append(importedNote);
+        } else if(!["boolean","numeric","enumerated","string"].includes(item.inferred_value_kind)) {
+          const blocked=document.createElement("span");
+          blocked.className="notice";
+          blocked.textContent="No matchable Niagara Schedule component type; import is blocked.";
+          detailCell.append(blocked);
         } else {
           const importButton=document.createElement("button");importButton.type="button";
-          importButton.className="discovery-action";importButton.textContent="Import into Station";
+          importButton.className="discovery-action";importButton.textContent="Import "+item.inferred_value_kind+" Schedule";
           importButton.addEventListener("click",async()=>{
             importButton.disabled=true;importButton.textContent="Importing…";
             try { await importBacnetScheduleFromManager(managerNode,entry.context,item,notice); }
             catch(error) { if(!isAbortError(error)) {notice.textContent="Schedule import failed: "+error.message;setStatus("BACnet Schedule Import: "+error.message);} }
-            finally {importButton.disabled=false;importButton.textContent="Import into Station";}
+            finally {importButton.disabled=false;importButton.textContent="Import "+item.inferred_value_kind+" Schedule";}
           });
           detailCell.append(importButton);
         }
@@ -1250,6 +1867,33 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
             finally {nextCalendar.disabled=false;nextCalendar.textContent="Read next dates";}
           });
           detailCell.append(nextCalendar);
+        }
+        if(calendarEntry.complete) {
+          const imported=state.bacnetCalendarImportResults.get(calendarKey);
+          if(imported) {
+            const importedNote=document.createElement("span");
+            importedNote.className="notice";
+            importedNote.textContent="Imported · "+String(imported.generation);
+            detailCell.append(importedNote);
+          } else {
+            const importCalendar=document.createElement("button");importCalendar.type="button";
+            importCalendar.className="discovery-action";
+            importCalendar.textContent="Import Calendar into Station";
+            importCalendar.addEventListener("click",async()=>{
+              importCalendar.disabled=true;importCalendar.textContent="Importing…";
+              try { await importBacnetCalendarFromManager(managerNode,entry.context,item,notice); }
+              catch(error) {
+                if(!isAbortError(error)) {
+                  notice.textContent="Calendar import failed: "+error.message;
+                  setStatus("BACnet Calendar Import: "+error.message);
+                }
+              } finally {
+                importCalendar.disabled=false;
+                importCalendar.textContent="Import Calendar into Station";
+              }
+            });
+            detailCell.append(importCalendar);
+          }
         }
       } else {
         const readCalendar=document.createElement("button");readCalendar.type="button";
@@ -1485,6 +2129,90 @@ function addBacnetHistoryArchiveView(managerNode,host,entry) {
     host.append(next);
   }
 }
+async function timeSynchronizeBacnetFromManager(node,mode,scope,note) {
+  const match=(node.parent_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    throw new Error("Не удалось определить BACnetNetwork для Time Synchronization.");
+  }
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Time Synchronization доступна только для BACnet/IP Driver.");
+  }
+  if(scope==="global_broadcast" && !window.confirm(
+    "Отправить BACnet time synchronization в GLOBAL BROADCAST?\n"
+      +"Команда может изменить часы нескольких устройств в сети."
+  )) return;
+  const response=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/device-manager/time-synchronize",
+    {mode,scope}
+  );
+  if(state.projectId!==projectId) return;
+  const result=response.time_synchronization||{};
+  const sent=result.sent??result.sent_count??result.recipients_sent;
+  note.textContent="Time Synchronization отправлена. Режим: "
+    +(mode==="utc"?"UTC":"Local")
+    +"; область: "+(scope==="global_broadcast"?"Global Broadcast":"Local Network Ports")
+    +(sent===undefined?"":"; отправлено: "+String(sent))+".";
+  setStatus("BACnet Time Synchronization · "+mode+" · "+scope,true);
+}
+function addBacnetTimeSyncForm(node,host,note) {
+  const title=document.createElement("h4");
+  title.textContent="Time Synchronization · Niagara Device Manager";
+  host.append(title);
+  const form=document.createElement("form");
+  form.className="manager-command-form";
+  const field=(captionText,values)=>{
+    const label=document.createElement("label");
+    label.className="manager-command-field";
+    const caption=document.createElement("span");
+    caption.textContent=captionText;
+    const select=document.createElement("select");
+    for(const [value,labelText] of values) {
+      const option=document.createElement("option");
+      option.value=value;option.textContent=labelText;select.append(option);
+    }
+    label.append(caption,select);form.append(label);return select;
+  };
+  const mode=field("Time Mode",[["local","Local Time"],["utc","UTC Time"]]);
+  const scope=field("Recipient Scope",[
+    ["local_network_ports","Local Network Ports"],
+    ["global_broadcast","Global Broadcast"]
+  ]);
+  const submit=document.createElement("button");
+  submit.type="submit";submit.className="discovery-action";
+  submit.textContent="Synchronize Time";
+  form.append(submit);
+  const hint=document.createElement("p");
+  hint.className="notice";
+  hint.textContent="Команда требует отдельного права bacnet.time_sync. Global Broadcast всегда запрашивает дополнительное подтверждение.";
+  host.append(form,hint);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    submit.disabled=true;submit.textContent="Synchronizing…";
+    try {
+      await timeSynchronizeBacnetFromManager(node,mode.value,scope.value,note);
+    } catch(error) {
+      if(!isAbortError(error)) {
+        note.textContent="Time Synchronization не выполнена: "+error.message;
+        setStatus("BACnet Time Synchronization: "+error.message);
+      }
+    } finally {submit.disabled=false;submit.textContent="Synchronize Time";}
+  });
+}
+
 function addBacnetManagerDetails(node,host) {
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
   const note=document.createElement("p"); note.className="notice";
@@ -1499,6 +2227,9 @@ function addBacnetManagerDetails(node,host) {
       finally { button.disabled=false; button.textContent="Повторить BACnet Discovery"; }
     });
     host.append(note,button);
+    addBacnetWhoHasForm(node,host,note);
+    addBacnetChangeDeviceIdForm(node,host,note);
+    addBacnetTimeSyncForm(node,host,note);
   } else if(node.node_id.endsWith("/manager/bacnet-point")) {
     note.textContent="Point Manager использует Rust Host Control → BACnet C Worker. Learn показывает Object_List, Object_Name и свойства Niagara; Discover выбранной точки использует RPM ALL с metadata fallback.";
     const button=document.createElement("button"); button.type="button";
@@ -1513,7 +2244,7 @@ function addBacnetManagerDetails(node,host) {
     const learned=state.bacnetPointLearnResults.get(node.node_id);
     if(learned) addBacnetPointLearnTable(node,host,learned);
   } else if(node.node_id.endsWith("/manager/bacnet-schedule-import")) {
-    note.textContent="Niagara Schedule Manager: discovery reads Schedule/Calendar objects and revision-specific properties. Open a Schedule to read the complete typed Weekly_Schedule and paged Exception_Schedule, then use Import to commit it into the canonical Station configuration. Import is revision-fenced and will not silently replace an existing object.";
+    note.textContent="Niagara Schedule Manager: discovery reads Schedule/Calendar objects. Read the complete Weekly_Schedule and Exception_Schedule before Schedule import; referenced Calendars are fetched from Date_List and committed atomically with the Schedule. A Calendar can also be imported separately after reading its complete Date_List. Imports are revision-fenced and never silently replace an existing object.";
     const button=document.createElement("button");button.type="button";
     button.className="discovery-action";button.textContent="Discover BACnet schedules";
     button.addEventListener("click",async()=>{
@@ -1526,7 +2257,13 @@ function addBacnetManagerDetails(node,host) {
     const entry=state.bacnetScheduleResults.get(node.node_id);
     if(entry) addBacnetScheduleTable(node,host,entry,note);
   } else if(node.node_id.endsWith("/manager/bacnet-schedule-export")) {
-    note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Physical writes remain disabled until Rust Supervisor enforces LEASE/ARB/VALID authority and audit for every export.";
+    note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Schedule/Calendar writes remain disabled until the same Station command ledger, priority arbitration, fencing, audit and remote readback path is implemented for schedule objects.";
+    host.append(note);
+  } else if(node.node_id.endsWith("/manager/bacnet-export-manager")) {
+    note.textContent="Niagara BACnet Export Manager: Notification Class и Event Enrollment — серверные BACnet-объекты, принадлежащие Station. Их Creator/Delete переходы фиксируются вместе с канонической Station-моделью и аудитом; ссылки Event Enrollment на Notification Class проверяются до commit. Объекты отображаются ниже.";
+    host.append(note);
+  } else if(node.node_id.endsWith("/manager/bacnet-niagara-log-export-manager")) {
+    note.textContent="Niagara Log Export Manager: TrendLog связан с идентификаторами Station History, а не с локальной копией записей. Буфер, режим записи, enable и History bindings сохраняются как единая Station-конфигурация. Ниже показаны созданные TrendLog-объекты; интерактивное редактирование пока не открывается без полного Manager command path.";
     host.append(note);
   } else if(node.node_id.endsWith("/manager/bacnet-history-import")) {
     note.textContent="Niagara TrendLog: C Worker читает Log_Buffer через ReadRange, Rust проверяет sequence/generation и сохраняет записи в Station History. Ниже доступны импорт и чтение архива.";
@@ -1598,6 +2335,72 @@ function addBacnetManagerDetails(node,host) {
     host.append(note);
   }
 }
+async function startBacnetDriverFromTree(node) {
+  const match=(node.node_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match) throw new Error("Не удалось определить Station и BACnet Driver.");
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet") {
+    throw new Error("Start доступен только для BACnet Driver.");
+  }
+  if(!window.confirm("Запустить BACnet Driver «"+node.display_name+"»? Будут восстановлены опрос и COV.")) return;
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/start",
+    {}
+  );
+  if(result?.state!=="running") throw new Error("Supervisor не подтвердил запуск BACnet worker.");
+  setStatus("BACnet Driver запущен · worker "+String(result.worker_id||"")+" · Runtime binding активен",true);
+  if(state.projectId===projectId && state.selected?.node_id===node.node_id) {
+    renderNodeDetails(node);
+    renderInspector(node);
+  }
+}
+async function stopBacnetDriverFromTree(node) {
+  const match=(node.node_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match) throw new Error("Не удалось определить Station и BACnet Driver.");
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet") {
+    throw new Error("Stop доступен только для BACnet Driver.");
+  }
+  if(!window.confirm("Остановить BACnet Driver «"+node.display_name+"»? Опрос и COV будут прекращены.")) return;
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/stop",
+    {}
+  );
+  if(result?.state!=="stopped") throw new Error("Supervisor не подтвердил остановку BACnet worker.");
+  setStatus("BACnet Driver остановлен · worker "+String(result.worker_id||"")+" · процесс завершён",true);
+  if(state.projectId===projectId && state.selected?.node_id===node.node_id) {
+    renderNodeDetails(node);
+    renderInspector(node);
+  } else if(state.projectId===projectId && state.selected?.kind==="station") {
+    await refreshRuntime();
+  }
+}
 function showContextMenu(node,row,x,y) {
   const menu=$("tree-context-menu"); menu.replaceChildren();
   const addAction=(label,run)=>{
@@ -1619,6 +2422,10 @@ function showContextMenu(node,row,x,y) {
   if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-point")) {
     addAction("Learn BACnet points",()=>learnBacnetPointsFromManager(node).catch(error=>setStatus("BACnet Point Learn: "+error.message)));
   }
+  if(node.kind==="driver_instance") {
+    addAction("Запустить BACnet Driver",()=>startBacnetDriverFromTree(node).catch(error=>setStatus("BACnet Start: "+error.message)));
+    addAction("Остановить BACnet Driver",()=>stopBacnetDriverFromTree(node).catch(error=>setStatus("BACnet Stop: "+error.message)));
+  }
   const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
   addAction("Копировать Node ID",()=>copyText(node.node_id));
   addAction("Копировать путь объекта",()=>copyText(nodePath(node)));
@@ -1637,10 +2444,11 @@ function selectNode(node,row) {
   $("detail-title").textContent=node.display_name;
   $("detail-subtitle").textContent=labelFor(node.kind);
   $("current-path").textContent=nodePath(node);
-  $("refresh-runtime").disabled=node.kind!=="station";
+  $("refresh-runtime").disabled=!selectedRuntimeIdentity(node);
   renderNodeDetails(node);
   renderInspector(node);
-  if (node.kind === "station") void refreshRuntime();
+  if (selectedRuntimeIdentity(node)) startRuntimeAutoRefresh();
+  else stopRuntimeAutoRefresh();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
 }
 function addMeta(container, entries) {
@@ -1652,12 +2460,66 @@ function addMeta(container, entries) {
   }
   container.append(dl);
 }
+function renderNiagaraEvidence(container,node) {
+  const componentTypes=node.niagara_component_type_ids||[];
+  if(componentTypes.length) addMeta(container,[["Niagara component types",componentTypes.join(", ")]]);
+  const extensions=node.niagara_extensions||[];
+  if(!extensions.length) return;
+  const title=document.createElement("h3");title.className="section-title";title.textContent="Niagara XML manager registrations";container.append(title);
+  const note=document.createElement("p");note.className="notice";note.textContent="Источник: agent/on в модульных XML Niagara. Это происхождение регистрации, не разрешение AVIC RBAC и не подтверждение готовности команды.";container.append(note);
+  for(const extension of extensions) {
+    const heading=document.createElement("h4");heading.textContent=extension.manager_name;container.append(heading);
+    addMeta(container,[["Module",extension.module_id+(extension.module_version?" "+extension.module_version:"")],["Class",extension.class_name],["Niagara permission metadata",extension.required_permissions],["Source",extension.source_path],["Source blob",extension.source_blob_sha]]);
+  }
+}
 function renderInspector(node) {
   const host=$("inspector-content");host.replaceChildren();
   const dl=document.createElement("dl");dl.className="meta-grid";
   const entries=[["Name",node.display_name],["Type",node.kind],["Node ID",node.node_id],["Parent",node.parent_id],["Revision",node.object_revision],["State",node.config_state],["Device origin",node.device_origin]];
   for(const [key,value] of entries){const dt=document.createElement("dt");dt.textContent=key;const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);dl.append(dt,dd);}
   host.append(dl);
+  renderNiagaraEvidence(host,node);
+}
+
+function stationFilesPath(node) {
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
+  if(!match) return null;
+  return "/api/v1/projects/"+encodeURIComponent(state.projectId)
+    +"/applications/"+encodeURIComponent(match[1])
+    +"/stations/"+encodeURIComponent(match[2])+"/files";
+}
+async function loadStationFiles(node,host) {
+  const path=stationFilesPath(node);
+  if(!path) return;
+  const title=document.createElement("h3");title.className="section-title";title.textContent="Station File Manager";
+  const note=document.createElement("p");note.className="notice";note.textContent="Загрузка канонических Station File Resources…";
+  host.append(title,note);
+  const epoch=state.viewEpoch,projectId=state.projectId;
+  try {
+    const files=await getJson(path);
+    if(!isCurrentView(epoch)||state.projectId!==projectId||state.selected?.node_id!==node.node_id||!host.isConnected)return;
+    note.textContent=files.length?("Файлов: "+files.length):"Station пока не содержит файлов.";
+    if(!files.length)return;
+    const table=document.createElement("table");table.className="runtime-table";
+    const head=document.createElement("thead"),headRow=document.createElement("tr");
+    for(const label of ["Ord","Name","Type","Size","Revision","Access"]) {const th=document.createElement("th");th.textContent=label;headRow.append(th);}
+    head.append(headRow);table.append(head);
+    const body=document.createElement("tbody");
+    for(const file of files) {
+      const row=document.createElement("tr");
+      for(const value of [file.file_ord,file.name,file.mime_type,String(file.size_bytes)+" B",String(file.revision),file.read_only?"Read only":"Read / Write"]) {
+        const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+      }
+      body.append(row);
+    }
+    table.append(body);host.append(table);
+  } catch(error) {
+    if(!isAbortError(error)&&isCurrentView(epoch)&&state.projectId===projectId&&state.selected?.node_id===node.node_id&&host.isConnected) {
+      note.textContent=error.status===403
+        ?"Нет разрешения engineering.tree.read для File Manager."
+        :"Station File Manager API недоступен: "+error.message;
+    }
+  }
 }
 function renderNodeDetails(node) {
   const host=$("detail-content");host.replaceChildren();
@@ -1666,20 +2528,26 @@ function renderNodeDetails(node) {
   const titles=document.createElement("div");const h=document.createElement("h2");h.textContent=node.display_name;
   const p=document.createElement("p");p.textContent=labelFor(node.kind);titles.append(h,p);heading.append(icon,titles);host.append(heading);
   addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]]);
+  renderNiagaraEvidence(host,node);
   if(node.kind==="station") {
     const key=stationKey(node.node_id);
     const cached=key?state.runtimeByStation.get(key):null;
     if(cached) renderRuntime(host,cached);
     else {const note=document.createElement("p");note.className="notice";note.textContent="Runtime ещё не запрошен. Нажмите «Обновить Runtime». Для чтения необходимы engineering.tree.read и engineering.runtime.read.";host.append(note);}
+    void loadStationFiles(node,host);
   }
-  if(node.kind==="driver_instance") {
-    const title=document.createElement("h3"); title.className="section-title"; title.textContent="Driver Interface"; host.append(title);
+  if(node.kind==="driver_instance" || node.kind==="bacnet_network") {
+    const title=document.createElement("h3"); title.className="section-title"; title.textContent=node.kind==="bacnet_network"?"BACnet Network Interface":"Driver Interface"; host.append(title);
     const note=document.createElement("p"); note.className="notice"; note.textContent="Загрузка канонической конфигурации драйвера из Rust Engineering API…"; host.append(note);
     loadDriverInterface(node,host,note);
   }
   if(node.kind==="network") {
     const title=document.createElement("h3"); title.className="section-title"; title.textContent="Network Interface"; host.append(title);
     const note=document.createElement("p"); note.className="notice"; note.textContent="Драйверы и устройства отображаются только если они сохранены в Station-модели. Параметры транспорта и состояние канала показываются после подключения соответствующего Rust API."; host.append(note);
+  }
+  if(node.kind==="bacnet_network") {
+    const title=document.createElement("h3");title.className="section-title";title.textContent="BACnet Network";host.append(title);
+    const note=document.createElement("p");note.className="notice";note.textContent="Иерархия Niagara: BACnetNetwork → Devices → Device → Points. Общий Station Network остаётся внутренним контекстом транспорта и конфигурации.";host.append(note);
   }
   if(node.kind==="bacnet_manager") addBacnetManagerDetails(node,host);
   if(node.kind==="discovery_observation") renderDiscoveryObservation(node,host);
@@ -1702,6 +2570,55 @@ function renderDiscoveryObservation(node,host) {
   title.className="section-title";
   title.textContent="Discovery candidate";
   host.append(title);
+  const observedAt=node.discovery_observed_at_unix_ms
+    ?new Date(node.discovery_observed_at_unix_ms).toLocaleString(): "—";
+  const confidence=node.discovery_confidence_basis_points===undefined
+    || node.discovery_confidence_basis_points===null
+    ?"—":(Number(node.discovery_confidence_basis_points)/100).toFixed(2)+"% (discovery score)";
+  addMeta(host,[
+    ["Protocol",node.discovery_protocol||"—"],
+    ["Protocol address",node.protocol_address||"—"],
+    ["Observed at",observedAt],
+    ["Discovery confidence",confidence],
+    ["Identity verification","Not verified"]
+  ]);
+  const evidence=Array.isArray(node.discovery_identity_evidence)
+    ?node.discovery_identity_evidence:[];
+  const evidenceTitle=document.createElement("h4");
+  evidenceTitle.textContent="Device identity evidence";
+  host.append(evidenceTitle);
+  const evidenceTable=document.createElement("table");
+  evidenceTable.className="driver-detail-table";
+  const evidenceHead=document.createElement("tr");
+  for(const label of ["Field","Value","Source"]) {
+    const th=document.createElement("th");th.textContent=label;evidenceHead.append(th);
+  }
+  const evidenceThead=document.createElement("thead");evidenceThead.append(evidenceHead);
+  evidenceTable.append(evidenceThead);
+  const evidenceBody=document.createElement("tbody");
+  const evidenceLabels={
+    manufacturer:"Manufacturer",model:"Model",firmware:"Firmware",
+    vendor_identifier:"Vendor ID",product_identifier:"Product ID",
+    object_name:"Object Name",object_list_count:"Object_List count",
+    protocol_services_supported:"Protocol services",
+    application_software_version:"Application software",character_set:"Character set"
+  };
+  for(const item of evidence) {
+    const row=document.createElement("tr");
+    for(const value of [
+      evidenceLabels[item.field]||String(item.field||"—"),
+      String(item.value??"—"),String(item.source??"—")
+    ]) {
+      const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+    }
+    evidenceBody.append(row);
+  }
+  if(evidence.length===0) {
+    const row=document.createElement("tr"),cell=document.createElement("td");
+    cell.colSpan=3;cell.textContent="No identity evidence was captured.";
+    row.append(cell);evidenceBody.append(row);
+  }
+  evidenceTable.append(evidenceBody);host.append(evidenceTable);
   const note=document.createElement("p");
   note.className="notice";
   note.textContent=context
@@ -1709,6 +2626,23 @@ function renderDiscoveryObservation(node,host) {
     :"Контекст сканирования этой сессии отсутствует. Повторите Discovery для соответствующего драйвера, чтобы получить свежие Generation и Revision.";
   host.append(note);
   if(!context || context.projectId!==state.projectId || context.appId!==appId || context.stationId!==stationId) return;
+  const objectNameEvidence=evidence.find(item=>item.field==="object_name")?.value;
+  const deviceInstanceMatch=String(node.protocol_address||"").match(/(?:device:|device-instance\/)(\d+)$/);
+  const bacnetSuggestedName=typeof objectNameEvidence==="string"&&objectNameEvidence.trim()
+    ?objectNameEvidence.trim()
+    :"BACnet Device "+String(deviceInstanceMatch?.[1]||"");
+  const suggestedName=node.discovery_protocol==="bacnet"
+    ?bacnetSuggestedName:node.display_name;
+  const nameLabel=document.createElement("label");
+  nameLabel.textContent="Station Device Name";
+  const nameInput=document.createElement("input");
+  nameInput.type="text";
+  nameInput.maxLength=256;
+  nameInput.required=true;
+  nameInput.value=suggestedName;
+  nameInput.setAttribute("aria-label","Station Device Name");
+  nameLabel.append(nameInput);
+  host.append(nameLabel);
   const button=document.createElement("button");
   button.type="button";
   button.className="secondary-button accept-discovery-action";
@@ -1722,7 +2656,13 @@ function renderDiscoveryObservation(node,host) {
     const deviceId=globalThis.crypto?.randomUUID
       ?"device-"+globalThis.crypto.randomUUID()
       :("device-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
-    const deviceName=node.display_name;
+    const deviceName=nameInput.value.trim();
+    if(!deviceName||deviceName.length>256) {
+      note.textContent="Укажите имя Station Device длиной от 1 до 256 символов.";
+      button.textContent="Match / Add Device";
+      button.disabled=false;
+      return;
+    }
     try {
       const result=await postJson(
         "/api/v1/projects/"+encodeURIComponent(context.projectId)
@@ -1957,21 +2897,56 @@ function renderRuntime(host,snapshot) {
   }
   table.append(tbody);host.append(table);
 }
-async function refreshRuntime() {
-  const node=state.selected;if(!node||node.kind!=="station")return;
+function refreshBacnetPointManagerRuntimeTable(node,snapshot) {
+  const learned=state.bacnetPointLearnResults.get(node.node_id);
+  const points=learned?.result?.worker?.result?.existing_points||[];
+  const pointsById=new Map(points.map(point=>[point.point_id,point]));
+  const runtimePoints=Array.isArray(snapshot?.points)?snapshot.points:[];
+  const samples=new Map(runtimePoints.map(item=>[item.point_id,item.value]));
+  const table=$("detail-content").querySelector(".bacnet-point-manager-grid table");
+  if(!table) return;
+  for(const row of table.querySelectorAll("tr[data-runtime-point-id]")) {
+    const point=pointsById.get(row.dataset.runtimePointId);
+    if(!point) continue;
+    const projected=bacnetPointManagerWithPriorityArrayProbe(point,
+      state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(node,{
+        object_type:point.object_type,object_instance:point.object_instance
+      }))?.result?.worker?.result);
+    const cells=bacnetPointManagerRow(projected,samples.get(point.point_id)??null);
+    for(const columnId of ["out","read_status","read_value"]) {
+      const cell=row.querySelector('[data-column="'+columnId+'"]');
+      if(cell) cell.textContent=String(cells[columnId]??"—");
+    }
+  }
+}
+async function refreshRuntime(silent = false) {
+  const node=state.selected;
+  const identity=selectedRuntimeIdentity(node);
+  if(!identity)return;
+  if(state.runtimeRefreshInFlight) {
+    state.runtimeRefreshPending=true;
+    return;
+  }
+  state.runtimeRefreshInFlight=true;
   const epoch = state.viewEpoch;
   const projectId = state.projectId;
-  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
-  if(!match){setStatus("Не удалось определить Station identity");return;}
-  const [,appId,stationId]=match;
-  setStatus("Чтение Runtime snapshot…");
+  const {appId,stationId}=identity;
+  if(!silent)setStatus("Чтение Runtime snapshot…");
   try {
     const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
     if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
-    state.runtimeByStation.set(`${appId}::${stationId}`,snapshot);
-    document.querySelectorAll(".tree-row").forEach(row=>{const node=state.nodes.get(row.dataset.nodeId);if(node){const live=row.querySelector(".node-live");if(live)updateNodeLive(node,live);}});
-    renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
+    applyBacnetRuntimeSnapshot({appId,stationId},snapshot);
+    if(node.kind==="bacnet_manager") refreshBacnetPointManagerRuntimeTable(node,snapshot);
+    else renderNodeDetails(node);
+    if(!silent)setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
+  finally {
+    state.runtimeRefreshInFlight=false;
+    if(state.runtimeRefreshPending) {
+      state.runtimeRefreshPending=false;
+      if(selectedRuntimeIdentity(state.selected)) queueMicrotask(()=>void refreshRuntime(true));
+    }
+  }
 }
 function showError(error) {
   const status=error.status? `HTTP ${error.status}`: "ошибка соединения";
@@ -2010,9 +2985,59 @@ async function openProject(projectId) {
     setStatus(`Project ${state.projectId} · ${page.total} корневых узлов`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
+$("login-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const button=$("login-form").querySelector("button[type=submit]");
+  const username=$("login-username").value.trim();
+  const password=$("login-password").value;
+  $("login-error").textContent="";
+  button.disabled=true;
+  try {
+    const response=await fetch("/api/v1/auth/login",{
+      method:"POST",
+      credentials:"same-origin",
+      headers:{ "Accept":"application/json", "Content-Type":"application/json" },
+      cache:"no-store",
+      body:JSON.stringify({username,password})
+    });
+    if(!response.ok) throw new Error(response.status===401?"Неверное имя пользователя или пароль.":`HTTP ${response.status}`);
+    const session=await response.json();
+    if(session.token_type!=="Bearer" || typeof session.access_token!=="string" || !session.access_token) {
+      throw new Error("Сервер вернул некорректную сессию.");
+    }
+    state.accessToken=session.access_token;
+    $("login-password").value="";
+    $("login-form").hidden=true;
+    $("project-form").hidden=false;
+    $("logout-button").hidden=false;
+    setStatus("Вход выполнен. Введите Project ID.",true);
+    if($("project-id").value.trim()) await openProject($("project-id").value);
+  } catch(error) {
+    $("login-error").textContent=error.message||"Не удалось войти.";
+    setStatus("Ошибка входа",false);
+  } finally { button.disabled=false; }
+});
+$("logout-button").addEventListener("click",async()=>{
+  const token=state.accessToken;
+  if(!token) { requireLogin("Сессия завершена."); return; }
+  const button=$("logout-button");
+  button.disabled=true;
+  try {
+    const response=await fetch("/api/v1/auth/logout",{
+      method:"POST",
+      credentials:"same-origin",
+      headers:authorizationHeaders(),
+      cache:"no-store"
+    });
+    if(!response.ok && response.status!==401) throw new Error(`HTTP ${response.status}`);
+    requireLogin("Сессия завершена. Для продолжения войдите снова.");
+  } catch(error) {
+    setStatus(`Не удалось подтвердить выход: ${error.message}`,false);
+  } finally { button.disabled=false; }
+});
 $("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
 $("reload-tree").addEventListener("click",()=>openProject(state.projectId));
-$("refresh-runtime").addEventListener("click",refreshRuntime);
+$("refresh-runtime").addEventListener("click",()=>refreshRuntime());
 $("toggle-nav-dock").addEventListener("click",()=>{
   const collapsed=document.querySelector(".workbench").classList.toggle("nav-collapsed");
   $("toggle-nav-dock").textContent=collapsed?"›":"‹";
@@ -2040,6 +3065,7 @@ document.querySelectorAll(".dock-tab").forEach(tab=>tab.addEventListener("click"
   $("palette-dock-content").hidden=!palette;
 }));
 $("close-view").addEventListener("click",()=>{
+  stopRuntimeAutoRefresh();
   state.selected=null;
   state.selectionEpoch += 1;
   document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
@@ -2050,7 +3076,8 @@ $("close-view").addEventListener("click",()=>{
   $("refresh-runtime").disabled=true;
 });
 const params=new URLSearchParams(location.search);const initial=params.get("project");
-if(initial)openProject(initial);else setStatus("Введите Project ID для подключения к Rust API");
+if(initial) $("project-id").value=initial;
+requireLogin("Войдите в Engineering Host для продолжения.");
 
 /* Workbench shell: persistent RU/EN preference and accessible resizable docks. */
 const workbenchI18n = {

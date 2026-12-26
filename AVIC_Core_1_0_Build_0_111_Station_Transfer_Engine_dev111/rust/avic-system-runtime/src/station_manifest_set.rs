@@ -268,6 +268,7 @@ impl VerifiedStationManifestSet {
                         record.driver_instance_id.as_str(),
                         record.manifest_id.as_str(),
                         record.manifest_sha256.as_deref().expect("checked above"),
+                        record.source_id.as_str(),
                         record.point_ids.as_slice(),
                     )
                 }),
@@ -483,6 +484,7 @@ mod tests {
             point_ids: points.iter().map(|point| (*point).to_owned()).collect(),
             point_bindings: Value::Null,
             fbd_input_bindings: Vec::<FbdInputBinding>::new(),
+            bacnet_port_dispatches: Vec::new(),
             serial_config: None,
         }
     }
@@ -732,6 +734,7 @@ mod tests {
                 "bacnet-1",
                 "manifest-a",
                 changed_digest.as_str(),
+                "worker:bacnet-1",
                 points.as_slice(),
             )],
             1,

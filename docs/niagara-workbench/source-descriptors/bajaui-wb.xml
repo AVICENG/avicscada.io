@@ -1,0 +1,219 @@
+<module name="bajaui-wb" bajaVersion="0" vendor="Tridium" vendorVersion="4.7.110.32" description="Niagara User Interface Framework" preferredSymbol="ui" nre="true" autoload="true" installable="true" buildMillis="1554410775240" buildHost="HIC011192.dc.honeywell.com" moduleName="bajaui" runtimeProfile="wb" releaseDate="2018-10-09">
+<dependencies>
+<dependency name="gx-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="net-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="baja" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="entityIo-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="file-rt" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="gx-wb" vendor="Tridium" vendorVersion="4.7"/>
+<dependency name="fox-rt" vendor="Tridium" vendorVersion="4.7"/>
+</dependencies>
+<dirs/>
+<types>
+<type class="javax.baja.ui.BIHyperlinkShell" name="IHyperlinkShell"/>
+<type class="javax.baja.ui.BIActiveOrdShell" name="IActiveOrdShell"/>
+<type class="javax.baja.ui.BAbstractBar" name="AbstractBar"/>
+<type class="javax.baja.ui.BAbstractButton" name="AbstractButton"/>
+<type class="javax.baja.ui.BAccelerator" name="Accelerator"/>
+<type class="javax.baja.ui.BActionMenuItem" name="ActionMenuItem"/>
+<type class="javax.baja.ui.BBinding" name="Binding"/>
+<type class="javax.baja.ui.BBorder" name="Border"/>
+<type class="javax.baja.ui.BButton" name="Button"/>
+<type class="javax.baja.ui.BCheckBox" name="CheckBox"/>
+<type class="javax.baja.ui.BCheckBoxMenuItem" name="CheckBoxMenuItem"/>
+<type class="javax.baja.ui.BDialog" name="Dialog"/>
+<type class="javax.baja.ui.BDropDown" name="DropDown"/>
+<type class="javax.baja.ui.BFrame" name="Frame"/>
+<type class="javax.baja.ui.BHyperlinkLabel" name="HyperlinkLabel"/>
+<type class="javax.baja.ui.BHyperlinkMode" name="HyperlinkMode"/>
+<type class="javax.baja.ui.BLabel" name="Label"/>
+<type class="javax.baja.ui.BLayout" name="Layout"/>
+<type class="javax.baja.ui.BLayoutDimension" name="LayoutDimension"/>
+<type class="javax.baja.ui.BListDropDown" name="ListDropDown"/>
+<type class="javax.baja.ui.BNullWidget" name="NullWidget"/>
+<type class="javax.baja.ui.BMenu" name="Menu"/>
+<type class="javax.baja.ui.BMenuBar" name="MenuBar"/>
+<type class="javax.baja.ui.BMenuItem" name="MenuItem"/>
+<type class="javax.baja.ui.BPicture" name="Picture"/>
+<type class="javax.baja.ui.BProgressBar" name="ProgressBar"/>
+<type class="javax.baja.ui.BProgressDialog" name="ProgressDialog"/>
+<type class="javax.baja.ui.BRadioButton" name="RadioButton"/>
+<type class="javax.baja.ui.BRadioButtonMenuItem" name="RadioButtonMenuItem"/>
+<type class="javax.baja.ui.BScrollBar" name="ScrollBar"/>
+<type class="javax.baja.ui.BSeparator" name="Separator"/>
+<type class="javax.baja.ui.BSlider" name="Slider"/>
+<type class="javax.baja.ui.BSpinnerButton" name="SpinnerButton"/>
+<type class="javax.baja.ui.BSubMenuItem" name="SubMenuItem"/>
+<type class="javax.baja.ui.BTextDropDown" name="TextDropDown"/>
+<type class="javax.baja.ui.BTextField" name="TextField"/>
+<type class="javax.baja.ui.BToggleButton" name="ToggleButton"/>
+<type class="javax.baja.ui.BToggleMenuItem" name="ToggleMenuItem"/>
+<type class="javax.baja.ui.BToolBar" name="ToolBar"/>
+<type class="javax.baja.ui.BValueBinding" name="ValueBinding">
+<agent>
+<on type="bajaui:Widget"/>
+</agent>
+<agent>
+<on type="baja:Value"/>
+</agent>
+</type>
+<type class="javax.baja.ui.BWidget" name="Widget"/>
+<type class="javax.baja.ui.BWidgetApplication" name="WidgetApplication"/>
+<type class="javax.baja.ui.BWidgetShell" name="WidgetShell"/>
+<type class="javax.baja.ui.BWindow" name="Window"/>
+<type class="javax.baja.ui.enums.BAlign" name="Align"/>
+<type class="javax.baja.ui.enums.BButtonStyle" name="ButtonStyle"/>
+<type class="javax.baja.ui.enums.BDegradeBehavior" name="DegradeBehavior"/>
+<type class="javax.baja.ui.enums.BHalign" name="Halign"/>
+<type class="javax.baja.ui.enums.BOrientation" name="Orientation"/>
+<type class="javax.baja.ui.enums.BScaleMode" name="ScaleMode"/>
+<type class="javax.baja.ui.enums.BScrollBarPolicy" name="ScrollBarPolicy"/>
+<type class="javax.baja.ui.enums.BValign" name="Valign"/>
+<type class="javax.baja.ui.event.BFocusEvent" name="FocusEvent"/>
+<type class="javax.baja.ui.event.BInputEvent" name="InputEvent"/>
+<type class="javax.baja.ui.event.BKeyEvent" name="KeyEvent"/>
+<type class="javax.baja.ui.event.BMouseEvent" name="MouseEvent"/>
+<type class="javax.baja.ui.event.BMouseWheelEvent" name="MouseWheelEvent"/>
+<type class="javax.baja.ui.event.BScrollEvent" name="ScrollEvent"/>
+<type class="javax.baja.ui.event.BSliderEvent" name="SliderEvent"/>
+<type class="javax.baja.ui.event.BWidgetEvent" name="WidgetEvent"/>
+<type class="javax.baja.ui.event.BWindowEvent" name="WindowEvent"/>
+<type class="javax.baja.ui.event.BInputMethodEvent" name="InputMethodEvent"/>
+<type class="javax.baja.ui.px.BPxMedia" name="PxMedia"/>
+<type class="javax.baja.ui.px.BPxInclude" name="PxInclude"/>
+<type class="javax.baja.ui.px.BLayerTag" name="LayerTag"/>
+<type class="javax.baja.ui.px.BLayerStatus" name="LayerStatus"/>
+<type class="javax.baja.ui.px.BPxTemplateInfo" name="PxTemplateInfo"/>
+<type class="javax.baja.ui.naming.BRootContainer" name="RootContainer"/>
+<type class="javax.baja.ui.naming.BWidgetScheme" name="WidgetScheme" ordScheme="widget"/>
+<type class="javax.baja.ui.shape.BShape" name="Shape"/>
+<type class="javax.baja.ui.shape.BEllipse" name="Ellipse"/>
+<type class="javax.baja.ui.shape.BLine" name="Line"/>
+<type class="javax.baja.ui.shape.BPath" name="Path"/>
+<type class="javax.baja.ui.shape.BPolygon" name="Polygon"/>
+<type class="javax.baja.ui.shape.BRect" name="Rect"/>
+<type class="javax.baja.ui.spell.BSpellChecker" name="SpellChecker"/>
+<type class="javax.baja.ui.list.BCheckList" name="CheckList"/>
+<type class="javax.baja.ui.list.BList" name="List"/>
+<type class="javax.baja.ui.options.BIMruWidget" name="IMruWidget"/>
+<type class="javax.baja.ui.options.BOptions" name="Options"/>
+<type class="javax.baja.ui.options.BUserOptions" name="UserOptions"/>
+<type class="javax.baja.ui.options.BMruOptions" name="MruOptions"/>
+<type class="javax.baja.ui.options.BMruButton" name="MruButton"/>
+<type class="javax.baja.ui.options.BMruTextDropDown" name="MruTextDropDown"/>
+<type class="javax.baja.ui.options.BFipsOptions" name="FipsOptions"/>
+<type class="javax.baja.ui.text.BTextEditor" name="TextEditor"/>
+<type class="javax.baja.ui.text.BTextEditorOptions" name="TextEditorOptions"/>
+<type class="javax.baja.ui.text.BColorCoding" name="ColorCoding"/>
+<type class="javax.baja.ui.text.BKeyBindings" name="KeyBindings"/>
+<type class="javax.baja.ui.transfer.BTransferWidget" name="TransferWidget"/>
+<type class="javax.baja.ui.pane.BBorderPane" name="BorderPane"/>
+<type class="javax.baja.ui.pane.BCanvasPane" name="CanvasPane"/>
+<type class="javax.baja.ui.pane.BConstrainedPane" name="ConstrainedPane"/>
+<type class="javax.baja.ui.pane.BEdgePane" name="EdgePane"/>
+<type class="javax.baja.ui.pane.BExpandablePane" name="ExpandablePane"/>
+<type class="javax.baja.ui.pane.BFlowPane" name="FlowPane"/>
+<type class="javax.baja.ui.pane.BGridPane" name="GridPane"/>
+<type class="javax.baja.ui.pane.BLabelPane" name="LabelPane"/>
+<type class="javax.baja.ui.pane.BLabelPaneContainer" name="LabelPaneContainer"/>
+<type class="javax.baja.ui.pane.BPane" name="Pane"/>
+<type class="javax.baja.ui.pane.BScrollPane" name="ScrollPane"/>
+<type class="javax.baja.ui.pane.BSplitPane" name="SplitPane"/>
+<type class="javax.baja.ui.pane.BTabbedPane" name="TabbedPane"/>
+<type class="javax.baja.ui.pane.BTextEditorPane" name="TextEditorPane"/>
+<type class="javax.baja.ui.pane.BToolPane" name="ToolPane"/>
+<type class="javax.baja.ui.pane.BTreePane" name="TreePane"/>
+<type class="javax.baja.ui.pane.BResponsivePane" name="ResponsivePane"/>
+<type class="javax.baja.ui.table.BTable" name="Table"/>
+<type class="javax.baja.ui.table.binding.BBoundTable" name="BoundTable"/>
+<type class="javax.baja.ui.table.binding.BTableBinding" name="TableBinding">
+<agent>
+<on type="bajaui:BoundTable"/>
+</agent>
+<agent>
+<on type="baja:ITable"/>
+</agent>
+</type>
+<type class="javax.baja.ui.treetable.BTreeTable" name="TreeTable"/>
+<type class="javax.baja.ui.wizard.BWizard" name="Wizard"/>
+<type class="javax.baja.ui.wizard.BWizardHeader" name="WizardHeader"/>
+<type class="javax.baja.ui.tree.BTree" name="Tree"/>
+<type class="javax.baja.ui.util.BAuxWidget" name="AuxWidget"/>
+<type class="javax.baja.ui.util.BTitlePane" name="TitlePane"/>
+<type class="javax.baja.ui.bookmark.BBookmarkOptions" name="BookmarkOptions"/>
+<type class="javax.baja.ui.bookmark.BBookmarkItem" name="BookmarkItem"/>
+<type class="javax.baja.ui.bookmark.BBookmarkFolder" name="BookmarkFolder"/>
+<type class="javax.baja.ui.bookmark.BBookmark" name="Bookmark"/>
+<type class="javax.baja.ui.file.BDirectoryChooser" name="DirectoryChooser"/>
+<type class="javax.baja.ui.file.BFileChooser" name="FileChooser"/>
+<type class="com.tridium.ui.swing.BSwingWidget" name="SwingWidget"/>
+<type class="com.tridium.ui.fx.BFxWidget" name="FxWidget"/>
+<type class="com.tridium.ui.fx.BFxContentPane" name="FxContentPane"/>
+<type class="com.tridium.ui.fx.menu.BFxMenuBar" name="FxMenuBar"/>
+<type class="com.tridium.ui.fx.toolbar.BFxToolBar" name="FxToolBar"/>
+<type class="com.tridium.ui.table.BPagedTable" name="PagedTable"/>
+<type class="com.tridium.ui.table.BPageNavigator" name="PageNavigator"/>
+<type class="com.tridium.ui.file.BNDirectoryChooser" name="NDirectoryChooser"/>
+<type class="com.tridium.ui.file.BNFileChooser" name="NFileChooser"/>
+<type class="com.tridium.ui.file.BFilePathBar" name="FilePathBar"/>
+<type class="com.tridium.ui.file.BFilePreview" name="FilePreview"/>
+<type class="com.tridium.ui.file.BListView" name="ListView"/>
+<type class="com.tridium.ui.file.BTreeView" name="TreeView"/>
+<type class="com.tridium.ui.file.BFileSpaceList" name="FileSpaceList"/>
+<type class="com.tridium.ui.BClipWidget" name="ClipWidget"/>
+<type class="com.tridium.ui.BFindPane" name="FindPane"/>
+<type class="com.tridium.ui.BKeyboard" name="Keyboard"/>
+<type class="com.tridium.ui.BListDropDownDisplay" name="ListDropDownDisplay"/>
+<type class="com.tridium.ui.BNiagaraWidgetApplication" name="NiagaraWidgetApplication"/>
+<type class="com.tridium.ui.BNPxInclude" name="NPxInclude"/>
+<type class="com.tridium.ui.BPxIncludeFolder" name="PxIncludeFolder"/>
+<type class="com.tridium.ui.BOptionDialog" name="OptionDialog"/>
+<type class="com.tridium.ui.BReplaceDialog" name="ReplaceDialog"/>
+<type class="com.tridium.ui.BRoundedPopup" name="RoundedPopup"/>
+<type class="com.tridium.ui.BZoomPane" name="ZoomPane"/>
+<type class="com.tridium.ui.BPxCacheShell" name="PxCacheShell"/>
+<type class="com.tridium.ui.theme.BStationTheme" name="StationTheme"/>
+<type class="com.tridium.ui.util.BProgressTextPane" name="ProgressTextPane"/>
+<type class="com.tridium.ui.wizard.step.BWizardButtonMode" name="WizardButtonMode"/>
+<type class="javax.baja.ui.BRoundedDialog" name="RoundedDialog"/>
+<type class="javax.baja.ui.BRoundedFrame" name="RoundedFrame"/>
+<type class="javax.baja.ui.BRoundedWindow" name="RoundedWindow"/>
+<type class="javax.baja.ui.menu.BIQuickSearch" name="IQuickSearch"/>
+<type class="javax.baja.ui.menu.BIMenu" name="IMenu"/>
+<type class="javax.baja.ui.menu.BIMenuBar" name="IMenuBar"/>
+<type class="javax.baja.ui.menu.BIMenuItem" name="IMenuItem"/>
+<type class="javax.baja.ui.menu.BISubMenuItem" name="ISubMenuItem"/>
+<type class="javax.baja.ui.menu.BIToggleMenuItem" name="IToggleMenuItem"/>
+<type class="javax.baja.ui.toolbar.BIToolBar" name="IToolBar"/>
+</types>
+<permissions>
+<java-permissions type="workbench">
+<java-permission class="java.awt.AWTPermission" name="accessClipboard"/>
+<java-permission class="java.awt.AWTPermission" name="showWindowWithoutWarningBanner"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThreadGroup"/>
+<java-permission action="read" class="java.io.FilePermission" name="${niagara.user.home}${/}etc${/}macros.xml"/>
+<java-permission class="java.security.AllPermission"/>
+<java-permission class="java.lang.RuntimePermission" name="getenv.*"/>
+<java-permission class="java.lang.RuntimePermission" name="exitVM.*"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.util.logging.resources"/>
+<java-permission action="connect,resolve" class="com.tridium.nre.security.NiagaraSocketPermission" name="*:1-100000"/>
+</java-permissions>
+<java-permissions type="station">
+<java-permission action="read" class="java.io.FilePermission" name="${niagara.user.home}${/}etc${/}macros.xml"/>
+<java-permission class="java.awt.AWTPermission" name="accessClipboard"/>
+<java-permission class="java.awt.AWTPermission" name="showWindowWithoutWarningBanner"/>
+<java-permission action="read,write" class="java.io.FilePermission" name="${niagara.user.home}${/}logging"/>
+<java-permission action="read,write" class="java.io.FilePermission" name="${niagara.user.home}${/}logging${/}-"/>
+<java-permission action="accept,connect,listen,resolve" class="com.tridium.nre.security.NiagaraSocketPermission" name="*:1-100000"/>
+<java-permission class="java.lang.RuntimePermission" name="setIO"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThread"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThreadGroup"/>
+<java-permission class="java.lang.RuntimePermission" name="shutdownHooks"/>
+</java-permissions>
+<java-permissions type="all">
+<java-permission action="read" class="java.util.PropertyPermission" name="*"/>
+<java-permission class="java.util.logging.LoggingPermission" name="control"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.awt.windows"/>
+</java-permissions>
+</permissions>
+</module>

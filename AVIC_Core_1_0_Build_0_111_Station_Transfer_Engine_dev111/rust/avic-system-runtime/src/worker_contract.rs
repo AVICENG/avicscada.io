@@ -23,6 +23,10 @@ pub enum WorkerFrameKind {
     TelemetryBatch = 3,
     Ack = 5,
     Nack = 6,
+    AppRequest1 = 7,
+    AppResponse1 = 8,
+    AppRequest2 = 9,
+    AppResponse2 = 10,
 }
 
 impl TryFrom<u16> for WorkerFrameKind {
@@ -35,6 +39,10 @@ impl TryFrom<u16> for WorkerFrameKind {
             3 => Ok(Self::TelemetryBatch),
             5 => Ok(Self::Ack),
             6 => Ok(Self::Nack),
+            7 => Ok(Self::AppRequest1),
+            8 => Ok(Self::AppResponse1),
+            9 => Ok(Self::AppRequest2),
+            10 => Ok(Self::AppResponse2),
             _ => Err(WorkerFrameError::UnknownKind(value)),
         }
     }
@@ -151,7 +159,15 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     if kind != WorkerFrameKind::Hello && station_generation == 0 {
         return Err(WorkerFrameError::InvalidGeneration);
     }
-    if kind == WorkerFrameKind::TelemetryBatch && sequence == 0 {
+    if matches!(
+        kind,
+        WorkerFrameKind::TelemetryBatch
+            | WorkerFrameKind::AppRequest1
+            | WorkerFrameKind::AppResponse1
+            | WorkerFrameKind::AppRequest2
+            | WorkerFrameKind::AppResponse2
+    ) && sequence == 0
+    {
         return Err(WorkerFrameError::InvalidSequence);
     }
     if matches!(kind, WorkerFrameKind::Hello | WorkerFrameKind::Ready) && payload_len != 0 {
@@ -159,7 +175,13 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     }
     if matches!(
         kind,
-        WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Ack | WorkerFrameKind::Nack
+        WorkerFrameKind::TelemetryBatch
+            | WorkerFrameKind::Ack
+            | WorkerFrameKind::Nack
+            | WorkerFrameKind::AppRequest1
+            | WorkerFrameKind::AppResponse1
+            | WorkerFrameKind::AppRequest2
+            | WorkerFrameKind::AppResponse2
     ) && correlation_id == 0
     {
         return Err(WorkerFrameError::InvalidMessageShape);
@@ -194,7 +216,7 @@ mod tests {
         bytes[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
         bytes[10..12].copy_from_slice(&(kind as u16).to_be_bytes());
         bytes[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-        bytes[20..28].copy_from_slice(b"bacnet01");
+        bytes[20..28].copy_from_slice(b"worker01");
         bytes[84..92].copy_from_slice(&generation.to_be_bytes());
         bytes[92..100].copy_from_slice(&sequence.to_be_bytes());
         bytes[100..108].copy_from_slice(&correlation.to_be_bytes());
@@ -206,10 +228,37 @@ mod tests {
     fn accepts_valid_telemetry_frame() {
         let bytes = frame(WorkerFrameKind::TelemetryBatch, b"{}", 7, 42, 99);
         let parsed = validate_worker_frame(&bytes).unwrap();
-        assert_eq!(parsed.worker_id, "bacnet01");
+        assert_eq!(parsed.worker_id, "worker01");
         assert_eq!(parsed.station_generation, 7);
         assert_eq!(parsed.sequence, 42);
         assert_eq!(parsed.payload_len, 2);
+    }
+
+    #[test]
+    fn accepts_application_rpc_extension_request_and_response_frames() {
+        let request = frame(
+            WorkerFrameKind::AppRequest2,
+            b"{\"operation\":\"sample\"}",
+            7,
+            1,
+            41,
+        );
+        let parsed_request = validate_worker_frame(&request).unwrap();
+        assert_eq!(parsed_request.kind, WorkerFrameKind::AppRequest2);
+        assert_eq!(parsed_request.sequence, 1);
+        assert_eq!(parsed_request.correlation_id, 41);
+
+        let response = frame(
+            WorkerFrameKind::AppResponse2,
+            b"{\"status\":\"ok\"}",
+            7,
+            1,
+            41,
+        );
+        let parsed_response = validate_worker_frame(&response).unwrap();
+        assert_eq!(parsed_response.kind, WorkerFrameKind::AppResponse2);
+        assert_eq!(parsed_response.sequence, 1);
+        assert_eq!(parsed_response.correlation_id, 41);
     }
 
     #[test]
@@ -292,6 +341,20 @@ mod tests {
     }
 
     #[test]
+    fn accepts_application_rpc_extension_frames() {
+        let request = frame(WorkerFrameKind::AppRequest1, b"{}", 7, 1, 901);
+        assert_eq!(
+            validate_worker_frame(&request).unwrap().kind,
+            WorkerFrameKind::AppRequest1
+        );
+        let response = frame(WorkerFrameKind::AppResponse1, b"{}", 7, 1, 901);
+        assert_eq!(
+            validate_worker_frame(&response).unwrap().kind,
+            WorkerFrameKind::AppResponse1
+        );
+    }
+
+    #[test]
     fn accepts_shared_c_sdk_golden_vector() {
         let hex =
             include_str!("../../../native-workers/worker-data-plane-v1/tests/golden_vector.hex")
@@ -303,7 +366,7 @@ mod tests {
             .collect();
         let parsed = validate_worker_frame(&bytes).unwrap();
         assert_eq!(parsed.kind, WorkerFrameKind::TelemetryBatch);
-        assert_eq!(parsed.worker_id, "bacnet01");
+        assert_eq!(parsed.worker_id, "worker01");
         assert_eq!(parsed.station_generation, 7);
         assert_eq!(parsed.sequence, 42);
         assert_eq!(parsed.correlation_id, 99);

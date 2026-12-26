@@ -523,6 +523,20 @@ pub(crate) mod signature_tests {
             station_revision: 7,
             station_document_revision: 9,
             binding_document_revision: 11,
+            station: avic_engineering_core::station_model::Station {
+                id: "station-a".into(),
+                name: "Station A".into(),
+                revision: 7,
+                networks: vec![],
+                points: vec![],
+                bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
+                interlocks: vec![],
+            },
+            driver_catalog: vec![],
             bindings: vec![FbdPointBinding {
                 binding_id: "binding-a".into(),
                 point_id: "ahu.sat".into(),
@@ -618,6 +632,7 @@ pub(crate) mod signature_tests {
             point_ids: vec!["ahu.sat".into()],
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
@@ -786,6 +801,20 @@ mod tests {
             station_revision: 7,
             station_document_revision: 9,
             binding_document_revision: 11,
+            station: avic_engineering_core::station_model::Station {
+                id: "station-a".into(),
+                name: "Station A".into(),
+                revision: 7,
+                networks: vec![],
+                points: vec![],
+                bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
+                interlocks: vec![],
+            },
+            driver_catalog: vec![],
             bindings: vec![FbdPointBinding {
                 binding_id: "binding-a".into(),
                 point_id: "ahu.sat".into(),
@@ -834,6 +863,7 @@ mod tests {
             point_ids: point_ids.iter().map(|value| (*value).to_owned()).collect(),
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
@@ -884,6 +914,7 @@ mod tests {
             point_ids: vec!["ahu.sat".into()],
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();

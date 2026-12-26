@@ -7,11 +7,22 @@
 
 pub mod ai_point_context;
 pub mod command_admission;
+pub mod command_authority;
 pub mod command_channel;
 pub mod command_ledger;
-// The authenticated command lane is deliberately staged but not reachable from the
-// public Command Gateway yet. Keep its implementation compiled and tested without
-// treating this incomplete integration seam as a production dispatch API.
+// Physical BACnet writes enter only through Host Control after durable Station
+// reservation; WorkerSupervisor keeps ordinary protocol commands read-only.
+/// Bounded Station-owned outbound BACnet client COV subscription lifecycle.
+pub mod bacnet_client_cov;
+pub mod bacnet_device_handler_store;
+/// Station-scoped BACnet/IP peer grants and service/object authorization.
+pub mod bacnet_peer_registry;
+/// Durable, checksummed Station-owned BACnet peer grants and revocations.
+pub mod bacnet_peer_registry_store;
+pub mod bacnet_priority;
+pub mod bacnet_server_dispatch;
+/// Typed BACnet server APDU request/response RPC envelope and fencing.
+pub mod bacnet_server_rpc;
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub mod command_uds;
@@ -48,9 +59,13 @@ pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
 pub mod station_artifact_resolver;
+pub mod station_bacnet_file_store;
+pub mod station_command_ownership;
 pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
+/// Bounded versioned RPC payload contract for the authenticated Station Control channel.
+pub mod station_control_rpc;
 #[cfg(target_os = "linux")]
 pub mod station_control_secret_store_linux;
 #[cfg(windows)]
@@ -64,6 +79,7 @@ pub mod station_deployment_journal;
 pub mod station_ingress;
 pub mod station_manifest_set;
 pub mod station_runtime;
+pub mod station_runtime_bootstrap;
 pub mod station_runtime_node;
 #[cfg(target_os = "linux")]
 pub mod station_runtime_owner_linux;
@@ -85,6 +101,9 @@ pub mod worker_session;
 pub mod worker_stop;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
+use crate::command_channel::{
+    BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
+};
 use crate::control_sync::ProcessIdentity;
 use crate::serial_lease::SerialLease;
 use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
@@ -97,6 +116,7 @@ use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerPr
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -438,7 +458,7 @@ enum StartupPhase {
 struct ManagedWorker {
     spec: WorkerSpec,
     /// Retained through STOP/reap; failures and quarantine never release the port.
-    serial_lease: Option<SerialLease>,
+    serial_leases: Vec<SerialLease>,
     child: WorkerProcess,
     containment: Option<Arc<ProcessContainment>>,
     restart_count: u32,
@@ -482,14 +502,14 @@ impl ManagedWorker {
     fn spawn(
         spec: WorkerSpec,
         initial_generation: WorkerGeneration,
-        serial_lease: &mut Option<SerialLease>,
+        serial_leases: &mut Vec<SerialLease>,
     ) -> Result<Self, SupervisorError> {
         validate_spec(&spec)?;
         let startup_enabled = spec.initial_config.is_some();
-        let io = spawn_child_io(&spec, serial_lease.as_ref())?;
+        let io = spawn_child_io(&spec, serial_leases)?;
         let mut worker = Self {
             spec,
-            serial_lease: serial_lease.take(),
+            serial_leases: std::mem::take(serial_leases),
             child: io.child,
             containment: Some(io.containment),
             restart_count: 0,
@@ -938,6 +958,19 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
+        // Backoff is a Supervisor-owned recovery state. The old child may
+        // still be observable as exited until watchdog_start_if_due replaces
+        // it; a read-only status query must never transition Backoff -> Exited
+        // or consume the recovery window.
+        if self.lifecycle_state == WorkerLifecycleState::Backoff {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Backoff,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
         match self.child.try_wait().map_err(SupervisorError::Wait)? {
             None => {
                 let state = match self.lifecycle_state {
@@ -1066,7 +1099,7 @@ impl ManagedWorker {
         self.transition_to(WorkerLifecycleState::Stopped)?;
         // The child is confirmed reaped and all pipe threads are joined above.
         // Only now may the exclusive serial lease be released.
-        self.serial_lease.take();
+        self.serial_leases.clear();
         Ok(())
     }
 
@@ -1177,7 +1210,7 @@ impl ManagedWorker {
         };
         self.restart_count += 1;
 
-        match spawn_child_io(&self.spec, self.serial_lease.as_ref()) {
+        match spawn_child_io(&self.spec, &self.serial_leases) {
             Ok(io) => {
                 self.child = io.child;
                 self.containment = Some(io.containment);
@@ -1329,23 +1362,53 @@ fn utc_rfc3339_now() -> String {
     )
 }
 
+fn acquire_serial_leases(
+    worker_id: &str,
+    endpoints: &[String],
+) -> Result<Vec<SerialLease>, SupervisorError> {
+    if endpoints.is_empty() || endpoints.len() > 32 {
+        return Err(SupervisorError::Ipc(
+            "BACnet serial endpoint set must contain 1..=32 ports".to_owned(),
+        ));
+    }
+    let mut unique = BTreeSet::new();
+    for endpoint in endpoints {
+        if endpoint.trim().is_empty() || !unique.insert(endpoint) {
+            return Err(SupervisorError::Ipc(
+                "BACnet serial endpoint set contains an empty or duplicate endpoint".to_owned(),
+            ));
+        }
+    }
+    let mut leases = Vec::with_capacity(endpoints.len());
+    for endpoint in endpoints {
+        match SerialLease::acquire(worker_id, endpoint) {
+            Ok(lease) => leases.push(lease),
+            Err(error) => {
+                // Acquired leases drop only after this function has proved no
+                // Worker process was created; the whole set is rolled back.
+                drop(leases);
+                return Err(SupervisorError::SerialLease(error));
+            }
+        }
+    }
+    Ok(leases)
+}
+
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
 fn spawn_child_io(
     spec: &WorkerSpec,
-    serial_lease: Option<&SerialLease>,
+    serial_leases: &[SerialLease],
 ) -> Result<SpawnedWorkerIo, SupervisorError> {
     let verified = VerifiedExecutable::verify(&spec.executable, &spec.expected_executable_sha256)
         .map_err(|_| SupervisorError::InvalidExecutable)?;
-    let spawned = match serial_lease {
-        Some(lease) => WorkerProcess::spawn_with_serial_handle(
-            verified.path(),
-            &spec.args,
-            lease.worker_handle(),
-        ),
-        None => WorkerProcess::spawn(verified.path(), &spec.args),
-    };
+    let serial_handles: Vec<&File> = serial_leases
+        .iter()
+        .map(SerialLease::worker_handle)
+        .collect();
+    let spawned =
+        WorkerProcess::spawn_with_serial_handles(verified.path(), &spec.args, &serial_handles);
     let (mut child, containment) = spawned.map_err(SupervisorError::Spawn)?;
     let containment = Arc::new(containment);
     let mut stdin = match child.take_stdin() {
@@ -1683,6 +1746,7 @@ fn is_approved_read_only_worker_command(kind: &str) -> bool {
     matches!(
         kind,
         "discover"
+            | "who_has"
             | "read"
             | "poll_batch"
             | "enumerate_point_objects"
@@ -1702,6 +1766,7 @@ mod worker_command_contract_tests {
     fn permits_only_explicit_non_mutating_discovery_and_history_commands() {
         for kind in [
             "discover",
+            "who_has",
             "read",
             "poll_batch",
             "enumerate_point_objects",
@@ -1717,6 +1782,11 @@ mod worker_command_contract_tests {
             "",
             "write_property",
             "write_point",
+            // SubscribeCOV changes remote device state. It must use a dedicated
+            // Station-owned, generation-fenced lifecycle path, never this generic
+            // read-only worker-command channel.
+            "subscribe_cov",
+            "unsubscribe_cov",
             "schedule_export",
             "reinitialize_device",
             "unknown",
@@ -1769,14 +1839,14 @@ impl WorkerSupervisor {
     }
 
     pub fn start(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
-        self.start_with_lease(spec, None, false)
+        self.start_with_lease(spec, Vec::new(), false)
     }
 
     /// Spawn and send INITIALIZE, then hold at authenticated READY for Host provisioning.
     /// The pause flag is installed before INITIALIZE is sent, so a fast Worker
     /// cannot race through CONFIGURE while the caller is still returning from spawn.
     pub fn start_deferred(&mut self, spec: WorkerSpec) -> Result<WorkerStatus, SupervisorError> {
-        self.start_with_lease(spec, None, true)
+        self.start_with_lease(spec, Vec::new(), true)
     }
 
     /// Production deployment entry point. A Worker may only be spawned behind
@@ -1827,6 +1897,27 @@ impl WorkerSupervisor {
         }
     }
 
+    /// Production Host Control launch gate for a signed BACnet Network
+    /// containing several Niagara-style MS/TP ports under one C Worker.
+    pub fn start_deferred_for_verified_artifact_with_serial_endpoints(
+        &mut self,
+        identity: &crate::host_control::VerifiedStationArtifactIdentity,
+        expected_artifact_id: &str,
+        expected_generation: u64,
+        spec: WorkerSpec,
+        serial_endpoints: &[String],
+    ) -> Result<WorkerStatus, SupervisorError> {
+        validate_verified_artifact_worker_admission(
+            identity,
+            expected_artifact_id,
+            expected_generation,
+            &spec,
+        )
+        .map_err(SupervisorError::DeploymentAdmissionRejected)?;
+        let leases = acquire_serial_leases(&spec.id, serial_endpoints)?;
+        self.start_with_lease(spec, leases, true)
+    }
+
     /// Spawn a Worker behind the READY barrier while retaining an exclusive
     /// Supervisor-owned serial lease for its entire process lifetime.
     pub fn start_deferred_with_serial_endpoint(
@@ -1837,7 +1928,18 @@ impl WorkerSupervisor {
         validate_spec(&spec)?;
         let lease =
             SerialLease::acquire(&spec.id, endpoint).map_err(SupervisorError::SerialLease)?;
-        self.start_with_lease(spec, Some(lease), true)
+        self.start_with_lease(spec, vec![lease], true)
+    }
+
+    /// Start one Worker with several exclusive Supervisor-owned serial endpoints.
+    /// Leases are acquired as a set and retained across restart/quarantine.
+    pub fn start_deferred_with_serial_endpoints(
+        &mut self,
+        spec: WorkerSpec,
+        endpoints: &[String],
+    ) -> Result<WorkerStatus, SupervisorError> {
+        let leases = acquire_serial_leases(&spec.id, endpoints)?;
+        self.start_with_lease(spec, leases, true)
     }
 
     /// Inject the final endpoint descriptor and point manifest only at READY.
@@ -1917,13 +2019,23 @@ impl WorkerSupervisor {
         validate_spec(&spec)?;
         let lease =
             SerialLease::acquire(&spec.id, endpoint).map_err(SupervisorError::SerialLease)?;
-        self.start_with_lease(spec, Some(lease), false)
+        self.start_with_lease(spec, vec![lease], false)
+    }
+
+    /// Start one BACnet C Worker with multiple exclusive serial port leases.
+    pub fn start_with_serial_endpoints(
+        &mut self,
+        spec: WorkerSpec,
+        endpoints: &[String],
+    ) -> Result<WorkerStatus, SupervisorError> {
+        let leases = acquire_serial_leases(&spec.id, endpoints)?;
+        self.start_with_lease(spec, leases, false)
     }
 
     fn start_with_lease(
         &mut self,
         spec: WorkerSpec,
-        mut serial_lease: Option<SerialLease>,
+        mut serial_leases: Vec<SerialLease>,
         deferred_start: bool,
     ) -> Result<WorkerStatus, SupervisorError> {
         validate_spec(&spec)?;
@@ -1949,15 +2061,13 @@ impl WorkerSupervisor {
                 .ok_or_else(|| {
                     SupervisorError::Ipc("invalid initial worker generation".to_owned())
                 })?;
-        let mut worker = match ManagedWorker::spawn(spec, initial_generation, &mut serial_lease) {
+        let mut worker = match ManagedWorker::spawn(spec, initial_generation, &mut serial_leases) {
             Ok(worker) => worker,
             Err(error) => {
                 // Spawn/pipe setup did not produce a ManagedWorker record. Keep
                 // the endpoint fenced conservatively; do not drop the lease on
                 // an error path that may have involved a partially created child.
-                if let Some(lease) = serial_lease.take() {
-                    self.quarantined_serial_leases.push(lease);
-                }
+                self.quarantined_serial_leases.append(&mut serial_leases);
                 return Err(error);
             }
         };
@@ -2377,7 +2487,7 @@ impl WorkerSupervisor {
         worker.transition_to(WorkerLifecycleState::Stopped)?;
         // STOP v1 ACK alone is not enough: release only after EOF, bounded
         // process reap, and successful I/O thread joins above.
-        worker.serial_lease.take();
+        worker.serial_leases.clear();
         Ok(status_from(
             id,
             WorkerState::Stopped,
@@ -2575,6 +2685,8 @@ impl WorkerSupervisor {
     /// Send one bounded protocol command to an already-running Worker and wait
     /// for its correlated response. Only the non-mutating Discovery command is
     /// exposed here; field writes remain owned by the Command Engine.
+    /// Send one bounded, non-mutating protocol command to a RUNNING Worker.
+    /// Physical writes are excluded; they require the authorized command path below.
     pub fn request_worker_command(
         &mut self,
         id: &str,
@@ -2592,6 +2704,136 @@ impl WorkerSupervisor {
                     .to_owned(),
             ));
         }
+        self.request_worker_command_inner(id, kind, payload, timeout)
+    }
+
+    /// The only typed Worker write dispatch entry. The caller must first reserve
+    /// the exact frame in the Station command ledger and pass its sequence.
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_authorized_bacnet_write(
+        &mut self,
+        id: &str,
+        frame: &CommandDispatchFrame,
+        binding: &TrustedCommandBinding,
+        reservation_sequence: u64,
+        now_monotonic_ns: u64,
+        payload: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, SupervisorError> {
+        let invalid = || {
+            SupervisorError::Ipc(
+                "BACnet WriteProperty authorization, reservation or target is invalid".to_owned(),
+            )
+        };
+        if reservation_sequence == 0
+            || frame.command_id != frame.correlation_id
+            || frame.validate(binding, now_monotonic_ns).is_err()
+            || timeout.as_nanos()
+                > u128::from(frame.deadline_monotonic_ns.saturating_sub(now_monotonic_ns))
+            || frame.worker_id != id
+            || timeout.is_zero()
+            || timeout > Duration::from_secs(30)
+        {
+            return Err(invalid());
+        }
+        let (
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            array_index,
+            priority,
+            value,
+        ) = match &frame.operation {
+            ProtocolWrite::BacnetWriteProperty {
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
+                priority,
+                value,
+            } => {
+                let typed = match value {
+                    BacnetWriteValue::Null => serde_json::json!({"kind":"null","value":null}),
+                    BacnetWriteValue::Boolean(value) => {
+                        serde_json::json!({"kind":"boolean","value":value})
+                    }
+                    BacnetWriteValue::Real(value) => {
+                        serde_json::json!({"kind":"real","value":value})
+                    }
+                    BacnetWriteValue::Unsigned(value) => {
+                        serde_json::json!({"kind":"unsigned","value":value})
+                    }
+                    BacnetWriteValue::Enumerated(value) => {
+                        serde_json::json!({"kind":"enumerated","value":value})
+                    }
+                    BacnetWriteValue::Signed(_) => return Err(invalid()),
+                };
+                (
+                    *device_instance,
+                    *object_type,
+                    *object_instance,
+                    *property_id,
+                    *array_index,
+                    *priority,
+                    typed,
+                )
+            }
+        };
+        if device_instance > 4_194_302
+            || object_instance > 4_194_302
+            || !matches!(object_type, 1 | 2 | 4 | 5 | 14 | 19)
+            || property_id != 85
+            || array_index.is_some()
+            || priority != 16
+        {
+            return Err(invalid());
+        }
+        let timeout_ms = payload
+            .get("timeout_ms")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| (100..=30_000).contains(value))
+            .ok_or_else(invalid)?;
+        if timeout < Duration::from_millis(timeout_ms) {
+            return Err(invalid());
+        }
+        let expected_payload = serde_json::json!({
+            "command_id": frame.command_id,
+            "reservation_sequence": reservation_sequence,
+            "device_instance": device_instance,
+            "object_type": object_type,
+            "object_instance": object_instance,
+            "property_id": property_id,
+            "array_index": u32::MAX,
+            "priority": priority,
+            "value": value,
+            "timeout_ms": timeout_ms
+        });
+        if payload != expected_payload {
+            return Err(invalid());
+        }
+        let worker = self.workers.get(id).ok_or_else(invalid)?;
+        if !worker.started
+            || worker.startup_phase != StartupPhase::Complete
+            || worker.spec.expected_scope.worker_id != binding.worker_id
+            || worker.spec.expected_scope.driver_instance_id != binding.driver_instance_id
+            || worker.spec.expected_scope.station_id != binding.station_id
+            || worker.generation.value() != binding.generation
+            || frame.generation != worker.generation.value()
+        {
+            return Err(invalid());
+        }
+        self.request_worker_command_inner(id, "write_point", payload, timeout)
+    }
+
+    fn request_worker_command_inner(
+        &mut self,
+        id: &str,
+        kind: &str,
+        payload: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, SupervisorError> {
         let (scope, generation, sequence) = {
             let worker = self
                 .workers
@@ -2700,7 +2942,6 @@ impl WorkerSupervisor {
             }
         }
     }
-
     /// Receive one framed worker message. None means the bounded wait expired.
     pub fn receive_frame(
         &mut self,
@@ -3110,12 +3351,14 @@ impl Drop for WorkerSupervisor {
             };
             if cleanup.is_ok() {
                 // Both paths have confirmed process exit and joined I/O.
-                worker.serial_lease.take();
-            } else if let Some(lease) = worker.serial_lease.take() {
-                // A failed final cleanup must not release the port while the
-                // process state is uncertain. Leak the OS handle until this
-                // Supervisor process exits; never hand it to another Worker.
-                std::mem::forget(lease);
+                worker.serial_leases.clear();
+            } else {
+                // A failed final cleanup must not release any port while the
+                // process state is uncertain. Leak every OS handle until this
+                // Supervisor process exits; never hand one to another Worker.
+                for lease in worker.serial_leases.drain(..) {
+                    std::mem::forget(lease);
+                }
             }
         }
         // Spawn failures without a ManagedWorker record are also fail-closed:
@@ -3878,10 +4121,17 @@ mod tests {
             .read(true)
             .write(true)
             .open(&endpoint);
-        assert!(
-            second_open.is_err(),
-            "the Supervisor lease must exclude another serial opener while Worker is alive"
-        );
+        if unsafe { libc::geteuid() } == 0 {
+            // CAP_SYS_ADMIN is explicitly allowed to bypass Linux TIOCEXCL.
+            // This CI run is uid=0; the Supervisor still retains the lease FD
+            // and transfers it to the Worker until confirmed process reap.
+            drop(second_open);
+        } else {
+            assert!(
+                second_open.is_err(),
+                "the Supervisor lease must exclude another serial opener while Worker is alive"
+            );
+        }
 
         supervisor
             .stop("deferred-serial-handoff")
@@ -4261,6 +4511,63 @@ mod tests {
                 .restart_count,
             0
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_retains_and_releases_all_serial_leases_as_one_worker_set() {
+        use std::os::fd::FromRawFd;
+
+        fn pty_endpoint() -> (File, String) {
+            let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+            assert!(
+                fd >= 0,
+                "posix_openpt failed: {}",
+                io::Error::last_os_error()
+            );
+            let master = unsafe { File::from_raw_fd(fd) };
+            assert_eq!(unsafe { libc::grantpt(fd) }, 0);
+            assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
+            let name = unsafe { libc::ptsname(fd) };
+            assert!(!name.is_null());
+            let endpoint = unsafe { std::ffi::CStr::from_ptr(name) }
+                .to_str()
+                .unwrap()
+                .to_owned();
+            (master, endpoint)
+        }
+
+        let (_master_a, endpoint_a) = pty_endpoint();
+        let (_master_b, endpoint_b) = pty_endpoint();
+        let endpoints = vec![endpoint_a.clone(), endpoint_b.clone()];
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("multi-port-lease-owner", true);
+        supervisor
+            .start_with_serial_endpoints(spec, &endpoints)
+            .unwrap();
+        assert_eq!(
+            supervisor.workers["multi-port-lease-owner"]
+                .serial_leases
+                .len(),
+            2,
+            "both port leases must remain owned by the same ManagedWorker"
+        );
+        supervisor.stop("multi-port-lease-owner").unwrap();
+        assert!(
+            supervisor.workers["multi-port-lease-owner"]
+                .serial_leases
+                .is_empty(),
+            "leases may be released only after process reap and I/O cleanup"
+        );
+
+        let mut duplicate_supervisor = WorkerSupervisor::new();
+        let duplicate_spec = fixture_spec("duplicate-multi-port-lease", true);
+        assert!(matches!(
+            duplicate_supervisor
+                .start_with_serial_endpoints(duplicate_spec, &[endpoint_a.clone(), endpoint_a]),
+            Err(SupervisorError::Ipc(_))
+        ));
+        assert_eq!(duplicate_supervisor.worker_count(), 0);
     }
 
     #[test]

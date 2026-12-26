@@ -1,20 +1,17 @@
 //! Deterministic, side-effect-free LEASE → ARB → VALID admission primitives.
 //!
 //! This module does not dispatch commands, mutate Point Runtime, or perform
-//! protocol writes. It is the first independently testable layer of the
-//! Command Engine described by ADR_COMMAND_ENGINE_WORKER_DISPATCH_V1_RU.md.
-//! Physical write remains disabled until the separate command channel,
-//! DEVICE_ACK and independent READBACK acceptance gates are implemented.
+//! protocol writes. Host Control invokes these LEASE → ARB → VALID gates before
+//! it reserves a durable command and dispatches through the authenticated
+//! Worker command channel. DEVICE_ACK and independent READBACK are validated
+//! after the protocol worker returns; this module never treats admission as ACK.
 
+use avic_engineering_core::station_model::{
+    Point as StationPoint, PointAccess, PointDirection, PointOwner, ScalarType,
+};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum CommandPriority {
-    Schedule = 10,
-    Fbd = 20,
-    Operator = 30,
-    Safety = 40,
-}
+pub use crate::command_authority::CommandPriority;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CommandOperation {
@@ -26,6 +23,8 @@ pub enum CommandOperation {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CommandValue {
+    /// BACnet NULL used to relinquish one Priority_Array slot.
+    Null,
     Boolean(bool),
     Signed(i64),
     Unsigned(u64),
@@ -41,12 +40,13 @@ pub enum PointDataType {
 }
 
 impl CommandValue {
-    fn data_type(self) -> PointDataType {
+    fn data_type(self) -> Option<PointDataType> {
         match self {
-            Self::Boolean(_) => PointDataType::Boolean,
-            Self::Signed(_) => PointDataType::Signed,
-            Self::Unsigned(_) => PointDataType::Unsigned,
-            Self::Number(_) => PointDataType::Number,
+            Self::Null => None,
+            Self::Boolean(_) => Some(PointDataType::Boolean),
+            Self::Signed(_) => Some(PointDataType::Signed),
+            Self::Unsigned(_) => Some(PointDataType::Unsigned),
+            Self::Number(_) => Some(PointDataType::Number),
         }
     }
 
@@ -55,7 +55,7 @@ impl CommandValue {
             Self::Signed(value) => Some(value as f64),
             Self::Unsigned(value) => Some(value as f64),
             Self::Number(value) if value.is_finite() => Some(value),
-            Self::Boolean(_) | Self::Number(_) => None,
+            Self::Null | Self::Boolean(_) | Self::Number(_) => None,
         }
     }
 }
@@ -67,8 +67,19 @@ pub struct AccessLease {
     pub station_id: String,
     pub point_scope: BTreeSet<String>,
     pub operations: BTreeSet<CommandOperation>,
+    /// BACnet Priority Array slots explicitly delegated by this lease (1..=16).
+    /// Empty means no BACnet priority is authorized.
+    pub allowed_bacnet_priorities: BTreeSet<u8>,
     pub expires_at_ns: u64,
     pub revoked: bool,
+}
+
+/// Checks a requested BACnet Priority Array slot against the operator's
+/// explicit lease delegation. Out-of-range and non-delegated slots fail closed.
+pub fn lease_allows_bacnet_priority(lease: &AccessLease, priority: u64) -> bool {
+    u8::try_from(priority).ok().is_some_and(|slot| {
+        (1..=16).contains(&slot) && lease.allowed_bacnet_priorities.contains(&slot)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +120,60 @@ pub struct PointContract {
     pub maximum: Option<f64>,
 }
 
+/// Derive the static part of a command contract from the signed Station
+/// point model and the live Runtime observation. The sole Station Runtime
+/// applies its configured interlock evaluation after this base contract is built.
+pub fn point_contract_from_station(
+    configured: &StationPoint,
+    runtime_quality_good: bool,
+    runtime_generation: u64,
+    runtime_receive_timestamp_ns: u64,
+    now_ns: u64,
+    max_age_ns: u64,
+) -> Option<PointContract> {
+    let proxy = configured.bacnet_proxy.as_ref()?;
+    if !proxy.is_valid()
+        || runtime_generation == 0
+        || max_age_ns == 0
+        || now_ns < runtime_receive_timestamp_ns
+    {
+        return None;
+    }
+    if !matches!(&configured.owner, PointOwner::Physical { .. })
+        || !matches!(
+            configured.direction,
+            PointDirection::Output | PointDirection::Bidirectional
+        )
+    {
+        return None;
+    }
+    let writable = matches!(
+        configured.access,
+        PointAccess::WriteOnly | PointAccess::ReadWrite
+    );
+    // The BACnet object type is part of the canonical value contract.
+    // In particular, Niagara BEnumWritable may use I32 or U32 engineering
+    // storage, but BACnet MSO/MSV Present_Value is dispatched as Enumerated
+    // (Unsigned on the wire). Never infer the command type from scalar alone.
+    let data_type = match (proxy.object_type, configured.value_type.scalar) {
+        (1 | 2, ScalarType::F32 | ScalarType::F64) => PointDataType::Number,
+        (4 | 5, ScalarType::Bool) => PointDataType::Boolean,
+        (14 | 19, ScalarType::I32 | ScalarType::U32) => PointDataType::Unsigned,
+        _ => return None,
+    };
+    Some(PointContract {
+        data_type,
+        writable,
+        quality_good: runtime_quality_good,
+        fresh: now_ns.saturating_sub(runtime_receive_timestamp_ns) <= max_age_ns,
+        // No trusted Station-owned evaluator is wired into this contract yet.
+        interlocks_permissive: false,
+        // Station Point currently has no signed engineering min/max limits.
+        minimum: None,
+        maximum: None,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdmissionStage {
     Lease,
@@ -120,6 +185,7 @@ pub enum AdmissionStage {
 pub enum AdmissionDenial {
     InvalidRequest,
     LeaseMissing,
+    LeaseMalformed,
     LeaseRevoked,
     LeaseExpired,
     LeasePrincipalMismatch,
@@ -187,6 +253,14 @@ pub fn admit_command(
         Some(lease) => lease,
         None => return deny(AdmissionStage::Lease, AdmissionDenial::LeaseMissing),
     };
+    if lease.lease_id.trim().is_empty()
+        || lease.principal_id.trim().is_empty()
+        || lease.station_id.trim().is_empty()
+        || lease.point_scope.is_empty()
+        || lease.operations.is_empty()
+    {
+        return deny(AdmissionStage::Lease, AdmissionDenial::LeaseMalformed);
+    }
     if lease.revoked {
         return deny(AdmissionStage::Lease, AdmissionDenial::LeaseRevoked);
     }
@@ -205,7 +279,7 @@ pub fn admit_command(
     if !lease.operations.contains(&request.operation) {
         return deny(AdmissionStage::Lease, AdmissionDenial::LeaseOperationDenied);
     }
-    if request.deadline_ns <= now_ns {
+    if request.deadline_ns <= now_ns || request.deadline_ns > lease.expires_at_ns {
         return deny(AdmissionStage::Lease, AdmissionDenial::DeadlineExpired);
     }
 
@@ -229,7 +303,11 @@ pub fn admit_command(
                 AdmissionDenial::CommandAlreadyOwned,
             );
         }
-        if trusted_priority <= owner.priority {
+        let same_principal_continuation =
+            trusted_priority == owner.priority && owner.principal_id == request.principal_id;
+        if trusted_priority < owner.priority
+            || (trusted_priority == owner.priority && !same_principal_continuation)
+        {
             return deny(
                 AdmissionStage::Arbitration,
                 AdmissionDenial::PriorityNotPermitted,
@@ -256,7 +334,10 @@ pub fn admit_command(
             AdmissionDenial::InterlockNotPermissive,
         );
     }
-    if request.value.data_type() != point.data_type {
+    let relinquish = request.operation == CommandOperation::Relinquish;
+    if relinquish != matches!(request.value, CommandValue::Null)
+        || (!relinquish && request.value.data_type() != Some(point.data_type))
+    {
         return deny(
             AdmissionStage::Validation,
             AdmissionDenial::DataTypeMismatch,
@@ -292,6 +373,44 @@ pub fn admit_command(
     })
 }
 
+/// BACnet-specific admission adapter. It applies the same LEASE → ARB → VALID
+/// checks as every other physical command and additionally enforces the exact
+/// Priority_Array slot delegated by the live lease. Callers must still reserve
+/// the admitted frame in the Station command ledger before Worker dispatch.
+pub fn admit_bacnet_command(
+    request: &CommandRequest,
+    lease: Option<&AccessLease>,
+    arbitration: &ArbitrationSnapshot,
+    point: &PointContract,
+    trusted_priority: CommandPriority,
+    bacnet_priority: u64,
+    now_ns: u64,
+) -> Result<AdmittedCommand, AdmissionFailure> {
+    let lease = match lease {
+        Some(lease) => lease,
+        None => {
+            return Err(AdmissionFailure {
+                stage: AdmissionStage::Lease,
+                reason: AdmissionDenial::LeaseMissing,
+            })
+        }
+    };
+    if !lease_allows_bacnet_priority(lease, bacnet_priority) {
+        return Err(AdmissionFailure {
+            stage: AdmissionStage::Lease,
+            reason: AdmissionDenial::PriorityNotPermitted,
+        });
+    }
+    admit_command(
+        request,
+        Some(lease),
+        arbitration,
+        point,
+        trusted_priority,
+        now_ns,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +438,7 @@ mod tests {
             station_id: "station-a".into(),
             point_scope: ["ahu.supply_fan.enable".into()].into_iter().collect(),
             operations: [CommandOperation::Write].into_iter().collect(),
+            allowed_bacnet_priorities: (1..=16).collect(),
             expires_at_ns: 100_000,
             revoked: false,
         };
@@ -339,6 +459,285 @@ mod tests {
         (request, lease, arbitration, point)
     }
 
+    fn physical_bacnet_point() -> StationPoint {
+        StationPoint {
+            id: "ahu.supply_fan.enable".into(),
+            name: "Supply Fan Enable".into(),
+            revision: 3,
+            value_type: avic_engineering_core::station_model::PointValueType {
+                scalar: ScalarType::Bool,
+                dimension: avic_engineering_core::station_model::UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: PointDirection::Output,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Physical {
+                network_id: "bacnet-net".into(),
+                driver_id: "bacnet-driver".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "analog-output:1/present-value".into(),
+            },
+            quality_semantics:
+                avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(avic_engineering_core::station_model::BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 4,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            }),
+        }
+    }
+
+    #[test]
+    fn point_contract_uses_signed_point_model_and_explicit_runtime_evidence() {
+        let point = physical_bacnet_point();
+        let contract =
+            point_contract_from_station(&point, true, 9, 90_000, 100_000, 20_000).unwrap();
+        assert_eq!(contract.data_type, PointDataType::Boolean);
+        assert!(contract.writable);
+        assert!(contract.quality_good);
+        assert!(contract.fresh);
+        assert!(!contract.interlocks_permissive);
+
+        let stale_contract =
+            point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000).unwrap();
+        assert!(!stale_contract.fresh);
+
+        // A stale Station observation must be rejected by the real BACnet
+        // admission gate, not merely marked stale in the derived contract.
+        let (mut request, lease, arbitration, _) = fixture();
+        request.deadline_ns = 90_000;
+        assert_eq!(
+            admit_bacnet_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &stale_contract,
+                CommandPriority::Operator,
+                16,
+                70_000,
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Validation,
+                reason: AdmissionDenial::PointStale,
+            })
+        );
+        assert!(point_contract_from_station(&point, true, 9, 90_000, 100_000, 0).is_none());
+
+        let mut read_only = point.clone();
+        read_only.access = PointAccess::ReadOnly;
+        assert!(
+            !point_contract_from_station(&read_only, true, 9, 90_000, 100_000, 20_000)
+                .unwrap()
+                .writable
+        );
+
+        // Object-specific command types must match the C Worker wire tags.
+        let mut analog = point.clone();
+        analog.bacnet_proxy.as_mut().unwrap().object_type = 1;
+        analog.value_type.scalar = ScalarType::F64;
+        assert_eq!(
+            point_contract_from_station(&analog, true, 9, 90_000, 100_000, 20_000)
+                .unwrap()
+                .data_type,
+            PointDataType::Number
+        );
+
+        let mut multistate = point.clone();
+        multistate.bacnet_proxy.as_mut().unwrap().object_type = 14;
+        multistate.value_type.scalar = ScalarType::I32;
+        assert_eq!(
+            point_contract_from_station(&multistate, true, 9, 90_000, 100_000, 20_000)
+                .unwrap()
+                .data_type,
+            PointDataType::Unsigned
+        );
+        multistate.value_type.scalar = ScalarType::U32;
+        assert_eq!(
+            point_contract_from_station(&multistate, true, 9, 90_000, 100_000, 20_000)
+                .unwrap()
+                .data_type,
+            PointDataType::Unsigned
+        );
+        multistate.value_type.scalar = ScalarType::F32;
+        assert!(
+            point_contract_from_station(&multistate, true, 9, 90_000, 100_000, 20_000).is_none()
+        );
+
+        let mut unsupported = point;
+        unsupported.value_type.scalar = ScalarType::String;
+        assert!(
+            point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000).is_none()
+        );
+    }
+
+    #[test]
+    fn base_station_bacnet_contract_never_asserts_interlock_permission() {
+        let (mut request, mut lease, arbitration, _) = fixture();
+        request.deadline_ns = 150_000;
+        lease.expires_at_ns = 200_000;
+        let station_point = physical_bacnet_point();
+        let contract =
+            point_contract_from_station(&station_point, true, 9, 90_000, 100_000, 20_000)
+                .expect("valid physical Station Point must produce a contract");
+
+        // This helper builds only the base point contract. It must never
+        // manufacture interlock permission; Station Runtime adds the evaluated
+        // result from its configured interlock rules.
+        assert!(contract.writable);
+        assert!(contract.quality_good);
+        assert!(contract.fresh);
+        assert!(!contract.interlocks_permissive);
+        assert_eq!(
+            admit_bacnet_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &contract,
+                CommandPriority::Operator,
+                16,
+                100_000,
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Validation,
+                reason: AdmissionDenial::InterlockNotPermissive,
+            })
+        );
+    }
+
+    #[test]
+    fn bacnet_priority_slots_are_explicitly_scoped_by_access_lease() {
+        let (_, lease, _, _) = fixture();
+        assert!(lease_allows_bacnet_priority(&lease, 1));
+        assert!(lease_allows_bacnet_priority(&lease, 16));
+        assert!(!lease_allows_bacnet_priority(&lease, 0));
+        assert!(!lease_allows_bacnet_priority(&lease, 17));
+
+        let mut restricted = lease.clone();
+        restricted.allowed_bacnet_priorities.remove(&1);
+        assert!(!lease_allows_bacnet_priority(&restricted, 1));
+        assert!(lease_allows_bacnet_priority(&restricted, 8));
+    }
+
+    #[test]
+    fn bacnet_admission_requires_explicit_priority_slot_delegation() {
+        let (request, mut lease, arbitration, point) = fixture();
+        lease.allowed_bacnet_priorities = [8].into_iter().collect();
+
+        assert!(admit_bacnet_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            8,
+            10
+        )
+        .is_ok());
+        let denied = admit_bacnet_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            16,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(denied.stage, AdmissionStage::Lease);
+        assert_eq!(denied.reason, AdmissionDenial::PriorityNotPermitted);
+        assert_eq!(
+            admit_bacnet_command(
+                &request,
+                None,
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                8,
+                10
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Lease,
+                reason: AdmissionDenial::LeaseMissing,
+            })
+        );
+    }
+
+    #[test]
+    fn operator_arbitration_uses_owner_command_class_not_bacnet_priority_slot() {
+        let (request, lease, mut arbitration, point) = fixture();
+        arbitration.owner = Some(CommandOwner {
+            command_id: "schedule-command".into(),
+            principal_id: "schedule-service".into(),
+            priority: CommandPriority::Schedule,
+        });
+        assert!(admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .is_ok());
+
+        arbitration.owner = Some(CommandOwner {
+            command_id: "safety-command".into(),
+            principal_id: "safety-service".into(),
+            priority: CommandPriority::Safety,
+        });
+        assert_eq!(
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
+            AdmissionDenial::PriorityNotPermitted,
+        );
+    }
+
+    #[test]
+    fn same_principal_can_continue_owned_command_but_equal_priority_cannot_take_over() {
+        let (request, lease, mut arbitration, point) = fixture();
+        arbitration.owner = Some(CommandOwner {
+            command_id: "previous-command".into(),
+            principal_id: request.principal_id.clone(),
+            priority: CommandPriority::Operator,
+        });
+        assert!(admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .is_ok());
+
+        arbitration.owner.as_mut().unwrap().principal_id = "another-operator".into();
+        assert_eq!(
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Arbitration,
+                reason: AdmissionDenial::PriorityNotPermitted,
+            })
+        );
+    }
+
     #[test]
     fn admits_only_after_lease_arbitration_and_validation() {
         let (request, lease, arbitration, point) = fixture();
@@ -355,6 +754,105 @@ mod tests {
         assert_eq!(admitted.lease_id, "lease-001");
         assert_eq!(admitted.generation, 9);
         assert_eq!(admitted.fencing_epoch, 4);
+    }
+
+    #[test]
+    fn admits_priority_array_relinquish_without_changing_point_data_type() {
+        let (mut request, mut lease, arbitration, point) = fixture();
+        request.operation = CommandOperation::Relinquish;
+        request.value = CommandValue::Null;
+        lease.operations.insert(CommandOperation::Relinquish);
+        let admitted = admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap();
+        assert_eq!(admitted.value, CommandValue::Null);
+        assert_eq!(admitted.point_id, request.point_id);
+    }
+
+    #[test]
+    fn rejects_null_value_on_write_and_scalar_value_on_relinquish() {
+        let (mut request, mut lease, arbitration, point) = fixture();
+        request.value = CommandValue::Null;
+        let denied = admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(denied.reason, AdmissionDenial::DataTypeMismatch);
+        request.operation = CommandOperation::Relinquish;
+        request.value = CommandValue::Boolean(false);
+        lease.operations.insert(CommandOperation::Relinquish);
+        let denied = admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(denied.reason, AdmissionDenial::DataTypeMismatch);
+    }
+
+    #[test]
+    fn rejects_malformed_lease_and_command_deadline_outliving_lease() {
+        let (request, mut lease, arbitration, point) = fixture();
+        lease.lease_id.clear();
+        assert_eq!(
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
+            AdmissionDenial::LeaseMalformed
+        );
+
+        let (request, mut lease, arbitration, point) = fixture();
+        lease.point_scope.clear();
+        assert_eq!(
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
+            AdmissionDenial::LeaseMalformed
+        );
+
+        let (mut request, lease, arbitration, point) = fixture();
+        request.deadline_ns = lease.expires_at_ns + 1;
+        assert_eq!(
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
+            AdmissionDenial::DeadlineExpired
+        );
     }
 
     #[test]
@@ -401,10 +899,11 @@ mod tests {
             AdmissionDenial::LeaseRevoked
         );
         lease.revoked = false;
-        lease.point_scope.clear();
+        let mut out_of_scope_request = request.clone();
+        out_of_scope_request.point_id = "ahu.return_fan.enable".into();
         assert_eq!(
             admit_command(
-                &request,
+                &out_of_scope_request,
                 Some(&lease),
                 &arbitration,
                 &point,

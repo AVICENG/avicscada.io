@@ -173,6 +173,7 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
             generation: prepared.artifact_generation,
             epoch: runtime_epoch,
             session_id: format!("session-dev568-{runtime_epoch}"),
+            lease_id: format!("lease-dev568-{runtime_epoch}"),
             control_revision: 1,
             protocol_version: 1,
         };
@@ -185,6 +186,7 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
             generation: context.generation,
             epoch: context.epoch,
             session_id: context.session_id.clone(),
+            lease_id: context.lease_id.clone(),
             control_revision: context.control_revision,
             protocol_version: context.protocol_version,
             lease_duration_ms: 30_000,
@@ -375,6 +377,8 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             .unwrap();
     let provision_calls = Arc::new(Mutex::new(Calls::default()));
     let provision_dependencies = HostControlProvisioningDeps {
+        audit_chain: test_audit_chain(),
+        operator_identity_store: crate::host_control::test_identity_store(),
         manifest_resolver: Box::new(Resolver(provision_calls.clone())),
         admission_authority: Box::new(Admission),
         handshake_authority: Arc::new(RejectingHandshakeAuthority),
@@ -408,6 +412,8 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         &normal_adapter,
     );
     let dependencies = HostControlProvisioningDeps {
+        audit_chain: test_audit_chain(),
+        operator_identity_store: crate::host_control::test_identity_store(),
         manifest_resolver: Box::new(Resolver(Arc::new(Mutex::new(Calls::default())))),
         admission_authority: Box::new(Admission),
         handshake_authority: Arc::new(Dev568HandshakeAuthority),

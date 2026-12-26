@@ -1,7 +1,6 @@
 //! Pinned Windows Supervisor -> Station Runtime Named Pipe client.
 //! Verifies the kernel-reported server PID, process creation token and TokenUser
 //! SID before exposing a stream. All handshake I/O shares one absolute deadline.
-#![cfg(windows)]
 
 use crate::control_sync::ProcessIdentity;
 use crate::session_auth::SessionContext;
