@@ -4647,6 +4647,7 @@ mod tests {
         runtime
             .complete_bacnet_cov_delivery(retry.delivery_id, 1_034)
             .unwrap();
+        drop(runtime);
         let _ = std::fs::remove_file(journal_path);
     }
 
