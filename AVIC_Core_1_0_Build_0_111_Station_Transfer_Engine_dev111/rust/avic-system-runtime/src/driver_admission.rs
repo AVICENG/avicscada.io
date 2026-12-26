@@ -846,26 +846,18 @@ impl StationBackedDriverAdmissionAuthority {
         // This Host endpoint is the authenticated operator path; the Station
         // source registry independently constrains it to Operator ownership.
         let priority = CommandPriority::Operator;
-        let admitted = if op == "write" {
-            crate::command_admission::admit_bacnet_command(
-                &command,
-                Some(&lease),
-                &arbitration,
-                &point.contract,
-                priority,
-                r.bacnet_priority,
-                r.now_ns,
-            )
-        } else {
-            crate::command_admission::admit_command(
-                &command,
-                Some(&lease),
-                &arbitration,
-                &point.contract,
-                priority,
-                r.now_ns,
-            )
-        }
+        // BACnet Priority_Array slot delegation applies to both writes and
+        // relinquishes. A relinquish is still a command against the selected
+        // priority slot; it must not bypass the lease's allowed slot set.
+        let admitted = crate::command_admission::admit_bacnet_command(
+            &command,
+            Some(&lease),
+            &arbitration,
+            &point.contract,
+            priority,
+            r.bacnet_priority,
+            r.now_ns,
+        )
         .map_err(|_| "bacnet_point_command_admission_denied")?;
         if admitted.lease_id != durable.lease_id
             || admitted.station_id != r.station_id
