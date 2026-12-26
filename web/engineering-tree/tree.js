@@ -1,5 +1,5 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
-import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches, bacnetRuntimeSnapshotCanReplace } from "./bacnet-runtime-readback.js";
+import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches, bacnetRuntimeReadbackErrorIsRetryable, bacnetRuntimeSnapshotCanReplace } from "./bacnet-runtime-readback.js";
 import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
@@ -186,7 +186,13 @@ async function waitForBacnetRuntimeReadback(context, pointId, expectedValue, bas
       snapshot=await getJson(bacnetRuntimePointsPath(context));
     } catch(error) {
       if(isAbortError(error)) throw error;
-      return { snapshot, confirmed:false };
+      if(!bacnetRuntimeReadbackErrorIsRetryable(error)) {
+        return { snapshot, confirmed:false };
+      }
+      // A transient API/network failure must not end the readback window:
+      // Station publication may already be durable while the HTTP request fails.
+      await new Promise(resolve=>setTimeout(resolve,100));
+      continue;
     }
     if(bacnetRuntimeReadbackMatches(snapshot,pointId,expectedValue,baseline)) {
       return { snapshot, confirmed:true };
