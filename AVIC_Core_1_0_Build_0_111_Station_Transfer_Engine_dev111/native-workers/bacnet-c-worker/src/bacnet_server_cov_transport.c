@@ -40,7 +40,12 @@ static int direct_ip_network_matches(
     /* Plain IPv4 subscribers have net=0 in the Station lease. Resolve that
      * wildcard only to the exact configured IP uplink network. Never let a
      * matching IPv4+UDP tuple on another BACnet network settle this delivery. */
-    if (left->net == right->net) return 1;
+    if (left->net == right->net) {
+        /* Network zero is an unresolved Station lease address, not a
+         * globally valid BACnet network. Do not let two unqualified peers
+         * correlate when this Worker has no configured IP uplink. */
+        return left->net != 0u || default_ip_network_number != 0u;
+    }
     if (left->net == 0u) {
         return default_ip_network_number != 0u
             && right->net == default_ip_network_number;
