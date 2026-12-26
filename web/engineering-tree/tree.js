@@ -841,8 +841,10 @@ export function bacnetLearnPropertyFacetRows(propertyMetadata,facetRows) {
 }
 
 export function bacnetLearnArrayIndices(elements) {
+  /* BACnet array index 0 is the array-length read, not an element address.
+   * PointLearn may import only concrete elements (1..N), never the length. */
   return (Array.isArray(elements)?elements:[])
-    .filter(item=>Number.isInteger(item?.array_index))
+    .filter(item=>Number.isInteger(item?.array_index)&&item.array_index>0)
     .map(item=>item.array_index);
 }
 const BACNET_OBJECT_TYPE_TAGS=[
