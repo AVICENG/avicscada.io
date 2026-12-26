@@ -12045,7 +12045,7 @@ mod real_http_e2e {
         let (app, _root) = fixture_router_with_protocol_for_e2e(supervisors, "bacnet");
         let principal = EngineeringPrincipal::new_scoped(
             "learn-engineer",
-            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            [DRIVER_CONFIGURE_SCOPE.to_owned(), DRIVER_READ_SCOPE.to_owned()],
             ["host-a".to_owned()],
             ["site-a".to_owned()],
             [("site-a".to_owned(), "station-a".to_owned())],
@@ -12227,7 +12227,7 @@ mod real_http_e2e {
             .clone()
             .layer(Extension(EngineeringPrincipal::new_scoped(
                 "learn-engineer",
-                [DRIVER_CONFIGURE_SCOPE.to_owned()],
+                [DRIVER_CONFIGURE_SCOPE.to_owned(), DRIVER_READ_SCOPE.to_owned()],
                 ["host-a".to_owned()],
                 ["site-a".to_owned()],
                 [("site-a".to_owned(), "station-a".to_owned())],
