@@ -107,6 +107,32 @@ fn validate_signed_bacnet_topology(
             ));
         }
 
+        // A Niagara BACnet Network is one shared stack with all enabled links.
+        // The signed Worker manifest must contain exactly this Network's ports,
+        // not an unsigned subset or an extra port borrowed from another network.
+        let configured_ports: Vec<_> = network.drivers.iter()
+            .flat_map(|candidate| candidate.bacnet_ports.iter().cloned())
+            .collect();
+        let expected_network = avic_engineering_core::bacnet_port_contract::dispatch_bacnet_network(
+            &configured_ports,
+        ).map_err(|_| StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+            record.driver_instance_id.clone(),
+        ))?;
+        if expected_network.network_id != network.id {
+            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                record.driver_instance_id.clone(),
+            ));
+        }
+        let mut expected_dispatches = expected_network.ports;
+        expected_dispatches.sort_by(|a, b| a.port_id.cmp(&b.port_id));
+        let mut actual_dispatches = record.bacnet_port_dispatches.clone();
+        actual_dispatches.sort_by(|a, b| a.port_id.cmp(&b.port_id));
+        if expected_dispatches != actual_dispatches {
+            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                record.driver_instance_id.clone(),
+            ));
+        }
+
         let mut expected = Vec::<BacnetPointPortBinding>::new();
         for point in &station.points {
             let (owner_network_id, owner_driver_id, device_id) = match &point.owner {
