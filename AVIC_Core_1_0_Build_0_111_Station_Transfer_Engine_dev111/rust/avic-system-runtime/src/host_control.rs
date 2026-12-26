@@ -1287,6 +1287,9 @@ pub struct HostControlProvisioningDeps {
     pub handshake_authority: Arc<dyn SessionHandshakeAuthority>,
     pub endpoint_manager: Box<dyn DataPlaneEndpointManager>,
     pub runtime_client: Box<dyn StationRuntimeControlClient>,
+    /// The exact shared slot installed in the Station BACnet dispatcher.
+    /// Host startup attaches its sole owner client before reporting readiness.
+    pub bacnet_point_write_slot: Option<crate::host_control_runtime::HostControlClientSlot>,
 }
 
 impl HostControlProvisioningDeps {
@@ -1312,7 +1315,18 @@ impl HostControlProvisioningDeps {
             handshake_authority,
             endpoint_manager,
             runtime_client,
+            bacnet_point_write_slot: None,
         })
+    }
+
+    /// Bind the Station BACnet dispatcher to this Host's single owner queue.
+    /// The same slot must already be installed in the Station-side dispatcher.
+    pub fn with_bacnet_point_write_slot(
+        mut self,
+        slot: crate::host_control_runtime::HostControlClientSlot,
+    ) -> Self {
+        self.bacnet_point_write_slot = Some(slot);
+        self
     }
 }
 
