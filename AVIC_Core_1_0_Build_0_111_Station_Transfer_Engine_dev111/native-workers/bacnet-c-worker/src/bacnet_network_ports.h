@@ -64,8 +64,10 @@ size_t avic_bacnet_network_ports_enabled_count(
     const avic_bacnet_network_ports *ports);
 avic_bacnet_ports_status avic_bacnet_network_ports_set_enabled(
     avic_bacnet_network_ports *ports, uint16_t network_number, unsigned enabled);
-/* One shared Worker Network Layer accepts IP-only, MS/TP-only, or mixed
- * topologies, with at most one IP uplink and independent MS/TP links. */
+/* Registry capacity is independent of runtime support. The current Worker
+ * supports one global BACnet/IP datalink plus independent MS/TP sessions.
+ * A second enabled IP port must remain fail-closed until each IP link owns
+ * an independent socket, BVLC state, RX/TX path, and ingress identity. */
 avic_bacnet_ports_status avic_bacnet_network_ports_validate_runtime_topology(
     const avic_bacnet_network_ports *ports);
 const char *avic_bacnet_ports_status_string(avic_bacnet_ports_status status);
