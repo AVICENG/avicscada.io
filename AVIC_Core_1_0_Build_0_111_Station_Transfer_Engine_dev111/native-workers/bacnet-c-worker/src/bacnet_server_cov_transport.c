@@ -205,14 +205,17 @@ int avic_bacnet_cov_transport_send(
 
     uint8_t invoke_id = 0u;
     pending_delivery_t *slot = NULL;
-    if (confirmed) {
-        for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
-            if (!pending[i].active) {
-                slot = &pending[i];
-                break;
-            }
+    /* Reserve a bounded completion slot for both confirmed and unconfirmed
+     * notifications. A successful datalink send must never be reported as a
+     * send failure merely because the Station event ring is temporarily full. */
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (!pending[i].active) {
+            slot = &pending[i];
+            break;
         }
-        if (!slot) return 0;
+    }
+    if (!slot) return 0;
+    if (confirmed) {
         invoke_id = tsm_next_free_invokeID();
         if (invoke_id == 0u) return 0;
     }
@@ -255,8 +258,23 @@ int avic_bacnet_cov_transport_send(
     }
 
     if (!confirmed) {
-        return push_event(delivery_id, 0u,
-            AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
+        /* The datalink accepted the notification. If the event ring is full,
+         * retain its completion in the reserved slot for the next transport
+         * tick; returning failure here would cause a duplicate network send. */
+        slot->active = 1;
+        slot->owns_invoke_id = 0;
+        slot->invoke_id = 0u;
+        slot->delivery_id = delivery_id;
+        slot->destination = *destination;
+        if (push_event(delivery_id, 0u,
+                AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u)) {
+            memset(slot, 0, sizeof(*slot));
+        } else {
+            slot->completion_pending = 1;
+            slot->completion_result = AVIC_BACNET_COV_TRANSPORT_COMPLETE;
+            slot->completion_reason = 0u;
+        }
+        return 1;
     }
     return 1;
 }
