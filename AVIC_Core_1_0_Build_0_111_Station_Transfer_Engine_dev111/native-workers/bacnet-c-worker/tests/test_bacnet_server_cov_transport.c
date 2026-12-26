@@ -179,8 +179,14 @@ static void test_unqualified_ip_ack_matches_resolved_ingress_network(void)
     memcpy(ingress_source.mac, lease_destination.mac, 6u);
 
     avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_set_default_ip_network(3001u));
+    BACNET_ADDRESS wrong_ingress = ingress_source;
+    wrong_ingress.net = 3002u;
     assert(avic_bacnet_cov_transport_test_track(
         &lease_destination, 23u, 7007u));
+    avic_bacnet_cov_transport_simple_ack(&wrong_ingress, 23u);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
     avic_bacnet_cov_transport_simple_ack(&ingress_source, 23u);
     assert(avic_bacnet_cov_transport_take_event(&event));
     assert(event.delivery_id == 7007u);
