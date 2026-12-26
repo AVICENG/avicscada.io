@@ -5817,10 +5817,6 @@ fn run_bacnet_poll_batch(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-/// Dispatch one Station-owned Niagara PollList through the exact active
-/// DriverInstance and signed Point bindings. The queue carries Point identity
-/// only; BACnet object/property addressing is reconstructed from the Artifact.
 fn settle_bacnet_poll_split_children<K>(
     device_instance: u32,
     children: Vec<(K, Vec<String>, Result<Value, &'static str>)>,
@@ -5915,6 +5911,10 @@ fn settle_bacnet_poll_split_children<K>(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
+/// Dispatch one Station-owned Niagara PollList through the exact active
+/// DriverInstance and signed Point bindings. The queue carries Point identity
+/// only; BACnet object/property addressing is reconstructed from the Artifact.
 pub(crate) fn dispatch_bacnet_poll_list(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
