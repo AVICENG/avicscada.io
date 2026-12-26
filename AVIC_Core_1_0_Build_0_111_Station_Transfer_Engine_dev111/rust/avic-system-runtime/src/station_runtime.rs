@@ -4684,7 +4684,10 @@ mod tests {
             .claim_next_bacnet_cov_delivery_any(1_087, 1_000)
             .unwrap()
             .expect("recovered COV lease must be claimable after bounded backoff");
-        assert_eq!(retry.delivery_id, lease.delivery_id);
+        // Retry gets a fresh one-use delivery token; the subscriber and
+        // source revision remain identical, while a late ACK for the expired
+        // lease cannot complete the replacement attempt.
+        assert_ne!(retry.delivery_id, lease.delivery_id);
         assert_eq!(retry.candidate.subscriber, lease.candidate.subscriber);
         assert_eq!(
             retry.candidate.source_revision,
