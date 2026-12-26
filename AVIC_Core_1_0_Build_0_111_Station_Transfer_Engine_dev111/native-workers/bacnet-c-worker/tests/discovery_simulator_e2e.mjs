@@ -99,7 +99,9 @@ const simulator = spawn(simulatorPath, ["123"], {
     ...process.env,
     BACNET_IFACE: interfaceName,
     BACNET_IP_PORT: "47808",
-    BACNET_IP_BROADCAST_PORT: "47808"
+    // I-Have replies are broadcast to the Worker's bound BACnet/IP port.
+    // Keep this aligned with local_port in the Worker CONFIGURE payload below.
+    BACNET_IP_BROADCAST_PORT: "47809"
   },
   stdio: ["ignore", "ignore", "pipe"]
 });
