@@ -992,8 +992,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str>;
 
     /// Same Station-owned admission path with an optional BACnet REAL
-    /// COV_Increment. The default method preserves compatibility for adapters
-    /// that persist the configured increment as part of desired subscription state.
+    /// COV_Increment. Every adapter must persist the increment with desired state.
     #[allow(unused_variables)]
     fn begin_bacnet_client_cov_with_increment(
         &self,
