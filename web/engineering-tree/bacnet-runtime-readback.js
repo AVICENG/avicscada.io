@@ -1,3 +1,10 @@
+export function bacnetRuntimeReadbackErrorIsRetryable(error) {
+  if (error?.name === "AbortError") return false;
+  // Authentication/authorization and other client errors need user action;
+  // transport failures and server-side errors may clear before the readback deadline.
+  return !Number.isInteger(error?.status) || error.status >= 500;
+}
+
 export function bacnetRuntimeReadbackBaseline(snapshot, pointId) {
   if (!snapshot || !Array.isArray(snapshot.points) || !Number.isSafeInteger(snapshot.generation)) {
     return null;
