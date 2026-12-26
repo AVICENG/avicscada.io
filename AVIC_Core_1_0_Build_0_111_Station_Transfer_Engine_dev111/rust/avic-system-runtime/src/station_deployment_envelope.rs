@@ -67,8 +67,14 @@ fn validate_signed_bacnet_topology(
     manifests: &VerifiedStationManifestSet,
 ) -> Result<(), StationDeploymentEnvelopeError> {
     let station = &artifact.payload.station;
-    let has_bacnet_model = station.networks.iter().any(|network| network.kind == NetworkKind::Bacnet)
-        || station.points.iter().any(|point| point.bacnet_proxy.is_some());
+    let has_bacnet_model = station
+        .networks
+        .iter()
+        .any(|network| network.kind == NetworkKind::Bacnet)
+        || station
+            .points
+            .iter()
+            .any(|point| point.bacnet_proxy.is_some());
     if !has_bacnet_model {
         return Ok(());
     }
@@ -76,7 +82,10 @@ fn validate_signed_bacnet_topology(
     let mut mapped_points = std::collections::BTreeSet::new();
     for record in manifests.manifest_records() {
         let driver_location = station.networks.iter().find_map(|network| {
-            network.drivers.iter().find(|driver| driver.id == record.driver_instance_id)
+            network
+                .drivers
+                .iter()
+                .find(|driver| driver.id == record.driver_instance_id)
                 .map(|driver| (network, driver))
         });
         let Some((network, driver)) = driver_location else {
@@ -110,14 +119,20 @@ fn validate_signed_bacnet_topology(
         // A Niagara BACnet Network is one shared stack with all enabled links.
         // The signed Worker manifest must contain exactly this Network's ports,
         // not an unsigned subset or an extra port borrowed from another network.
-        let configured_ports: Vec<_> = network.drivers.iter()
+        let configured_ports: Vec<_> = network
+            .drivers
+            .iter()
             .flat_map(|candidate| candidate.bacnet_ports.iter().cloned())
             .collect();
-        let expected_network = avic_engineering_core::bacnet_port_contract::dispatch_bacnet_network(
-            &configured_ports,
-        ).map_err(|_| StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-            record.driver_instance_id.clone(),
-        ))?;
+        let expected_network =
+            avic_engineering_core::bacnet_port_contract::dispatch_bacnet_network(
+                &configured_ports,
+            )
+            .map_err(|_| {
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                )
+            })?;
         if expected_network.network_id != network.id {
             return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
                 record.driver_instance_id.clone(),
@@ -136,9 +151,12 @@ fn validate_signed_bacnet_topology(
         let mut expected = Vec::<BacnetPointPortBinding>::new();
         for point in &station.points {
             let (owner_network_id, owner_driver_id, device_id) = match &point.owner {
-                PointOwner::Physical { network_id, driver_id, device_id, .. } => {
-                    (network_id, driver_id, device_id)
-                }
+                PointOwner::Physical {
+                    network_id,
+                    driver_id,
+                    device_id,
+                    ..
+                } => (network_id, driver_id, device_id),
                 _ if point.bacnet_proxy.is_some() => {
                     return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
                         point.id.clone(),
@@ -146,7 +164,9 @@ fn validate_signed_bacnet_topology(
                 }
                 _ => continue,
             };
-            let Some(proxy) = point.bacnet_proxy.as_ref() else { continue };
+            let Some(proxy) = point.bacnet_proxy.as_ref() else {
+                continue;
+            };
             if owner_network_id != &network.id || owner_driver_id != &driver.id {
                 continue;
             }
@@ -157,10 +177,15 @@ fn validate_signed_bacnet_topology(
                     point.id.clone(),
                 ));
             }
-            let device = driver.devices.iter().find(|device| device.id == *device_id)
-                .ok_or_else(|| StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    point.id.clone(),
-                ))?;
+            let device = driver
+                .devices
+                .iter()
+                .find(|device| device.id == *device_id)
+                .ok_or_else(|| {
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        point.id.clone(),
+                    )
+                })?;
             if bacnet_device_instance_from_protocol_address(&device.protocol_address)
                 != Some(proxy.device_instance)
             {
@@ -168,16 +193,29 @@ fn validate_signed_bacnet_topology(
                     point.id.clone(),
                 ));
             }
-            let port_id = device.port_id.as_ref().filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    point.id.clone(),
-                ))?;
-            let port = network.drivers.iter().flat_map(|candidate| candidate.bacnet_ports.iter())
-                .find(|port| port.identity.network_id == network.id
-                    && port.identity.port_id == *port_id && port.enabled)
-                .ok_or_else(|| StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    point.id.clone(),
-                ))?;
+            let port_id = device
+                .port_id
+                .as_ref()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| {
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        point.id.clone(),
+                    )
+                })?;
+            let port = network
+                .drivers
+                .iter()
+                .flat_map(|candidate| candidate.bacnet_ports.iter())
+                .find(|port| {
+                    port.identity.network_id == network.id
+                        && port.identity.port_id == *port_id
+                        && port.enabled
+                })
+                .ok_or_else(|| {
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        point.id.clone(),
+                    )
+                })?;
             if !record.bacnet_port_dispatches.iter().any(|dispatch| {
                 dispatch.network_id == network.id
                     && dispatch.port_id == *port_id
