@@ -5945,7 +5945,11 @@ pub(crate) fn dispatch_bacnet_poll_list(
         return Err("bacnet_poll_list_duplicate_point");
     }
     let Some((installation_id, project_id, station_id, driver_instance_id, driver_id, items)) =
-        table.resolve_bacnet_poll_target(u64::from(list.device_instance), &point_ids)?
+        table.resolve_bacnet_poll_target(
+            list.network_number,
+            u64::from(list.device_instance),
+            &point_ids,
+        )?
     else {
         return Err("bacnet_poll_target_not_active");
     };
