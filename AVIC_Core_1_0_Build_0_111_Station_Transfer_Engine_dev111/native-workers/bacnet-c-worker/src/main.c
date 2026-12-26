@@ -449,6 +449,7 @@ static json_t *rpm_all_results;
 #define BACNET_DISCOVERY_MAX 128u
 typedef struct {
     uint32_t device_instance;
+    uint16_t network_number;
     unsigned max_apdu;
     int segmentation;
     uint16_t vendor_id;
@@ -622,9 +623,16 @@ static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_le
         device_instance < discovery_low || device_instance > discovery_high ||
         !avic_bacnet_source_address_is_unicast(src)) return;
 
+    /* Device instance identity is scoped to a BACnet network. Retain the
+     * ingress Network Number separately from the link-layer source so
+     * duplicate instance numbers on isolated networks remain addressable. */
+    uint16_t network_number = src->net != 0u
+        ? src->net : active_receive_network;
+    if (network_number == 0u || network_number == UINT16_MAX) return;
     for (unsigned i = 0; i < discovery_count; ++i) {
         discovery_entry_t *entry = &discovery_entries[i];
-        if (entry->device_instance != device_instance) continue;
+        if (entry->device_instance != device_instance ||
+            entry->network_number != network_number) continue;
         if (same_bacnet_source(&entry->source, src)) return;
         entry->address_conflict = 1;
     }
@@ -635,12 +643,14 @@ static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_le
     discovery_entry_t *entry = &discovery_entries[discovery_count++];
     memset(entry, 0, sizeof(*entry));
     entry->device_instance = device_instance;
+    entry->network_number = network_number;
     entry->max_apdu = max_apdu;
     entry->segmentation = segmentation;
     entry->vendor_id = vendor_id;
     entry->source = *src;
     for (unsigned i = 0; i + 1 < discovery_count; ++i) {
-        if (discovery_entries[i].device_instance == device_instance) {
+        if (discovery_entries[i].device_instance == device_instance &&
+            discovery_entries[i].network_number == network_number) {
             discovery_entries[i].address_conflict = 1;
             entry->address_conflict = 1;
         }
@@ -4534,7 +4544,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 
 static int valid_poll_batch_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "device_instance", "items", "use_rpm", "timeout_ms", "max_apdu"
+        "network_number", "device_instance", "items", "use_rpm", "timeout_ms", "max_apdu"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -4557,6 +4567,8 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
     json_t *use_rpm_json = json_object_get(payload, "use_rpm");
     json_t *max_apdu_json = json_object_get(payload, "max_apdu");
     if (!valid_poll_batch_keys(payload) ||
+        !intval(payload, "network_number", &network_value) ||
+        network_value <= 0 || network_value >= UINT16_MAX ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "timeout_ms", &timeout_value) ||
@@ -4570,12 +4582,13 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         json_array_size(items) > BACNET_RPM_MAX_SPECS) {
         *kind = "poll_batch_error";
         return error_payload("INVALID_POLL_BATCH",
-            "Expected one device_instance, bounded items, use_rpm and configured timeout_ms");
+            "Expected one network_number and device_instance, bounded items, use_rpm and configured timeout_ms");
     }
 
     const discovery_entry_t *entry = NULL;
     for (unsigned i = 0; i < discovery_count; ++i) {
-        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value &&
+            discovery_entries[i].network_number == (uint16_t)network_value) {
             if (entry) {
                 *kind = "poll_batch_error";
                 return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
