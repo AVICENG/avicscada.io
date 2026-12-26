@@ -169,18 +169,14 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
             Ok(Some(results)) if bacnet_server_host_batch_succeeded(&results) => results,
             _ => return Some(Ok(self.failure_response.clone())),
         };
-        let encoded_results: Vec<Value> = results
+        let encoded_results: Vec<Value> = match results
             .into_iter()
-            .map(|result| {
-                // The batch was checked as all-success above; retain a defensive
-                // fail-closed branch if the result representation ever changes.
-                result.map(|value| serde_json::json!({"ok": value}))
-            })
+            .map(|result| result.map(|value| serde_json::json!({"ok": value})))
             .collect::<Result<_, _>>()
-            .unwrap_or_else(|_| return Vec::new());
-        if encoded_results.is_empty() {
-            return Some(Ok(self.failure_response.clone()));
-        }
+        {
+            Ok(values) if !values.is_empty() => values,
+            _ => return Some(Ok(self.failure_response.clone())),
+        };
         let mut response = self.response.clone();
         let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome else {
             return Some(Ok(self.failure_response.clone()));
