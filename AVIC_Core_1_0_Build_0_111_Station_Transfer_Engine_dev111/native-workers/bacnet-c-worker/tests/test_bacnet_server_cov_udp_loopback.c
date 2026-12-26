@@ -187,6 +187,9 @@ static uint8_t send_notification(int confirmed, uint64_t delivery_id)
     destination = make_destination(ntohs(receiver.sin_port));
 
     avic_bacnet_cov_transport_reset();
+    /* reset() clears transport configuration as well as pending deliveries;
+     * restore the production IP-network binding for every loopback exchange. */
+    assert(avic_bacnet_cov_transport_set_default_ip_network(3001u));
     assert(avic_bacnet_cov_transport_send(&destination, MESSAGE_PRIORITY_NORMAL,
         confirmed, delivery_id, &notification) == 1);
     size_t packet_length = receive_notification(packet, sizeof(packet));
