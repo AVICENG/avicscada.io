@@ -255,6 +255,25 @@ fn start_linux_station_runtime_host_composition_inner(
         ));
     }
 
+    let dispatcher = match (dispatcher, bacnet_point_write_slot.as_ref()) {
+        (Some(mut dispatcher), Some(slot)) => {
+            dispatcher
+                .bind_host_control_client_slot(slot.clone())
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidInput, error)
+                })?;
+            Some(dispatcher)
+        }
+        (Some(dispatcher), None) => Some(dispatcher),
+        (None, Some(_)) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "BACnet Host point-write slot requires a BACnet Server dispatcher",
+            ));
+        }
+        (None, None) => None,
+    };
+
     let current_pid = std::process::id();
     let current_uid = unsafe { libc::geteuid() };
     let current_gid = unsafe { libc::getegid() };
