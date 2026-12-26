@@ -1942,6 +1942,9 @@ impl StationRuntime {
             return Ok(());
         };
         if let Err(error) = result {
+            // Do not continue or retry against mutated in-memory state after a
+            // failed durable commit. Fault the owner; restart recovery restores
+            // the last committed snapshot and reclaims any uncommitted lease.
             self.fault_owner();
             return Err(StationCovError::Persistence(format!("{error:?}")));
         }
@@ -3642,9 +3645,11 @@ impl StationRuntime {
             if generation != self.generation || settlement != BacnetCovSettlement::Complete {
                 return Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate));
             }
-            // A prior attempt may have mutated the in-memory queue but failed
-            // while fsyncing its snapshot. Re-persist the terminal receipt and
-            // publisher baseline before acknowledging an idempotent retry.
+            // A repeated settlement may arrive after the previous durable commit
+            // succeeded but its RPC response was lost. Re-persist the terminal
+            // receipt and publisher baseline before acknowledging the retry.
+            // A persistence error faults this Runtime; recovery then replays the
+            // last durable snapshot and lets the delivery lease expire/reclaim.
             self.persist_bacnet_cov_delivery_state()?;
             return Ok(());
         }
@@ -3685,9 +3690,10 @@ impl StationRuntime {
             if generation != self.generation || settlement != BacnetCovSettlement::Failed {
                 return Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate));
             }
-            // Retrying a failed settlement must also retry the durable snapshot:
-            // the first attempt may have reached the in-memory terminal state
-            // but failed before the journal commit completed.
+            // A repeated failed-settlement RPC may arrive after the prior durable
+            // commit succeeded but its response was lost. Re-persist the terminal
+            // receipt before acknowledging it. Persistence errors fault this
+            // Runtime; restart recovery reclaims the still-durable lease.
             self.persist_bacnet_cov_delivery_state()?;
             return Ok(());
         }
@@ -4608,7 +4614,7 @@ mod tests {
             .unwrap();
         assert!(
             std::fs::metadata(&journal_path).unwrap().len() > completed_snapshot_len,
-            "idempotent complete must retry the durable snapshot"
+            "idempotent complete must persist its terminal receipt again"
         );
         assert_eq!(
             runtime.fail_bacnet_cov_delivery(completed.delivery_id, 1_004),
@@ -4630,7 +4636,7 @@ mod tests {
             .unwrap();
         assert!(
             std::fs::metadata(&journal_path).unwrap().len() > failed_snapshot_len,
-            "idempotent fail must retry the durable snapshot"
+            "idempotent fail must persist its terminal receipt again"
         );
         assert_eq!(
             runtime.complete_bacnet_cov_delivery(failed.delivery_id, 1_008),
