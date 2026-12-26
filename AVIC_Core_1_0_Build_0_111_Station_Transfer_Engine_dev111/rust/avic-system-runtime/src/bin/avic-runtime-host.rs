@@ -702,6 +702,7 @@ fn build_linux_station_provisioning(
             Box::new(admission_authority.clone()),
             admission_authority,
             dispatcher,
+            host_client_slot.clone(),
         ),
         None => start_linux_station_runtime_host_composition(
             runtime,
