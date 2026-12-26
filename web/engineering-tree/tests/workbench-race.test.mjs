@@ -762,7 +762,11 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     await loginAndOpenProject(page, "site-a");
     const revealManager = async () => {
       for (const label of ["Applications", "Application", "Station", "Networks", "BACnet Network", "BACnet/IP"]) {
-        await page.locator(".tree-row").filter({ hasText: label }).first().click();
+        // Match the dedicated name node exactly. A substring match for
+        // "Application" also selects "Applications" and collapses its folder.
+        const name = page.locator(".node-name").getByText(label, { exact: true });
+        await name.waitFor({ state: "visible" });
+        await name.locator("xpath=..").click();
       }
     };
     await revealManager();
