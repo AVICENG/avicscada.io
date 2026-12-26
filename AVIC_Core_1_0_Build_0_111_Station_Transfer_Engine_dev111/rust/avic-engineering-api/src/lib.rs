@@ -11842,7 +11842,7 @@ mod real_http_e2e {
                     "ipc_contract_version": "1.0",
                     "capabilities": ["point.read", "point.write", "point.poll_batch", "history.read",
                         "schedule.discover", "schedule.details.read", "schedule.calendar.read",
-                        "diagnostics.read"]
+                        "diagnostics.read","cov.client.subscription"]
                 },
                 "restart": {"max_restarts": 0, "initial_backoff_ms": 100, "maximum_backoff_ms": 500}
             }],
