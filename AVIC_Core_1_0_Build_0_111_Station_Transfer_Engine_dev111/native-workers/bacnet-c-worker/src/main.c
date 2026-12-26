@@ -1696,6 +1696,13 @@ static int start_stack(worker_t *w) {
             return 0;
         }
     }
+    if (!avic_bacnet_cov_transport_set_default_ip_network(
+            ip_port != NULL ? ip_port->network_number : 0u)) {
+        worker_cleanup_ip_datalink(w);
+        memset(&w->network_layer, 0, sizeof(w->network_layer));
+        memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+        return 0;
+    }
     active_network_worker = w;
     active_cov_worker = w;
     datalink_set_send_callback(bacnet_station_network_send);
