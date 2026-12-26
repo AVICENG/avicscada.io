@@ -98,6 +98,7 @@ fn build_linux_host_control_provisioning_deps(
     admission_authority: Box<dyn DriverAdmissionAuthority>,
     runtime_client: HostStationRuntimeControlAdapter,
     credential_store: Arc<EphemeralStationControlSecretStore>,
+    bacnet_point_write_slot: Option<crate::host_control_runtime::HostControlClientSlot>,
 ) -> io::Result<HostControlProvisioningDeps> {
     let audit_chain = Arc::new(
         AuditChain::open(&config.audit_journal_path).map_err(|error| {
@@ -149,7 +150,7 @@ fn build_linux_host_control_provisioning_deps(
         Arc::new(IdentityStore::open(identity_store_path).map_err(|error| {
             io::Error::other(format!("operator identity store unavailable: {error}"))
         })?);
-    HostControlProvisioningDeps::with_filesystem_manifest_trust(
+    let deps = HostControlProvisioningDeps::with_filesystem_manifest_trust(
         config.trust_store,
         operator_identity_store,
         audit_chain,
@@ -158,7 +159,11 @@ fn build_linux_host_control_provisioning_deps(
         endpoint_manager,
         Box::new(runtime_client),
     )
-    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.as_code()))
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.as_code()))?;
+    Ok(match bacnet_point_write_slot {
+        Some(slot) => deps.with_bacnet_point_write_slot(slot),
+        None => deps,
+    })
 }
 
 /// Start the verified Station Runtime owner and compose both ends of the
@@ -186,6 +191,7 @@ pub fn start_linux_station_runtime_host_composition(
         admission_authority,
         station_admission_authority,
         None,
+        None,
     )
 }
 
@@ -203,6 +209,7 @@ pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
     admission_authority: Box<dyn DriverAdmissionAuthority>,
     station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+    host_control_client_slot: crate::host_control_runtime::HostControlClientSlot,
 ) -> io::Result<(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
@@ -216,6 +223,7 @@ pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
         admission_authority,
         station_admission_authority,
         Some(dispatcher),
+        Some(host_control_client_slot),
     )
 }
 
@@ -229,6 +237,7 @@ fn start_linux_station_runtime_host_composition_inner(
     admission_authority: Box<dyn DriverAdmissionAuthority>,
     station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
+    bacnet_point_write_slot: Option<crate::host_control_runtime::HostControlClientSlot>,
 ) -> io::Result<(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
@@ -325,6 +334,7 @@ fn start_linux_station_runtime_host_composition_inner(
         admission_authority,
         runtime_client,
         credential_store,
+        bacnet_point_write_slot,
     )?;
     Ok((runtime_owner, provisioning))
 }
