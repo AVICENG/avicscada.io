@@ -5822,6 +5822,7 @@ fn run_bacnet_poll_batch(
 /// DriverInstance and signed Point bindings. The queue carries Point identity
 /// only; BACnet object/property addressing is reconstructed from the Artifact.
 fn settle_bacnet_poll_split_children<K>(
+    device_instance: u32,
     children: Vec<(K, Vec<String>, Result<Value, &'static str>)>,
     mut requeue: impl FnMut(K) -> Result<(), ()>,
 ) -> Result<Value, &'static str> {
@@ -5903,6 +5904,7 @@ fn settle_bacnet_poll_split_children<K>(
 
     Ok(serde_json::json!({
         "partial_result": true,
+        "device_instance": device_instance,
         "item_count": rows.len(),
         "used_rpm": used_rpm,
         "items": rows,
@@ -6059,6 +6061,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
                 .map(|entry| entry.point_id.clone())
                 .collect();
             settle_bacnet_poll_split_children(
+                list.device_instance,
                 vec![
                     (left, left_point_ids, left_result),
                     (right, right_point_ids, right_result),
@@ -10068,6 +10071,7 @@ mod tests {
         });
         let mut requeued = Vec::new();
         let result = settle_bacnet_poll_split_children(
+            123,
             vec![
                 (
                     "successful-child",
@@ -10120,6 +10124,7 @@ mod tests {
             "partial_failed_point_ids": ["ahu.dat"]
         });
         let result = settle_bacnet_poll_split_children(
+            123,
             vec![
                 ("nested-child", vec!["ahu.sat".to_owned(), "ahu.dat".to_owned()], Ok(nested)),
                 ("rejected-child", vec!["ahu.rat".to_owned()], Err("bacnet_poll_driver_protocol_mismatch")),
@@ -10133,6 +10138,7 @@ mod tests {
         assert_eq!(result["partial_failures"].as_array().unwrap().len(), 2);
 
         let failed = settle_bacnet_poll_split_children(
+            123,
             vec![(
                 "failed-child",
                 vec!["ahu.rat".to_owned()],
