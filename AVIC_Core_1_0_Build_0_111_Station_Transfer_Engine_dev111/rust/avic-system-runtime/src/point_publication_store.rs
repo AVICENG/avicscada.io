@@ -772,8 +772,7 @@ impl PointPublicationJournalStore {
         temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
         FileExt::unlock(&self.file).map_err(|e| ioerr("compact_unlock", e))?;
         if let Err(error) = replace_file_atomic(&temp_path, &self.path) {
-            FileExt::try_lock_exclusive(&self.file)
-                .map_err(|e| ioerr("compact_relock", e))?;
+            FileExt::try_lock_exclusive(&self.file).map_err(|e| ioerr("compact_relock", e))?;
             return Err(error);
         }
         self.file = temp;
