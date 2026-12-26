@@ -137,20 +137,25 @@ fn replace_file_atomic(
     Ok(())
 }
 #[cfg(windows)]
+struct LockedFileReplaceOperations {
+    unlock: &'static str,
+    relock: &'static str,
+    reopen: &'static str,
+}
+
+#[cfg(windows)]
 fn replace_locked_file(
     current: &mut File,
     sidecar_lock: &File,
     source: &Path,
     destination: &Path,
     poisoned: &mut bool,
-    unlock_operation: &'static str,
-    relock_operation: &'static str,
-    reopen_operation: &'static str,
+    operations: LockedFileReplaceOperations,
 ) -> Result<(), PointPublicationStoreError> {
     // The sidecar lock remains held across the rename. Drop the destination
     // handle itself so Windows cannot reject replacement because that handle
     // still references the old file.
-    FileExt::unlock(current).map_err(|error| ioerr(unlock_operation, error))?;
+    FileExt::unlock(current).map_err(|error| ioerr(operations.unlock, error))?;
     let placeholder = sidecar_lock
         .try_clone()
         .map_err(|error| ioerr("sidecar_lock_clone", error))?;
@@ -162,8 +167,8 @@ fn replace_locked_file(
             .read(true)
             .write(true)
             .open(destination)
-            .map_err(|error| ioerr(reopen_operation, error))?;
-        FileExt::try_lock_exclusive(&file).map_err(|error| ioerr(relock_operation, error))?;
+            .map_err(|error| ioerr(operations.reopen, error))?;
+        FileExt::try_lock_exclusive(&file).map_err(|error| ioerr(operations.relock, error))?;
         Ok(file)
     };
 
@@ -615,9 +620,11 @@ impl PointPublicationJournalStore {
             &temp_path,
             &ack_path,
             &mut self.poisoned,
-            "ack_compact_unlock",
-            "ack_compact_relock",
-            "ack_compact_reopen",
+            LockedFileReplaceOperations {
+                unlock: "ack_compact_unlock",
+                relock: "ack_compact_relock",
+                reopen: "ack_compact_reopen",
+            },
         )?;
         Ok(())
     }
@@ -839,9 +846,11 @@ impl PointPublicationJournalStore {
             &temp_path,
             &self.path,
             &mut self.poisoned,
-            "compact_unlock",
-            "compact_relock",
-            "compact_reopen",
+            LockedFileReplaceOperations {
+                unlock: "compact_unlock",
+                relock: "compact_relock",
+                reopen: "compact_reopen",
+            },
         )?;
         self.index = new_index;
         self.record_count = self.index.len();
