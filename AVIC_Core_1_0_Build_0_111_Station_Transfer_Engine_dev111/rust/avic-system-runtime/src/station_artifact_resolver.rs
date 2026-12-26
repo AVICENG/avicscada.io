@@ -3444,6 +3444,20 @@ mod tests {
         assert_eq!(parsed.bacnet_port_dispatches[1].network_number, 200);
         assert_eq!(parsed.bacnet_port_dispatches[2].port_id, "mstp-west");
         assert_eq!(parsed.bacnet_point_ports[0].network_number, 200);
+        let mut missing_point_ports = value.clone();
+        missing_point_ports.as_object_mut().unwrap().remove("bacnet_point_ports");
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                missing_point_ports.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_ports_required_for_multi_port_network"
+            )
+        );
     }
 
     #[test]
