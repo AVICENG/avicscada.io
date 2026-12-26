@@ -4674,10 +4674,16 @@ mod tests {
 
         // A replacement Worker may claim before periodic Station maintenance.
         // The claim path itself must recover the expired lease and redeliver it.
-        let retry = runtime
+        // Recovery applies backoff from the time the expired lease is
+        // observed, not retroactively from its deadline.
+        assert!(runtime
             .claim_next_bacnet_cov_delivery_any(1_062, 1_000)
             .unwrap()
-            .expect("expired COV lease must be requeued before the next claim");
+            .is_none());
+        let retry = runtime
+            .claim_next_bacnet_cov_delivery_any(1_087, 1_000)
+            .unwrap()
+            .expect("recovered COV lease must be claimable after bounded backoff");
         assert_eq!(retry.delivery_id, lease.delivery_id);
         assert_eq!(retry.candidate.subscriber, lease.candidate.subscriber);
         assert_eq!(
@@ -4686,7 +4692,7 @@ mod tests {
         );
         assert_eq!(retry.attempt, 2);
         runtime
-            .complete_bacnet_cov_delivery(retry.delivery_id, 1_063)
+            .complete_bacnet_cov_delivery(retry.delivery_id, 1_088)
             .unwrap();
     }
 
