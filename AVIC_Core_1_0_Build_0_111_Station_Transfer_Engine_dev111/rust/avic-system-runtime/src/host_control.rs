@@ -5959,6 +5959,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
             let mut partial_requeued_count = 0usize;
             let mut partial_rejected_count = 0usize;
             let mut partial_failures = Vec::new();
+            let mut partial_failed_point_ids = Vec::new();
             let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left);
             let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right);
             for (child, child_result) in [(left, left_result), (right, right_result)] {
@@ -5986,9 +5987,31 @@ pub(crate) fn dispatch_bacnet_poll_list(
                         {
                             partial_failures.extend(failures.iter().cloned());
                         }
+                        if let Some(failed_ids) = batch
+                            .get("partial_failed_point_ids")
+                            .and_then(Value::as_array)
+                        {
+                            partial_failed_point_ids.extend(
+                                failed_ids.iter().filter_map(Value::as_str).map(str::to_owned),
+                            );
+                        }
                     }
                     Err(reason) => {
-                        partial_failures.push(serde_json::json!({ "reason": reason }));
+                        let failed_point_ids = child
+                            .entries
+                            .iter()
+                            .map(|entry| entry.point_id.clone())
+                            .collect::<Vec<_>>();
+                        partial_failed_point_ids.extend(failed_point_ids.iter().cloned());
+                        partial_failures.push(serde_json::json!({
+                            "reason": reason,
+                            "point_ids": failed_point_ids,
+                            "outcome": if crate::host_control_runtime::bacnet_poll_dispatch_error_is_retryable(reason) {
+                                "requeued"
+                            } else {
+                                "rejected"
+                            }
+                        }));
                         if reason == "bacnet_poll_requeue_failed" {
                             return Err(reason);
                         }
@@ -6013,7 +6036,8 @@ pub(crate) fn dispatch_bacnet_poll_list(
                 "items": rows,
                 "partial_requeued_count": partial_requeued_count,
                 "partial_rejected_count": partial_rejected_count,
-                "partial_failures": partial_failures
+                "partial_failures": partial_failures,
+                "partial_failed_point_ids": partial_failed_point_ids
             })
         } else {
             // A one-item PollList cannot be split any further. Niagara's
@@ -6254,8 +6278,11 @@ fn bacnet_poll_partial_result_is_valid(
         .get("partial_rejected_count")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    if requeued + rejected == 0
-        || failures.len() as u64 != requeued + rejected
+    let Some(failure_count) = requeued.checked_add(rejected) else {
+        return false;
+    };
+    if failure_count == 0
+        || failures.len() as u64 != failure_count
         || result.get("item_count").and_then(Value::as_u64)
             != Some(rows.len() as u64)
         || rows.len() >= expected_point_ids.len()
@@ -6271,7 +6298,7 @@ fn bacnet_poll_partial_result_is_valid(
         return false;
     }
     let mut seen = std::collections::BTreeSet::new();
-    rows.iter().all(|row| {
+    if !rows.iter().all(|row| {
         let Some(point_id) = row.get("point_id").and_then(Value::as_str) else {
             return false;
         };
@@ -6280,7 +6307,27 @@ fn bacnet_poll_partial_result_is_valid(
             && row.get("status").and_then(Value::as_str) == Some("success")
             && row.get("telemetry_delivery").and_then(Value::as_str)
                 == Some("ingress_admitted")
-    })
+    }) {
+        return false;
+    }
+
+    let Some(failed_ids) = result
+        .get("partial_failed_point_ids")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let mut failed = std::collections::BTreeSet::new();
+    if !failed_ids.iter().all(|value| {
+        let Some(point_id) = value.as_str() else {
+            return false;
+        };
+        expected.contains(point_id) && !seen.contains(point_id) && failed.insert(point_id)
+    }) {
+        return false;
+    }
+    seen.extend(failed);
+    seen == expected
 }
 
 #[cfg(test)]
@@ -10101,7 +10148,12 @@ mod tests {
             "items": [success_row("ahu.sat")],
             "partial_requeued_count": 1,
             "partial_rejected_count": 0,
-            "partial_failures": [{"reason":"bacnet_poll_point_read_transient"}]
+            "partial_failures": [{
+                "reason":"bacnet_poll_point_read_transient",
+                "point_ids":["ahu.sat"],
+                "outcome":"requeued"
+            }],
+            "partial_failed_point_ids": ["ahu.sat"]
         });
         assert!(bacnet_poll_partial_result_is_valid(&partial_parent, one_point));
         let duplicate_partial = serde_json::json!({
