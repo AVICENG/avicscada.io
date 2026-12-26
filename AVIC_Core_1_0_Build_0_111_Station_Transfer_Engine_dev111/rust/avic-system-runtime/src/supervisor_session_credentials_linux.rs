@@ -259,9 +259,7 @@ fn start_linux_station_runtime_host_composition_inner(
         (Some(mut dispatcher), Some(slot)) => {
             dispatcher
                 .bind_host_control_client_slot(slot.clone())
-                .map_err(|error| {
-                    io::Error::new(io::ErrorKind::InvalidInput, error)
-                })?;
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
             Some(dispatcher)
         }
         (Some(dispatcher), None) => Some(dispatcher),
