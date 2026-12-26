@@ -3532,6 +3532,18 @@ mod tests {
         assert_eq!(snapshot.quality, PointQuality::Good);
         assert_eq!(snapshot.source_id, "trusted:bacnet-read-e2e");
         assert!(
+            snapshot.receive_timestamp_ns > 0,
+            "BACnet telemetry must carry the Station receive timestamp"
+        );
+        assert!(
+            snapshot.server_timestamp_ns >= snapshot.receive_timestamp_ns,
+            "Station commit timestamp must not precede telemetry receipt"
+        );
+        assert!(
+            snapshot.sequence > 0,
+            "published BACnet point must have a monotonic Station sequence"
+        );
+        assert!(
             snapshot
                 .value
                 .as_str()
