@@ -1118,6 +1118,16 @@ fn cache_completed_bacnet_server_rpc(
 }
 
 pub trait BacnetServerRpcDispatcher: Send {
+    /// Install the single Host owner queue used for Station point writes.
+    /// Implementations that cannot route writes through the Host must reject
+    /// this binding instead of silently accepting a disconnected dispatcher.
+    fn bind_host_control_client_slot(
+        &mut self,
+        _slot: crate::host_control_runtime::HostControlClientSlot,
+    ) -> Result<(), &'static str> {
+        Err("bacnet_host_point_write_slot_not_supported")
+    }
+
     /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
     fn tick(&mut self, _runtime: &mut StationRuntime) {}
 
