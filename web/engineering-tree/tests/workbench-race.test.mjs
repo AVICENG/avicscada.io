@@ -277,14 +277,20 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
           {status:"success",property_metadata:{asn_type:4,is_array:false}},
         ]).map(row=>row.property_id),
         arrayIndices:module.bacnetLearnArrayIndices([
-          {array_index:1,status:"success"},
           {array_index:2,status:"read_error"},
+          {array_index:0,status:"success"},
+          {array_index:1,status:"success"},
+          {array_index:2,status:"success"},
+          {array_index:3,status:"read_error"},
+          {array_index:0x100000000,status:"success"},
+          {array_index:"4",status:"success"},
+          {array_index:-1,status:"success"},
           {array_index:null,status:"success"},
         ]),
       };
     });
-    assert.deepEqual(importability,{properties:[85],arrayIndices:[1,2]},
-      "Niagara Learn keeps known properties and ARRAY elements importable when current reads fail");
+    assert.deepEqual(importability,{properties:[85],arrayIndices:[1,2,3]},
+      "Niagara Learn keeps failed-read ARRAY elements importable, but excludes index 0, invalid uint32 values and duplicate slots");
 
     const existingPointMatches = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
