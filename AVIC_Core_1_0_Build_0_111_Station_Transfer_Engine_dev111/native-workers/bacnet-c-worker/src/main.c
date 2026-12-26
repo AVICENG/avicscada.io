@@ -1701,6 +1701,16 @@ static int start_stack(worker_t *w) {
      * must not leave a usable wildcard-to-network binding behind. */
     if (!avic_bacnet_cov_transport_set_default_ip_network(
             ip_port != NULL ? ip_port->network_number : 0u)) {
+        /* Keep startup failure atomic: the IP binding is published only
+         * after port startup, but a rejected binding must also release every
+         * MS/TP session already opened above. */
+        for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+            if (w->mstp_ports[i].started) {
+                avic_mstp_dlmstp_port_stop(
+                    &w->mstp_ports[i].session, w->generation);
+                w->mstp_ports[i].started = 0;
+            }
+        }
         worker_cleanup_ip_datalink(w);
         memset(&w->network_layer, 0, sizeof(w->network_layer));
         memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
