@@ -6048,25 +6048,20 @@ pub(crate) fn dispatch_bacnet_poll_list(
             // an error for the parent would poll the successful half twice.
             let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left);
             let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right);
+            let left_point_ids = left
+                .entries
+                .iter()
+                .map(|entry| entry.point_id.clone())
+                .collect();
+            let right_point_ids = right
+                .entries
+                .iter()
+                .map(|entry| entry.point_id.clone())
+                .collect();
             settle_bacnet_poll_split_children(
                 vec![
-                    (
-                        left,
-                        left.entries
-                            .iter()
-                            .map(|entry| entry.point_id.clone())
-                            .collect(),
-                        left_result,
-                    ),
-                    (
-                        right,
-                        right
-                            .entries
-                            .iter()
-                            .map(|entry| entry.point_id.clone())
-                            .collect(),
-                        right_result,
-                    ),
+                    (left, left_point_ids, left_result),
+                    (right, right_point_ids, right_result),
                 ],
                 |child| {
                     runtime
