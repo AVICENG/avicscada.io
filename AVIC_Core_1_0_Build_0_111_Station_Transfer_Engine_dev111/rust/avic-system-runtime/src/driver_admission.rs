@@ -728,9 +728,14 @@ impl StationBackedDriverAdmissionAuthority {
         };
     
         if r.command_id.trim().is_empty()
+            || r.installation_id.trim().is_empty()
+            || r.project_id.trim().is_empty()
             || r.station_id.trim().is_empty()
             || r.driver_instance_id.trim().is_empty()
             || r.principal_id.trim().is_empty()
+            || r.worker_id.trim().is_empty()
+            || r.artifact_id.trim().is_empty()
+            || r.worker_session_id.trim().is_empty()
             || r.point_id.trim().is_empty()
             || r.generation == 0
             || r.fencing_epoch == 0
