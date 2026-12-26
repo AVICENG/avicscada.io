@@ -141,9 +141,11 @@ avic_bacnet_ports_status avic_bacnet_network_ports_validate_runtime_topology(
         }
         if (port->transport == AVIC_BACNET_PORT_IP) ++enabled_ip;
     }
-    /* One shared BACnet Network Layer may run IP-only, MS/TP-only, or a
-     * mixed topology. It may have at most one IP datalink; each MS/TP
-     * network is an independent Supervisor-owned serial session. */
+    /* Runtime admission is deliberately stricter than registry capacity:
+     * the linked BACnet stack exposes one process-global BIP datalink. Until
+     * per-IP socket/BVLC contexts are implemented, admitting a second enabled
+     * IP port would create a configured-but-unserviced network. MS/TP links
+     * remain independent Supervisor-owned serial sessions. */
     if (enabled_ports == 0u || enabled_ip > 1u)
         return AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY;
     return AVIC_BACNET_PORTS_OK;
