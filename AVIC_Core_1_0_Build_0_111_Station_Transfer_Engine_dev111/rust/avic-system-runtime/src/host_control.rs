@@ -6229,10 +6229,22 @@ fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'
     if rows.len() != expected_count {
         return Some("bacnet_poll_worker_batch_failed");
     }
+    // A transport/read timeout or an unavailable Status_Flags sample is
+    // transient. Keep the Station-owned PollList obligation and retry it;
+    // unsupported properties and malformed application values remain
+    // engineering/configuration errors below.
     if rows.iter().any(|row| {
         matches!(
             row.get("status").and_then(Value::as_str),
-            Some("read_error" | "property_error" | "decode_error")
+            Some("read_error" | "status_flags_error")
+        )
+    }) {
+        return Some("bacnet_poll_point_read_transient");
+    }
+    if rows.iter().any(|row| {
+        matches!(
+            row.get("status").and_then(Value::as_str),
+            Some("property_error" | "decode_error")
         )
     }) {
         return Some("bacnet_poll_point_read_failed");
@@ -9900,6 +9912,24 @@ mod tests {
 
         assert_eq!(
             bacnet_poll_batch_failure(&partial, 2),
+            Some("bacnet_poll_point_read_transient")
+        );
+        let status_flags_failed = serde_json::json!({
+            "items": [
+                {"status": "status_flags_error", "status_flags_status": "read_error"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_batch_failure(&status_flags_failed, 1),
+            Some("bacnet_poll_point_read_transient")
+        );
+        let unsupported_property = serde_json::json!({
+            "items": [
+                {"status": "property_error"}
+            ]
+        });
+        assert_eq!(
+            bacnet_poll_batch_failure(&unsupported_property, 1),
             Some("bacnet_poll_point_read_failed")
         );
         assert_eq!(
