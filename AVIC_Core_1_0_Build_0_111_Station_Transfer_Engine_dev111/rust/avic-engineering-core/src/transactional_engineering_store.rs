@@ -751,30 +751,6 @@ impl TransactionalEngineeringStore {
                             serde_json::json!({"value_type":"calendar_entry","value":value})
                         })
                         .collect();
-                    let schedule_default = if let Some(wire) = wire_program {
-                        let (value_type, value) = match &wire.schedule_default {
-                            crate::bacnet_server_schedule::ScheduleValue::Boolean(v) => ("boolean", serde_json::json!(v)),
-                            crate::bacnet_server_schedule::ScheduleValue::Unsigned(v) => ("unsigned", serde_json::json!(v)),
-                            crate::bacnet_server_schedule::ScheduleValue::Signed(v) => ("signed", serde_json::json!(v)),
-                            crate::bacnet_server_schedule::ScheduleValue::Real(v) => ("real", serde_json::json!(v)),
-                            crate::bacnet_server_schedule::ScheduleValue::Enumerated(v) => ("enumerated", serde_json::json!(v)),
-                            crate::bacnet_server_schedule::ScheduleValue::String(v) => ("string", serde_json::json!(v)),
-                        };
-                        Some(serde_json::json!({"value_type": value_type, "value": value}))
-                    } else { schedule_default };
-                    let weekly_schedule = if let Some(wire) = wire_program {
-                        Some(serde_json::json!({"value_type":"weekly_schedule","value":wire.weekly_schedule,"effective_period":wire.effective_period,"priority_for_writing":wire.priority_for_writing,"calendar_reference":wire.calendar_reference}))
-                    } else { weekly_schedule };
-                    let exception_events = if let Some(wire) = wire_program {
-                        wire.exception_schedule.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()
-                            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?
-                    } else { exception_events };
-                    let reference_list = if let Some(wire) = wire_program {
-                        let mut refs = wire.list_of_object_property_references.iter().map(|reference| serde_json::json!({"object_type":reference.object_type,"instance":reference.object_instance,"property_id":reference.property_id,"array_index":reference.array_index})).collect::<Vec<_>>();
-                        if let Some(instance) = wire.calendar_reference { refs.push(serde_json::json!({"object_type":6,"instance":instance})); }
-                        for exception in &wire.exception_schedule { for date in &exception.dates { if let crate::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference { instance } = date { refs.push(serde_json::json!({"object_type":6,"instance":instance})); } } }
-                        Some(serde_json::Value::Array(refs))
-                    } else { reference_list };
                     let station = snapshot
                         .stations
                         .iter_mut()
