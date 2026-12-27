@@ -529,6 +529,52 @@ mod tests {
     }
 
     #[test]
+    fn station_schedule_descriptor_preserves_niagara_hundredth_second_wire_program() {
+        use crate::bacnet_server_schedule::{
+            BacnetScheduleTime, BacnetScheduleWireDailyProgram, BacnetScheduleWireProgram,
+            BacnetScheduleWireTimeValue, BacnetScheduleWireWeeklyProgram, ScheduleDate,
+            ScheduleDateRange, ScheduleObjectPropertyReference, ScheduleValue, ScheduleValueType,
+        };
+
+        let mut descriptor = schedule(9, "sub-minute-schedule");
+        descriptor.data_type = BacnetScheduleDataType::Real;
+        descriptor.wire_program = Some(BacnetScheduleWireProgram {
+            value_type: ScheduleValueType::Real,
+            effective_period: ScheduleDateRange {
+                start: ScheduleDate { year: 2026, month: 1, day: 1 },
+                end: ScheduleDate { year: 2154, month: 12, day: 31 },
+            },
+            weekly_schedule: BacnetScheduleWireWeeklyProgram {
+                days: std::array::from_fn(|_| BacnetScheduleWireDailyProgram {
+                    entries: vec![BacnetScheduleWireTimeValue {
+                        time: BacnetScheduleTime {
+                            hour: 6, minute: 0, second: 0, hundredths: 1, unspecified: false,
+                        },
+                        value: ScheduleValue::Real(21.5),
+                    }],
+                }),
+            },
+            exception_schedule: vec![],
+            schedule_default: ScheduleValue::Real(18.0),
+            list_of_object_property_references: vec![ScheduleObjectPropertyReference {
+                object_type: 2, object_instance: 2, property_id: 85, array_index: None,
+            }],
+            priority_for_writing: 16,
+            calendar_reference: None,
+        });
+
+        assert_eq!(descriptor.validate(), Ok(()));
+        let encoded = serde_json::to_vec(&descriptor).unwrap();
+        let decoded: BacnetScheduleExportDescriptor = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, descriptor);
+        assert_eq!(
+            decoded.wire_program.as_ref().unwrap().weekly_schedule.days[0].entries[0]
+                .time.hundredths_since_midnight().unwrap(),
+            Some(21_600_001)
+        );
+    }
+
+    #[test]
     fn trend_log_and_multiple_log_are_distinct_bacnet_object_families() {
         let single = history(BacnetTrendLogKind::TrendLog, 3, "zone-temp");
         let multiple = history(BacnetTrendLogKind::TrendLogMultiple, 3, "zone-temp");
