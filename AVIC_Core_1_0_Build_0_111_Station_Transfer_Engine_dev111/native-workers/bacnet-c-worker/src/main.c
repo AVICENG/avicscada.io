@@ -3271,6 +3271,8 @@ static json_t *read_schedule_discovery_property(
     const discovery_entry_t *entry, uint32_t object_type,
     uint32_t object_instance, uint32_t property_id, unsigned timeout_ms)
 {
+    (void)object_type;
+    (void)property_id;
     uint8_t raw[MAX_VALUE_BYTES];
     size_t raw_length = 0u;
     if (!read_object_property_raw(entry, object_type, object_instance,
