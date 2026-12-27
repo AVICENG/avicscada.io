@@ -738,6 +738,11 @@ impl BacnetScheduleDetailsAccumulator {
         if count != self.exception_events.len() || self.next_offset != count {
             return Err(CalendarEntryError::MissingValue);
         }
+        // Niagara ScheduleSupport0 orders SpecialEvents by ascending BACnet
+        // priority (1 wins over 16). Rust's stable sort preserves wire order
+        // for duplicate priorities, matching the source collection semantics.
+        let mut exception_events = self.exception_events;
+        exception_events.sort_by_key(|event| event.priority);
         let record = BacnetScheduleImportRecord {
             id: self.id,
             binding: self.binding,
@@ -747,7 +752,7 @@ impl BacnetScheduleDetailsAccumulator {
             calendar_entries: Vec::new(),
             weekly_schedule: self.weekly_schedule,
             exception_schedule_count: count as u32,
-            exception_events: self.exception_events,
+            exception_events,
         };
         record.validate()?;
         Ok(record)
@@ -1086,6 +1091,31 @@ mod tests {
             BacnetWeeklySchedule::from_worker_typed_value(&invalid),
             Err(CalendarEntryError::InvalidScheduleValue)
         );
+    }
+
+    #[test]
+    fn exception_events_are_stably_ordered_by_niagara_priority() {
+        let make_event = |priority| BacnetSpecialEvent {
+            period: BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(
+                date(126, 12, 25, 5),
+            )),
+            time_values: vec![],
+            priority,
+        };
+        let mut events = vec![
+            make_event(8),
+            make_event(2),
+            make_event(8),
+            make_event(1),
+        ];
+        events.sort_by_key(|event| event.priority);
+        assert_eq!(
+            events.iter().map(|event| event.priority).collect::<Vec<_>>(),
+            vec![1, 2, 8, 8]
+        );
+        assert_eq!(events[2].period, events[0].period);
+        assert_eq!(events[2].priority, 8);
+        assert_eq!(events[3].priority, 8);
     }
 
     #[test]
