@@ -180,10 +180,9 @@ impl StationModbusBridge {
                 function_code: 0, address: 0, quantity: 1,
             }))?;
         match binding.kind {
-            ServerPointKind::Boolean { bit_number, register } => {
+            ServerPointKind::Boolean { .. } => {
                 let bit = value.first().copied().unwrap_or(0) != 0;
-                let preserved = ServerPointBinding { kind: ServerPointKind::Boolean { register, bit_number }, ..binding };
-                preserved.station_write_boolean(memory, bit)?;
+                binding.station_write_boolean(memory, bit)?;
             }
             ServerPointKind::Numeric { .. } => {
                 binding.station_write_numeric_bytes(memory, value)?;
