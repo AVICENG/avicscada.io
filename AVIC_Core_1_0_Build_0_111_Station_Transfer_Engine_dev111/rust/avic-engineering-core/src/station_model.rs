@@ -2899,6 +2899,29 @@ mod tests {
     }
 
     #[test]
+    fn legacy_bacnet_proxy_ext_defaults_to_niagara_enabled_without_fabricating_metadata() {
+        let proxy: BacnetProxyExt = serde_json::from_value(serde_json::json!({
+            "device_instance": 1001,
+            "object_type": 0,
+            "object_instance": 1,
+            "property_id": 85,
+            "array_index": null,
+            "write_priority": 16
+        }))
+        .unwrap();
+
+        assert!(proxy.enabled);
+        assert_eq!(proxy.tuning_policy_name, None);
+        assert_eq!(proxy.asn_type, None);
+        assert_eq!(proxy.facets, None);
+        assert_eq!(proxy.device_facets, None);
+        assert_eq!(proxy.conversion, None);
+        assert_eq!(proxy.description, None);
+        assert_eq!(proxy.niagara_type, None);
+        assert!(proxy.is_valid());
+    }
+
+    #[test]
     fn bacnet_proxy_ext_compiles_to_device_scoped_worker_binding() {
         let document = fixture();
         let point = &document.stations[0].points[0];
