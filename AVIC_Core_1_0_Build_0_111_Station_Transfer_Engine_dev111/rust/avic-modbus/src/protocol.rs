@@ -384,7 +384,7 @@ mod tests {
             [1, 3, 0, 0, 0, 10, 0xf2]
         );
         assert_eq!(
-            convert_ascii_to_rtu_niagara(b":01030000000AF2\\r\\n"),
+            convert_ascii_to_rtu_niagara(b":01030000000AF2\r\n"),
             [1, 3, 0, 0, 0, 10, 0xf2, 0xff]
         );
         assert_eq!(read_hex_word_niagara(b"ABCD"), 0xabcd);
