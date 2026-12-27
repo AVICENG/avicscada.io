@@ -34,7 +34,7 @@ pub mod serial_client_sessions;
 pub mod server_queue;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
-pub use config::{
+pub use config::{MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
     build_optimum_poll_config, ClientDeviceConfig, CommStatus, CommStatusDescription,
     ModbusClientConfig, ModbusConfig, OptimumPollPoint, PingRegisterType, PollConfigEntry,
     PollConfigError, PollConfigTable, PollFrequency,
