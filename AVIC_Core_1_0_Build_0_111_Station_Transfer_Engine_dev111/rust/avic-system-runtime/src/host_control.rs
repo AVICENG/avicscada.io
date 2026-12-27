@@ -43,6 +43,7 @@ use avic_engineering_core::bacnet_manager_contract::{
 use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
+pub use avic_engineering_core::bacnet_port_contract::BacnetPointPortBinding;
 use avic_engineering_core::station_model::DeviceOrigin;
 use avic_security_core::{
     audit::{AuditChain, AuditEvent},
@@ -89,16 +90,6 @@ pub const MAX_HOST_CONTROL_WORKERS_PER_RESPONSE: usize = 128;
 pub struct FbdInputBinding {
     pub point_id: String,
     pub block_id: String,
-}
-
-/// Signed Station mapping from one BACnet Point to its physical Network Port.
-/// Kept outside `point_bindings`: the C worker binding codec has a strict wire schema.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BacnetPointPortBinding {
-    pub point_id: String,
-    pub device_instance: u32,
-    pub port_id: String,
-    pub network_number: u16,
 }
 
 /// Identity extracted from a digest- and signature-verified Station Manifest.
