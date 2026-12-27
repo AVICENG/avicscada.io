@@ -26,6 +26,112 @@ pub enum ScheduleValueType {
     String,
 }
 
+/// Niagara BScheduleCreator/ScheduleSupport0 type inference from BACnet
+/// application tags. Extracted from bacnet-rt.jar bytecode:
+/// getScheduleTypeFromPvSd (properties 85/174), getScheduleTypeFromWeeklySched
+/// (property 123), and getScheduleTypeFromExceptionSched (property 38).
+///
+/// Niagara maps REAL/DOUBLE to NumericSchedule, BOOLEAN to BooleanSchedule,
+/// UNSIGNED/SIGNED/ENUMERATED to EnumSchedule, and all other application tags
+/// (including NULL) to StringSchedule. Weekly/exception inference skips NULL
+/// TimeValue entries and continues until it finds a typed value.
+pub fn niagara_schedule_value_type_from_application_tag(tag: u32) -> Option<ScheduleValueType> {
+    match tag {
+        1 => Some(ScheduleValueType::Boolean),
+        2 | 3 | 9 => Some(ScheduleValueType::Enumerated),
+        4 | 5 => Some(ScheduleValueType::Real),
+        0 | 6 | 7 | 8 | 10 | 11 | 12 => Some(ScheduleValueType::String),
+        _ => None,
+    }
+}
+
+/// Infer the schedule value type from the Creator properties in their original
+/// BACnet order. Property 85 (Present_Value) and 174 (Schedule_Default) infer
+/// directly from their first application tag. Property 123 (Weekly_Schedule)
+/// and 38 (Exception_Schedule) infer from the first non-NULL TimeValue.
+/// Property 54 needs the local device/property catalog lookup performed by
+/// Niagara's BacObjCreatorDeletorUtil.scheduleTypeFromRef and is intentionally
+/// not guessed here.
+pub fn infer_niagara_schedule_value_type(
+    properties: &[(u32, Vec<crate::bacnet_application_value::BacnetApplicationValue>)],
+) -> Option<ScheduleValueType> {
+    use crate::bacnet_application_value::BacnetApplicationValue as Value;
+
+    fn tag(value: &Value) -> Option<u32> {
+        match value {
+            Value::Null => Some(0),
+            Value::Boolean(_) => Some(1),
+            Value::Unsigned(_) => Some(2),
+            Value::Signed(_) => Some(3),
+            Value::Real(_) => Some(4),
+            Value::Double(_) => Some(5),
+            Value::OctetString(_) => Some(6),
+            Value::CharacterString { .. } => Some(7),
+            Value::BitString { .. } => Some(8),
+            Value::Enumerated(_) => Some(9),
+            Value::Date(_) => Some(10),
+            Value::Time(_) => Some(11),
+            Value::ObjectIdentifier { .. } => Some(12),
+            Value::UnsupportedApplication { tag_number, .. } => Some(*tag_number),
+            Value::ContextPrimitive { .. }
+            | Value::OpeningTag(_)
+            | Value::ClosingTag(_) => None,
+        }
+    }
+
+    fn first_typed_time_value(
+        values: &[Value],
+        exception_schedule: bool,
+    ) -> Option<ScheduleValueType> {
+        let mut in_daily_schedule = !exception_schedule;
+        let mut expecting_value = false;
+        for value in values {
+            match value {
+                Value::OpeningTag(2) if exception_schedule => {
+                    in_daily_schedule = true;
+                    expecting_value = false;
+                }
+                Value::ClosingTag(2) if exception_schedule => {
+                    in_daily_schedule = false;
+                    expecting_value = false;
+                }
+                Value::Time(_) if in_daily_schedule => expecting_value = true,
+                _ if expecting_value => {
+                    expecting_value = false;
+                    if let Some(application_tag) = tag(value) {
+                        if application_tag != 0 {
+                            if let Some(value_type) =
+                                niagara_schedule_value_type_from_application_tag(application_tag)
+                            {
+                                return Some(value_type);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    let mut inferred = None;
+    for (property_id, values) in properties {
+        let candidate = match *property_id {
+            85 | 174 => values
+                .iter()
+                .find_map(tag)
+                .and_then(niagara_schedule_value_type_from_application_tag),
+            123 => first_typed_time_value(values, false),
+            38 => first_typed_time_value(values, true),
+            _ => None,
+        };
+        if candidate.is_some() {
+            inferred = candidate;
+        }
+    }
+    inferred
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ScheduleValue {
@@ -1189,6 +1295,50 @@ mod tests {
         assert_eq!(
             p.evaluate_at(date, 1, 60, &BacnetCalendarTable::default()),
             Ok(ScheduleValue::Boolean(true))
+        );
+    }
+
+    #[test]
+    fn niagara_creator_maps_application_tags_to_schedule_descriptor_types() {
+        use super::niagara_schedule_value_type_from_application_tag as infer;
+        assert_eq!(infer(1), Some(ScheduleValueType::Boolean));
+        assert_eq!(infer(2), Some(ScheduleValueType::Enumerated));
+        assert_eq!(infer(3), Some(ScheduleValueType::Enumerated));
+        assert_eq!(infer(9), Some(ScheduleValueType::Enumerated));
+        assert_eq!(infer(4), Some(ScheduleValueType::Real));
+        assert_eq!(infer(5), Some(ScheduleValueType::Real));
+        assert_eq!(infer(7), Some(ScheduleValueType::String));
+        assert_eq!(infer(0), Some(ScheduleValueType::String));
+        assert_eq!(infer(13), None);
+    }
+
+    #[test]
+    fn niagara_creator_weekly_and_exception_inference_skip_null_values() {
+        use crate::bacnet_application_value::BacnetApplicationValue as V;
+        let weekly = vec![
+            V::OpeningTag(0),
+            V::Time([6, 0, 0, 0]),
+            V::Null,
+            V::Time([7, 0, 0, 0]),
+            V::Real(21.5),
+            V::ClosingTag(0),
+        ];
+        assert_eq!(
+            infer_niagara_schedule_value_type(&[(123, weekly)]),
+            Some(ScheduleValueType::Real)
+        );
+
+        let exception = vec![
+            V::OpeningTag(2),
+            V::Time([8, 0, 0, 0]),
+            V::Null,
+            V::Time([9, 0, 0, 0]),
+            V::Boolean(true),
+            V::ClosingTag(2),
+        ];
+        assert_eq!(
+            infer_niagara_schedule_value_type(&[(38, exception)]),
+            Some(ScheduleValueType::Boolean)
         );
     }
 
