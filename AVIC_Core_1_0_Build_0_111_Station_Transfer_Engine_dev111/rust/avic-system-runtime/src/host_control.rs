@@ -3935,35 +3935,35 @@ fn reconcile_bacnet_priority_before_write(
         let digest = Sha256::digest(seed.as_bytes());
         let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         let relinquish_request_id = format!("bacnet-recovery-{digest_hex}");
-        let recovery_worker_result = match run_bacnet_point_write_command_once(
-            supervisor,
-            table,
-            deps,
-            &relinquish_request_id,
-            installation_id,
-            project_id,
-            station_id,
-            driver_instance_id,
-            principal_id,
-            point_id,
-            device_instance,
-            object_type,
-            object_instance,
-            85,
-            u64::from(u32::MAX),
-            u64::from(previous_priority),
-            serde_json::json!({"kind": "null", "value": null}),
-            timeout_ms,
-            false,
+        if !matches!(
+            run_bacnet_point_write_command_once(
+                supervisor,
+                table,
+                deps,
+                &relinquish_request_id,
+                installation_id,
+                project_id,
+                station_id,
+                driver_instance_id,
+                principal_id,
+                point_id,
+                device_instance,
+                object_type,
+                object_instance,
+                85,
+                u64::from(u32::MAX),
+                u64::from(previous_priority),
+                serde_json::json!({"kind": "null", "value": null}),
+                timeout_ms,
+                false,
+            ),
+            Ok((_, None))
         ) {
-            Ok((worker_result, None)) => worker_result,
-            _ => {
-                let _ = deps
-                    .runtime_client
-                    .mark_bacnet_priority_uncertain(release.token);
-                return Err("bacnet_priority_previous_relinquish_recovery_failed");
-            }
-        };
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(release.token);
+            return Err("bacnet_priority_previous_relinquish_recovery_failed");
+        }
         // Reconciliation proved the new slot is active and the old slot
         // still needs NULL. Keep the owner bound to the new active slot.
         if deps
