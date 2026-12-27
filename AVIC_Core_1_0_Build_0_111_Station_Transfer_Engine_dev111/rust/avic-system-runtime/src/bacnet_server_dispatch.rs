@@ -1912,7 +1912,10 @@ fn schedule_value_from_node(
             ScheduleValue::Signed(value)
         }
         BacnetCreatorNode::Value(Value::Real(value)) => ScheduleValue::Real(f64::from(*value)),
-        BacnetCreatorNode::Value(Value::Double(value)) => ScheduleValue::Real(*value),
+        // Niagara ScheduleSupport0.decodeTimeValueNumeric accepts REAL (tag 4),
+        // not DOUBLE (tag 5), even though its Creator type inference maps both
+        // tags to NumericSchedule. Preserve that two-stage contract.
+        BacnetCreatorNode::Value(Value::Double(_)) => return None,
         BacnetCreatorNode::Value(Value::Enumerated(value)) => ScheduleValue::Enumerated(*value),
         BacnetCreatorNode::Value(Value::CharacterString { encoding, bytes })
             if *encoding == 0 || *encoding == 5 =>
@@ -8189,21 +8192,26 @@ mod tests {
     }
 
     #[test]
-    fn schedule_creator_accepts_bacnet_double_as_niagara_numeric_schedule_value() {
+    fn niagara_schedule_numeric_type_inference_and_value_decode_match_bytecode() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
         use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
-        use avic_engineering_core::bacnet_server_schedule::{ScheduleValue, ScheduleValueType};
+        use avic_engineering_core::bacnet_server_schedule::{
+            niagara_schedule_value_type_from_application_tag, ScheduleValue, ScheduleValueType,
+        };
 
-        let node = BacnetCreatorNode::Value(Value::Double(12.5));
+        // BScheduleCreator maps application tag 5 to NumericSchedule, while
+        // ScheduleSupport0.decodeTimeValueNumeric accepts only REAL tag 4.
         assert_eq!(
-            schedule_value_from_node(&node, ScheduleValueType::Real),
-            Some(ScheduleValue::Real(12.5))
+            niagara_schedule_value_type_from_application_tag(5),
+            Some(ScheduleValueType::Real)
         );
+        let double = BacnetCreatorNode::Value(Value::Double(12.5));
+        assert_eq!(schedule_value_from_node(&double, ScheduleValueType::Real), None);
 
-        let non_finite = BacnetCreatorNode::Value(Value::Double(f64::INFINITY));
+        let real = BacnetCreatorNode::Value(Value::Real(12.5));
         assert_eq!(
-            schedule_value_from_node(&non_finite, ScheduleValueType::Real),
-            None
+            schedule_value_from_node(&real, ScheduleValueType::Real),
+            Some(ScheduleValue::Real(12.5))
         );
     }
 
