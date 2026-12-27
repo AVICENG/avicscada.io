@@ -145,9 +145,30 @@ impl Default for AsyncSerialNetworkConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AsyncSerialDeviceConfig {
+    pub device_address: u8,
     pub data_mode: DeviceDataMode,
+}
+
+impl Default for AsyncSerialDeviceConfig {
+    fn default() -> Self {
+        Self {
+            device_address: 1,
+            data_mode: DeviceDataMode::UseNetworkDataMode,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SerialSlaveDeviceConfig {
+    pub device_address: u8,
+}
+
+impl Default for SerialSlaveDeviceConfig {
+    fn default() -> Self {
+        Self { device_address: 1 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,9 +209,15 @@ impl Default for TcpSlaveNetworkConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TcpSlaveDeviceConfig {
     pub device_address: u8,
+}
+
+impl Default for TcpSlaveDeviceConfig {
+    fn default() -> Self {
+        Self { device_address: 1 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,7 +310,9 @@ mod tests {
                 current_connections: 0,
             }
         );
-        assert_eq!(TcpSlaveDeviceConfig::default().device_address, 0);
+        assert_eq!(TcpSlaveDeviceConfig::default().device_address, 1);
+        assert_eq!(SerialSlaveDeviceConfig::default().device_address, 1);
+        assert_eq!(AsyncSerialDeviceConfig::default().device_address, 1);
     }
 
     #[test]
