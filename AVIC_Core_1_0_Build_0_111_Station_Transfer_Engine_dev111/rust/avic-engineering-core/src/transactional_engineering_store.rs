@@ -1078,15 +1078,41 @@ impl TransactionalEngineeringStore {
                                 serde_json::json!({"value_type": value_type, "value": value})
                             })
                         });
+                    let present_value = wire_program.map(|wire| {
+                        let (value_type, value) = match &wire.present_value {
+                            crate::bacnet_server_schedule::ScheduleValue::Null => {
+                                ("null", serde_json::Value::Null)
+                            }
+                            crate::bacnet_server_schedule::ScheduleValue::Boolean(value) => {
+                                ("boolean", serde_json::json!(value))
+                            }
+                            crate::bacnet_server_schedule::ScheduleValue::Unsigned(value) => {
+                                ("unsigned", serde_json::json!(value))
+                            }
+                            crate::bacnet_server_schedule::ScheduleValue::Signed(value) => {
+                                ("signed", serde_json::json!(value))
+                            }
+                            crate::bacnet_server_schedule::ScheduleValue::Real(value) => {
+                                ("real", serde_json::json!(value))
+                            }
+                            crate::bacnet_server_schedule::ScheduleValue::Enumerated(value) => {
+                                ("enumerated", serde_json::json!(value))
+                            }
+                            crate::bacnet_server_schedule::ScheduleValue::String(value) => {
+                                ("string", serde_json::json!(value))
+                            }
+                        };
+                        serde_json::json!({"value_type": value_type, "value": value})
+                    });
                     let weekly_schedule = wire_program
                         .map(|wire| {
                             serde_json::json!({
                                 "value_type": "weekly_schedule",
                                 "value": wire.weekly_schedule,
-                                "present_value": wire.present_value,
                                 "effective_period": wire.effective_period,
                                 "priority_for_writing": wire.priority_for_writing,
-                                "calendar_reference": wire.calendar_reference
+                                "calendar_reference": wire.calendar_reference,
+                                "out_of_service": wire.out_of_service
                             })
                         })
                         .or_else(|| {
@@ -1248,7 +1274,7 @@ impl TransactionalEngineeringStore {
                         protocol_revision,
                         value_kind,
                         schedule_default,
-                        present_value: None,
+                        present_value,
                         weekly_schedule,
                         exception_count: program.map_or_else(
                             || wire_program.map_or(0, |wire| wire.exception_schedule.len() as u16),
