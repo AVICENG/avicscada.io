@@ -618,6 +618,117 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         (readback_value - 27.5).abs() < 0.001,
         "remote controller readback mismatch: {readback_value}"
     );
+    let commanded_slot = write
+        .payload
+        .get("priority_slot")
+        .expect("independent Priority_Array slot readback after write");
+    assert_eq!(
+        commanded_slot.get("value_type").and_then(Value::as_str),
+        Some("real")
+    );
+    assert_eq!(
+        commanded_slot.get("value").and_then(Value::as_f64),
+        Some(27.5)
+    );
+
+    // Release the same AO priority slot with BACnet NULL. This must be a
+    // second Station-reserved command, and the C Worker must independently
+    // read Priority_Array[16] back as NULL before reporting success.
+    let relinquish_command_id = "22222222-3333-4444-8555-666666666666";
+    let relinquish_frame = CommandDispatchFrame {
+        protocol_major: COMMAND_CHANNEL_MAJOR,
+        protocol_minor: COMMAND_CHANNEL_MINOR,
+        command_id: relinquish_command_id.to_owned(),
+        correlation_id: relinquish_command_id.to_owned(),
+        worker_id: worker_id.clone(),
+        driver_instance_id: "driver-bacnet-learn-pages".to_owned(),
+        station_id: "station-bacnet-learn-pages".to_owned(),
+        artifact_id: "artifact-bacnet-learn-pages".to_owned(),
+        lease_id: "lease-bacnet-learn-pages".to_owned(),
+        point_id: "plant.ao-1000".to_owned(),
+        generation: 1,
+        fencing_epoch: 1,
+        deadline_monotonic_ns: 15_000_000_000,
+        operation: ProtocolWrite::BacnetWriteProperty {
+            device_instance: DEVICE_INSTANCE as u32,
+            object_type: 1,
+            object_instance: 1000,
+            property_id: 85,
+            array_index: None,
+            priority: 16,
+            value: BacnetWriteValue::Null,
+        },
+    };
+    let relinquish_payload = json!({
+        "command_id": relinquish_command_id,
+        "reservation_sequence": 2,
+        "device_instance": DEVICE_INSTANCE,
+        "object_type": 1,
+        "object_instance": 1000,
+        "property_id": 85,
+        "array_index": u32::MAX,
+        "priority": 16,
+        "value": { "kind": "null", "value": null },
+        "timeout_ms": 10000
+    });
+    let relinquish_frame_bytes = supervisor
+        .request_authorized_bacnet_write(
+            &worker_id,
+            &relinquish_frame,
+            &write_binding,
+            2,
+            1,
+            relinquish_payload,
+            Duration::from_secs(12),
+        )
+        .expect("Station-reserved BACnet NULL relinquish must reach the C Worker");
+    let relinquish = IpcEnvelope::parse(&relinquish_frame_bytes)
+        .expect("parse supervised BACnet relinquish response");
+    assert_eq!(relinquish.kind, "write_result");
+    assert_eq!(
+        relinquish.payload.get("command_id").and_then(Value::as_str),
+        Some(relinquish_command_id)
+    );
+    assert_eq!(
+        relinquish
+            .payload
+            .get("reservation_sequence")
+            .and_then(Value::as_u64),
+        Some(2)
+    );
+    assert_eq!(
+        relinquish.payload.get("acknowledged").and_then(Value::as_bool),
+        Some(true)
+    );
+    let relinquished_slot = relinquish
+        .payload
+        .get("priority_slot")
+        .expect("independent Priority_Array[16] readback after relinquish");
+    assert_eq!(
+        relinquished_slot.get("value_type").and_then(Value::as_str),
+        Some("null")
+    );
+    assert!(
+        relinquished_slot.get("value").is_some_and(Value::is_null),
+        "BACnet NULL must clear the exact commanded priority slot"
+    );
+    let relinquished_present_value = relinquish
+        .payload
+        .get("readback")
+        .expect("independent Present_Value readback after relinquish");
+    assert_eq!(
+        relinquished_present_value
+            .get("value_type")
+            .and_then(Value::as_str),
+        Some("real")
+    );
+    assert!(
+        relinquished_present_value
+            .get("value")
+            .and_then(Value::as_f64)
+            .is_some(),
+        "Present_Value must remain independently readable after relinquish"
+    );
 
     let unpaged_response = json!({
         "contract": HOST_CONTROL_CONTRACT,
