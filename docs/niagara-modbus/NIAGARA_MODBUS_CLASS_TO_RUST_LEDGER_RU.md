@@ -277,3 +277,12 @@
 | Serial/TCP slave Unit ID routing | `serial_server_runtime.rs`, `serial_server_stream.rs`, `tcp_server_sessions.rs` | `1d50cfb2`, `2ea9d084`, `440bc18d` | Общий Station-gated dispatcher теперь может выбирать отдельный slave device по Unit ID для RTU/ASCII и TCP. |
 
 **Ограничение этапа:** эти изменения пока не прошли сборку и тесты — по принятому порядку проверки будут после завершения крупного переноса. Реальные системные сокеты и физический serial handle остаются обязанностью Rust Station host adapter; сам Modbus crate владеет framing, сессиями, маршрутизацией и протокольной логикой.
+
+
+## Продолжение переноса TCP client sessions и файловых функций (2026-12-27)
+
+- `tcp_client_sessions.rs`: при повторном использовании ещё ожидаемого Transaction ID сессия теперь закрывается fail-closed и возвращает `TransactionIdCollision`; ответ не может быть ошибочно сопоставлен с другой командой после переполнения счётчика.
+- `server_dispatch.rs`: уточнены нормативные пределы FC23 (Read 1..125, Write 1..121 регистров), FC20 (byte count до 245, длина одного чтения 1..125 регистров, общий ответ до 250 байт) и FC21 (byte count 9..245, запись 1..122 регистров на subrequest). Неверные длины/количества отклоняются до доступа к памяти или Station admission.
+- FC21 уже направляет составную запись через `admit_file_record_writes`; если Station File Object Manager не подключён, команда остаётся fail-closed.
+- Реальные TCP sockets и COM handles по-прежнему принадлежат Station host; crate предоставляет session/framing/dispatch, но физический I/O и end-to-end связь ещё требуют интеграции.
+- Сборка и тесты не запускались: они отложены до окончания крупного переноса.
