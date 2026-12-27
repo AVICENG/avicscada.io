@@ -68,12 +68,18 @@ pub struct SerialPortConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpClientNetworkConfig {
     pub socket_option_timeout_ms: u64,
+    pub max_fails_until_device_down: u32,
+    pub use_preset_multiple_register: bool,
+    pub use_force_multiple_coil: bool,
 }
 
 impl Default for TcpClientNetworkConfig {
     fn default() -> Self {
         Self {
             socket_option_timeout_ms: 60_000,
+            max_fails_until_device_down: 2,
+            use_preset_multiple_register: false,
+            use_force_multiple_coil: false,
         }
     }
 }
