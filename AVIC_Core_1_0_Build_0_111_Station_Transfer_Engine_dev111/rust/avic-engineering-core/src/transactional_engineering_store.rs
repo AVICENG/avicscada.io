@@ -4381,12 +4381,14 @@ mod tests {
                     tuning_policy_name: Some("SlowPoll".into()),
                     asn_type: Some(4),
                     facets: Some(serde_json::json!({"units":"degC","precision":1})),
-                    device_facets: Some(serde_json::json!([{"property_id":117,"value":"degreesCelsius"}])),
+                    device_facets: Some(
+                        serde_json::json!([{"property_id":117,"value":"degreesCelsius"}]),
+                    ),
                     conversion: None,
                     description: Some("Supply air temperature".into()),
                     niagara_type: Some("BNumericPoint".into()),
                     property_name: Some("Present_Value".into()),
-                }),
+            }),
             }],
         }
     }
@@ -4440,7 +4442,7 @@ mod tests {
             description: None,
             niagara_type: None,
             property_name: None,
-                };
+        };
         let mut candidate = PhysicalPointCandidate {
             id: "bacnet.ai.7".into(),
             name: "Supply Air Temperature".into(),
@@ -4602,7 +4604,9 @@ mod tests {
                 tuning_policy_name: Some("SlowPoll".into()),
                 asn_type: Some(4),
                 facets: Some(serde_json::json!({"units":"degC","precision":1})),
-                device_facets: Some(serde_json::json!([{"property_id":117,"value":"degreesCelsius"}])),
+                device_facets: Some(
+                    serde_json::json!([{"property_id":117,"value":"degreesCelsius"}])
+                ),
                 conversion: None,
                 description: Some("Supply air temperature".into()),
                 niagara_type: Some("BNumericPoint".into()),
