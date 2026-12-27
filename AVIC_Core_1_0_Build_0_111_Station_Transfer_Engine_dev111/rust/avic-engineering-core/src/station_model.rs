@@ -2239,6 +2239,7 @@ mod tests {
                     conversion: None,
                     description: None,
                     niagara_type: None,
+                property_name: None,
                 }),
                     },
                     Point {
@@ -2897,6 +2898,7 @@ mod tests {
                     conversion: None,
                     description: None,
                     niagara_type: None,
+                property_name: None,
                 });
         assert_eq!(
             validate_station_document(&virtual_document),
