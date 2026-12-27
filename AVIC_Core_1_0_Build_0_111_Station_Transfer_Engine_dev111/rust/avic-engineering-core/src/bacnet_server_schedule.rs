@@ -891,6 +891,16 @@ mod tests {
         }
     }
     #[test]
+    fn niagara_schedule_null_and_enumerated_values_preserve_wire_types() {
+        assert!(ScheduleValue::Null.matches(ScheduleValueType::Boolean));
+        assert!(ScheduleValue::Null.matches(ScheduleValueType::Real));
+        assert!(ScheduleValue::Unsigned(3).matches(ScheduleValueType::Enumerated));
+        assert!(ScheduleValue::Signed(-2).matches(ScheduleValueType::Enumerated));
+        assert!(ScheduleValue::Enumerated(4).matches(ScheduleValueType::Enumerated));
+        assert!(!ScheduleValue::String("x".into()).matches(ScheduleValueType::Enumerated));
+    }
+
+    #[test]
     fn bacnet_time_preserves_hundredths_and_refuses_lossy_minute_projection() {
         let time = BacnetScheduleTime {
             hour: 6,
