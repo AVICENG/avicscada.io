@@ -36,6 +36,73 @@ impl From<WireError> for ExceptionStatusError {
     fn from(value: WireError) -> Self { Self::Wire(value) }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExceptionStatusRuntime {
+    pub enabled: bool,
+    pub bytes_returned: u8,
+    pub value: Option<ExceptionStatusValue>,
+    pub status: crate::comm_status::NiagaraCommStatus,
+    pub last_success_ms: Option<u64>,
+    pub fault_cause: Option<String>,
+}
+
+impl Default for ExceptionStatusRuntime {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bytes_returned: 1,
+            value: None,
+            status: crate::comm_status::NiagaraCommStatus::from_error_code(-2),
+            last_success_ms: None,
+            fault_cause: None,
+        }
+    }
+}
+
+impl ExceptionStatusRuntime {
+    pub fn request(&self, unit_id: u8) -> Result<ExceptionStatusRequest, ExceptionStatusError> {
+        if !self.enabled { return Err(ExceptionStatusError::InvalidBytesReturned(0)); }
+        ExceptionStatusRequest::new(unit_id, self.bytes_returned)
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.status = crate::comm_status::NiagaraCommStatus::from_error_code(-8);
+        } else if self.value.is_none() {
+            self.status = crate::comm_status::NiagaraCommStatus::from_error_code(-2);
+        }
+    }
+
+    pub fn apply_response(&mut self, response: &DecodedResponse, now_ms: u64) {
+        match response {
+            DecodedResponse::ExceptionStatus { data, bytes_returned } => {
+                self.value = Some(ExceptionStatusValue { data: *data, bytes_returned: *bytes_returned });
+                self.status = crate::comm_status::NiagaraCommStatus::from_error_code(0);
+                self.last_success_ms = Some(now_ms);
+                self.fault_cause = None;
+            }
+            DecodedResponse::Exception { exception_code, .. } => {
+                self.status = crate::comm_status::NiagaraCommStatus::from_error_code(i32::from(*exception_code));
+                self.fault_cause = Some(format!("Modbus exception {}", exception_code));
+            }
+            _ => {
+                self.status = crate::comm_status::NiagaraCommStatus::from_error_code(-4);
+                self.fault_cause = Some("Unexpected Modbus response type".to_owned());
+            }
+        }
+    }
+
+    pub fn fail_wire_error(&mut self, error: &WireError) {
+        self.status = crate::comm_status::NiagaraCommStatus::from_wire_error(error);
+        self.fault_cause = Some(format!("{error:?}"));
+    }
+
+    pub fn status_bits(&self) -> [bool; 16] {
+        self.value.map_or([false; 16], ExceptionStatusValue::status_bits)
+    }
+}
+
 impl ExceptionStatusRequest {
     pub fn new(unit_id: u8, bytes_returned: u8) -> Result<Self, ExceptionStatusError> {
         if !(1..=2).contains(&bytes_returned) {
