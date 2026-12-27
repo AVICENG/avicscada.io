@@ -1056,21 +1056,21 @@ impl TransactionalEngineeringStore {
                                     crate::bacnet_server_schedule::ScheduleValue::Null => {
                                         ("null", serde_json::Value::Null)
                                     }
-                                    crate::bacnet_server_schedule::ScheduleValue::Boolean(value) => {
-                                        ("boolean", serde_json::json!(value))
-                                    }
-                                    crate::bacnet_server_schedule::ScheduleValue::Unsigned(value) => {
-                                        ("unsigned", serde_json::json!(value))
-                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::Boolean(
+                                        value,
+                                    ) => ("boolean", serde_json::json!(value)),
+                                    crate::bacnet_server_schedule::ScheduleValue::Unsigned(
+                                        value,
+                                    ) => ("unsigned", serde_json::json!(value)),
                                     crate::bacnet_server_schedule::ScheduleValue::Signed(value) => {
                                         ("signed", serde_json::json!(value))
                                     }
                                     crate::bacnet_server_schedule::ScheduleValue::Real(value) => {
                                         ("real", serde_json::json!(value))
                                     }
-                                    crate::bacnet_server_schedule::ScheduleValue::Enumerated(value) => {
-                                        ("enumerated", serde_json::json!(value))
-                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::Enumerated(
+                                        value,
+                                    ) => ("enumerated", serde_json::json!(value)),
                                     crate::bacnet_server_schedule::ScheduleValue::String(value) => {
                                         ("string", serde_json::json!(value))
                                     }
