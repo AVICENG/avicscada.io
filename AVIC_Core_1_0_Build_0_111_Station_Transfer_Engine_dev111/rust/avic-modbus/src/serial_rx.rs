@@ -16,6 +16,45 @@ enum ReceiveState {
     ReadingData,
 }
 
+/// Exact property defaults from BModbusAsyncNetwork's static initializer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsyncSerialNetworkConfig {
+    pub inter_message_delay_ms: u64,
+    pub max_rx_inter_character_delay_ms: u64,
+    pub min_rx_frame_end_ms: u64,
+    pub rx_priority: bool,
+    pub data_mode: SerialDataMode,
+    pub sniffer_mode: bool,
+    pub rtu_sniffer_buffer_size: usize,
+}
+
+impl Default for AsyncSerialNetworkConfig {
+    fn default() -> Self {
+        Self {
+            inter_message_delay_ms: 0,
+            max_rx_inter_character_delay_ms: 50,
+            min_rx_frame_end_ms: 20,
+            rx_priority: false,
+            data_mode: SerialDataMode::Rtu,
+            sniffer_mode: false,
+            rtu_sniffer_buffer_size: 8,
+        }
+    }
+}
+
+impl AsyncSerialNetworkConfig {
+    pub fn receiver_config(&self, frame_start: u8) -> SerialRxConfig {
+        SerialRxConfig {
+            mode: self.data_mode,
+            frame_start,
+            sniffer_mode: self.sniffer_mode,
+            sniffer_buffer_size: self.rtu_sniffer_buffer_size,
+            max_inter_character_delay_ms: self.max_rx_inter_character_delay_ms,
+            min_frame_end_ms: self.min_rx_frame_end_ms,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialRxConfig {
     pub mode: SerialDataMode,
@@ -201,6 +240,33 @@ impl SerialRx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn async_network_defaults_match_niagara_static_initializer() {
+        let config = AsyncSerialNetworkConfig::default();
+        assert_eq!(config.inter_message_delay_ms, 0);
+        assert_eq!(config.max_rx_inter_character_delay_ms, 50);
+        assert_eq!(config.min_rx_frame_end_ms, 20);
+        assert!(!config.rx_priority);
+        assert_eq!(config.data_mode, SerialDataMode::Rtu);
+        assert!(!config.sniffer_mode);
+        assert_eq!(config.rtu_sniffer_buffer_size, 8);
+    }
+
+    #[test]
+    fn async_network_settings_project_to_receive_engine() {
+        let config = AsyncSerialNetworkConfig {
+            data_mode: SerialDataMode::Ascii,
+            sniffer_mode: true,
+            rtu_sniffer_buffer_size: 16,
+            ..AsyncSerialNetworkConfig::default()
+        };
+        let rx = config.receiver_config(b':');
+        assert_eq!(rx.mode, SerialDataMode::Ascii);
+        assert!(rx.sniffer_mode);
+        assert_eq!(rx.sniffer_buffer_size, 16);
+        assert_eq!(rx.frame_start, b':');
+    }
 
     #[test]
     fn rtu_waits_for_frame_start_and_expected_response_length() {
