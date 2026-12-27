@@ -411,7 +411,7 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(ip.sends == 5u && mstp.sends == 2u);
 }
 
-static void test_router_available_does_not_learn_unknown_route(void)
+static void test_router_available_learns_unknown_route_and_flushes_pending(void)
 {
     avic_bacnet_network_layer layer;
     capture_t port;
@@ -444,8 +444,7 @@ static void test_router_available_does_not_learn_unknown_route(void)
     assert(layer.discovery_count == 1u);
     assert(port.sends == 1u);
 
-    /* Router-Available is congestion control, not a route advertisement.
-     * Without a previously learned next hop it cannot resolve the DNET. */
+    /* Niagara creates the route from an unsolicited Router-Available DNET. */
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
         MESSAGE_PRIORITY_NORMAL);
@@ -457,10 +456,86 @@ static void test_router_available_does_not_learn_unknown_route(void)
         &layer, 100u, &router_source, packet,
         (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
 
-    assert(layer.route_count == 0u);
-    assert(layer.discovery_count == 1u);
+    assert(layer.route_count == 1u);
+    assert(layer.routes[0].destination_network == 300u);
+    assert(layer.routes[0].egress_network == 100u);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
+    assert(layer.discovery_count == 0u);
+    assert(layer.pending_count == 0u);
+    assert(port.sends == 2u); /* discovery + queued application NPDU */
+    assert(port.destination.mac_len == 1u);
+    assert(port.destination.mac[0] == router_source.mac[0]);
+}
+
+static void test_router_busy_learns_unknown_route_and_waits_for_available(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t port;
+    BACNET_ADDRESS destination, router_source;
+    BACNET_NPDU_DATA send_data, network_data;
+    uint8_t packet[16];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int header_length;
+
+    memset(&port, 0, sizeof(port));
+    memset(&destination, 0, sizeof(destination));
+    memset(&router_source, 0, sizeof(router_source));
+    memset(&send_data, 0, sizeof(send_data));
+    router_source.mac_len = 1u;
+    router_source.mac[0] = 0x0bu;
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 0x22u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &port) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
+    assert(layer.pending_count == 1u && port.sends == 1u);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x2cu;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router_source, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+
+    assert(layer.route_count == 1u);
+    assert(layer.routes[0].destination_network == 300u);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
+    assert(layer.routes[0].busy_until_ms == 31000u);
+    assert(layer.discovery_count == 0u);
     assert(layer.pending_count == 1u);
-    assert(port.sends == 1u); /* No fabricated next-hop or premature replay. */
+    assert(port.sends == 1u);
+
+    /* Known-busy next hop holds new application traffic without rediscovery. */
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
+    assert(layer.pending_count == 2u);
+    assert(port.sends == 1u);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x2cu;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router_source, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
+    assert(layer.pending_count == 0u);
+    assert(port.sends == 3u); /* discovery + both queued application NPDUs */
+    assert(port.destination.mac_len == 1u);
+    assert(port.destination.mac[0] == router_source.mac[0]);
 }
 
 static void test_pending_npdu_retries_router_discovery_then_expires(void)
@@ -741,24 +816,40 @@ static void test_router_available_list_capacity_failure_is_atomic(void)
     assert(layer.route_count ==
         AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES - 1u);
 
+    /* Establish a Busy status on an existing route. */
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x03u;
+    packet[header_length + 1u] = 0xe8u; /* DNET 1000 */
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
+
+    /* The first DNET would be recovered and the second learned, but the
+     * third exceeds capacity. The entire multi-DNET message must roll back. */
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
         MESSAGE_PRIORITY_NORMAL);
     header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
     assert(header_length > 0);
-    packet[header_length] = 0x13u;
-    packet[header_length + 1u] = 0x88u; /* DNET 5000 fits remaining slot */
+    packet[header_length] = 0x03u;
+    packet[header_length + 1u] = 0xe8u; /* Existing DNET 1000 */
     packet[header_length + 2u] = 0x13u;
-    packet[header_length + 3u] = 0x89u; /* DNET 5001 exceeds route capacity */
+    packet[header_length + 3u] = 0x88u; /* DNET 5000 fills final slot */
+    packet[header_length + 4u] = 0x13u;
+    packet[header_length + 5u] = 0x89u; /* DNET 5001 exceeds capacity */
 
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, packet,
-        (uint16_t)(header_length + 4u)) == AVIC_BACNET_NETWORK_OK);
+        (uint16_t)(header_length + 6u)) == AVIC_BACNET_NETWORK_CAPACITY);
 
-    /* Router-Available cannot allocate routes, even when route-table
-     * capacity is nearly exhausted; unknown DNETs remain unlearned. */
     assert(layer.route_count ==
         AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES - 1u);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
     for (size_t i = 0u; i < layer.route_count; ++i) {
         assert(layer.routes[i].destination_network != 5000u);
         assert(layer.routes[i].destination_network != 5001u);
@@ -3142,7 +3233,8 @@ int main(void)
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
     test_unknown_remote_network_requests_router_with_rate_limit();
-    test_router_available_does_not_learn_unknown_route();
+    test_router_available_learns_unknown_route_and_flushes_pending();
+    test_router_busy_learns_unknown_route_and_waits_for_available();
     test_router_busy_available_reject_and_busy_timeout();
     test_router_busy_available_propagates_to_peer_ports();
     test_i_could_be_router_marks_not_connected_until_i_am();
