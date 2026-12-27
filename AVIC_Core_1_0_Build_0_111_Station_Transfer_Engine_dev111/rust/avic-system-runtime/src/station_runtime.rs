@@ -1344,6 +1344,13 @@ impl StationRuntime {
         }
         let (mut store, recovered) = PointPublicationJournalStore::open(&path, &self.station_id)
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        let mut recovered_point_snapshots = BTreeMap::new();
+        for payload in &recovered {
+            let point: PointValue = serde_json::from_value(payload.point.clone())
+                .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+            recovered_point_snapshots.insert(payload.point_id.clone(), point);
+        }
+        self.points.extend(recovered_point_snapshots);
         let recovered_last = store.last_event_id();
         let mut events = VecDeque::new();
         for payload in recovered
@@ -1411,6 +1418,13 @@ impl StationRuntime {
         let (publication_store, recovered_publications) =
             PointPublicationJournalStore::open(&publication_path, &self.station_id)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        let mut recovered_point_snapshots = BTreeMap::new();
+        for payload in &recovered_publications {
+            let point: PointValue = serde_json::from_value(payload.point.clone())
+                .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+            recovered_point_snapshots.insert(payload.point_id.clone(), point);
+        }
+        self.points.extend(recovered_point_snapshots);
         let priority_path = ledger_path.with_extension("bacnet-priority.wal");
         let (priority_store, recovered_priority) =
             BacnetPriorityJournalStore::open(&priority_path, &self.station_id)
