@@ -6,6 +6,7 @@ use crate::station_bridge::{StationCommandAdmission, StationModbusBridge};
 use crate::server::ServerDeviceMemory;
 use crate::tcp_server_runtime::{dispatch_tcp_server_chunk, dispatch_tcp_server_chunk_for_units, TcpServerFrameDecoder, TcpServerFrameError};
 use crate::server_units::ServerUnitRegistry;
+use crate::tcp_server_runtime::{TcpServerRuntime, TcpServerRuntimeError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpSessionError {
@@ -13,6 +14,10 @@ pub enum TcpSessionError {
     DuplicateConnection(u64),
     ConnectionLimit { maximum: u16 },
     Frame(TcpServerFrameError),
+    Runtime(TcpServerRuntimeError),
+}
+impl From<TcpServerRuntimeError> for TcpSessionError {
+    fn from(value: TcpServerRuntimeError) -> Self { Self::Runtime(value) }
 }
 impl From<TcpServerFrameError> for TcpSessionError {
     fn from(value: TcpServerFrameError) -> Self { Self::Frame(value) }
@@ -53,10 +58,32 @@ impl TcpServerSessionManager {
         });
         Ok(())
     }
+    /// Keep the Niagara network's currentConnections counter synchronized
+    /// with the per-socket session table after the listener has opened.
+    pub fn accept_with_runtime(
+        &mut self, runtime: &mut TcpServerRuntime, connection_id: u64,
+        peer: impl Into<String>, now_ms: u64,
+    ) -> Result<(), TcpSessionError> {
+        runtime.accept_connection()?;
+        if let Err(error) = self.accept(connection_id, peer, now_ms) {
+            runtime.close_connection();
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn close(&mut self, connection_id: u64) -> Result<String, TcpSessionError> {
         self.sessions.remove(&connection_id).map(|session| session.peer)
             .ok_or(TcpSessionError::UnknownConnection(connection_id))
     }
+    pub fn close_with_runtime(
+        &mut self, runtime: &mut TcpServerRuntime, connection_id: u64,
+    ) -> Result<String, TcpSessionError> {
+        let peer = self.close(connection_id)?;
+        runtime.close_connection();
+        Ok(peer)
+    }
+
     /// Feed one accepted socket's arbitrary read chunk through its own decoder
     /// and the shared Station authorization/dispatch path.
     pub fn receive(
@@ -92,6 +119,14 @@ impl TcpServerSessionManager {
         for id in &expired { self.sessions.remove(id); }
         expired
     }
+    pub fn expire_idle_with_runtime(
+        &mut self, runtime: &mut TcpServerRuntime, now_ms: u64, timeout_ms: u64,
+    ) -> Vec<u64> {
+        let expired = self.expire_idle(now_ms, timeout_ms);
+        for _ in &expired { runtime.close_connection(); }
+        expired
+    }
+
     pub fn shutdown(&mut self) -> Vec<u64> {
         let ids = self.sessions.keys().copied().collect();
         self.sessions.clear();
