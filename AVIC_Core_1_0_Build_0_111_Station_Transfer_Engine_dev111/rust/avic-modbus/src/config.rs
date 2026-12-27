@@ -82,6 +82,14 @@ impl Default for PollFrequency {
 }
 
 /// Defaults recovered from BModbusClientDevice's property initializer.
+pub fn effective_client_data_order(
+    device: ModbusClientConfig,
+    network: crate::profiles::ModbusDataOrderConfig,
+    data_type: crate::point_data::NiagaraDataType,
+) -> DataByteOrder {
+    device.effective_data_order(network).for_data_type(data_type)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientDeviceConfig {
     pub device_address: u8,
