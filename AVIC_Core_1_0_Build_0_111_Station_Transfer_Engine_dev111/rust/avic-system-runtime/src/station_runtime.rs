@@ -1356,6 +1356,7 @@ impl StationRuntime {
         {
             let point: PointValue = serde_json::from_value(payload.point)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+            self.points.insert(payload.point_id.clone(), point.clone());
             events.push_back(PointPublicationEvent {
                 event_id: payload.event_id,
                 point_id: payload.point_id,
@@ -1373,6 +1374,7 @@ impl StationRuntime {
                 store
                     .append(&payload)
                     .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+                self.points.insert(event.point_id.clone(), event.point.clone());
                 last_event_id = event.event_id;
                 events.push_back(event);
             }
@@ -1434,6 +1436,7 @@ impl StationRuntime {
         {
             let point: PointValue = serde_json::from_value(payload.point)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+            self.points.insert(payload.point_id.clone(), point.clone());
             recovered_events.push_back(PointPublicationEvent {
                 event_id: payload.event_id,
                 point_id: payload.point_id,
@@ -3139,6 +3142,12 @@ impl StationRuntime {
         Ok(())
     }
 
+    /// Latest Station-owned point publication event ID. This is a cheap
+    /// in-memory watermark; consumers use it to avoid polling the WAL when idle.
+    pub fn point_publication_sequence(&self) -> u64 {
+        self.point_publication_sequence
+    }
+
     /// Read events after an exclusive cursor. Returns None when the cursor has
     /// fallen behind the bounded journal; callers must fail closed and reconcile.
     pub fn point_publications_since(
@@ -3195,7 +3204,7 @@ impl StationRuntime {
     /// through the authenticated Worker ingress and Station Runtime owner queue.
     #[cfg(test)]
     #[allow(dead_code)]
-    fn publish_point(
+    pub(crate) fn publish_point(
         &mut self,
         point_id: impl Into<String>,
         point: PointValue,
@@ -4261,6 +4270,13 @@ mod tests {
                     .collect::<Vec<_>>(),
                 vec![20, 21, 22]
             );
+            assert_eq!(
+                recovered.point_snapshot("zone.temperature").unwrap().value,
+                Value::from(22)
+            );
+            // Recovered values are visible for server projection, but the
+            // old process's monotonic freshness is never restored for commands.
+            assert_eq!(recovered.point_receive_monotonic_ns("zone.temperature"), None);
         }
         std::fs::remove_dir_all(directory).unwrap();
     }
