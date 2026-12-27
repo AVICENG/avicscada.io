@@ -16,6 +16,12 @@ pub struct ServerUnitDevice {
 }
 
 impl ServerUnitDevice {
+    pub fn read_station_point(
+        &self, station_point_id: u64,
+    ) -> Result<crate::server_points::ServerPointValue, crate::station_bridge::BridgeError> {
+        self.bridge.read_server_point_from_memory(&self.memory, station_point_id)
+    }
+
     pub fn publish_station_value(
         &mut self, station_point_id: u64, value: crate::server_points::ServerPointValue,
     ) -> Result<(), crate::station_bridge::BridgeError> {
