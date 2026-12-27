@@ -3341,7 +3341,7 @@ impl BacnetServerRuntimeDispatcher {
             authorize_create,
             // The dispatcher retains this resolver for its lifetime; move the shared store Arc into it.
             move |principal, request, decoded, object_id| {
-                if !matches!(request.object_type, 6 | 9 | 15) {
+                if !matches!(request.object_type, 6 | 9 | 15 | 17) {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
                         first_failed_element_number: 0,
@@ -3359,6 +3359,7 @@ impl BacnetServerRuntimeDispatcher {
                             6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
                             9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
                             15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                            17 => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
                             _ => BacnetObjectLifecycleError::UnsupportedCreator,
                         },
                         first_failed_element_number: u32::try_from(index + 1).unwrap_or(u32::MAX),
@@ -3368,12 +3369,14 @@ impl BacnetServerRuntimeDispatcher {
                     6 => format!("calendar_{}", object_id.instance),
                     9 => format!("EventEnrollment_{}", object_id.instance),
                     15 => format!("notificationClass_{}", object_id.instance),
+                    17 => format!("schedule_{}", object_id.instance),
                     _ => unreachable!("object type was checked above"),
                 };
                 let descriptor_error = match request.object_type {
                     6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
                     9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
                     15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                    17 => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
                     _ => BacnetObjectLifecycleError::UnsupportedCreator,
                 };
                 let mut object_name = default_name;
@@ -3564,6 +3567,7 @@ impl BacnetServerRuntimeDispatcher {
                             6 => format!("bacnet-calendar-{}", object_id.instance),
                             9 => format!("bacnet-event-enrollment-{}", object_id.instance),
                             15 => format!("bacnet-notification-class-{}", object_id.instance),
+                            17 => format!("bacnet-schedule-{}", object_id.instance),
                             _ => unreachable!("object type was checked above"),
                         },
                         generation: principal.expected_station_generation,
@@ -3621,6 +3625,14 @@ impl BacnetServerRuntimeDispatcher {
                             folder_id: None,
                             revision: 1,
                         },
+                    )),
+                    17 => Ok(BacnetStationObjectCreatePlan::Schedule(
+                        decode_niagara_schedule_creator(
+                            principal,
+                            object_id,
+                            decoded,
+                            server_device_instance,
+                        )?,
                     )),
                     _ => Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
