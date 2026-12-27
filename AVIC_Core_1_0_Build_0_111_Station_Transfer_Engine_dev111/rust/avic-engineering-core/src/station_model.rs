@@ -650,11 +650,14 @@ impl BacnetProxyExt {
             && self.niagara_type.as_ref().is_none_or(|name| {
                 !name.trim().is_empty()
                     && name.len() <= 64
-                    && name.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || b":._".contains(&byte)
-                    })
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b":._".contains(&byte))
             })
-            && self.description.as_ref().is_none_or(|value| value.len() <= 1024)
+            && self
+                .description
+                .as_ref()
+                .is_none_or(|value| value.len() <= 1024)
             && self.property_name.as_ref().is_none_or(|value| {
                 !value.trim().is_empty()
                     && value.len() <= 128
@@ -2251,7 +2254,7 @@ mod tests {
                             description: None,
                             niagara_type: None,
                             property_name: None,
-                }),
+                        }),
                     },
                     Point {
                         id: "point-virtual".into(),
@@ -2910,7 +2913,7 @@ mod tests {
             description: None,
             niagara_type: None,
             property_name: None,
-                });
+        });
         assert_eq!(
             validate_station_document(&virtual_document),
             Err(StationModelError::InvalidBacnetProxyExt(
