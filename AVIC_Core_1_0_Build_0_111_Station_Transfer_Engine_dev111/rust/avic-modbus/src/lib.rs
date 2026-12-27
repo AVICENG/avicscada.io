@@ -60,7 +60,7 @@ pub use point_data::{encode_string_record_bytes, decode_string_response, trim_st
 
 pub use server::{ServerDeviceMemory, ServerFileRecord, ServerMemoryError, ServerPersistedImage};
 
-pub use server_points::{index_server_points, ServerPointBinding, ServerPointError, ServerPointKind, ServerPointValue};
+pub use server_points::{index_server_points, validate_writable_server_point_collisions, ServerPointBinding, ServerPointError, ServerPointKind, ServerPointValue};
 
 pub use server_network::{release_removed_tree_addresses, ServerNetworkError, ServerNetworkPhase, ServerNetworkRuntime, ServerTreeNode};
 
