@@ -1,6 +1,6 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches, bacnetRuntimeReadbackErrorIsRetryable, bacnetRuntimeSnapshotCanReplace } from "./bacnet-runtime-readback.js";
-import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerObjectIdentity, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
+import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerObjectIdentity, bacnetPointManagerSampleValue, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
 const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), bacnetCommandLeases: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map(), runtimeRefreshTimer: null, runtimeRefreshInFlight: false, runtimeRefreshPending: false };
@@ -1184,14 +1184,9 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const body=document.createElement("tbody");
   const runtimeKey=entry.context.appId+"::"+entry.context.stationId;
   const runtime=state.runtimeByStation.get(runtimeKey);
-  const runtimeValue=point=>{
-    const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
-    if(sample && typeof sample==="object"
-        && Object.prototype.hasOwnProperty.call(sample,"value")) {
-      return sample.value;
-    }
-    return sample??null;
-  };
+  const runtimeValue=point=>bacnetPointManagerSampleValue(
+    runtime?.points?.find(item=>item.point_id===point.point_id)?.value
+  );
   if(points.length===0) {
     const row=document.createElement("tr"),cell=document.createElement("td");
     cell.colSpan=19;cell.textContent="Для этого BACnet Device в Station пока нет импортированных точек.";
