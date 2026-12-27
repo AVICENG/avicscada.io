@@ -58,7 +58,7 @@ pub use server_network::{release_removed_tree_addresses, ServerNetworkError, Ser
 
 pub use poll_group::{plan_poll_failure, plan_poll_group, plan_unsubscribed_proxy_reads, DevicePollWork, PollGroupAction, PollGroupError, PollGroupItem};
 
-pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
+pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
 pub use server_dispatch::{dispatch_server_request, ServerDispatchError, ServerDispatchResult};
