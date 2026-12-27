@@ -565,6 +565,10 @@ mod tests {
         assert_eq!(completed.requested_priority, 10);
         assert_eq!(completed.phase, TransitionPhase::Complete);
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(10));
+        assert_eq!(
+            ownership.last_write_value("ahu.supply"),
+            Some(write_value("real", json!(27.5)))
+        );
     }
 
     #[test]
@@ -582,6 +586,10 @@ mod tests {
         let complete = ownership.confirm_new_slot(started.token).unwrap();
         assert_eq!(complete.phase, TransitionPhase::Complete);
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
+        assert_eq!(
+            ownership.last_write_value("ahu.supply"),
+            Some(write_value("real", json!(21.0)))
+        );
         assert_eq!(
             ownership
                 .begin_write(
@@ -690,6 +698,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ownership.last_write_level("ahu.supply"), None);
+        assert_eq!(ownership.last_write_value("ahu.supply"), None);
     }
 
     #[test]
