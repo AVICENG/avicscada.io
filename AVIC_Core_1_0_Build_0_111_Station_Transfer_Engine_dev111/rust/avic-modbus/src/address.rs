@@ -57,6 +57,12 @@ pub struct FlexAddress {
     address: String,
 }
 
+impl Default for FlexAddress {
+    fn default() -> Self {
+        Self::new(AddressFormat::Hex, "0")
+    }
+}
+
 impl FlexAddress {
     pub fn new(format: AddressFormat, address: impl Into<String>) -> Self {
         Self {
@@ -156,6 +162,53 @@ impl FlexAddress {
         Ok(())
     }
 
+    /// Mirrors Niagara setAddressFromInt(): hexadecimal only for Hex format,
+    /// decimal text for Decimal and Modbus formats; no width padding is applied.
+    pub fn set_address_from_int(&mut self, value: i32) {
+        self.address = match self.format {
+            AddressFormat::Hex => format!("{value:x}"),
+            AddressFormat::Decimal | AddressFormat::Modbus => value.to_string(),
+        };
+    }
+
+    fn modbus_value(&self) -> Option<i32> {
+        if self.format != AddressFormat::Modbus {
+            return None;
+        }
+        self.numeric_value().ok()
+    }
+
+    /// Mirrors BFlexAddress.isModbusAnalogAddress().
+    pub fn is_modbus_analog_address(&self) -> bool {
+        matches!(self.modbus_value(), Some(value) if value > 30_000 && value < 50_000)
+    }
+
+    /// Mirrors BFlexAddress.isModbusDigitalAddress(). Note Niagara includes
+    /// the otherwise unclassified 2xxxx band in this broad digital predicate.
+    pub fn is_modbus_digital_address(&self) -> bool {
+        matches!(self.modbus_value(), Some(value) if (0..30_000).contains(&value))
+    }
+
+    /// Mirrors BFlexAddress.isModbusHoldingAddress().
+    pub fn is_modbus_holding_address(&self) -> bool {
+        matches!(self.modbus_value(), Some(value) if value > 40_000 && value < 50_000)
+    }
+
+    /// Mirrors BFlexAddress.isModbusInputAddress().
+    pub fn is_modbus_input_address(&self) -> bool {
+        matches!(self.modbus_value(), Some(value) if value > 30_000 && value < 40_000)
+    }
+
+    /// Mirrors BFlexAddress.isModbusCoilAddress().
+    pub fn is_modbus_coil_address(&self) -> bool {
+        matches!(self.modbus_value(), Some(value) if (0..10_000).contains(&value))
+    }
+
+    /// Mirrors BFlexAddress.isModbusStatusAddress().
+    pub fn is_modbus_status_address(&self) -> bool {
+        matches!(self.modbus_value(), Some(value) if value > 10_000 && value < 20_000)
+    }
+
     /// Mirrors getDataAddress(), including 1-based Modbus reference normalization.
     pub fn data_address(&self) -> Result<i32, AddressError> {
         let value = self.numeric_value()?;
@@ -239,6 +292,34 @@ mod tests {
         address.set_address_from_string("-1").unwrap();
         assert_eq!(address.address(), "000-1");
         assert!(!address.is_valid());
+    }
+
+    #[test]
+    fn broad_digital_predicate_includes_2x_but_specific_types_do_not() {
+        let address = FlexAddress::new(AddressFormat::Modbus, "25000");
+        assert!(address.is_modbus_digital_address());
+        assert!(!address.is_modbus_coil_address());
+        assert!(!address.is_modbus_status_address());
+        assert_eq!(address.classify(), AddressClass::Unclassified);
+    }
+
+    #[test]
+    fn modbus_family_predicates_match_niagara_boundaries() {
+        let coil = FlexAddress::new(AddressFormat::Modbus, "9999");
+        assert!(coil.is_modbus_coil_address());
+        assert!(coil.is_modbus_digital_address());
+
+        let status = FlexAddress::new(AddressFormat::Modbus, "10001");
+        assert!(status.is_modbus_status_address());
+        assert!(status.is_modbus_digital_address());
+
+        let input = FlexAddress::new(AddressFormat::Modbus, "30001");
+        assert!(input.is_modbus_analog_address());
+        assert!(input.is_modbus_input_address());
+
+        let holding = FlexAddress::new(AddressFormat::Modbus, "40001");
+        assert!(holding.is_modbus_analog_address());
+        assert!(holding.is_modbus_holding_address());
     }
 
     #[test]
