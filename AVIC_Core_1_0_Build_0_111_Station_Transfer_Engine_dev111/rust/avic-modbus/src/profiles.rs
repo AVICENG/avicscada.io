@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{RegisterRangeEntry, RegisterRangeTable};
+use crate::{DataByteOrder, DataType, RegisterRangeEntry, RegisterRangeTable};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModbusDataMode {
@@ -65,12 +65,38 @@ pub struct SerialPortConfig {
     pub properties: BTreeMap<String, String>,
 }
 
+/// BModbusNetwork's two independent multi-register byte-order properties.
+/// Niagara defaults both to order3210 (enum ordinal 1), despite the enum's
+/// own declared default being order1032.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModbusDataOrderConfig {
+    pub long_byte_order: DataByteOrder,
+    pub float_byte_order: DataByteOrder,
+}
+
+impl Default for ModbusDataOrderConfig {
+    fn default() -> Self {
+        Self { long_byte_order: DataByteOrder::Order3210, float_byte_order: DataByteOrder::Order3210 }
+    }
+}
+
+impl ModbusDataOrderConfig {
+    pub const fn for_data_type(self, data_type: DataType) -> DataByteOrder {
+        match data_type {
+            DataType::Long | DataType::UnsignedLong => self.long_byte_order,
+            DataType::Float => self.float_byte_order,
+            DataType::Integer | DataType::SignedInteger => DataByteOrder::Order1032,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpClientNetworkConfig {
     pub socket_option_timeout_ms: u64,
     pub max_fails_until_device_down: u32,
     pub use_preset_multiple_register: bool,
     pub use_force_multiple_coil: bool,
+    pub data_order: ModbusDataOrderConfig,
 }
 
 impl Default for TcpClientNetworkConfig {
@@ -80,6 +106,7 @@ impl Default for TcpClientNetworkConfig {
             max_fails_until_device_down: 2,
             use_preset_multiple_register: false,
             use_force_multiple_coil: false,
+            data_order: ModbusDataOrderConfig::default(),
         }
     }
 }
@@ -112,6 +139,7 @@ pub struct TcpGatewayConfig {
     pub ip_address: String,
     pub port: u16,
     pub socket_status: TcpSocketStatus,
+    pub data_order: ModbusDataOrderConfig,
 }
 
 impl Default for TcpGatewayConfig {
@@ -120,6 +148,7 @@ impl Default for TcpGatewayConfig {
             ip_address: "###.###.###.###".to_owned(),
             port: 502,
             socket_status: TcpSocketStatus::Closed,
+            data_order: ModbusDataOrderConfig::default(),
         }
     }
 }
@@ -134,6 +163,7 @@ pub struct AsyncSerialNetworkConfig {
     pub data_mode: ModbusDataMode,
     pub sniffer_mode: bool,
     pub rtu_sniffer_mode_buffer_size: u32,
+    pub data_order: ModbusDataOrderConfig,
 }
 
 impl Default for AsyncSerialNetworkConfig {
@@ -147,6 +177,7 @@ impl Default for AsyncSerialNetworkConfig {
             data_mode: ModbusDataMode::Rtu,
             sniffer_mode: false,
             rtu_sniffer_mode_buffer_size: 8,
+            data_order: ModbusDataOrderConfig::default(),
         }
     }
 }
@@ -183,6 +214,7 @@ pub struct SerialSlaveNetworkConfig {
     pub serial_port_config: SerialPortConfig,
     pub data_mode: ModbusDataMode,
     pub sniffer_mode: bool,
+    pub data_order: ModbusDataOrderConfig,
 }
 
 impl Default for SerialSlaveNetworkConfig {
@@ -192,6 +224,7 @@ impl Default for SerialSlaveNetworkConfig {
             serial_port_config: SerialPortConfig::default(),
             data_mode: ModbusDataMode::Rtu,
             sniffer_mode: false,
+            data_order: ModbusDataOrderConfig::default(),
         }
     }
 }
@@ -202,6 +235,7 @@ pub struct TcpSlaveNetworkConfig {
     pub socket_timeout_ms: u32,
     pub maximum_connections: u16,
     pub current_connections: u16,
+    pub data_order: ModbusDataOrderConfig,
 }
 
 impl Default for TcpSlaveNetworkConfig {
@@ -211,6 +245,7 @@ impl Default for TcpSlaveNetworkConfig {
             socket_timeout_ms: 30_000,
             maximum_connections: 5,
             current_connections: 0,
+            data_order: ModbusDataOrderConfig::default(),
         }
     }
 }
