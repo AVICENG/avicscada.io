@@ -156,6 +156,8 @@ pub fn infer_niagara_schedule_value_type(
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ScheduleValue {
+    /// BACnet NULL TimeValue accepted by Niagara's typed Schedule decoders.
+    Null,
     Boolean(bool),
     Unsigned(u32),
     Signed(i32),
@@ -167,6 +169,7 @@ pub enum ScheduleValue {
 impl PartialEq for ScheduleValue {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Null, Self::Null) => true,
             (Self::Boolean(a), Self::Boolean(b)) => a == b,
             (Self::Unsigned(a), Self::Unsigned(b)) => a == b,
             (Self::Signed(a), Self::Signed(b)) => a == b,
@@ -182,10 +185,13 @@ impl Eq for ScheduleValue {}
 impl ScheduleValue {
     pub fn matches(&self, expected: ScheduleValueType) -> bool {
         match (self, expected) {
+            (Self::Null, _) => true,
             (Self::Boolean(_), ScheduleValueType::Boolean)
             | (Self::Unsigned(_), ScheduleValueType::Unsigned)
             | (Self::Signed(_), ScheduleValueType::Signed)
             | (Self::Real(_), ScheduleValueType::Real)
+            | (Self::Unsigned(_), ScheduleValueType::Enumerated)
+            | (Self::Signed(_), ScheduleValueType::Enumerated)
             | (Self::Enumerated(_), ScheduleValueType::Enumerated)
             | (Self::String(_), ScheduleValueType::String) => self.valid(),
             _ => false,
