@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn signed_artifact_payload_preserves_bacnet_writable_point_contract() {
         use crate::station_model::{
-            BacnetProxyExt, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+            Point, PointAccess, PointDirection, PointOwner, PointValueType,
             QualitySemantics, ScalarType, UnitDimension,
         };
 

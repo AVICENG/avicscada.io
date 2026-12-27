@@ -5291,14 +5291,27 @@ mod tests {
         .unwrap();
 
         // The second argument is a lease duration, not a Station timestamp.
-        // Let the short lease expire, then require the replacement Worker to
-        // claim the requeued notification under its new authenticated binding.
-        std::thread::sleep(Duration::from_millis(60));
-        let retry = service
-            .client()
-            .claim_next_bacnet_cov_delivery(current_binding.clone(), 25, Duration::from_secs(2))
-            .unwrap()
-            .expect("the Station must requeue an expired lease for the replacement Worker");
+        // Wait for the Station owner to observe expiry and apply its bounded
+        // retry backoff. Polling avoids assuming Windows scheduler granularity.
+        let retry_deadline = Instant::now() + Duration::from_secs(1);
+        let retry = loop {
+            if let Some(retry) = service
+                .client()
+                .claim_next_bacnet_cov_delivery(
+                    current_binding.clone(),
+                    25,
+                    Duration::from_secs(2),
+                )
+                .unwrap()
+            {
+                break retry;
+            }
+            assert!(
+                Instant::now() < retry_deadline,
+                "the Station must requeue an expired lease for the replacement Worker"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
         assert_eq!(retry.attempt, 2);
         assert_eq!(retry.candidate.source_revision, 1);
 
