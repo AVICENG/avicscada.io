@@ -96,7 +96,8 @@ static int json_schedule_primitive(
         if (integer < 0 || (uint64_t)integer > UINT32_MAX) return 0;
         primitive->tag = BACNET_APPLICATION_TAG_ENUMERATED;
         primitive->type.Enumerated = (uint32_t)integer;
-    } else if (strcmp(kind, "character_string") == 0 && json_is_string(payload)) {
+    } else if ((strcmp(kind, "character_string") == 0 ||
+            strcmp(kind, "string") == 0) && json_is_string(payload)) {
         const char *text = json_string_value(payload);
         size_t text_length = json_string_length(payload);
         if (text_length > 4096u || memchr(text, '\0', text_length) != NULL ||
@@ -452,7 +453,8 @@ static int server_encode_read_value_inner(
         if (!json_schedule_date(start, &app->type.Date_Range.startdate) ||
             !json_schedule_date(end, &app->type.Date_Range.enddate)) return -1;
         app->tag = BACNET_APPLICATION_TAG_DATERANGE;
-    } else if (strcmp(kind, "schedule_time_value") == 0 && json_is_object(payload)) {
+    } else if ((strcmp(kind, "schedule_time_value") == 0 ||
+            strcmp(kind, "schedule_wire_time_value") == 0) && json_is_object(payload)) {
         BACNET_TIME_VALUE time_value = { 0 };
         int encoded_length;
         if (!json_schedule_time_value(payload, &time_value)) return -1;
