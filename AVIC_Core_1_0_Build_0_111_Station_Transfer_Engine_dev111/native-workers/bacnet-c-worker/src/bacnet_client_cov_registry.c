@@ -16,10 +16,16 @@ typedef struct {
 
 static cov_client_subscription_t subscriptions[AVIC_BACNET_COV_CLIENT_CAPACITY];
 
+static int address_is_well_formed(const BACNET_ADDRESS *address)
+{
+    return address != NULL &&
+        address->len <= MAX_MAC_LEN &&
+        address->mac_len <= MAX_MAC_LEN;
+}
+
 static int same_address(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b)
 {
-    if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
-        a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
+    if (!address_is_well_formed(a) || !address_is_well_formed(b)) return 0;
     return a->net == b->net && a->len == b->len &&
         a->mac_len == b->mac_len &&
         memcmp(a->adr, b->adr, a->len) == 0 &&
@@ -89,7 +95,8 @@ int avic_bacnet_cov_client_apply(
 {
     cov_client_subscription_t *match = NULL;
     cov_client_subscription_t *free_slot = NULL;
-    if (!target || device_instance > (uint32_t)BACNET_MAX_INSTANCE - 1u ||
+    if (!address_is_well_formed(target) ||
+        device_instance > (uint32_t)BACNET_MAX_INSTANCE - 1u ||
         object_type >= 64u ||
         object_instance > (uint32_t)BACNET_MAX_INSTANCE ||
         (property_subscription != 0 && property_subscription != 1))
@@ -130,7 +137,7 @@ int avic_bacnet_cov_client_notification_matches(
     const BACNET_ADDRESS *source,
     const BACNET_COV_DATA *notification)
 {
-    if (!source || !notification ||
+    if (!address_is_well_formed(source) || !notification ||
         notification->initiatingDeviceIdentifier > (uint32_t)BACNET_MAX_INSTANCE - 1u ||
         (uint32_t)notification->monitoredObjectIdentifier.type >= 64u ||
         notification->monitoredObjectIdentifier.instance > (uint32_t)BACNET_MAX_INSTANCE ||
