@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 pub struct RegisterRangeEntry {
     pub enabled: bool,
     pub critical_data: bool,
-    pub starting_address_offset: u32,
-    pub size: u32,
+    pub starting_address_offset: i32,
+    pub size: i32,
 }
 
 impl Default for RegisterRangeEntry {
@@ -22,22 +22,19 @@ impl Default for RegisterRangeEntry {
 }
 
 impl RegisterRangeEntry {
-    pub fn contains_address(&self, address: u32) -> bool {
+    pub fn contains_address(&self, address: i32) -> bool {
         if !self.enabled || self.size == 0 {
             return false;
         }
-        let end_inclusive = self
-            .starting_address_offset
-            .wrapping_add(self.size)
-            .wrapping_sub(1);
+        let end_inclusive = self.starting_address_offset.wrapping_add(self.size).wrapping_sub(1);
         address >= self.starting_address_offset && address <= end_inclusive
     }
 
     /// Niagara maps the configured 1-based offset range to zero-based register
     /// image indexes: offset-1 through offset+size-2.
-    pub fn zero_based_addresses(&self) -> impl Iterator<Item = u32> + '_ {
-        let start = self.starting_address_offset.saturating_sub(1);
-        let end_exclusive = start.saturating_add(self.size);
+    pub fn zero_based_addresses(&self) -> impl Iterator<Item = i32> + '_ {
+        let start = self.starting_address_offset.wrapping_sub(1);
+        let end_exclusive = start.wrapping_add(self.size);
         start..end_exclusive
     }
 }
@@ -71,7 +68,7 @@ impl RegisterRangeTable {
 
     /// Mirrors BModbusRegisterRangeTable.getValidAddressArray(): unique,
     /// sorted, zero-based addresses from enabled ranges.
-    pub fn valid_address_array(&self) -> Vec<u32> {
+    pub fn valid_address_array(&self) -> Vec<i32> {
         let mut addresses = BTreeSet::new();
         for entry in self.enabled_entries() {
             addresses.extend(entry.zero_based_addresses());
