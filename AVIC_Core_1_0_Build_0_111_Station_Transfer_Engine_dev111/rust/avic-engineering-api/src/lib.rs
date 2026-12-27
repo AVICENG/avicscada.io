@@ -8337,6 +8337,12 @@ async fn runtime_points(
                 status_flags: point.status_flags,
                 schema_version: point.schema_version,
             }),
+            last_write_value: entry.last_write_value.map(|write| {
+                serde_json::json!({
+                    "kind": write.kind,
+                    "value": write.value,
+                })
+            }),
         })
         .collect();
     Ok(Json(RuntimePointSnapshotDto {
