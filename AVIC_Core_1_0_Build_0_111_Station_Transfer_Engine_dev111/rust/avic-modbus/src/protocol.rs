@@ -30,6 +30,26 @@ pub enum TransportMode {
     Tcp,
 }
 
+impl TransportMode {
+    /// Niagara ModbusMessage comType values: ASCII=0, RTU=1, TCP=2.
+    pub const fn niagara_com_type(self) -> i32 {
+        match self {
+            Self::Ascii => 0,
+            Self::Rtu => 1,
+            Self::Tcp => 2,
+        }
+    }
+
+    pub const fn from_niagara_com_type(value: i32) -> Option<Self> {
+        match value {
+            0 => Some(Self::Ascii),
+            1 => Some(Self::Rtu),
+            2 => Some(Self::Tcp),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireError {
     InvalidAsciiFrame,
@@ -191,6 +211,48 @@ pub fn verify_crc(frame: &[u8]) -> bool {
     frame[frame.len() - 2] == (crc >> 8) as u8 && frame[frame.len() - 1] == crc as u8
 }
 
+/// Mirrors ModbusInputStream.convertAscii2Rtu() byte-for-byte: discard the
+/// first input byte, then decode pairs as hex nibbles. Niagara's Character.digit
+/// result is masked with 0x0f, so an invalid digit becomes nibble 0x0f. This low-level
+/// compatibility function does not validate LRC or strip CRLF.
+pub fn convert_ascii_to_rtu_niagara(input: &[u8]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(input.len() / 2);
+    let mut index = usize::from(!input.is_empty());
+    while index < input.len() {
+        let high = niagara_hex_digit(input[index]);
+        let low = niagara_hex_digit(input.get(index + 1).copied().unwrap_or(0xff));
+        output.push((high << 4) | low);
+        index += 2;
+    }
+    output
+}
+
+/// Mirrors ModbusInputStream.readHexWord().
+pub fn read_hex_word_niagara(input: &[u8]) -> u16 {
+    let mut value = 0u16;
+    for index in 0..4 {
+        let byte = input.get(index).copied().unwrap_or(0xff);
+        value = (value << 4) | u16::from(niagara_hex_digit(byte));
+    }
+    value
+}
+
+/// Mirrors ModbusInputStream.readHexByte().
+pub fn read_hex_byte_niagara(input: &[u8]) -> u8 {
+    let high = input.first().copied().map(niagara_hex_digit).unwrap_or(0x0f);
+    let low = input.get(1).copied().map(niagara_hex_digit).unwrap_or(0x0f);
+    (high << 4) | low
+}
+
+fn niagara_hex_digit(byte: u8) -> u8 {
+    match byte {
+        b'0'..=b'9' => byte - b'0',
+        b'a'..=b'f' => byte - b'a' + 10,
+        b'A'..=b'F' => byte - b'A' + 10,
+        _ => 0x0f,
+    }
+}
+
 /// Converts a complete Modbus ASCII frame to its binary payload, checking LRC.
 /// The returned bytes exclude the leading colon, LRC, and CRLF.
 pub fn decode_ascii_frame(frame: &[u8]) -> Result<Vec<u8>, WireError> {
@@ -313,6 +375,29 @@ mod tests {
         assert_eq!(ids.next(2), 1);
         assert_eq!(ids.next(2), 2);
         assert_eq!(ids.next(2), 1);
+    }
+
+    #[test]
+    fn niagara_ascii_stream_conversion_preserves_its_invalid_digit_quirk() {
+        assert_eq!(
+            convert_ascii_to_rtu_niagara(b":01030000000AF2"),
+            [1, 3, 0, 0, 0, 10, 0xf2]
+        );
+        assert_eq!(
+            convert_ascii_to_rtu_niagara(b":01030000000AF2\\r\\n"),
+            [1, 3, 0, 0, 0, 10, 0xf2, 0xff]
+        );
+        assert_eq!(read_hex_word_niagara(b"ABCD"), 0xabcd);
+        assert_eq!(read_hex_byte_niagara(b"Z?"), 0xff);
+    }
+
+    #[test]
+    fn niagara_transport_mode_ordinals_are_stable() {
+        assert_eq!(TransportMode::Ascii.niagara_com_type(), 0);
+        assert_eq!(TransportMode::Rtu.niagara_com_type(), 1);
+        assert_eq!(TransportMode::Tcp.niagara_com_type(), 2);
+        assert_eq!(TransportMode::from_niagara_com_type(2), Some(TransportMode::Tcp));
+        assert_eq!(TransportMode::from_niagara_com_type(3), None);
     }
 
     #[test]
