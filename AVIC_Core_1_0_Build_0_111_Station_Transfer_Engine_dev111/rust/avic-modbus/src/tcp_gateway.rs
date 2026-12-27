@@ -63,6 +63,20 @@ impl TcpGatewayRuntime {
         self.config.socket_status = TcpSocketStatus::Closed;
     }
 
+    /// Niagara changed(ipAddress/port) restarts the shared gateway socket.
+    /// The host observes the returned flag and performs a fresh connect.
+    pub fn update_endpoint(&mut self, ip_address: impl Into<String>, port: u16) -> bool {
+        let ip_address = ip_address.into();
+        if self.config.ip_address == ip_address && self.config.port == port { return false; }
+        self.session.disconnected();
+        self.config.ip_address = ip_address.clone();
+        self.config.port = port;
+        self.config.socket_status = TcpSocketStatus::Closed;
+        self.session.runtime.endpoint = ip_address;
+        self.session.runtime.port = port;
+        true
+    }
+
     pub fn register_device(&mut self, unit_id: u8) -> Result<(), TcpGatewayError> {
         if !self.device_addresses.insert(unit_id) {
             return Err(TcpGatewayError::DuplicateDeviceAddress(unit_id));
@@ -106,7 +120,9 @@ impl TcpGatewayRuntime {
     pub fn receive(
         &mut self, bytes: &[u8],
     ) -> Result<Vec<(u16, u8, DecodedResponse)>, TcpGatewayError> {
-        self.session.receive_routed(bytes).map_err(Into::into)
+        let result = self.session.receive_routed(bytes);
+        self.config.socket_status = self.session.runtime.socket_status;
+        result.map_err(Into::into)
     }
 
     pub fn pending_transactions(&self) -> usize { self.session.pending_transactions() }
