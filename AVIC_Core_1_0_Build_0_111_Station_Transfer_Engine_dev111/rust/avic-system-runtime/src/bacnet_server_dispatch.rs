@@ -2232,7 +2232,7 @@ fn decode_niagara_schedule_creator(
                     let daily = schedule_daily_from_node(&children[1], value_type)
                         .ok_or_else(|| invalid(0))?;
                     let BacnetCreatorNode::Value(Value::ContextPrimitive {
-                        tag_number: 2,
+                        tag_number: 3,
                         bytes,
                     }) = &children[2]
                     else {
@@ -2266,7 +2266,7 @@ fn decode_niagara_schedule_creator(
             let daily =
                 schedule_daily_from_node(daily_node, value_type).ok_or_else(|| invalid(0))?;
             let BacnetCreatorNode::Value(Value::ContextPrimitive {
-                tag_number: 2,
+                tag_number: 3,
                 bytes,
             }) = priority_node
             else {
