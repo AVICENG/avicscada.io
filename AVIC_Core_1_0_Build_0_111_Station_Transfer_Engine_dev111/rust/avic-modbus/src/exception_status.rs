@@ -44,6 +44,7 @@ pub struct ExceptionStatusRuntime {
     pub value: Option<ExceptionStatusValue>,
     pub status: crate::comm_status::NiagaraCommStatus,
     pub last_success_ms: Option<u64>,
+    pub last_failed_ms: Option<u64>,
     pub fault_cause: Option<String>,
 }
 
@@ -55,6 +56,7 @@ impl Default for ExceptionStatusRuntime {
             value: None,
             status: crate::comm_status::NiagaraCommStatus::from_error_code(-2),
             last_success_ms: None,
+            last_failed_ms: None,
             fault_cause: None,
         }
     }
@@ -85,10 +87,12 @@ impl ExceptionStatusRuntime {
             }
             DecodedResponse::Exception { exception_code, .. } => {
                 self.status = crate::comm_status::NiagaraCommStatus::from_error_code(i32::from(*exception_code));
+                self.last_failed_ms = Some(now_ms);
                 self.fault_cause = Some(format!("Modbus exception {}", exception_code));
             }
             _ => {
                 self.status = crate::comm_status::NiagaraCommStatus::from_error_code(-4);
+                self.last_failed_ms = Some(now_ms);
                 self.fault_cause = Some("Unexpected Modbus response type".to_owned());
             }
         }
@@ -97,6 +101,15 @@ impl ExceptionStatusRuntime {
     pub fn fail_wire_error(&mut self, error: &WireError) {
         self.status = crate::comm_status::NiagaraCommStatus::from_wire_error(error);
         self.fault_cause = Some(format!("{error:?}"));
+    }
+
+    pub fn fail_wire_error_at(&mut self, error: &WireError, now_ms: u64) {
+        self.fail_wire_error(error);
+        self.last_failed_ms = Some(now_ms);
+    }
+
+    pub fn out_value(&self) -> Option<f64> {
+        self.value.map(|value| f64::from(value.data))
     }
 
     pub fn status_bits(&self) -> [bool; 16] {
