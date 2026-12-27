@@ -23,13 +23,25 @@ impl From<TcpClientSessionError> for TcpGatewayError {
     fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpGatewayDeviceHealth {
     pub requests: u64,
     pub timeouts: u64,
     pub ping_failures: u32,
     pub down: bool,
     pub last_comm_status: Option<crate::comm_status::NiagaraCommStatus>,
+}
+
+impl Default for TcpGatewayDeviceHealth {
+    fn default() -> Self {
+        Self {
+            requests: 0,
+            timeouts: 0,
+            ping_failures: 0,
+            down: false,
+            last_comm_status: Some(crate::comm_status::NiagaraCommStatus::from_error_code(-2)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
