@@ -347,6 +347,72 @@ impl BacnetScheduleWireProgram {
         Ok(())
     }
 
+    /// Evaluate the lossless wire program at BACnet hundredths since midnight.
+    /// The caller supplies Station-local date/weekday after timezone and DST
+    /// resolution; no precision is discarded in this path.
+    pub fn evaluate_at_hundredths(
+        &self,
+        date: ScheduleDate,
+        weekday: u8,
+        hundredths_since_midnight: u32,
+        calendars: &BacnetCalendarTable,
+    ) -> Result<ScheduleValue, ScheduleError> {
+        self.validate()?;
+        date.validate()?;
+        if !(1..=7).contains(&weekday) || hundredths_since_midnight >= 8_640_000 {
+            return Err(ScheduleError::InvalidEvaluationTime);
+        }
+        if date < self.effective_period.start || date > self.effective_period.end {
+            return Ok(self.schedule_default.clone());
+        }
+
+        let calendar_date = BacnetCalendarDate {
+            year: u8::try_from(date.year - 1900)
+                .map_err(|_| ScheduleError::InvalidEvaluationTime)?,
+            month: date.month,
+            day: date.day,
+            weekday,
+        };
+        let mut selected: Option<(u8, &BacnetScheduleWireDailyProgram)> = None;
+        for exception in &self.exception_schedule {
+            let mut matches = false;
+            for period in &exception.dates {
+                match period {
+                    ScheduleExceptionDate::CalendarEntry { entry } => {
+                        matches |= entry.matches(calendar_date);
+                    }
+                    ScheduleExceptionDate::CalendarReference { instance } => {
+                        let key = format!("6:{instance}");
+                        let calendar = calendars
+                            .descriptors
+                            .get(&key)
+                            .ok_or(ScheduleError::UnknownCalendarReference)?;
+                        matches |= calendar
+                            .includes(calendar_date)
+                            .map_err(|_| ScheduleError::InvalidEvaluationTime)?;
+                    }
+                }
+            }
+            if matches
+                && selected
+                    .as_ref()
+                    .is_none_or(|(priority, _)| exception.event_priority < *priority)
+            {
+                selected = Some((exception.event_priority, &exception.daily_program));
+            }
+        }
+
+        let daily = selected
+            .map(|(_, program)| program)
+            .unwrap_or(&self.weekly_schedule.days[usize::from(weekday - 1)]);
+        for entry in daily.entries.iter().rev() {
+            if entry.hundredths_since_midnight()? <= hundredths_since_midnight {
+                return Ok(entry.value.clone());
+            }
+        }
+        Ok(self.schedule_default.clone())
+    }
+
     /// Legacy Station projection is deliberately explicit and rejects any
     /// seconds/hundredths that the existing evaluator cannot persist.
     pub fn exact_minute_projection(&self) -> Result<BacnetScheduleProgram, ScheduleError> {
