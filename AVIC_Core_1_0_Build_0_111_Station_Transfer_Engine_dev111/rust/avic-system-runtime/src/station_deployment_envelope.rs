@@ -242,6 +242,33 @@ fn validate_signed_bacnet_topology(
         }
     }
 
+    // Every BACnet driver in the signed Station topology must have one
+    // verified Worker manifest, even when it currently owns zero points.
+    // Otherwise an empty/missing manifest could silently omit a configured
+    // Niagara Device Manager link from the deployed Station.
+    for network in station
+        .networks
+        .iter()
+        .filter(|network| network.kind == NetworkKind::Bacnet)
+    {
+        for driver in &network.drivers {
+            let catalog_is_bacnet = artifact.payload.driver_catalog.iter().any(|entry| {
+                entry.id == driver.manifest_id
+                    && entry.version == driver.manifest_version
+                    && entry.protocol.0 == "bacnet"
+            });
+            let has_verified_manifest = manifests
+                .manifest_records()
+                .any(|record| record.driver_instance_id == driver.id
+                    && record.protocol == DriverProtocol::BacnetIp);
+            if !catalog_is_bacnet || !has_verified_manifest {
+                return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    driver.id.clone(),
+                ));
+            }
+        }
+    }
+
     for point in &station.points {
         if point.bacnet_proxy.is_none() {
             continue;
@@ -937,6 +964,28 @@ pub(crate) mod signature_tests {
         set.register_verified_manifest(&resolved).unwrap();
         set.seal_deployment_identity().unwrap();
         set
+    }
+
+    #[test]
+    fn deployment_envelope_rejects_bacnet_driver_without_verified_manifest() {
+        let artifact = fixture_artifact();
+        let mut manifests = VerifiedStationManifestSet::new(StationDeploymentScope {
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            artifact_generation: 12,
+        })
+        .unwrap();
+        manifests.seal_deployment_identity().unwrap();
+
+        assert!(matches!(
+            StationDeploymentEnvelope::from_verified_manifest_set(
+                "install-a",
+                &artifact,
+                &manifests,
+            ),
+            Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(_))
+        ));
     }
 
     #[test]
