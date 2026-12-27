@@ -234,3 +234,20 @@
 - `dispatch_next_serial_frame` передаёт очередь в единый Station-gated `dispatch_serial_server_frame`.
 
 Ограничение: модуль задаёт поведение stream/scheduler, но не открывает COM-порт и не выполняет физическую запись UART. Эти операции принадлежат Station host serial adapter. Проверки отложены до завершения переноса.
+
+
+## Перенос TCP socket session и client MBAP lifecycle (2026-12-27)
+
+Добавлен `tcp_server_sessions`:
+- отдельный incremental MBAP decoder на каждое принятое соединение;
+- лимит одновременных соединений;
+- peer/session registry, закрытие и очистка частичных кадров;
+- idle timeout с выдачей ID соединений для закрытия OS socket на стороне Station host;
+- обработка каждого read chunk через общий Station-gated dispatcher и возврат ordered response ADU.
+
+Расширен `TcpClientRuntime`:
+- выделение transaction ID и формирование MBAP ADU для ReadRequest;
+- выделение transaction ID и формирование MBAP ADU для WriteRequest;
+- корреляция ответа с outstanding transaction ID.
+
+Ограничение: это транспортная session-модель и формирование/корреляция ADU. Фактический bind/listen/accept/read/write/connect/reconnect сокетов остаётся обязанностью Station host adapter; в `avic-modbus` нет сетевых runtime dependencies. Проверки намеренно отложены до окончания переноса.
