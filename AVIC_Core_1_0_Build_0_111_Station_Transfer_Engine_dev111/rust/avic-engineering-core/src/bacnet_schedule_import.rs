@@ -32,6 +32,35 @@ impl BacnetDate {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDateRange {
+    pub start: BacnetDate,
+    pub end: BacnetDate,
+}
+
+impl BacnetDateRange {
+    pub fn is_valid(&self) -> bool {
+        let boundary_valid = |date: &BacnetDate| {
+            let open = date.year == BACNET_WILDCARD
+                && date.month == BACNET_WILDCARD
+                && date.day == BACNET_WILDCARD;
+            open || (date.is_valid()
+                && date.year != BACNET_WILDCARD
+                && date.month != BACNET_WILDCARD
+                && date.day != BACNET_WILDCARD)
+        };
+        if !boundary_valid(&self.start) || !boundary_valid(&self.end) {
+            return false;
+        }
+        if self.start.year == BACNET_WILDCARD || self.end.year == BACNET_WILDCARD {
+            return true;
+        }
+        (self.start.year, self.start.month, self.start.day)
+            <= (self.end.year, self.end.month, self.end.day)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum BacnetCalendarEntry {
@@ -502,6 +531,7 @@ pub struct BacnetScheduleDetailsAccumulator {
     component_kind: BacnetScheduleComponentKind,
     name: String,
     description: Option<String>,
+    effective_period: Option<BacnetDateRange>,
     weekly_schedule: Option<BacnetWeeklySchedule>,
     exception_count: Option<usize>,
     next_offset: usize,
@@ -623,6 +653,8 @@ pub struct BacnetScheduleImportRecord {
     pub name: String,
     pub description: Option<String>,
     #[serde(default)]
+    pub effective_period: Option<BacnetDateRange>,
+    #[serde(default)]
     pub calendar_entries: Vec<BacnetCalendarEntry>,
     #[serde(default)]
     pub weekly_schedule: Option<BacnetWeeklySchedule>,
@@ -657,6 +689,7 @@ impl BacnetScheduleDetailsAccumulator {
             component_kind,
             name,
             description,
+            effective_period: None,
             weekly_schedule: None,
             exception_count: None,
             next_offset: 0,
@@ -792,6 +825,7 @@ impl BacnetScheduleDetailsAccumulator {
             component_kind: self.component_kind,
             name: self.name,
             description: self.description,
+            effective_period: self.effective_period,
             calendar_entries: Vec::new(),
             weekly_schedule: self.weekly_schedule,
             exception_schedule_count: count as u32,
