@@ -2032,6 +2032,87 @@ int avic_bacnet_network_layer_send_npdu(
         layer, destination, npdu_data, npdu, npdu_length, 1);
 }
 
+static avic_bacnet_network_layer_port *destination_source_port(
+    avic_bacnet_network_layer *layer,
+    const BACNET_ADDRESS *destination)
+{
+    avic_bacnet_network_layer_port *port;
+    avic_bacnet_network_route *route;
+    if (layer == NULL || destination == NULL || destination->net == 0u ||
+        destination->net == BACNET_BROADCAST_NETWORK)
+        return NULL;
+
+    port = find_port(layer, destination->net);
+    if (port != NULL) return port;
+    if (find_port_any(layer, destination->net) != NULL)
+        return NULL; /* configured direct network is disabled */
+
+    route = find_route_any(layer, destination->net);
+    if (route == NULL) return NULL;
+    return find_port(layer, route->egress_network);
+}
+
+static int send_with_destination_source(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *payload,
+    unsigned payload_length,
+    int payload_is_npdu)
+{
+    avic_bacnet_network_layer_port *port =
+        destination_source_port(layer, destination);
+    BACNET_ADDRESS previous_source;
+    unsigned previous_source_set;
+    int result;
+
+    if (port == NULL) {
+        /* Unknown remote DNETs must retain the Station identity while
+         * Who-Is-Router discovery is broadcast and the original NPDU queued. */
+        return payload_is_npdu ?
+            avic_bacnet_network_layer_send_npdu(
+                layer, destination, npdu_data, payload, payload_length) :
+            avic_bacnet_network_layer_send(
+                layer, destination, npdu_data, payload, payload_length);
+    }
+    if (port->source_address_set == 0u) return 0;
+
+    previous_source = layer->local_source_address;
+    previous_source_set = layer->local_source_address_set;
+    layer->local_source_address = port->source_address;
+    layer->local_source_address_set = 1u;
+    result = payload_is_npdu ?
+        avic_bacnet_network_layer_send_npdu(
+            layer, destination, npdu_data, payload, payload_length) :
+        avic_bacnet_network_layer_send(
+            layer, destination, npdu_data, payload, payload_length);
+    layer->local_source_address = previous_source;
+    layer->local_source_address_set = previous_source_set;
+    return result;
+}
+
+int avic_bacnet_network_layer_send_to_destination(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length)
+{
+    return send_with_destination_source(
+        layer, destination, npdu_data, apdu, apdu_length, 0);
+}
+
+int avic_bacnet_network_layer_send_npdu_to_destination(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *npdu,
+    unsigned npdu_length)
+{
+    return send_with_destination_source(
+        layer, destination, npdu_data, npdu, npdu_length, 1);
+}
+
 int avic_bacnet_network_layer_send_from_network(
     avic_bacnet_network_layer *layer,
     uint16_t source_network,
