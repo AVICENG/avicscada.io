@@ -599,6 +599,34 @@ pub struct BacnetProxyExt {
     pub array_index: Option<u32>,
     /// BACnet command priority, 1..=16. Default for SCADA writes is 16.
     pub write_priority: u8,
+    /// Niagara ProxyExt.enabled. Old Station documents default to enabled.
+    #[serde(default = "default_bacnet_proxy_enabled")]
+    pub enabled: bool,
+    /// Niagara ProxyExt.tuningPolicyName. None means no named policy is assigned.
+    #[serde(default)]
+    pub tuning_policy_name: Option<String>,
+    /// Niagara BacnetProxyExt.dataType: BACnet ASN application type ordinal.
+    #[serde(default)]
+    pub asn_type: Option<i32>,
+    /// Niagara ControlPoint.facets, kept separate from device-derived facets.
+    #[serde(default)]
+    pub facets: Option<serde_json::Value>,
+    /// Niagara BacnetProxyExt.deviceFacets filtered by the property's facetControl.
+    #[serde(default)]
+    pub device_facets: Option<serde_json::Value>,
+    /// Niagara ProxyExt.conversion descriptor. Null means no converter is configured.
+    #[serde(default)]
+    pub conversion: Option<serde_json::Value>,
+    /// Niagara PointLearn Description read from the BACnet object's Description property.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Niagara ControlPoint subtype selected during PointLearn (for example BNumericPoint).
+    #[serde(default)]
+    pub niagara_type: Option<String>,
+}
+
+fn default_bacnet_proxy_enabled() -> bool {
+    true
 }
 
 impl BacnetProxyExt {
@@ -611,6 +639,20 @@ impl BacnetProxyExt {
                 .array_index
                 .is_none_or(|index| (1..=4_194_303).contains(&index))
             && (1..=16).contains(&self.write_priority)
+            && self.tuning_policy_name.as_ref().is_none_or(|name| {
+                !name.trim().is_empty()
+                    && name.len() <= 128
+                    && !name.bytes().any(|byte| byte.is_ascii_control())
+            })
+            && self.niagara_type.as_ref().is_none_or(|name| {
+                !name.trim().is_empty()
+                    && name.len() <= 64
+                    && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":._".contains(&byte))
+            })
+            && self.description.as_ref().is_none_or(|value| value.len() <= 1024)
+            && self.facets.as_ref().is_none_or(|value| value.to_string().len() <= 16 * 1024)
+            && self.device_facets.as_ref().is_none_or(|value| value.to_string().len() <= 32 * 1024)
+            && self.conversion.as_ref().is_none_or(|value| value.to_string().len() <= 16 * 1024)
     }
 
     /// Build the signed Worker Data Plane address for this ProxyExt.
