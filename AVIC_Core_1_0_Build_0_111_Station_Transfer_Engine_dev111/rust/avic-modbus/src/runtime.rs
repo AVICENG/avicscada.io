@@ -1,0 +1,248 @@
+//! Niagara Modbus client runtime semantics recovered from the client JAR bytecode.
+//! This is the Rust-owned model for proxy subscription, poll-group selection,
+//! device communication health, writable-address uniqueness and poll dispatch.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PollRegisterKind { HoldingRegister, InputRegister, DiscreteCoil, DiscreteInput }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyDataSource { DevicePoll, PointPoll }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyRunState { Stopped, Running }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientProxyConfig {
+    pub point_id: String,
+    pub register_kind: PollRegisterKind,
+    pub absolute_address: u32,
+    pub register_count: u16,
+    pub writable: bool,
+    pub valid_address: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollSpan {
+    pub register_kind: PollRegisterKind,
+    pub start_address: u32,
+    pub consecutive_points: u16,
+    pub read_group_size: u16,
+    pub active: bool,
+    pub response_bytes: Vec<u8>,
+    pub last_error: Option<String>,
+}
+
+impl PollSpan {
+    pub fn covers(&self, address: u32, count: u16) -> bool {
+        self.active && count > 0 && address >= self.start_address
+            && address.saturating_add(u32::from(count)) <= self.start_address.saturating_add(u32::from(self.consecutive_points))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyRuntime {
+    pub config: ClientProxyConfig,
+    pub state: ProxyRunState,
+    pub subscribed: bool,
+    pub config_fault: bool,
+    pub stale: bool,
+    pub data_source: ProxyDataSource,
+    pub last_poll_span: Option<usize>,
+    pub last_value: Option<Vec<u8>>,
+    pub read_error: Option<String>,
+    pub writable_collision: bool,
+}
+
+impl ProxyRuntime {
+    pub fn new(config: ClientProxyConfig) -> Self {
+        Self { config, state: ProxyRunState::Stopped, subscribed: false, config_fault: false,
+            stale: true, data_source: ProxyDataSource::PointPoll, last_poll_span: None,
+            last_value: None, read_error: None, writable_collision: false }
+    }
+
+    /// Niagara started(): address is resolved before subscription; duplicate
+    /// writable address faults the later point and makes its address invalid.
+    pub fn start(&mut self, writable_addresses: &mut BTreeMap<(PollRegisterKind, u32), String>) {
+        self.state = ProxyRunState::Running;
+        self.stale = true;
+        if self.config.writable && self.config.valid_address {
+            let key = (self.config.register_kind, self.config.absolute_address);
+            if writable_addresses.contains_key(&key) {
+                self.writable_collision = true;
+                self.config_fault = true;
+                self.config.valid_address = false;
+            } else {
+                writable_addresses.insert(key, self.config.point_id.clone());
+            }
+        }
+    }
+
+    pub fn stop(&mut self, writable_addresses: &mut BTreeMap<(PollRegisterKind, u32), String>) {
+        if self.config.writable {
+            let key = (self.config.register_kind, self.config.absolute_address);
+            if writable_addresses.get(&key).is_some_and(|id| id == &self.config.point_id) {
+                writable_addresses.remove(&key);
+            }
+        }
+        self.subscribed = false;
+        self.last_poll_span = None;
+        self.state = ProxyRunState::Stopped;
+    }
+
+    pub fn subscribe(&mut self, spans: &[PollSpan]) {
+        if self.state != ProxyRunState::Running { return; }
+        self.subscribed = true;
+        self.stale = true;
+        self.assign_poll_group(spans);
+    }
+
+    pub fn unsubscribe(&mut self) {
+        self.subscribed = false;
+        self.last_poll_span = None;
+    }
+
+    /// Niagara getPollGroupCode(): find the active poll entry covering this
+    /// point's absolute address and register width. Otherwise poll individually.
+    pub fn assign_poll_group(&mut self, spans: &[PollSpan]) {
+        let found = spans.iter().position(|span| span.register_kind == self.config.register_kind
+            && span.covers(self.config.absolute_address, self.config.register_count));
+        self.last_poll_span = found;
+        self.data_source = if found.is_some() { ProxyDataSource::DevicePoll } else { ProxyDataSource::PointPoll };
+    }
+
+    /// Called only after a successful device poll has filled its poll-entry
+    /// response buffer. Every subscribed proxy sharing the entry is dispatched.
+    pub fn accept_device_poll(&mut self, span_index: usize, spans: &[PollSpan]) -> bool {
+        if !self.subscribed || self.config_fault || self.last_poll_span != Some(span_index) { return false; }
+        let Some(span) = spans.get(span_index) else { return false };
+        let offset = self.config.absolute_address.saturating_sub(span.start_address) as usize;
+        let (byte_offset, byte_count) = match self.config.register_kind {
+            PollRegisterKind::HoldingRegister | PollRegisterKind::InputRegister => (offset.saturating_mul(2), usize::from(self.config.register_count).saturating_mul(2)),
+            PollRegisterKind::DiscreteCoil | PollRegisterKind::DiscreteInput => (offset / 8, (usize::from(self.config.register_count).saturating_add(7)) / 8),
+        };
+        let Some(end) = byte_offset.checked_add(byte_count) else { return false };
+        if end > span.response_bytes.len() {
+            self.read_error = Some(format!("poll response too short: need {end} bytes, got {}", span.response_bytes.len()));
+            self.stale = true;
+            return false;
+        }
+        self.last_value = Some(span.response_bytes[byte_offset..end].to_vec());
+        self.read_error = None;
+        self.stale = false;
+        true
+    }
+
+    pub fn accept_point_poll(&mut self, response: Result<Vec<u8>, String>) {
+        if self.config_fault { return; }
+        match response {
+            Ok(bytes) => { self.last_value = Some(bytes); self.read_error = None; self.stale = false; }
+            Err(error) => { self.read_error = Some(error); self.stale = true; }
+        }
+    }
+
+    pub fn writable_command_allowed(&self) -> bool {
+        self.state == ProxyRunState::Running && self.config.writable && self.config.valid_address
+            && !self.config_fault && !self.writable_collision
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientDeviceRuntime {
+    pub max_fails_until_down: u32,
+    pub consecutive_failures: u32,
+    pub ping_failures: u32,
+    pub online: bool,
+    pub read_communication_error: bool,
+    pub poll_registered: bool,
+    pub writable_addresses: BTreeMap<(PollRegisterKind, u32), String>,
+    pub poll_spans: Vec<PollSpan>,
+}
+
+impl ClientDeviceRuntime {
+    pub fn new(max_fails_until_down: u32) -> Self {
+        Self { max_fails_until_down: max_fails_until_down.max(1), consecutive_failures: 0,
+            ping_failures: 0, online: false, read_communication_error: false,
+            poll_registered: false, writable_addresses: BTreeMap::new(), poll_spans: Vec::new() }
+    }
+
+    pub fn set_poll_spans(&mut self, spans: Vec<PollSpan>) { self.poll_spans = spans; }
+
+    /// Niagara marks the device down only after the configured consecutive
+    /// failure threshold; a successful transaction resets the streak.
+    pub fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.read_communication_error = false;
+        self.online = true;
+    }
+
+    pub fn record_failure(&mut self) -> bool {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.read_communication_error = true;
+        if self.consecutive_failures >= self.max_fails_until_down { self.online = false; }
+        !self.online
+    }
+
+    pub fn record_ping_failure(&mut self) -> bool {
+        self.ping_failures = self.ping_failures.saturating_add(1);
+        self.record_failure()
+    }
+
+    pub fn reset_ping_failures(&mut self) { self.ping_failures = 0; }
+
+    pub fn start_polling(&mut self) { self.poll_registered = true; }
+    pub fn stop_polling(&mut self) { self.poll_registered = false; }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollDispatch {
+    pub span_index: usize,
+    pub function_code: u8,
+    pub start_address: u32,
+    pub quantity: u16,
+}
+
+/// Niagara PollGroup dispatch uses FC04/03 for input/holding registers and
+/// FC02/01 for discrete inputs/coils respectively.
+pub fn poll_dispatch(span_index: usize, span: &PollSpan) -> Option<PollDispatch> {
+    if !span.active || span.consecutive_points == 0 || span.read_group_size == 0 { return None; }
+    let function_code = match span.register_kind {
+        PollRegisterKind::HoldingRegister => 3,
+        PollRegisterKind::InputRegister => 4,
+        PollRegisterKind::DiscreteCoil => 1,
+        PollRegisterKind::DiscreteInput => 2,
+    };
+    Some(PollDispatch { span_index, function_code, start_address: span.start_address,
+        quantity: span.consecutive_points.min(span.read_group_size) })
+}
+
+/// Rebuild subscriptions after address/type/range edits. Niagara first
+/// unsubscribes, clears the cached group key, resolves the address, then
+/// subscribes again; this helper makes that transition explicit.
+pub fn rebuild_proxy_subscription(proxy: &mut ProxyRuntime, spans: &[PollSpan]) {
+    if proxy.subscribed {
+        proxy.unsubscribe();
+        proxy.assign_poll_group(spans);
+        proxy.subscribed = true;
+    } else {
+        proxy.last_poll_span = None;
+    }
+}
+
+/// Ensure one writable point owns a physical register address. Register kind
+/// participates in identity: holding register 1 and coil 1 are distinct.
+pub fn writable_address_collisions(proxies: &[ClientProxyConfig]) -> BTreeSet<String> {
+    let mut owners = BTreeMap::<(PollRegisterKind, u32), &str>::new();
+    let mut collisions = BTreeSet::new();
+    for proxy in proxies.iter().filter(|p| p.writable && p.valid_address) {
+        let key = (proxy.register_kind, proxy.absolute_address);
+        if let Some(owner) = owners.get(&key) {
+            collisions.insert((*owner).to_string());
+            collisions.insert(proxy.point_id.clone());
+        } else {
+            owners.insert(key, &proxy.point_id);
+        }
+    }
+    collisions
+}
