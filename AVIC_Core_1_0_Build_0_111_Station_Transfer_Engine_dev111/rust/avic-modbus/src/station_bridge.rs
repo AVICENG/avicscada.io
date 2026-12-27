@@ -30,6 +30,7 @@ pub enum PointValueSource { ModbusClient, StationServer, StationCommand }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BridgeError {
     DuplicateStationPoint(u64),
+    DuplicateProxy(u64),
     UnknownProxy(u64),
     UnknownPoint(u64),
     ProxyNotRunning,
@@ -101,6 +102,7 @@ impl StationModbusBridge {
     pub fn register_client_proxy(
         &mut self, proxy_id: u64, station_point_id: u64, config: ClientProxyConfig,
     ) -> Result<(), BridgeError> {
+        if self.client_proxies.contains_key(&proxy_id) { return Err(BridgeError::DuplicateProxy(proxy_id)); }
         if !self.point_images.contains_key(&station_point_id) {
             self.point_images.insert(station_point_id, StationPointImage {
                 point_id: station_point_id, value: None, quality: PointQuality::Stale,
@@ -163,10 +165,10 @@ impl StationModbusBridge {
                 function_code: 0, address: 0, quantity: 1,
             }))?;
         match binding.kind {
-            ServerPointKind::Boolean { register, .. } => {
+            ServerPointKind::Boolean { bit_number, register } => {
                 let bit = value.first().copied().unwrap_or(0) != 0;
-                let adjusted = ServerPointBinding { kind: ServerPointKind::Boolean { register, bit_number: 0 }, ..binding };
-                adjusted.station_write_boolean(memory, bit)?;
+                let preserved = ServerPointBinding { kind: ServerPointKind::Boolean { register, bit_number }, ..binding };
+                preserved.station_write_boolean(memory, bit)?;
             }
             ServerPointKind::Numeric { .. } | ServerPointKind::RegisterBit { .. } => {
                 binding.station_write_numeric_bytes(memory, value)?;
@@ -196,34 +198,82 @@ impl StationModbusBridge {
         &self, function_code: u8, address: u32, quantity: u16, data: &[u8],
         admission: &mut impl StationCommandAdmission,
     ) -> Result<u64, BridgeError> {
-        let value = match function_code {
-            5 if quantity == 1 && data.len() == 2 && (data == [0xff, 0] || data == [0, 0]) => data.to_vec(),
-            6 if quantity == 1 && data.len() == 2 => data.to_vec(),
-            15 | 16 if quantity > 0 && !data.is_empty() => data.to_vec(),
+        // Validate the complete PDU before invoking admission: a malformed or
+        // partially mapped multi-write must never execute a prefix of points.
+        let expected_bytes = match function_code {
+            5 if quantity == 1 => 2,
+            6 if quantity == 1 => 2,
+            15 if quantity > 0 && quantity <= 1968 => (usize::from(quantity) + 7) / 8,
+            16 if quantity > 0 && quantity <= 123 => usize::from(quantity) * 2,
+            5 | 6 | 15 | 16 => return Err(BridgeError::InvalidWritePayload),
             other => return Err(BridgeError::InvalidWriteFunction(other)),
         };
-        let matches: Vec<_> = self.server_points.values().filter(|point| {
-            if !point.enabled || point.data_address != address { return false; }
-            match (function_code, point.kind) {
-                (5 | 15, ServerPointKind::Boolean { register: crate::enums::RegisterKind::DiscreteCoil, .. }) => true,
-                (6 | 16, ServerPointKind::Numeric { register: crate::enums::RegisterKind::HoldingRegister, .. }) => true,
-                (6 | 16, ServerPointKind::RegisterBit { register: crate::enums::RegisterKind::HoldingRegister, .. }) => true,
-                _ => false,
-            }
-        }).collect();
-        let point = match matches.as_slice() {
-            [] => return Err(BridgeError::NoWritableStationBinding { function_code, address }),
-            [point] => *point,
-            _ => return Err(BridgeError::AmbiguousStationBinding { function_code, address }),
-        };
-        if let ServerPointKind::Numeric { data_type, .. } = point.kind {
-            if usize::from(data_type.register_count()) != usize::from(quantity) {
-                return Err(BridgeError::InvalidWritePayload);
-            }
+        if data.len() != expected_bytes { return Err(BridgeError::InvalidWritePayload); }
+        if function_code == 5 && data != [0xff, 0] && data != [0, 0] {
+            return Err(BridgeError::InvalidWritePayload);
         }
-        admission.admit_and_execute(point.station_point_id, &value)
-            .map_err(BridgeError::StationAdmission)?;
-        Ok(point.station_point_id)
+        let end = address.checked_add(u32::from(quantity)).ok_or(BridgeError::InvalidWritePayload)?;
+
+        let mut plan: Vec<(u32, u64, Vec<u8>)> = Vec::new();
+        match function_code {
+            5 | 15 => {
+                for offset in 0..u32::from(quantity) {
+                    let point_address = address + offset;
+                    let matches: Vec<_> = self.server_points.values().filter(|point| {
+                        point.enabled && point.data_address == point_address
+                            && matches!(point.kind, ServerPointKind::Boolean {
+                                register: crate::enums::RegisterKind::DiscreteCoil, ..
+                            })
+                    }).collect();
+                    let point = match matches.as_slice() {
+                        [] => return Err(BridgeError::NoWritableStationBinding { function_code, address: point_address }),
+                        [point] => *point,
+                        _ => return Err(BridgeError::AmbiguousStationBinding { function_code, address: point_address }),
+                    };
+                    let enabled = if function_code == 5 { data == [0xff, 0] }
+                        else { (data[(offset as usize) / 8] & (1 << (offset % 8))) != 0 };
+                    plan.push((point_address, point.station_point_id, vec![u8::from(enabled)]));
+                }
+            }
+            6 | 16 => {
+                // Every requested register must be covered exactly once by
+                // complete Station point bindings. Multi-register Niagara
+                // numeric points are admitted as one atomic point command.
+                let mut cursor = address;
+                while cursor < end {
+                    let matches: Vec<_> = self.server_points.values().filter(|point| {
+                        if !point.enabled || point.data_address != cursor { return false; }
+                        match point.kind {
+                            ServerPointKind::Numeric { register: crate::enums::RegisterKind::HoldingRegister, .. }
+                            | ServerPointKind::RegisterBit { register: crate::enums::RegisterKind::HoldingRegister, .. } => true,
+                            _ => false,
+                        }
+                    }).collect();
+                    let point = match matches.as_slice() {
+                        [] => return Err(BridgeError::NoWritableStationBinding { function_code, address: cursor }),
+                        [point] => *point,
+                        _ => return Err(BridgeError::AmbiguousStationBinding { function_code, address: cursor }),
+                    };
+                    let width = u32::from(point.register_quantity());
+                    let point_end = cursor.checked_add(width).ok_or(BridgeError::InvalidWritePayload)?;
+                    if point_end > end { return Err(BridgeError::InvalidWritePayload); }
+                    let first = ((cursor - address) as usize) * 2;
+                    let last = first + (width as usize) * 2;
+                    plan.push((cursor, point.station_point_id, data[first..last].to_vec()));
+                    cursor = point_end;
+                }
+            }
+            _ => unreachable!(),
+        }
+        if plan.is_empty() { return Err(BridgeError::InvalidWritePayload); }
+        // No admission occurs until the entire address range and all values
+        // have been decoded and checked. Station remains the only executor.
+        let first_id = plan[0].1;
+        for (_, station_point_id, value) in plan {
+            admission.admit_and_execute(station_point_id, &value)
+                .map_err(BridgeError::StationAdmission)?;
+        }
+        Ok(first_id)
     }
 }
 
