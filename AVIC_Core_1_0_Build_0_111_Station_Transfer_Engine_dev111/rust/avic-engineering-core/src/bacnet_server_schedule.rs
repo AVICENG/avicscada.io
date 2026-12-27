@@ -1427,6 +1427,28 @@ mod tests {
         assert!(open_end.includes(later));
         assert!(unbounded.includes(later));
 
+        // Exercise the same open-boundary semantics through the Station
+        // evaluator, not only the date-range predicate.
+        let mut schedule = program();
+        schedule.effective_period = open_start;
+        schedule.weekly_schedule[0].entries.push(ScheduleTimeValue {
+            minute_of_day: 0,
+            value: ScheduleValue::Boolean(true),
+        });
+        assert_eq!(
+            schedule.evaluate_at(
+                ScheduleDate {
+                    year: 1900,
+                    month: 1,
+                    day: 1,
+                },
+                1,
+                0,
+                &BacnetCalendarTable::default(),
+            ),
+            Ok(ScheduleValue::Boolean(true))
+        );
+
         let partial_special = ScheduleDate {
             year: 2155,
             month: 1,
