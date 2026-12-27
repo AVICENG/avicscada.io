@@ -623,6 +623,9 @@ pub struct BacnetProxyExt {
     /// Niagara ControlPoint subtype selected during PointLearn (for example BNumericPoint).
     #[serde(default)]
     pub niagara_type: Option<String>,
+    /// Device/vendor-aware PropertyInfo display name for Niagara's Property column.
+    #[serde(default)]
+    pub property_name: Option<String>,
 }
 
 fn default_bacnet_proxy_enabled() -> bool {
@@ -650,6 +653,11 @@ impl BacnetProxyExt {
                     && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":._".contains(&byte))
             })
             && self.description.as_ref().is_none_or(|value| value.len() <= 1024)
+            && self.property_name.as_ref().is_none_or(|value| {
+                !value.trim().is_empty()
+                    && value.len() <= 128
+                    && !value.bytes().any(|byte| byte.is_ascii_control())
+            })
             && self.facets.as_ref().is_none_or(|value| value.to_string().len() <= 16 * 1024)
             && self.device_facets.as_ref().is_none_or(|value| value.to_string().len() <= 32 * 1024)
             && self.conversion.as_ref().is_none_or(|value| value.to_string().len() <= 16 * 1024)
