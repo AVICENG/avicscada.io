@@ -3964,36 +3964,18 @@ fn reconcile_bacnet_priority_before_write(
                 return Err("bacnet_priority_previous_relinquish_recovery_failed");
             }
         };
-        confirm_then_release_bacnet_point_owner(
-            "station_runtime_bacnet_priority_recovery_confirmation_failed",
-            || {
-                deps.runtime_client
-                    .confirm_bacnet_priority_previous_relinquished(release.token)
-                    .map(|_| ())
-                    .map_err(|_| ())
-            },
-            || {
-                let _ = deps
-                    .runtime_client
-                    .mark_bacnet_priority_uncertain(release.token);
-            },
-            || {
-                release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
-                    deps,
-                    request_id: &relinquish_request_id,
-                    principal_id,
-                    station_id,
-                    point_id,
-                    expected_priority: transition.requested_priority,
-                    generation: record.prepared.artifact_generation,
-                    fencing_epoch: active.epoch,
-                    expected_worker_id: active.worker_id(),
-                    readback_command_id: &relinquish_request_id,
-                    worker_result: &recovery_worker_result,
-                })
-                .map_err(|_| ())
-            },
-        )?;
+        // Reconciliation proved the new slot is active and the old slot
+        // still needs NULL. Keep the owner bound to the new active slot.
+        if deps
+            .runtime_client
+            .confirm_bacnet_priority_previous_relinquished(release.token)
+            .is_err()
+        {
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(release.token);
+            return Err("station_runtime_bacnet_priority_recovery_confirmation_failed");
+        }
     }
     Ok(())
 }
