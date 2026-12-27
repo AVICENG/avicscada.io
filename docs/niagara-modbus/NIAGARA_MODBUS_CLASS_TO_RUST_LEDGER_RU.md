@@ -259,3 +259,21 @@
 - `BridgeError::modbus_exception_code`: ошибки разбиты по классам Modbus — unsupported function (1), illegal data address (2), illegal data value (3), server device failure (4).
 - `server_dispatch.rs`: исключение Station admission теперь сохраняет этот код, а не сводит все ошибки Station к коду 2. Отказ LEASE/ARB/VALID или ошибка выполнения не подтверждается как ошибка адреса.
 - Проверки сборки/тестов намеренно отложены до завершения крупного переноса, согласно требованию вести их после переноса.
+
+
+## Дополнительный перенос по bytecode Niagara ZIP — 2026-12-27
+
+Ниже зафиксированы новые участки, перенесённые в той же ветке Modbus. Источник семантики — классы из `modbusCore-rt.jar`, `modbusTcp-rt.jar`, `modbusSlave-rt.jar` и `modbusTcpSlave-rt.jar` архива `niagara.zip`; это поведенческий перенос, не Java runtime.
+
+| Niagara Java class / behavior | Rust target | Commit | Состояние переноса |
+|---|---|---|---|
+| `BModbusServerBooleanProxyExt` | `server_points.rs`, `station_bridge.rs` | `e6d6deab`, `15accf78` | Boolean — отдельный coil/discrete input; у Boolean нет RegisterBit offset. |
+| `BModbusServerRegisterBitProxyExt` | `server_points.rs`, `station_bridge.rs` | `8ec93301` | Чтение/запись одного 16-bit register, bit mask 0..15; при изменении бита сохраняются остальные биты. Поддержаны Holding и Input Register при публикации Station value. |
+| `BModbusRegisterRangeEntry`, `BModbusServerDevice.init*Map` | `server.rs` | `fa4d6e40`, `b11f053c`, `551ab520` | Добавлены restore/snapshot persistedData для coils и обоих register maps. Discrete Input при старте остаётся нулевым, как в Niagara. `criticalData` влияет на persistence flags, а не на размер/формат массива. |
+| `BModbusTcpSlaveNetwork.findModbusDevice`, `ModbusUnsolicitedReceive` | `server_units.rs`, `server_dispatch.rs`, `tcp_server_runtime.rs` | `4ed16b71`, `fb6d250f`, `a2195216` | Добавлена маршрутизация по MBAP Unit ID в отдельные device memory и Station bindings. Неизвестный или отключённый Unit ID не получает ответ, как в Niagara. |
+| `ModbusTcpSlaveSession`, `ModbusTcpServer` | `tcp_server_runtime.rs`, `tcp_server_sessions.rs` | `1fdc7d54`, `440bc18d` | Состояние listener lifecycle, max connections, socket timeout, current connection accounting; session manager синхронизирует счётчик. Реальный bind/accept/read/write выполняет Station host adapter. |
+| `ModbusTcpClient` transaction/response path | `transport_runtime.rs`, `tcp_client_sessions.rs`, `protocol.rs` | `7066abc5`, `0ac76aa7`, `5440e23a`, `e36a392c` | Инкрементальный MBAP decoder, per-session pending table, обработка частичных/склеенных ответов, read decode, write echo validation и Niagara transaction-ID override. |
+| `ModbusSlaveSerialComm.performInterMessageDelay` | `transport_runtime.rs`, `serial_server_stream.rs` | `caa0776d`, `cd02712d` | Межсообщенческая задержка считается от времени последнего принятого сообщения, не от последней передачи. |
+| Serial/TCP slave Unit ID routing | `serial_server_runtime.rs`, `serial_server_stream.rs`, `tcp_server_sessions.rs` | `1d50cfb2`, `2ea9d084`, `440bc18d` | Общий Station-gated dispatcher теперь может выбирать отдельный slave device по Unit ID для RTU/ASCII и TCP. |
+
+**Ограничение этапа:** эти изменения пока не прошли сборку и тесты — по принятому порядку проверки будут после завершения крупного переноса. Реальные системные сокеты и физический serial handle остаются обязанностью Rust Station host adapter; сам Modbus crate владеет framing, сессиями, маршрутизацией и протокольной логикой.
