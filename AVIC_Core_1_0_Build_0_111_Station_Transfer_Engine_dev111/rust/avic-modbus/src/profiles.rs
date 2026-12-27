@@ -348,6 +348,7 @@ mod tests {
                 serial_port_config: SerialPortConfig::default(),
                 data_mode: ModbusDataMode::Rtu,
                 sniffer_mode: false,
+                data_order: ModbusDataOrderConfig::default(),
             }
         );
         assert_eq!(
@@ -357,6 +358,7 @@ mod tests {
                 socket_timeout_ms: 30_000,
                 maximum_connections: 5,
                 current_connections: 0,
+                data_order: ModbusDataOrderConfig::default(),
             }
         );
         assert_eq!(TcpSlaveDeviceConfig::default().device_address, 1);
