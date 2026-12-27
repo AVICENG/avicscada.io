@@ -127,6 +127,12 @@ impl TcpServerSessionManager {
         expired
     }
 
+    pub fn shutdown_with_runtime(&mut self, runtime: &mut TcpServerRuntime) -> Vec<u64> {
+        let ids = self.shutdown();
+        runtime.stop();
+        ids
+    }
+
     pub fn shutdown(&mut self) -> Vec<u64> {
         let ids = self.sessions.keys().copied().collect();
         self.sessions.clear();
