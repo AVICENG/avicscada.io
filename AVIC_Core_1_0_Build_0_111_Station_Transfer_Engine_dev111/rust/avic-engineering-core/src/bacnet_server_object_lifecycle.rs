@@ -1433,8 +1433,16 @@ mod tests {
         let program = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
             effective_period: ScheduleDateRange {
-                start: ScheduleDate { year: 2026, month: 1, day: 1 },
-                end: ScheduleDate { year: 2154, month: 12, day: 31 },
+                start: ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: ScheduleDate {
+                    year: 2154,
+                    month: 12,
+                    day: 31,
+                },
             },
             weekly_schedule: BacnetScheduleWireWeeklyProgram {
                 days: std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] }),
@@ -1442,7 +1450,10 @@ mod tests {
             exception_schedule: vec![],
             schedule_default: ScheduleValue::Boolean(false),
             list_of_object_property_references: vec![ScheduleObjectPropertyReference {
-                object_type: 0, object_instance: 1, property_id: 85, array_index: None,
+                object_type: 0,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
             }],
             priority_for_writing: 16,
             calendar_reference: None,
@@ -1463,9 +1474,13 @@ mod tests {
                 program: None,
                 wire_program: Some(program.clone()),
             },
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(id.object_type, 17);
-        assert_eq!(model.schedule_exports.descriptors[&id.instance].wire_program, Some(program));
+        assert_eq!(
+            model.schedule_exports.descriptors[&id.instance].wire_program,
+            Some(program)
+        );
         model.validate().unwrap();
     }
 
