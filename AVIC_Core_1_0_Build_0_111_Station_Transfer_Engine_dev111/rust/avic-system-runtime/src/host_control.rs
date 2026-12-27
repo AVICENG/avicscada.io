@@ -12449,7 +12449,7 @@ impl HostControlRequest {
             HostControlOperation::PollBacnetBatch {
                 installation_id, project_id, station_id, driver_instance_id,
                 network_number, device_instance, use_rpm, items, timeout_ms,
-            } => (|| -> Result<Value, &'static str> {
+            } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, _)) = instance_state.as_ref() {
@@ -12513,7 +12513,7 @@ impl HostControlRequest {
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
-            })(),
+            }
             HostControlOperation::ReadBacnetHistory {
                 installation_id, project_id, station_id, driver_instance_id,
                 device_instance, object_type, object_instance, first_sequence, count,
