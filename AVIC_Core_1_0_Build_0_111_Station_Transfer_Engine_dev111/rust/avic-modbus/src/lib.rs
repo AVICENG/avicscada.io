@@ -29,6 +29,7 @@ pub mod tcp_client_sessions;
 pub mod tcp_gateway;
 pub mod preset;
 pub mod exception_status;
+pub mod comm_status;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -67,6 +68,7 @@ pub use tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
 pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime};
 pub use preset::{build_coil_preset_requests, build_register_preset_requests, PresetPlanError};
 pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusValue};
+pub use comm_status::{CommStatusKind, NiagaraCommStatus};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
