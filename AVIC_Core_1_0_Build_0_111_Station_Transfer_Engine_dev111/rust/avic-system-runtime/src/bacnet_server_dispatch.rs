@@ -9195,6 +9195,93 @@ mod host_write_readback_tests {
     }
 
     #[test]
+    fn quality_recovery_emits_initial_cov_when_present_value_is_unchanged() {
+        let mut runtime = StationRuntime::new("station-1", 9).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.12".to_owned(),
+            port: 47_808,
+            process_id: 57,
+        };
+        let make_point = |quality, sequence| crate::station_runtime::PointValue {
+            value: serde_json::json!(21.5),
+            quality,
+            source_timestamp_ns: Some(30_000_000 + sequence),
+            receive_timestamp_ns: 30_000_001 + sequence,
+            server_timestamp_ns: 30_000_002 + sequence,
+            source_id: "worker-bacnet".to_owned(),
+            generation: 9,
+            sequence,
+            status_flags: 0,
+            schema_version: crate::station_runtime::POINT_VALUE_SCHEMA_VERSION,
+        };
+        runtime
+            .publish_point(
+                "ahu.supply.temp",
+                make_point(crate::station_runtime::PointQuality::Bad, 1),
+            )
+            .unwrap();
+        runtime.set_test_point_receive_monotonic_ns("ahu.supply.temp", 200);
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: BacnetObjectId {
+                        object_type: 1,
+                        instance: 17,
+                    },
+                    monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                200,
+            )
+            .unwrap();
+
+        let mut dispatcher = BacnetServerRuntimeDispatcher::new(
+            test_device(),
+            |_request, _binding| Err("unused".to_owned()),
+            |_principal, _request| Ok(()),
+            |_request| Ok(()),
+            |_device, _events| Ok(()),
+        );
+        dispatcher.tick_with_clock(&mut runtime, 200);
+        assert!(runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 201, 50)
+            .unwrap()
+            .is_none());
+
+        runtime
+            .publish_point(
+                "ahu.supply.temp",
+                make_point(crate::station_runtime::PointQuality::Good, 2),
+            )
+            .unwrap();
+        runtime.set_test_point_receive_monotonic_ns("ahu.supply.temp", 202);
+        dispatcher.tick_with_clock(&mut runtime, 202);
+
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 203, 50)
+            .unwrap()
+            .expect("quality recovery must seed the new subscription even at unchanged Present_Value");
+        assert_eq!(lease.candidate.value, BacnetServerValue::Real(21.5));
+        assert_eq!(lease.candidate.source_revision, 2);
+        assert_eq!(
+            dispatcher
+                .device()
+                .export_table
+                .get(BacnetObjectId {
+                    object_type: 1,
+                    instance: 17,
+                })
+                .unwrap()
+                .present_value,
+            BacnetServerValue::Real(21.5)
+        );
+    }
+
+    #[test]
     fn dispatcher_restart_reconciles_one_fresh_point_without_replaying_wal_history() {
         let mut runtime = StationRuntime::new("station-1", 9).unwrap();
         runtime.start().unwrap();
