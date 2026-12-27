@@ -79,6 +79,7 @@ pub struct TcpClientRuntime {
     pub socket_status: TcpSocketStatus,
     pub endpoint: String,
     pub port: u16,
+    pub default_unit_id: Option<u8>,
     pub socket_option_timeout_ms: u64,
     pub transaction_id: u16,
     pub disable_transaction_id_check: bool,
@@ -100,6 +101,7 @@ impl TcpClientRuntime {
             socket_status: config.socket_status,
             endpoint: config.ip_address.clone(),
             port: config.port,
+            default_unit_id: None,
             socket_option_timeout_ms: crate::profiles::TcpClientNetworkConfig::default().socket_option_timeout_ms,
             transaction_id: 0,
             disable_transaction_id_check: false,
@@ -113,6 +115,7 @@ impl TcpClientRuntime {
     pub fn from_config(config: &TcpClientDeviceConfig) -> Self {
         Self { phase: TransportPhase::Stopped, socket_status: config.socket_status,
             endpoint: config.ip_address.clone(), port: config.port,
+            default_unit_id: Some(config.device_address),
             socket_option_timeout_ms: crate::profiles::TcpClientNetworkConfig::default().socket_option_timeout_ms,
             transaction_id: 0,
             disable_transaction_id_check: config.disable_transaction_id_check,
@@ -164,12 +167,21 @@ impl TcpClientRuntime {
         Err(TransportError::TransactionIdExhausted)
     }
     /// Allocate a Niagara MBAP transaction ID and encode one read request.
+    fn validate_unit_id(&self, unit_id: u8) -> Result<(), TransportError> {
+        if let Some(expected) = self.default_unit_id {
+            if unit_id != expected { return Err(TransportError::UnitIdMismatch { expected, actual: unit_id }); }
+        }
+        Ok(())
+    }
+
     pub fn encode_read_request(&mut self, request: ReadRequest) -> Result<(u16, Vec<u8>), TransportError> {
+        self.validate_unit_id(request.unit_id)?;
         let transaction_id = self.allocate_transaction_id()?;
         Ok((transaction_id, request.encode_tcp(transaction_id).to_vec()))
     }
     /// Allocate a transaction ID and encode a function-specific write ADU.
     pub fn encode_write_request(&mut self, request: &WriteRequest) -> Result<(u16, Vec<u8>), TcpClientRequestError> {
+        self.validate_unit_id(request.unit_id).map_err(TcpClientRequestError::Transport)?;
         let transaction_id = self.allocate_transaction_id().map_err(TcpClientRequestError::Transport)?;
         match request.encode_tcp(transaction_id) {
             Ok(frame) => Ok((transaction_id, frame)),
@@ -209,6 +221,7 @@ impl TcpClientRuntime {
     pub fn encode_exception_status_request(
         &mut self, request: crate::exception_status::ExceptionStatusRequest,
     ) -> Result<(u16, Vec<u8>), TransportError> {
+        self.validate_unit_id(request.unit_id)?;
         let transaction_id = self.allocate_transaction_id()?;
         Ok((transaction_id, request.encode_tcp(transaction_id)))
     }
