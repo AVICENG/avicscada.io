@@ -41,14 +41,44 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   assert.equal(row.name, "Zone Temperature");
   assert.equal(row.object_id, "0:4");
   assert.equal(row.property_id, "85");
-  assert.equal(row.tuning_policy, "Not modeled");
+  assert.equal(row.tuning_policy, "None");
   assert.equal(row.data_type, "Not modeled");
   assert.equal(row.out, "21.75");
   assert.equal(row.read_value, "21.75");
   assert.equal(row.read_status, "good");
   assert.equal(row.write_status, "readonly");
-  assert.equal(row.facets, "Not modeled");
+  assert.equal(row.facets, "Not configured");
   assert.equal(row.fault_cause, "Not modeled");
+});
+
+test("Point Manager projects persisted Niagara ProxyExt and ControlPoint metadata", () => {
+  const row = bacnetPointManagerRow({
+    id: "ahu.supply-temp",
+    name: "Supply Temperature",
+    access: "read_only",
+    bacnet_proxy: {
+      device_instance: 12001,
+      object_type: 0,
+      object_instance: 7,
+      property_id: 85,
+      array_index: null,
+      enabled: false,
+      tuning_policy_name: "SlowPoll",
+      asn_type: 4,
+      niagara_type: "BNumericPoint",
+      facets: { units: "degC", precision: 1 },
+      device_facets: [{ property_id: 117, value: "degreesCelsius" }],
+      conversion: { kind: "linear", scale: 1.8, offset: 32 },
+    },
+  }, { value: 21.5, quality: "good" });
+
+  assert.equal(row.type, "BNumericPoint");
+  assert.equal(row.enabled, "false");
+  assert.equal(row.tuning_policy, "SlowPoll");
+  assert.equal(row.data_type, "4");
+  assert.equal(row.facets, JSON.stringify({ units: "degC", precision: 1 }));
+  assert.equal(row.device_facets, JSON.stringify([{ property_id: 117, value: "degreesCelsius" }]));
+  assert.equal(row.conversion, JSON.stringify({ kind: "linear", scale: 1.8, offset: 32 }));
 });
 
 test("unmodeled Niagara fields remain explicit and are never fabricated", () => {
@@ -62,8 +92,8 @@ test("unmodeled Niagara fields remain explicit and are never fabricated", () => 
   }, null);
 
   assert.equal(row.enabled, "Not modeled");
-  assert.equal(row.device_facets, "Not modeled");
-  assert.equal(row.conversion, "Not modeled");
+  assert.equal(row.device_facets, "Not available");
+  assert.equal(row.conversion, "None");
   assert.equal(row.write_value, "Not modeled");
   assert.equal(row.read_value, "—");
   assert.equal(row.read_status, "no-runtime-sample");
