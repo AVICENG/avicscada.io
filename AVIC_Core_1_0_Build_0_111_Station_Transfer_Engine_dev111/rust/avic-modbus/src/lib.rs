@@ -13,9 +13,10 @@ pub mod server;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
-    build_optimum_poll_config, CommStatus, CommStatusDescription, OptimumPollPoint,
-    PollConfigEntry, PollConfigError, PollConfigTable,
+    build_optimum_poll_config, ClientDeviceConfig, CommStatus, CommStatusDescription,
+    ModbusClientConfig, ModbusConfig, OptimumPollPoint, PingRegisterType, PollConfigEntry,
+    PollConfigError, PollConfigTable, PollFrequency,
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
 pub use protocol::{ReadRequest, TransportMode, WireError};
-pub use server::{RegisterRangeEntry, RegisterRangeTable};
+pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
