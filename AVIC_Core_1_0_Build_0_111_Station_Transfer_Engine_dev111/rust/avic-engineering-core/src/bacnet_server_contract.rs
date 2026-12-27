@@ -1395,6 +1395,7 @@ mod tests {
                     folder_id: None,
                     property_revision: 1,
                     program: None,
+                    wire_program: None,
                 },
             )
             .unwrap();
