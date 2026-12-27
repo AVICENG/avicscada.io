@@ -304,3 +304,11 @@
 
 - `ModbusAsyncSerialComm` / `ModbusAsyncTxDriver` теперь имеют session manager `AsyncSerialClientSession`: очередь одного outstanding request, RTU/ASCII TX, expected response length, ожидание `minRxFrameEnd` и `interMessageDelay`, RX byte pump, частичный frame timeout и transaction timeout без закрытия serial bus (`05bb4e44`, `a2e9d4aa`, `1b39f86e`).
 - Добавлены единые RTU/ASCII/TCP write-echo decoders: проверяются Unit ID, function, address и echoed value/quantity; исключительные ответы считаются завершённой транзакцией, а не разрывом транспорта (`23fe8658`, экспорт `98a008b1`).
+
+
+### Дополнение: Niagara tree semantics и server writable-point collisions
+
+- `BModbusAsyncDeviceFolder`, `BModbusSlaveDeviceFolder`, TCP client/gateway/slave folders, client/server PointDeviceExt и PointFolder получили Rust tree model с проверкой допустимого родителя (`tree.rs`). Это модель Station tree, не HTML5 manager UI.
+- `BModbusServerPointDeviceExt.childParented` / `BModbusServerPointFolder.childParented`: перенесена проверка коллизий writable server points. Совпадающие Coil/Holding spans и одинаковый RegisterBit теперь fail-closed при построении Station bridge; разные RegisterBit в одном слове остаются допустимыми.
+- `BModbusServerPointDeviceExt` typed read/write теперь идёт через тот же Unit ID-owned memory: Station readback, numeric encode/decode и network byte order используют общий binding; входящие writes проходят Station admission.
+- UI manager классы Workbench намеренно остаются отдельной задачей HTML5 Device/Point/Network Manager; они не переносятся в Rust runtime.
