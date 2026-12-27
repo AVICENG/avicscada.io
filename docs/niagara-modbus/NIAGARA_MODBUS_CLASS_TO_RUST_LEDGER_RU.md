@@ -13,11 +13,11 @@
 | `com.tridium.modbusAsync.comm.ModbusAsyncRxDriver` | async_serial.rs / Async Serial profile | Rust RX state machine transferred; acceptance pending |
 | `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | async_serial.rs / Async Serial profile | Rust async serial transaction session transferred; acceptance pending |
 | `com.tridium.modbusAsync.comm.ModbusAsyncTxDriver` | async_serial.rs / Async Serial profile | Rust TX framing/response sizing transferred; acceptance pending |
-| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager$ModbusAsyncModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager$ModbusAsyncModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
 | `com.tridium.modbusCore.BModbusDevice` | core.rs / shared runtime service | Rust device configuration/runtime transferred; full tree lifecycle pending |
 | `com.tridium.modbusCore.BModbusNetwork` | core.rs / shared runtime service | Rust shared network profile, byte-order defaults and runtime transferred; name subscriber pending |
-| `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Log refresh callback only; Station logger integration pending |
 | `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Rust communication status/error mapping transferred; full Java error catalog pending |
 | `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Rust wire/exception response model transferred; acceptance pending |
 | `com.tridium.modbusCore.client.BModbusClientDevice` | config.rs + client_runtime.rs | Rust client point lifecycle, health and polling transferred; acceptance pending |
@@ -110,25 +110,25 @@
 | `com.tridium.modbusCore.server.util.TLinkedListElement` | server_queue.rs / owned queue values | Rust ownership replaces intrusive link/manager pointer; acceptance pending |
 | `com.tridium.modbusCore.server.util.TLinkedListManager` | server_queue.rs / NiagaraLinkedQueue | Head/tail insert, synchronized size/empty, signal and blocking/timed head removal transferred; acceptance pending |
 | `com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator` | server_queue.rs / snapshot | Rust queue snapshot enumeration transferred; acceptance pending |
-| `com.tridium.modbusCore.client.ui.BModbusClientPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.server.ui.BModbusServerPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BFlexAddressFE` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusController` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusAbsAddress` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBeginningBit` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBitNumber` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataSource` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumRegisters` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumberOfBits` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointController` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusRegType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.client.ui.BModbusClientPointManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.server.ui.BModbusServerPointManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BFlexAddressFE` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusController` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusAbsAddress` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBeginningBit` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBitNumber` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataSource` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumRegisters` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumberOfBits` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointController` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusRegType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
 | `com.tridium.modbusSlave.BModbusSlaveDevice` | serial_slave.rs / Serial Slave profile | Rust serial server Unit ID/device model transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.BModbusSlaveDeviceFolder` | serial_slave.rs / Serial Slave profile | Rust tree.rs parent validation transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.BModbusSlaveNetwork` | serial_slave.rs / Serial Slave profile | Rust serial server runtime/inter-message delay transferred; COM host adapter pending |
@@ -136,8 +136,8 @@
 | `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_slave.rs / Serial Slave profile | Rust serial server frame dispatcher/transmit response codec transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive` | serial_slave.rs / Serial Slave profile | Rust FC01–06/15–16/20–21 server dispatcher and Unit ID routing transferred; acceptance pending |
 | `com.tridium.modbusSlave.comm.UnsolicitedMessageElement` | serial_slave.rs / Serial Slave profile | Rust serial server frame queue/order handling transferred; acceptance pending |
-| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
 | `com.tridium.modbusTcp.BModbusTcpDevice` | tcp.rs / TCP client or gateway profile | Rust direct TCP client runtime/session transferred; socket host adapter pending |
 | `com.tridium.modbusTcp.BModbusTcpDeviceFolder` | tcp.rs / TCP client or gateway profile | Rust tree.rs TCP network/gateway folder parent rules transferred; acceptance pending |
 | `com.tridium.modbusTcp.BModbusTcpGateway` | tcp.rs / TCP client or gateway profile | Rust shared TCP gateway session/runtime transferred; socket host adapter pending |
@@ -149,10 +149,10 @@
 | `com.tridium.modbusTcp.comm.ModbusTcpRxDriver` | tcp.rs / TCP client or gateway profile | Rust TCP response decoder/timeout transaction handling transferred; acceptance pending |
 | `com.tridium.modbusTcp.comm.ModbusTcpSendRequest` | tcp.rs / TCP client or gateway profile | Rust pending request/response lifecycle transferred; acceptance pending |
 | `com.tridium.modbusTcp.comm.ModbusTcpTxDriver` | tcp.rs / TCP client or gateway profile | Rust TCP request encoders/transaction ID allocator transferred; acceptance pending |
-| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager$ModbusTcpModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager$ModbusTcpModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
 | `com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice` | tcp_server.rs / TCP Slave Station profile | Rust server Unit ID device/memory model transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder` | tcp_server.rs / TCP Slave Station profile | Rust tree.rs TCP slave folder parent rules transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork` | tcp_server.rs / TCP Slave Station profile | Rust TCP server lifecycle/session configuration transferred; socket host adapter pending |
@@ -161,8 +161,8 @@
 | `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession$ReceiveDriver` | tcp_server.rs / TCP Slave Station profile | Rust per-session incremental MBAP decoder transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive` | tcp_server.rs / TCP Slave Station profile | Rust TCP server dispatcher/Unit ID routing transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement` | tcp_server.rs / TCP Slave Station profile | Rust TCP server decoded-request dispatch queue/order transferred; acceptance pending |
-| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
 | `com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter` | modbusTcpSlaveMigrator-wb.jar | Workbench-only migration helper; intentionally excluded from Rust runtime transfer, HTML5 import migration remains separate |
 
 ## Правило приёмки
