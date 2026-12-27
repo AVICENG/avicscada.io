@@ -34,8 +34,46 @@ impl ServerUnitRegistry {
         Ok(())
     }
 
+    /// Atomically reserve the Unit ID in the Niagara server network's
+    /// duplicate-address set before exposing the device to request routing.
+    pub fn register_with_network(
+        &mut self,
+        network: &mut crate::server_network::ServerNetworkRuntime,
+        device: ServerUnitDevice,
+    ) -> Result<(), ServerUnitRegistryError> {
+        let address = i32::from(device.unit_id);
+        if !network.is_unique_device_address(address) {
+            return Err(ServerUnitRegistryError::DuplicateUnitId(device.unit_id));
+        }
+        if !network.add_device_address(address) {
+            return Err(ServerUnitRegistryError::DuplicateUnitId(device.unit_id));
+        }
+        let unit_id = device.unit_id;
+        if let Err(error) = self.register(device) {
+            network.remove_device_address(address);
+            return Err(error);
+        }
+        debug_assert!(self.devices.contains_key(&unit_id));
+        Ok(())
+    }
+
     pub fn remove(&mut self, unit_id: u8) -> Option<ServerUnitDevice> {
         self.devices.remove(&unit_id)
+    }
+
+    /// Remove the routing entry and release the address only when Niagara
+    /// has not marked this device as the duplicate-address fault owner.
+    pub fn remove_with_network(
+        &mut self,
+        network: &mut crate::server_network::ServerNetworkRuntime,
+        unit_id: u8,
+        duplicate_address_fault: bool,
+    ) -> Option<ServerUnitDevice> {
+        let removed = self.remove(unit_id);
+        if removed.is_some() {
+            network.remove_device_if_not_duplicate_fault(i32::from(unit_id), duplicate_address_fault);
+        }
+        removed
     }
 
     pub fn get(&self, unit_id: u8) -> Option<&ServerUnitDevice> {
