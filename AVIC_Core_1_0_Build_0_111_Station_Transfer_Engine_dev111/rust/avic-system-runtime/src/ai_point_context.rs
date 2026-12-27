@@ -210,6 +210,7 @@ mod tests {
             points: vec![PointSnapshotEntry {
                 point_id: "ahu.supply.temp".into(),
                 value,
+                last_write_value: None,
             }],
         }
     }
