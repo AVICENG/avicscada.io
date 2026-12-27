@@ -124,24 +124,26 @@ export function bacnetPointManagerRow(point, sample) {
   return {
     path: point?.path || "—",
     name: point?.name || point?.point_id || "—",
-    type: point?.niagara_type || "Not modeled",
+    type: proxy.niagara_type || point?.niagara_type || "Not modeled",
     out: displayValue(value),
-    enabled: point?.enabled === undefined || point?.enabled === null ? "Not modeled" : String(point.enabled),
+    enabled: proxy.enabled === undefined || proxy.enabled === null ? "Not modeled" : String(proxy.enabled),
     object_id: objectTypeValue === undefined || objectInstanceValue === undefined
       ? "—" : String(objectTypeValue) + ":" + String(objectInstanceValue),
     property_id: String(propertyIdValue ?? "—"),
     array_index: arrayIndexValue === null || arrayIndexValue === undefined
       ? "—" : String(arrayIndexValue),
-    tuning_policy: point?.tuning_policy || "Not modeled",
-    // Niagara Data Type is BACnet ASN metadata; AVIC PointValueType.scalar
-    // is not an ASN type and must not be presented as one.
-    data_type: point?.asn_type === undefined || point?.asn_type === null
-      ? "Not modeled" : String(point.asn_type),
+    tuning_policy: proxy.tuning_policy_name || "None",
+    // Niagara Data Type is the discovered BACnet ASN type, never AVIC scalar.
+    data_type: proxy.asn_type === undefined || proxy.asn_type === null
+      ? "Not modeled" : String(proxy.asn_type),
     read_status: String(quality),
     write_status: writeStatus,
-    device_facets: "Not modeled",
-    facets: point?.bacnet_facets || point?.facets || "Not modeled",
-    conversion: "Not modeled",
+    device_facets: proxy.device_facets === undefined || proxy.device_facets === null
+      ? "Not available" : displayValue(JSON.stringify(proxy.device_facets)),
+    facets: proxy.facets === undefined || proxy.facets === null
+      ? "Not configured" : displayValue(JSON.stringify(proxy.facets)),
+    conversion: proxy.conversion === undefined || proxy.conversion === null
+      ? "None" : displayValue(JSON.stringify(proxy.conversion)),
     read_value: displayValue(value),
     write_value: "Not modeled",
     fault_cause: point?.fault_cause || "Not modeled",
