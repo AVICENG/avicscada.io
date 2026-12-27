@@ -2,6 +2,7 @@
 //! Network flags select single-write vs multiple-write function codes.
 
 use crate::profiles::TcpClientNetworkConfig;
+use crate::config::ModbusClientConfig;
 use crate::protocol::{constants, WriteRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,17 +68,56 @@ impl PresetAddressState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PresetWriteMode {
+    pub force_multiple_coils: bool,
+    pub preset_multiple_registers: bool,
+}
+
+impl PresetWriteMode {
+    pub fn resolve(device: ModbusClientConfig, network: &TcpClientNetworkConfig) -> Self {
+        let (force_multiple_coils, preset_multiple_registers) = device.effective_write_flags(
+            network.use_force_multiple_coil, network.use_preset_multiple_register,
+        );
+        Self { force_multiple_coils, preset_multiple_registers }
+    }
+}
+
+pub fn build_coil_preset_requests_for_device(
+    unit_id: u8, start_address: u16, values: &[bool],
+    device: ModbusClientConfig, network: &TcpClientNetworkConfig,
+) -> Result<Vec<WriteRequest>, PresetPlanError> {
+    build_coil_preset_requests_with_mode(
+        unit_id, start_address, values, PresetWriteMode::resolve(device, network).force_multiple_coils,
+    )
+}
+
+pub fn build_register_preset_requests_for_device(
+    unit_id: u8, start_address: u16, register_bytes: &[u8],
+    device: ModbusClientConfig, network: &TcpClientNetworkConfig,
+) -> Result<Vec<WriteRequest>, PresetPlanError> {
+    build_register_preset_requests_with_mode(
+        unit_id, start_address, register_bytes, PresetWriteMode::resolve(device, network).preset_multiple_registers,
+    )
+}
+
 pub fn build_coil_preset_requests(
     unit_id: u8,
     start_address: u16,
     values: &[bool],
     config: &TcpClientNetworkConfig,
 ) -> Result<Vec<WriteRequest>, PresetPlanError> {
+    build_coil_preset_requests_with_mode(unit_id, start_address, values, config.use_force_multiple_coil)
+}
+
+fn build_coil_preset_requests_with_mode(
+    unit_id: u8, start_address: u16, values: &[bool], force_multiple: bool,
+) -> Result<Vec<WriteRequest>, PresetPlanError> {
     if values.is_empty() { return Err(PresetPlanError::Empty); }
     let last_offset = u16::try_from(values.len() - 1).map_err(|_| PresetPlanError::AddressOverflow)?;
     start_address.checked_add(last_offset).ok_or(PresetPlanError::AddressOverflow)?;
     let mut requests = Vec::new();
-    if !config.use_force_multiple_coil {
+    if !force_multiple {
         for (offset, value) in values.iter().enumerate() {
             let address = start_address.checked_add(u16::try_from(offset).map_err(|_| PresetPlanError::AddressOverflow)?)
                 .ok_or(PresetPlanError::AddressOverflow)?;
@@ -110,19 +150,25 @@ pub fn build_register_preset_requests(
     register_bytes: &[u8],
     config: &TcpClientNetworkConfig,
 ) -> Result<Vec<WriteRequest>, PresetPlanError> {
+    build_register_preset_requests_with_mode(unit_id, start_address, register_bytes, config.use_preset_multiple_register)
+}
+
+fn build_register_preset_requests_with_mode(
+    unit_id: u8, start_address: u16, register_bytes: &[u8], preset_multiple: bool,
+) -> Result<Vec<WriteRequest>, PresetPlanError> {
     if register_bytes.is_empty() { return Err(PresetPlanError::Empty); }
     if register_bytes.len() % 2 != 0 {
         return Err(PresetPlanError::RegisterDataNotWordAligned(register_bytes.len()));
     }
     let register_count = register_bytes.len() / 2;
-    let chunk_size = if config.use_preset_multiple_register { 123 } else { 1 };
+    let chunk_size = if preset_multiple { 123 } else { 1 };
     let mut requests = Vec::new();
     for (chunk_index, chunk) in register_bytes.chunks(chunk_size * 2).enumerate() {
         let offset = chunk_index.checked_mul(chunk_size).ok_or(PresetPlanError::AddressOverflow)?;
         let address = start_address.checked_add(u16::try_from(offset).map_err(|_| PresetPlanError::AddressOverflow)?)
             .ok_or(PresetPlanError::AddressOverflow)?;
         let quantity = u16::try_from(chunk.len() / 2).map_err(|_| PresetPlanError::AddressOverflow)?;
-        let function = if config.use_preset_multiple_register {
+        let function = if preset_multiple {
             constants::PRESET_MULTIPLE_REGISTER
         } else {
             constants::PRESET_SINGLE_REGISTER
