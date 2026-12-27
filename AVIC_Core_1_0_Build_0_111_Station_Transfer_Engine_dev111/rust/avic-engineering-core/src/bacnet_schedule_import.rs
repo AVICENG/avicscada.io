@@ -790,6 +790,10 @@ impl BacnetScheduleImportRecord {
                         .is_none_or(|week| !week.is_valid())
                     || self.exception_schedule_count as usize != self.exception_events.len()
                     || self.exception_events.iter().any(|event| !event.is_valid())
+                    || self
+                        .exception_events
+                        .windows(2)
+                        .any(|pair| pair[0].priority > pair[1].priority)
                     || self.weekly_schedule.as_ref().is_some_and(|week| {
                         week.days.iter().flatten().any(|item| {
                             !schedule_value_matches_component(self.component_kind, &item.value)
@@ -1111,27 +1115,55 @@ mod tests {
 
     #[test]
     fn exception_events_are_stably_ordered_by_niagara_priority() {
-        let make_event = |priority| BacnetSpecialEvent {
+        let make_event = |day, priority| BacnetSpecialEvent {
             period: BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(
-                date(126, 12, 25, 5),
+                date(126, 12, day, 5),
             )),
             time_values: vec![],
             priority,
         };
-        let mut events = vec![
-            make_event(8),
-            make_event(2),
-            make_event(8),
-            make_event(1),
+        let binding = BacnetScheduleImportBinding {
+            device_instance: 100,
+            object_type: 17,
+            object_instance: 1,
+        };
+        let mut accumulator = BacnetScheduleDetailsAccumulator::new(
+            binding,
+            "schedule-1".into(),
+            BacnetScheduleComponentKind::EnumSchedule,
+            "Schedule".into(),
+            None,
+        )
+        .unwrap();
+        accumulator.weekly_schedule = Some(BacnetWeeklySchedule {
+            days: vec![vec![]; 7],
+        });
+        accumulator.exception_count = Some(4);
+        accumulator.next_offset = 4;
+        accumulator.exception_events = vec![
+            make_event(10, 8),
+            make_event(11, 2),
+            make_event(12, 8),
+            make_event(13, 1),
         ];
-        events.sort_by_key(|event| event.priority);
+        let record = accumulator.finish().unwrap();
         assert_eq!(
-            events.iter().map(|event| event.priority).collect::<Vec<_>>(),
+            record
+                .exception_events
+                .iter()
+                .map(|event| event.priority)
+                .collect::<Vec<_>>(),
             vec![1, 2, 8, 8]
         );
-        assert_eq!(events[2].period, events[0].period);
-        assert_eq!(events[2].priority, 8);
-        assert_eq!(events[3].priority, 8);
+        let days = record
+            .exception_events
+            .iter()
+            .map(|event| match &event.period {
+                BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(date)) => date.day,
+                _ => 0,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(days, vec![13, 11, 10, 12]);
     }
 
     #[test]
