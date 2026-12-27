@@ -633,8 +633,11 @@ pub fn schedule_value_matches_component(
             component_kind == BacnetScheduleComponentKind::NumericSchedule
         }
         BacnetSchedulePrimitiveValue::Double(_) => false,
-        BacnetSchedulePrimitiveValue::Unsigned(value)
-        | BacnetSchedulePrimitiveValue::Enumerated(value) => {
+        BacnetSchedulePrimitiveValue::Unsigned(value) => {
+            component_kind == BacnetScheduleComponentKind::EnumSchedule
+                && *value <= i32::MAX as u64
+        }
+        BacnetSchedulePrimitiveValue::Enumerated(value) => {
             component_kind == BacnetScheduleComponentKind::EnumSchedule
                 && *value <= i32::MAX as u32
         }
