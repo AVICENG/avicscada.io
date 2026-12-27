@@ -4,10 +4,17 @@ on:
   push:
     branches:
       - work/modbus-rust-niagara-single-line-2026-12-27
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-modbus/**"
+      - ".github/workflows/modbus-rust-ci.yml"
   pull_request:
     paths:
       - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-modbus/**"
       - ".github/workflows/modbus-rust-ci.yml"
+
+concurrency:
+  group: modbus-rust-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   modbus-rust:
