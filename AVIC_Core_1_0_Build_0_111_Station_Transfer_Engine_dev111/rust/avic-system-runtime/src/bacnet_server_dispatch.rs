@@ -2194,21 +2194,19 @@ fn decode_niagara_schedule_creator(
 
     let weekly_schedule = if property(123).is_some() {
         let nodes = root_nodes(123)?;
+        if nodes.len() != 7 {
+            return Err(invalid(0));
+        }
         let mut days = std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] });
-        let mut seen = [false; 7];
-        for node in nodes {
-            let BacnetCreatorNode::Constructed { tag_number, .. } = &node else {
-                return Err(invalid(0));
-            };
-            if *tag_number > 6 || seen[*tag_number as usize] {
+        for (day_index, node) in nodes.iter().enumerate() {
+            if !matches!(
+                node,
+                BacnetCreatorNode::Constructed { tag_number: 0, .. }
+            ) {
                 return Err(invalid(0));
             }
-            days[*tag_number as usize] =
-                schedule_daily_from_node(&node, value_type).ok_or_else(|| invalid(0))?;
-            seen[*tag_number as usize] = true;
-        }
-        if seen.iter().any(|seen| !seen) {
-            return Err(invalid(0));
+            days[day_index] =
+                schedule_daily_from_node(node, value_type).ok_or_else(|| invalid(0))?;
         }
         BacnetScheduleWireWeeklyProgram { days }
     } else {
