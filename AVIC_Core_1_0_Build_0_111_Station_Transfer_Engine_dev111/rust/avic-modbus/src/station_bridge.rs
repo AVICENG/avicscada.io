@@ -108,6 +108,7 @@ pub struct StationModbusBridge {
 
 impl StationModbusBridge {
     pub fn new(server_points: &[ServerPointBinding]) -> Result<Self, BridgeError> {
+        validate_writable_server_point_collisions(server_points).map_err(BridgeError::ServerPoint)?;
         let indexed = index_server_points(server_points)
             .map_err(BridgeError::DuplicateStationPoint)?;
         let mut point_images = BTreeMap::new();
