@@ -463,6 +463,14 @@ impl BacnetPriorityOwnership {
             .and_then(|point| point.last_write_level)
     }
 
+    /// The confirmed lastWriteValue is exposed only after independent
+    /// Priority_Array verification and is cleared after verified relinquish.
+    pub fn last_write_value(&self, point_id: &str) -> Option<BacnetPriorityWriteValue> {
+        self.points
+            .get(point_id)
+            .and_then(|point| point.last_write_value.clone())
+    }
+
     /// A process restart makes every persisted in-flight protocol transition
     /// ambiguous. Preserve lastWriteLevel/value and require fresh slot reads.
     pub fn require_reconciliation_after_restart(&mut self) {
