@@ -801,6 +801,33 @@ impl BacnetScheduleDetailsAccumulator {
             }
             self.exception_events.push(event);
         }
+        let parsed_effective_period = match payload.get("effective_period") {
+            Some(value) if value.is_null() => None,
+            Some(value) => {
+                let decoded;
+                let value = if let Some(raw_hex) = value.get("wire_hex").and_then(Value::as_str) {
+                    decoded = wire::decode_effective_period(raw_hex)
+                        .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                    &decoded
+                } else {
+                    value
+                };
+                let range: BacnetDateRange = serde_json::from_value(value.clone())
+                    .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                if !range.is_valid() {
+                    return Err(CalendarEntryError::InvalidScheduleValue);
+                }
+                Some(range)
+            }
+            None => self.effective_period,
+        };
+        if self.effective_period.is_some()
+            && parsed_effective_period.is_some()
+            && self.effective_period != parsed_effective_period
+        {
+            return Err(CalendarEntryError::InvalidScheduleValue);
+        }
+        self.effective_period = parsed_effective_period;
         self.weekly_schedule = Some(parsed_weekly);
         self.exception_count = Some(count);
         self.next_offset = next;
@@ -856,7 +883,8 @@ impl BacnetScheduleImportRecord {
             | (17, BacnetScheduleComponentKind::NumericSchedule)
             | (17, BacnetScheduleComponentKind::EnumSchedule)
             | (17, BacnetScheduleComponentKind::StringSchedule) => {
-                if !self.calendar_entries.is_empty()
+                if self.effective_period.as_ref().is_some_and(|period| !period.is_valid())
+                    || !self.calendar_entries.is_empty()
                     || self
                         .weekly_schedule
                         .as_ref()
