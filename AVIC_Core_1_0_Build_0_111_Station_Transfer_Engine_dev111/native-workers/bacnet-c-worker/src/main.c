@@ -3497,6 +3497,35 @@ static int schedule_reference_list_is_present(const json_t *value)
         json_is_array(json_object_get(value, "value"));
 }
 
+static json_t *schedule_attach_wire_hex(json_t *value, const uint8_t *raw, size_t raw_length)
+{
+    static const char digits[] = "0123456789abcdef";
+    if (!value || !json_is_object(value) || (!raw && raw_length != 0u) ||
+        raw_length > 65536u || raw_length > (SIZE_MAX - 1u) / 2u) {
+        if (value) json_decref(value);
+        return NULL;
+    }
+    size_t hex_length = raw_length * 2u;
+    char *hex = malloc(hex_length + 1u);
+    if (!hex) {
+        json_decref(value);
+        return NULL;
+    }
+    for (size_t i = 0u; i < raw_length; ++i) {
+        hex[i * 2u] = digits[raw[i] >> 4];
+        hex[i * 2u + 1u] = digits[raw[i] & 0x0fu];
+    }
+    hex[hex_length] = '\0';
+    json_t *wire = json_stringn(hex, hex_length);
+    free(hex);
+    if (!wire || json_object_set_new(value, "wire_hex", wire) != 0) {
+        if (wire) json_decref(wire);
+        json_decref(value);
+        return NULL;
+    }
+    return value;
+}
+
 static json_t *read_schedule_wire_property(
     const discovery_entry_t *entry, uint32_t object_type,
     uint32_t object_instance, uint32_t property_id,
@@ -3518,11 +3547,12 @@ static json_t *read_schedule_wire_property(
         json_t *worker_value = decoded
             ? schedule_weekly_worker_value(decoded, schedule_kind) : NULL;
         if (decoded) json_decref(decoded);
-        return worker_value;
+        return schedule_attach_wire_hex(worker_value, raw, raw_length);
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EFFECTIVE_PERIOD) {
-        return avic_bacnet_decode_effective_period(raw, raw_length);
+        return schedule_attach_wire_hex(
+            avic_bacnet_decode_effective_period(raw, raw_length), raw, raw_length);
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EXCEPTION_SCHEDULE) {
@@ -3532,13 +3562,13 @@ static json_t *read_schedule_wire_property(
         json_t *worker_value = json_is_array(events) && json_array_size(events) == 1u
             ? schedule_event_worker_value(json_array_get(events, 0u), schedule_kind) : NULL;
         if (decoded) json_decref(decoded);
-        return worker_value;
+        return schedule_attach_wire_hex(worker_value, raw, raw_length);
     }
     if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
         json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, raw_length);
         json_t *worker_value = decoded ? calendar_entry_worker_value(decoded) : NULL;
         if (decoded) json_decref(decoded);
-        return worker_value;
+        return schedule_attach_wire_hex(worker_value, raw, raw_length);
     }
     return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
 }
