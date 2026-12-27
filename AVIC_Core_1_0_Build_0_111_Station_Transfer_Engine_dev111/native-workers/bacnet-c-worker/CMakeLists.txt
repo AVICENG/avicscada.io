@@ -126,7 +126,7 @@ else()
     -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/bacnet_client_cov_registry.c src/bacnet_status_flags.c src/bacnet_server_device_service.c src/bacnet_server_object_service.c src/value_codec.c src/bacnet_server_cov_apdu.c src/bacnet_server_cov_transport.c src/bacnet_server_cov_worker.c src/bacnet_server_cov_value_codec.c src/bacnet_server_cov_lease_codec.c src/bacnet_server_cov_service.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/bacnet_server_file_service.c src/bacnet_server_value_codec.c src/bacnet_server_read_range.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/bacnet_client_cov_registry.c src/bacnet_status_flags.c src/bacnet_server_device_service.c src/bacnet_server_object_service.c src/value_codec.c src/bacnet_server_cov_apdu.c src/bacnet_server_cov_transport.c src/bacnet_server_cov_worker.c src/bacnet_server_cov_value_codec.c src/bacnet_server_cov_lease_codec.c src/bacnet_server_cov_service.c src/bacnet_rpm_plan.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/bacnet_server_file_service.c src/bacnet_server_value_codec.c src/bacnet_server_read_range.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -312,25 +312,6 @@ if(BUILD_TESTING)
       -Wall -Wextra -Wpedantic -Werror)
   endif()
   add_test(NAME bacnet-rpm-plan COMMAND avic-bacnet-rpm-plan-tests)
-
-  add_executable(avic-bacnet-schedule-plan-tests
-    tests/test_bacnet_schedule_plan.c
-    src/bacnet_schedule_plan.c)
-  target_include_directories(avic-bacnet-schedule-plan-tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  if(MSVC)
-    target_compile_options(avic-bacnet-schedule-plan-tests PRIVATE /W4 /WX)
-  else()
-    target_compile_options(avic-bacnet-schedule-plan-tests PRIVATE
-      -Wall -Wextra -Wpedantic -Werror)
-  endif()
-  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(avic-bacnet-schedule-plan-tests PRIVATE
-      -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(avic-bacnet-schedule-plan-tests PRIVATE
-      -fsanitize=address,undefined)
-  endif()
-  add_test(NAME bacnet-schedule-plan COMMAND avic-bacnet-schedule-plan-tests)
 
   add_executable(avic-bacnet-schedule-string-value-tests
     tests/test_bacnet_schedule_string_value.c)
