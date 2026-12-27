@@ -483,23 +483,9 @@ mod tests {
             },
             quality_semantics:
                 avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
-            bacnet_proxy: Some(avic_engineering_core::station_model::BacnetProxyExt {
-                device_instance: 1001,
-                object_type: 4,
-                object_instance: 1,
-                property_id: 85,
-                array_index: None,
-                write_priority: 16,
-                enabled: true,
-                tuning_policy_name: None,
-                asn_type: None,
-                facets: None,
-                device_facets: None,
-                conversion: None,
-                description: None,
-                niagara_type: None,
-                property_name: None,
-            }),
+            bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(
+                1001, 4, 1, 85, None, 16,
+            )),
         }
     }
 
