@@ -237,6 +237,7 @@ pub enum ServerMemoryError {
     AddressOverflow,
     FileRecordUnavailable { file_number: u16, start_record: u16, record_count: u16 },
     FileRecordLengthMismatch { expected: usize, actual: usize },
+    PersistedDataLengthMismatch { expected: usize, actual: usize },
 }
 
 impl ServerMemoryError {
@@ -254,6 +255,8 @@ impl core::fmt::Display for ServerMemoryError {
                 write!(f, "file record range unavailable: file {file_number}, record {start_record}, count {record_count}"),
             Self::FileRecordLengthMismatch { expected, actual } =>
                 write!(f, "file record data length mismatch: expected {expected}, got {actual}"),
+            Self::PersistedDataLengthMismatch { expected, actual } =>
+                write!(f, "persisted Modbus range data length mismatch: expected {expected}, got {actual}"),
         }
     }
 }
@@ -295,6 +298,30 @@ impl ServerFileRecord {
     }
 }
 
+trait PersistedByteValue {
+    fn from_byte(value: u8) -> Self;
+    fn as_byte(&self) -> u8;
+}
+impl PersistedByteValue for u8 {
+    fn from_byte(value: u8) -> Self { value }
+    fn as_byte(&self) -> u8 { *self }
+}
+impl PersistedByteValue for bool {
+    fn from_byte(value: u8) -> Self { value != 0 }
+    fn as_byte(&self) -> u8 { if *self { 0xff } else { 0 } }
+}
+
+/// Persisted byte images for Niagara server register ranges. Each vector
+/// entry corresponds to the same-index range in its RegisterRangeTable.
+/// Disabled ranges have no image; discrete inputs are intentionally omitted
+/// because Niagara initializes its input-status map to false on start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerPersistedImage {
+    pub coils: Vec<Option<Vec<u8>>>,
+    pub holding_registers: Vec<Option<Vec<u8>>>,
+    pub input_registers: Vec<Option<Vec<u8>>>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerDeviceMemory {
     pub valid_holding_registers: RegisterRangeTable,
@@ -322,6 +349,84 @@ impl ServerDeviceMemory {
         for a in memory.valid_coils.valid_address_array() { memory.coils.insert(a as u32, false); }
         for a in memory.valid_discrete_inputs.valid_address_array() { memory.discrete_inputs.insert(a as u32, false); }
         memory
+    }
+
+    /// Restore Niagara's hidden persistedData blobs after the four maps
+    /// have been initialized from the configured address ranges.
+    pub fn from_ranges_with_persisted(
+        holding: RegisterRangeTable,
+        input: RegisterRangeTable,
+        coils: RegisterRangeTable,
+        discrete_inputs: RegisterRangeTable,
+        persisted: &ServerPersistedImage,
+    ) -> Result<Self, ServerMemoryError> {
+        let mut memory = Self::from_ranges(holding, input, coils, discrete_inputs);
+        Self::restore_range_bytes(&memory.valid_coils, &mut memory.coils, &persisted.coils, false)?;
+        Self::restore_range_bytes(&memory.valid_holding_registers, &mut memory.holding_register_bytes, &persisted.holding_registers, true)?;
+        Self::restore_range_bytes(&memory.valid_input_registers, &mut memory.input_register_bytes, &persisted.input_registers, true)?;
+        Ok(memory)
+    }
+
+    fn restore_range_bytes<V: PersistedByteValue>(
+        table: &RegisterRangeTable,
+        target: &mut BTreeMap<u32, V>,
+        persisted: &[Option<Vec<u8>>],
+        register_data: bool,
+    ) -> Result<(), ServerMemoryError> {
+        for (index, range) in table.entries().iter().enumerate() {
+            if !range.enabled { continue; }
+            let Some(bytes) = persisted.get(index).and_then(Option::as_ref) else { continue };
+            let expected = (range.size.max(0) as usize) * if register_data { 2 } else { 1 };
+            if bytes.len() != expected {
+                return Err(ServerMemoryError::PersistedDataLengthMismatch { expected, actual: bytes.len() });
+            }
+            let mut address = range.starting_address_offset.wrapping_sub(1) as u32;
+            if register_data {
+                for pair in bytes.chunks_exact(2) {
+                    target.insert(address * 2, V::from_byte(pair[0]));
+                    target.insert(address * 2 + 1, V::from_byte(pair[1]));
+                    address = address.wrapping_add(1);
+                }
+            } else {
+                for byte in bytes {
+                    target.insert(address, V::from_byte(*byte));
+                    address = address.wrapping_add(1);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Snapshot the exact byte arrays Niagara writes back to each range's
+    /// hidden persistedData property. The Station store owns durable storage.
+    pub fn persisted_snapshot(&self) -> ServerPersistedImage {
+        ServerPersistedImage {
+            coils: Self::snapshot_range_bytes(&self.valid_coils, &self.coils, false),
+            holding_registers: Self::snapshot_range_bytes(&self.valid_holding_registers, &self.holding_register_bytes, true),
+            input_registers: Self::snapshot_range_bytes(&self.valid_input_registers, &self.input_register_bytes, true),
+        }
+    }
+
+    fn snapshot_range_bytes<V: PersistedByteValue>(
+        table: &RegisterRangeTable,
+        source: &BTreeMap<u32, V>,
+        register_data: bool,
+    ) -> Vec<Option<Vec<u8>>> {
+        table.entries().iter().map(|range| {
+            if !range.enabled { return None; }
+            let mut bytes = Vec::with_capacity(range.size.max(0) as usize * if register_data { 2 } else { 1 });
+            let mut address = range.starting_address_offset.wrapping_sub(1) as u32;
+            for _ in 0..range.size.max(0) {
+                if register_data {
+                    bytes.push(source.get(&(address * 2)).map_or(0, |value| value.as_byte()));
+                    bytes.push(source.get(&(address * 2 + 1)).map_or(0, |value| value.as_byte()));
+                } else {
+                    bytes.push(source.get(&address).map_or(0, |value| value.as_byte()));
+                }
+                address = address.wrapping_add(1);
+            }
+            Some(bytes)
+        }).collect()
     }
 
     fn range_end(address: u32, quantity: u16) -> Result<u32, ServerMemoryError> {
