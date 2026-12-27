@@ -574,9 +574,13 @@ pub fn schedule_value_matches_component(
         BacnetSchedulePrimitiveValue::Boolean(_) => {
             component_kind == BacnetScheduleComponentKind::BooleanSchedule
         }
-        BacnetSchedulePrimitiveValue::Real(_) | BacnetSchedulePrimitiveValue::Double(_) => {
+        // Niagara ScheduleSupport0.decodeTimeValueNumeric accepts BACnet
+        // REAL (application tag 4), not DOUBLE (tag 5). Creator type
+        // inference may classify tag 5 as Numeric, but value decoding rejects it.
+        BacnetSchedulePrimitiveValue::Real(_) => {
             component_kind == BacnetScheduleComponentKind::NumericSchedule
         }
+        BacnetSchedulePrimitiveValue::Double(_) => false,
         BacnetSchedulePrimitiveValue::Unsigned(_)
         | BacnetSchedulePrimitiveValue::Signed(_)
         | BacnetSchedulePrimitiveValue::Enumerated(_) => {
@@ -1021,6 +1025,18 @@ mod tests {
         assert!(!schedule_value_matches_component(
             BacnetScheduleComponentKind::BooleanSchedule,
             &value
+        ));
+    }
+
+    #[test]
+    fn numeric_schedule_accepts_real_but_rejects_double_like_niagara_decoder() {
+        assert!(schedule_value_matches_component(
+            BacnetScheduleComponentKind::NumericSchedule,
+            &BacnetSchedulePrimitiveValue::Real("12.5".into())
+        ));
+        assert!(!schedule_value_matches_component(
+            BacnetScheduleComponentKind::NumericSchedule,
+            &BacnetSchedulePrimitiveValue::Double("12.5".into())
         ));
     }
 
