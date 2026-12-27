@@ -651,6 +651,7 @@ mod tests {
             points: vec![crate::station_control_service::PointSnapshotEntry {
                 point_id: point_id.into(),
                 value,
+                last_write_value: None,
             }],
         }
     }
