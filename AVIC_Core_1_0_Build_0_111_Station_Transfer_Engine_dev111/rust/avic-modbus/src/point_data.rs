@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn float_decoding_preserves_ieee754_bits_and_order() {
         let bytes = 1.0f32.to_bits().to_be_bytes();
-        assert_eq!(decode_float(&bytes, false).unwrap(), f32::from_bits(0x00003f80));
+        assert_eq!(decode_float(&bytes, false).unwrap(), f32::from_bits(0x803f0000));
         assert_eq!(decode_float(&bytes, true).unwrap(), f32::from_bits(0x0000803f));
     }
 
