@@ -301,8 +301,8 @@ mod tests {
             1,
         )
         .unwrap();
-        assert!(PollConfigTable::find_covering_entry(&[entry.clone()], 2, 8).is_some());
-        assert!(PollConfigTable::find_covering_entry(&[entry], 2, 9).is_none());
+        assert!(PollConfigTable::find_covering_entry(&[entry.clone()], 2, 6).is_some());
+        assert!(PollConfigTable::find_covering_entry(&[entry], 2, 7).is_none());
     }
 
     #[test]
