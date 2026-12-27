@@ -216,12 +216,24 @@ fn bacnet_server_host_batch_can_settle(
     if results.is_empty() {
         return false;
     }
-    // BACnet WritePropertyMultiple returns an Error PDU when any
-    // WriteAccessSpecification fails, even when earlier specifications were
-    // already applied. Returning ComplexACK with an embedded host error would
-    // falsely report the confirmed service as successful.
-    let _ = service;
-    results.iter().all(Result::is_ok)
+    match service {
+        BacnetServerRpcService::WriteProperty => results.iter().all(Result::is_ok),
+        BacnetServerRpcService::WritePropertyMultiple => {
+            // WPM executes WriteAccessSpecifications in order. A confirmed
+            // prefix may have reached the device before the first failure.
+            // Keep that result vector so complete_pending can durably commit
+            // only the prefix and return the protocol's indexed WPM Error PDU.
+            let first_failure = results.iter().position(Result::is_err);
+            match first_failure {
+                None => true,
+                Some(index) => {
+                    index + 1 == results.len()
+                        && results[..index].iter().all(Result::is_ok)
+                }
+            }
+        }
+        _ => false,
+    }
 }
 
 struct HostBacnetServerWriteContinuation {
@@ -8657,14 +8669,14 @@ mod bacnet_server_host_batch_result_tests {
     }
 
     #[test]
-    fn wpm_successful_prefix_and_final_failure_never_qualify_for_ack() {
-        // BACnet WPM must report failure, not ComplexACK, if any write
-        // specification fails after a successful prefix.
+    fn wpm_successful_prefix_and_final_failure_reach_indexed_error_completion() {
+        // Preserve the ordered Host results so complete_pending can commit
+        // the confirmed prefix and return WritePropertyMultipleError.
         let results = vec![
             Ok(serde_json::json!({"readback": 21.5})),
             Err("owning_worker_write_failed".to_owned()),
         ];
-        assert!(!bacnet_server_host_batch_can_settle(
+        assert!(bacnet_server_host_batch_can_settle(
             &BacnetServerRpcService::WritePropertyMultiple,
             &results,
         ));
