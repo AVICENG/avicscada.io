@@ -9,6 +9,7 @@ pub mod address;
 pub mod config;
 pub mod enums;
 pub mod protocol;
+pub mod profiles;
 pub mod server;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
@@ -19,4 +20,10 @@ pub use config::{
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
 pub use protocol::{ReadRequest, TransportMode, WireError, WriteRequest};
+pub use profiles::{
+    AsyncSerialDeviceConfig, AsyncSerialNetworkConfig, DeviceDataMode, ModbusDataMode,
+    SerialPortConfig, SerialSlaveNetworkConfig, ServerDeviceConfig, TcpClientDeviceConfig,
+    TcpClientNetworkConfig, TcpGatewayConfig, TcpSlaveDeviceConfig, TcpSlaveNetworkConfig,
+    TcpSocketStatus,
+};
 pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
