@@ -6,7 +6,9 @@
 //! Live values, timestamps, quality, connection state and diagnostics belong
 //! to a Runtime overlay and are intentionally absent from these structures.
 
-use crate::bacnet_port_contract::{validate_bacnet_port_set, BacnetNetworkPort};
+use crate::bacnet_port_contract::{
+    validate_bacnet_port_set, BacnetNetworkPort, BacnetPointPortBinding,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -100,6 +102,92 @@ pub struct Station {
     /// History records remain owned by the Station History service.
     #[serde(default)]
     pub bacnet_trend_logs: Vec<BacnetTrendLog>,
+}
+
+/// Project the signed Point → Device → BACnet link-port bindings from the
+/// canonical Station model for one Driver on one Niagara-style BACnet Network.
+/// The result is deterministic and fails closed on incomplete or inconsistent
+/// physical provenance; callers must never infer a port from a Worker reply.
+pub fn project_bacnet_point_ports(
+    station: &Station,
+    network_id: &str,
+    driver_id: &str,
+) -> Result<Vec<BacnetPointPortBinding>, &'static str> {
+    let network = station
+        .networks
+        .iter()
+        .find(|network| network.id == network_id)
+        .ok_or("bacnet_station_network_missing")?;
+    if network.kind != NetworkKind::Bacnet {
+        return Err("bacnet_station_network_kind_mismatch");
+    }
+    let driver = network
+        .drivers
+        .iter()
+        .find(|driver| driver.id == driver_id)
+        .ok_or("bacnet_station_driver_missing")?;
+    let ports: Vec<_> = network
+        .drivers
+        .iter()
+        .flat_map(|candidate| candidate.bacnet_ports.iter())
+        .collect();
+    let mut projected = Vec::new();
+
+    for point in &station.points {
+        let (owner_network_id, owner_driver_id, device_id) = match &point.owner {
+            PointOwner::Physical {
+                network_id,
+                driver_id,
+                device_id,
+                ..
+            } => (network_id, driver_id, device_id),
+            _ if point.bacnet_proxy.is_some() => {
+                return Err("bacnet_proxy_point_requires_physical_owner");
+            }
+            _ => continue,
+        };
+        if owner_network_id != network_id || owner_driver_id != driver_id {
+            continue;
+        }
+        let Some(proxy) = point.bacnet_proxy.as_ref() else {
+            continue;
+        };
+        if !proxy.is_valid() {
+            return Err("bacnet_proxy_binding_invalid");
+        }
+        let device = driver
+            .devices
+            .iter()
+            .find(|device| device.id == *device_id)
+            .ok_or("bacnet_point_device_missing")?;
+        if bacnet_device_instance_from_protocol_address(&device.protocol_address)
+            != Some(proxy.device_instance)
+        {
+            return Err("bacnet_point_device_instance_mismatch");
+        }
+        let port_id = device
+            .port_id
+            .as_ref()
+            .filter(|port_id| !port_id.trim().is_empty())
+            .ok_or("bacnet_point_device_port_missing")?;
+        let port = ports
+            .iter()
+            .find(|port| {
+                port.identity.network_id == network.id
+                    && port.identity.port_id == *port_id
+                    && port.enabled
+            })
+            .ok_or("bacnet_point_device_port_unavailable")?;
+        projected.push(BacnetPointPortBinding {
+            point_id: point.id.clone(),
+            device_instance: proxy.device_instance,
+            port_id: port_id.clone(),
+            network_number: port.identity.network_number,
+        });
+    }
+
+    projected.sort_by(|left, right| left.point_id.cmp(&right.point_id));
+    Ok(projected)
 }
 
 /// A Station-owned all-of interlock rule for one commandable Point.
