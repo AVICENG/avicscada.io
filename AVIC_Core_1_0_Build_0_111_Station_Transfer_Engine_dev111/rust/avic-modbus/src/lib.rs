@@ -18,5 +18,5 @@ pub use config::{
     PollConfigError, PollConfigTable, PollFrequency,
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
-pub use protocol::{ReadRequest, TransportMode, WireError};
+pub use protocol::{ReadRequest, TransportMode, WireError, WriteRequest};
 pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
