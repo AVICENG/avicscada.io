@@ -249,7 +249,7 @@ impl WriteRequest {
             frame.push(HEX[(byte >> 4) as usize]);
             frame.push(HEX[(byte & 0x0f) as usize]);
         }
-        frame.extend_from_slice(b"\\r\\n");
+        frame.extend_from_slice(b"\r\n");
         Ok(frame)
     }
 
