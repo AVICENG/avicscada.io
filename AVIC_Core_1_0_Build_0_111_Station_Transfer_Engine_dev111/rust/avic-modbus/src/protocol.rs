@@ -393,6 +393,51 @@ pub fn decode_tcp_response(request: &ReadRequest, expected_transaction_id: u16, 
     decode_response_payload(request, &frame[6..])
 }
 
+/// Decode a complete TCP write acknowledgement, validating MBAP and the
+/// echoed address/value-or-quantity against the original Niagara write request.
+pub fn decode_tcp_write_response(
+    request: &WriteRequest, expected_transaction_id: u16, frame: &[u8],
+) -> Result<DecodedResponse, WireError> {
+    if frame.len() < 9 { return Err(WireError::FrameTooShort); }
+    let transaction_id = u16::from_be_bytes([frame[0], frame[1]]);
+    if transaction_id != expected_transaction_id {
+        return Err(WireError::TransactionIdMismatch { expected: expected_transaction_id, actual: transaction_id });
+    }
+    let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
+    if protocol_id != 0 { return Err(WireError::InvalidMbapProtocolId(protocol_id)); }
+    let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+    if declared != frame.len() - 6 { return Err(WireError::InvalidMbapLength { declared, actual: frame.len() - 6 }); }
+    let payload = &frame[6..];
+    if payload[0] != request.unit_id {
+        return Err(WireError::UnitIdMismatch { expected: request.unit_id, actual: payload[0] });
+    }
+    if payload[1] == (request.function_code | constants::ERROR_FUNCTION) {
+        if payload.len() != 3 { return Err(WireError::FrameTooShort); }
+        return Err(WireError::ModbusException { function_code: request.function_code, exception_code: payload[2] });
+    }
+    if payload[1] != request.function_code {
+        return Err(WireError::FunctionCodeMismatch { expected: request.function_code, actual: payload[1] });
+    }
+    if payload.len() != 6 { return Err(WireError::FrameTooShort); }
+    let address = u16::from_be_bytes([payload[2], payload[3]]);
+    if address != request.start_address {
+        return Err(WireError::InvalidByteCount { declared: usize::from(address), actual: usize::from(request.start_address) });
+    }
+    let echoed = u16::from_be_bytes([payload[4], payload[5]]);
+    let expected = match request.function_code {
+        constants::FORCE_SINGLE_COIL | constants::PRESET_SINGLE_REGISTER => {
+            if request.data.len() < 2 { return Err(WireError::WriteDataTooShort { function_code: request.function_code, required: 2, actual: request.data.len() }); }
+            u16::from_be_bytes([request.data[0], request.data[1]])
+        }
+        constants::FORCE_MULTIPLE_COILS | constants::PRESET_MULTIPLE_REGISTER => request.quantity,
+        other => return Err(WireError::UnsupportedResponseFunction(other)),
+    };
+    if echoed != expected {
+        return Err(WireError::InvalidByteCount { declared: usize::from(echoed), actual: usize::from(expected) });
+    }
+    Ok(DecodedResponse::WriteEcho { function_code: request.function_code, start_address: address, value_or_quantity: echoed })
+}
+
 /// Niagara ModbusOutputStream.writeInt(): least-significant byte first.
 pub fn write_int_le(value: u16) -> [u8; 2] {
     value.to_le_bytes()
