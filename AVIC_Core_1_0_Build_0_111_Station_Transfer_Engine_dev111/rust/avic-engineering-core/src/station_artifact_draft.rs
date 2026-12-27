@@ -250,7 +250,7 @@ mod tests {
                 source_binding: "bacnet://device/1001/object/4:1/property/85".into(),
             },
             quality_semantics: QualitySemantics::ReportedBySource,
-            bacnet_proxy: Some(crate::station_model::bacnet_proxy_ext_fixture()),
+            bacnet_proxy: Some(crate::station_model::bacnet_proxy_ext_fixture(4)),
         });
 
         let draft = StationArtifactDraft::from_compiled_station(&source, 12).unwrap();
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(point.value_type.scalar, ScalarType::Bool);
         assert_eq!(
             point.bacnet_proxy,
-            Some(crate::station_model::bacnet_proxy_ext_fixture())
+            Some(crate::station_model::bacnet_proxy_ext_fixture(4))
         );
         assert!(draft.verify_digest().unwrap());
     }
