@@ -4477,6 +4477,34 @@ mod tests {
     }
 
     #[test]
+    fn rejected_cov_source_does_not_advance_station_monotonic_checkpoint() {
+        let mut runtime = StationRuntime::new("station-cov-clock", 1).unwrap();
+        runtime.start().unwrap();
+        runtime.bacnet_cov_last_monotonic_ms = 42;
+
+        let source = BacnetCovSourceSnapshot {
+            object: avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+                object_type: 2,
+                instance: 7,
+            },
+            property:
+                avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE,
+            value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.0),
+            source_revision: 1,
+            station_generation: 2,
+        };
+
+        assert_eq!(
+            runtime.publish_bacnet_cov_source(&source, 100),
+            Err(StationCovError::GenerationMismatch {
+                expected: 1,
+                received: 2,
+            })
+        );
+        assert_eq!(runtime.bacnet_cov_last_monotonic_ms, 42);
+    }
+
+    #[test]
     fn station_runtime_owns_cov_subscription_renewal_expiry_and_delivery_commit() {
         let mut runtime = StationRuntime::new("station-cov", 1).unwrap();
         runtime.start().unwrap();
