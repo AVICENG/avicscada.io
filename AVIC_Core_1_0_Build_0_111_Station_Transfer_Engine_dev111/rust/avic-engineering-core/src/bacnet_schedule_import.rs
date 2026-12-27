@@ -1270,21 +1270,6 @@ pub mod wire {
         }
         closing(values, cursor, tag)?;
 
-        let time_key = |value: &Value| {
-            let time = &value["time"];
-            (((time["hour"].as_u64().unwrap_or(0) * 60
-                + time["minute"].as_u64().unwrap_or(0))
-                * 60
-                + time["second"].as_u64().unwrap_or(0))
-                * 100)
-                + time["hundredths"].as_u64().unwrap_or(0)
-        };
-        if rows
-            .windows(2)
-            .any(|pair| time_key(&pair[0]) >= time_key(&pair[1]))
-        {
-            return Err(ScheduleWireError::InvalidTime);
-        }
         Ok(rows)
     }
 
