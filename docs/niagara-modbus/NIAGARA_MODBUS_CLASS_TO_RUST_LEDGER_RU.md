@@ -207,4 +207,4 @@
 - ограничение входного буфера и сброс повреждённого потока;
 - восстановление ответа с исходными Transaction ID и Unit ID через общий `ServerDispatchResult`.
 
-Это перенос framing/session boundary, а не готовый listener/socket loop: accept/read/write/reconnect и привязка сессии к `TcpServerConnections` ещё требуют интеграции с Station host. Сборки и тесты отложены до окончания крупного переноса по запросу.
+Добавлен `dispatch_tcp_server_chunk`: полные ADU из конкретной TCP-сессии передаются в единый `dispatch_server_request`, а записи проходят через `StationCommandAdmission`; ответы кодируются с исходными Transaction ID и Unit ID. Это связывает framing с диспетчером, но не заменяет системный listener/socket loop: accept/read/write/reconnect и привязка сессии к `TcpServerConnections` ещё требуют интеграции с Station host. Сборки и тесты отложены до окончания крупного переноса по запросу.
