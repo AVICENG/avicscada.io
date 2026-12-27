@@ -39,7 +39,7 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   }, { value: 21.75, quality: "good" });
 
   assert.equal(row.name, "Zone Temperature");
-  assert.equal(row.object_id, "0:4");
+  assert.equal(row.object_id, "Analog Input 0:4");
   assert.equal(row.property_id, "85");
   assert.equal(row.tuning_policy, "None");
   assert.equal(row.data_type, "Not modeled");
@@ -75,7 +75,7 @@ test("Point Manager projects persisted Niagara ProxyExt and ControlPoint metadat
   assert.equal(row.type, "BNumericPoint");
   assert.equal(row.enabled, "false");
   assert.equal(row.tuning_policy, "SlowPoll");
-  assert.equal(row.data_type, "4");
+  assert.equal(row.data_type, "Real (4)");
   assert.equal(row.facets, JSON.stringify({ units: "degC", precision: 1 }));
   assert.equal(row.device_facets, JSON.stringify([{ property_id: 117, value: "degreesCelsius" }]));
   assert.equal(row.conversion, JSON.stringify({ kind: "linear", scale: 1.8, offset: 32 }));
@@ -132,13 +132,28 @@ test("Point Manager reads BACnet identity from the canonical nested Station Prox
   }, { value: 18.5, quality: "good" });
 
   assert.equal(row.name, "Supply Temperature");
-  assert.equal(row.object_id, "2:7");
+  assert.equal(row.object_id, "Analog Value 2:7");
   assert.equal(row.property_id, "85");
   assert.equal(row.array_index, "—");
   assert.equal(row.out, "18.5");
   // No live Priority_Array evidence is supplied: canonical access alone
   // must never enable a BACnet command.
   assert.equal(row.write_status, "readonly");
+});
+
+test("Point Manager displays Niagara PropertyInfo and ASN enumeration labels", () => {
+  const row = bacnetPointManagerRow({
+    bacnet_proxy: {
+      object_type: 0,
+      object_instance: 3,
+      property_id: 85,
+      property_name: "Present_Value",
+      asn_type: 4,
+    },
+  }, null);
+  assert.equal(row.object_id, "Analog Input 0:3");
+  assert.equal(row.property_id, "Present_Value (85)");
+  assert.equal(row.data_type, "Real (4)");
 });
 
 test("Point Manager maps BACnet Status_Flags.FAULT without inventing a fault detail", () => {
