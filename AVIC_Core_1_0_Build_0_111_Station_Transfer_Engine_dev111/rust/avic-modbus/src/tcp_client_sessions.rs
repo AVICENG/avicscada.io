@@ -18,6 +18,7 @@ pub enum TcpClientSessionError {
     Response(TcpClientResponseError),
     Transport(TransportError),
     NotConnected,
+    TransactionIdCollision(u16),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,10 @@ impl TcpClientSessionManager {
         }
         let (transaction_id, frame) = self.runtime.encode_read_request(request)
             .map_err(TcpClientSessionError::Transport)?;
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
         self.pending.insert(transaction_id, PendingRequest::Read(request));
         Ok((transaction_id, frame))
     }
@@ -74,6 +79,10 @@ impl TcpClientSessionManager {
         }
         let (transaction_id, frame) = self.runtime.encode_write_request(&request)
             .map_err(TcpClientSessionError::Request)?;
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
         self.pending.insert(transaction_id, PendingRequest::Write(request));
         Ok((transaction_id, frame))
     }
