@@ -467,7 +467,7 @@ static void test_router_available_learns_unknown_route_and_flushes_pending(void)
     assert(port.destination.mac[0] == router_source.mac[0]);
 }
 
-static void test_router_busy_station_send_uses_learned_next_hop(void)
+static void test_router_busy_station_send_uses_avic_local_route_policy(void)
 {
     avic_bacnet_network_layer layer;
     capture_t port;
@@ -515,9 +515,11 @@ static void test_router_busy_station_send_uses_learned_next_hop(void)
     assert(layer.pending_count == 1u);
     assert(port.sends == 1u);
 
-    /* Niagara Station-originated requests use the learned next hop even while
-     * Router-Busy is advertised. Busy blocks transit forwarding, not local
-     * Station commands; only the first unknown-route request remains queued. */
+    /* AVIC keeps its local Station-command policy separate from transit
+     * forwarding: a learned next hop remains usable for a local send while
+     * Router-Busy is advertised. This is an explicit AVIC policy choice, not
+     * a claim of byte-for-byte Niagara behavior. The first unknown-route
+     * request remains queued until Router-Available. */
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 1u);
