@@ -15,6 +15,27 @@ pub struct ServerUnitDevice {
     pub bridge: StationModbusBridge,
 }
 
+impl ServerUnitDevice {
+    pub fn from_config(
+        config: crate::profiles::ServerDeviceConfig,
+        bridge: StationModbusBridge,
+        enabled: bool,
+        persisted: Option<&crate::server::ServerPersistedImage>,
+    ) -> Result<Self, crate::server::ServerMemoryError> {
+        let memory = match persisted {
+            Some(image) => crate::server::ServerDeviceMemory::from_ranges_with_persisted(
+                config.holding_registers, config.input_registers,
+                config.coils, config.discrete_inputs, image,
+            )?,
+            None => crate::server::ServerDeviceMemory::from_ranges(
+                config.holding_registers, config.input_registers,
+                config.coils, config.discrete_inputs,
+            ),
+        };
+        Ok(Self { unit_id: config.device_address, enabled, memory, bridge })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerUnitRegistryError {
     DuplicateUnitId(u8),
