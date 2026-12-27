@@ -16,45 +16,6 @@ enum ReceiveState {
     ReadingData,
 }
 
-/// Exact property defaults from BModbusAsyncNetwork's static initializer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AsyncSerialNetworkConfig {
-    pub inter_message_delay_ms: u64,
-    pub max_rx_inter_character_delay_ms: u64,
-    pub min_rx_frame_end_ms: u64,
-    pub rx_priority: bool,
-    pub data_mode: SerialDataMode,
-    pub sniffer_mode: bool,
-    pub rtu_sniffer_buffer_size: usize,
-}
-
-impl Default for AsyncSerialNetworkConfig {
-    fn default() -> Self {
-        Self {
-            inter_message_delay_ms: 0,
-            max_rx_inter_character_delay_ms: 50,
-            min_rx_frame_end_ms: 20,
-            rx_priority: false,
-            data_mode: SerialDataMode::Rtu,
-            sniffer_mode: false,
-            rtu_sniffer_buffer_size: 8,
-        }
-    }
-}
-
-impl AsyncSerialNetworkConfig {
-    pub fn receiver_config(&self, frame_start: u8) -> SerialRxConfig {
-        SerialRxConfig {
-            mode: self.data_mode,
-            frame_start,
-            sniffer_mode: self.sniffer_mode,
-            sniffer_buffer_size: self.rtu_sniffer_buffer_size,
-            max_inter_character_delay_ms: self.max_rx_inter_character_delay_ms,
-            min_frame_end_ms: self.min_rx_frame_end_ms,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialRxConfig {
     pub mode: SerialDataMode,
@@ -74,6 +35,22 @@ impl Default for SerialRxConfig {
             sniffer_buffer_size: 8,
             max_inter_character_delay_ms: 50,
             min_frame_end_ms: 20,
+        }
+    }
+}
+
+impl crate::profiles::AsyncSerialNetworkConfig {
+    pub fn receiver_config(&self, frame_start: u8) -> SerialRxConfig {
+        SerialRxConfig {
+            mode: match self.data_mode {
+                crate::profiles::ModbusDataMode::Rtu => SerialDataMode::Rtu,
+                crate::profiles::ModbusDataMode::Ascii => SerialDataMode::Ascii,
+            },
+            frame_start,
+            sniffer_mode: self.sniffer_mode,
+            sniffer_buffer_size: self.rtu_sniffer_mode_buffer_size as usize,
+            max_inter_character_delay_ms: u64::from(self.max_rx_inter_character_delay_ms),
+            min_frame_end_ms: u64::from(self.min_rx_frame_end_ms),
         }
     }
 }
