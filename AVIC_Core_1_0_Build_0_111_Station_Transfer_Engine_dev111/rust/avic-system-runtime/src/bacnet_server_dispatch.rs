@@ -5267,7 +5267,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }
             self.device = candidate;
         }
-        match serde_json::to_value(ack) {
+        match serialize_bacnet_server_ack(&ack, &self.device) {
             Ok(value) => response(BacnetServerRpcOutcome::Ack {
                 encoded_value: value,
             }),
@@ -6414,6 +6414,45 @@ fn live_trend_log_property_value(
             .map(BacnetReadPropertyValue::Unsigned),
         _ => None,
     }
+}
+
+fn serialize_bacnet_server_ack(
+    ack: &BacnetServerServiceAck,
+    device: &BacnetServerDevice,
+) -> Result<Value, ()> {
+    let mut encoded = serde_json::to_value(ack).map_err(|_| ())?;
+    let BacnetServerServiceAck::ReadProperty(read_ack) = ack else {
+        return Ok(encoded);
+    };
+    if read_ack.array_index.is_some() || read_ack.object.object_type != 17 {
+        return Ok(encoded);
+    }
+    let Some(schedule) = device.schedule_exports.descriptors.values().find(|schedule| {
+        schedule.object_type_id() == read_ack.object.object_type
+            && schedule.object_instance == read_ack.object.instance
+    }) else {
+        return Ok(encoded);
+    };
+    let Some(program) = schedule.wire_program.as_ref() else {
+        return Ok(encoded);
+    };
+    let bytes = match read_ack.property_id {
+        123 => avic_engineering_core::bacnet_schedule_wire_encode::encode_weekly_schedule(program),
+        38 => avic_engineering_core::bacnet_schedule_wire_encode::encode_exception_schedule(program),
+        _ => return Ok(encoded),
+    }
+    .map_err(|_| ())?;
+    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let value = encoded
+        .get_mut("value")
+        .and_then(Value::as_object_mut)
+        .and_then(|ack| ack.get_mut("value"))
+        .ok_or(())?;
+    *value = serde_json::json!({
+        "kind": "bacnet_encoded_property",
+        "value": hex,
+    });
+    Ok(encoded)
 }
 
 fn update_live_trend_log_rpm_values(ack: &mut BacnetServerServiceAck, runtime: &StationRuntime) {
