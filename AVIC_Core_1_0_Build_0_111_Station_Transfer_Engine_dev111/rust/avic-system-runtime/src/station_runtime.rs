@@ -4109,14 +4109,7 @@ mod tests {
                 },
                 quality_semantics:
                     avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
-                bacnet_proxy: Some(BacnetProxyExt {
-                    device_instance: 1001,
-                    object_type: 5,
-                    object_instance: 1,
-                    property_id: 85,
-                    array_index: None,
-                    write_priority: 16,
-                }),
+                bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(1001, 5, 1, 85, None, 16)),
             });
         station
             .interlocks
@@ -4213,14 +4206,7 @@ mod tests {
             network_id: "bacnet-net".into(),
             driver_id: "bacnet-driver".into(),
             device_id: "ahu-1".into(),
-            proxy: BacnetProxyExt {
-                device_instance: 1001,
-                object_type: 1,
-                object_instance: 1,
-                property_id: 85,
-                array_index: None,
-                write_priority: 16,
-            },
+            proxy: crate::test_support::bacnet_proxy_ext(1001, 1, 1, 85, None, 16),
             contract: PointContract {
                 data_type: crate::command_admission::PointDataType::Boolean,
                 writable: true,
@@ -7073,14 +7059,7 @@ mod tests {
                     source_binding: "analog-input:1/present-value".into(),
                 },
                 quality_semantics: QualitySemantics::ReportedBySource,
-                bacnet_proxy: Some(BacnetProxyExt {
-                    device_instance: 1001,
-                    object_type: 0,
-                    object_instance: 1,
-                    property_id: 85,
-                    array_index: None,
-                    write_priority: 16,
-                }),
+                bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(1001, 0, 1, 85, None, 16)),
             }],
             interlocks: vec![],
             bacnet_schedules: vec![],
@@ -7717,14 +7696,7 @@ mod bacnet_cov_poll_transition_tests {
                 source_binding: "analog-input:1/present-value".into(),
             },
             quality_semantics: QualitySemantics::ReportedBySource,
-            bacnet_proxy: Some(BacnetProxyExt {
-                device_instance: 1001,
-                object_type: 0,
-                object_instance: 1,
-                property_id: 85,
-                array_index: None,
-                write_priority: 16,
-            }),
+            bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(1001, 0, 1, 85, None, 16)),
         };
         station.points.push(point.clone());
         if duplicate_point {
