@@ -13974,28 +13974,19 @@ pub(crate) mod provisioning_fault_injection_tests {
                     network_id: "test-network".into(),
                     driver_id: request.driver_instance_id.clone(),
                     device_id: "test-device".into(),
-                    proxy: avic_engineering_core::station_model::BacnetProxyExt {
-                        device_instance: u32::try_from(request.device_instance)
+                    proxy: crate::test_support::bacnet_proxy_ext(
+                        u32::try_from(request.device_instance)
                             .map_err(|_| "test device instance out of range")?,
-                        object_type: u32::try_from(request.object_type)
+                        u32::try_from(request.object_type)
                             .map_err(|_| "test object type out of range")?,
-                        object_instance: u32::try_from(request.object_instance)
+                        u32::try_from(request.object_instance)
                             .map_err(|_| "test object instance out of range")?,
-                        property_id: u32::try_from(request.property_id)
+                        u32::try_from(request.property_id)
                             .map_err(|_| "test property id out of range")?,
-                        array_index: None,
-                        write_priority: u8::try_from(request.bacnet_priority)
+                        None,
+                        u8::try_from(request.bacnet_priority)
                             .map_err(|_| "test priority out of range")?,
-                        enabled: true,
-                        tuning_policy_name: None,
-                        asn_type: None,
-                        facets: None,
-                        device_facets: None,
-                        conversion: None,
-                        description: None,
-                        niagara_type: None,
-                        property_name: None,
-                    },
+                    ),
                     contract: PointContract {
                         data_type,
                         writable: true,
