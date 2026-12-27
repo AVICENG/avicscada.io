@@ -20,6 +20,7 @@ pub mod poll_group;
 pub mod transport_runtime;
 pub mod station_bridge;
 pub mod server_dispatch;
+pub mod server_units;
 pub mod tcp_server_runtime;
 pub mod serial_server_runtime;
 pub mod serial_server_stream;
@@ -63,7 +64,8 @@ pub use tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
-pub use server_dispatch::{dispatch_server_request, ServerDispatchError, ServerDispatchResult};
+pub use server_dispatch::{dispatch_server_request, dispatch_server_request_for_unit, ServerDispatchError, ServerDispatchResult};
+pub use server_units::{ServerUnitDevice, ServerUnitRegistry, ServerUnitRegistryError};
 
 pub use tcp_server_runtime::{dispatch_tcp_server_chunk, encode_tcp_server_response, TcpServerFrameDecoder, TcpServerFrameError, TcpServerRequest, MBAP_HEADER_BYTES, MAX_MBAP_LENGTH, MIN_MBAP_LENGTH};
 
