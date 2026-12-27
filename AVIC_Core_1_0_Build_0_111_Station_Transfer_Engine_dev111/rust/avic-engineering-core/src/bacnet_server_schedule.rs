@@ -14,6 +14,16 @@ pub const BACNET_SCHEDULE_MAX_INSTANCE: u32 = 4_194_302;
 pub const BACNET_SCHEDULE_MAX_DAILY_ENTRIES: usize = 48;
 pub const BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES: usize = 256;
 
+/// Exact BScheduleCreator.getSupportedInitialValue() property sequence
+/// extracted from bacnet-rt.jar (Niagara 4.7.110.26).
+pub const NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES: [u32; 10] =
+    [77, 32, 123, 38, 54, 88, 81, 28, 85, 174];
+
+/// Exact BScheduleCreator.getSupportedProperty() property sequence.
+/// This is intentionally distinct from the initial-value allowlist.
+pub const NIAGARA_SCHEDULE_CREATOR_SUPPORTED_PROPERTIES: [u32; 15] =
+    [75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleValueType {
@@ -1296,6 +1306,21 @@ mod tests {
             p.evaluate_at(date, 1, 60, &BacnetCalendarTable::default()),
             Ok(ScheduleValue::Boolean(true))
         );
+    }
+
+    #[test]
+    fn niagara_schedule_creator_property_contract_matches_extracted_bytecode() {
+        assert_eq!(
+            NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES,
+            [77, 32, 123, 38, 54, 88, 81, 28, 85, 174]
+        );
+        assert_eq!(
+            NIAGARA_SCHEDULE_CREATOR_SUPPORTED_PROPERTIES,
+            [75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174]
+        );
+        for property in NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES {
+            assert!(NIAGARA_SCHEDULE_CREATOR_SUPPORTED_PROPERTIES.contains(&property));
+        }
     }
 
     #[test]
