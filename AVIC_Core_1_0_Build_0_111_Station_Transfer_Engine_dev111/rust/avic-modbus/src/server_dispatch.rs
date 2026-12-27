@@ -38,6 +38,7 @@ impl ServerDispatchError {
 pub enum ServerDispatchResult {
     Read { function_code: u8, data: Vec<u8> },
     WriteEcho { function_code: u8, address: u16, value_or_quantity: u16 },
+    Raw { function_code: u8, data: Vec<u8> },
     Exception { function_code: u8, exception_code: u8 },
 }
 
@@ -56,6 +57,7 @@ impl ServerDispatchResult {
                 out.extend_from_slice(&value_or_quantity.to_be_bytes());
                 out
             }
+            Self::Raw { function_code, data } => { let mut out = vec![unit_id, *function_code]; out.extend_from_slice(data); out },
             Self::Exception { function_code, exception_code } =>
                 vec![unit_id, function_code | constants::ERROR_FUNCTION, *exception_code],
         }
@@ -66,11 +68,11 @@ impl ServerDispatchResult {
 /// the configured device memory. Remote writes must pass Station admission.
 pub fn dispatch_server_request(
     request: &[u8],
-    memory: &ServerDeviceMemory,
+    memory: &mut ServerDeviceMemory,
     bridge: &StationModbusBridge,
     admission: &mut impl StationCommandAdmission,
 ) -> ServerDispatchResult {
-    let unit = request.first().copied().unwrap_or(0);
+    let _unit = request.first().copied().unwrap_or(0);
     let function = request.get(1).copied().unwrap_or(0);
     let result = dispatch_inner(request, memory, bridge, admission);
     match result {
@@ -135,8 +137,42 @@ fn dispatch_inner(
             bridge.admit_server_write(function, address32, quantity_or_value, data, admission)?;
             Ok(ServerDispatchResult::WriteEcho { function_code: function, address, value_or_quantity: quantity_or_value })
         }
-        constants::READ_FILE_RECORD | constants::WRITE_FILE_RECORD =>
-            Err(ServerDispatchError::UnsupportedFunction(function)),
+        constants::READ_FILE_RECORD => {
+            let byte_count = usize::from(request[2]);
+            if byte_count == 0 || request.len() != 3 + byte_count || byte_count % 7 != 0 { return Err(ServerDispatchError::MalformedRequest); }
+            let mut cursor = 3usize;
+            let mut response_data = Vec::new();
+            while cursor < request.len() {
+                if request[cursor] != 6 || cursor + 7 > request.len() { return Err(ServerDispatchError::MalformedRequest); }
+                let file = u16::from_be_bytes([request[cursor + 1], request[cursor + 2]]);
+                let start = u16::from_be_bytes([request[cursor + 3], request[cursor + 4]]);
+                let count = u16::from_be_bytes([request[cursor + 5], request[cursor + 6]]);
+                let bytes = memory.read_file_records(file, start, count)?;
+                let sub_len = u8::try_from(bytes.len() + 1).map_err(|_| ServerDispatchError::MalformedRequest)?;
+                response_data.push(sub_len); response_data.push(6); response_data.extend_from_slice(&bytes);
+                cursor += 7;
+            }
+            if response_data.len() > u8::MAX as usize { return Err(ServerDispatchError::MalformedRequest); }
+            Ok(ServerDispatchResult::Read { function_code: function, data: response_data })
+        }
+        constants::WRITE_FILE_RECORD => {
+            let byte_count = usize::from(request[2]);
+            if byte_count == 0 || request.len() != 3 + byte_count || byte_count < 9 { return Err(ServerDispatchError::MalformedRequest); }
+            let mut cursor = 3usize;
+            while cursor < request.len() {
+                if request[cursor] != 6 || cursor + 7 > request.len() { return Err(ServerDispatchError::MalformedRequest); }
+                let file = u16::from_be_bytes([request[cursor + 1], request[cursor + 2]]);
+                let start = u16::from_be_bytes([request[cursor + 3], request[cursor + 4]]);
+                let count = u16::from_be_bytes([request[cursor + 5], request[cursor + 6]]);
+                let data_len = usize::from(count) * 2;
+                let data_start = cursor + 7;
+                let data_end = data_start.checked_add(data_len).ok_or(ServerDispatchError::MalformedRequest)?;
+                if count == 0 || data_end > request.len() { return Err(ServerDispatchError::MalformedRequest); }
+                memory.write_file_records(file, start, count, &request[data_start..data_end])?;
+                cursor = data_end;
+            }
+            Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..].to_vec() })
+        },
         other => Err(ServerDispatchError::UnsupportedFunction(other)),
     }
 }
