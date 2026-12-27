@@ -7,7 +7,7 @@ on:
       - ".github/workflows/modbus-rust-ci.yml"
 
 concurrency:
-  group: modbus-rust-ci-${{ github.event.pull_request.head.ref }}
+  group: modbus-rust-ci-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
