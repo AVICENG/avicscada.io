@@ -3542,12 +3542,7 @@ static json_t *read_schedule_wire_property(
             raw, sizeof(raw), &raw_length)) return NULL;
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_WEEKLY_SCHEDULE) {
-        json_t *decoded = avic_bacnet_decode_weekly_schedule(
-            raw, raw_length, schedule_kind);
-        json_t *worker_value = decoded
-            ? schedule_weekly_worker_value(decoded, schedule_kind) : NULL;
-        if (decoded) json_decref(decoded);
-        return schedule_attach_wire_hex(worker_value, raw, raw_length);
+        return schedule_attach_wire_hex(json_object(), raw, raw_length);
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EFFECTIVE_PERIOD) {
@@ -3556,13 +3551,7 @@ static json_t *read_schedule_wire_property(
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EXCEPTION_SCHEDULE) {
-        json_t *decoded = avic_bacnet_decode_exception_schedule(
-            raw, raw_length, schedule_kind);
-        const json_t *events = decoded ? json_object_get(decoded, "events") : NULL;
-        json_t *worker_value = json_is_array(events) && json_array_size(events) == 1u
-            ? schedule_event_worker_value(json_array_get(events, 0u), schedule_kind) : NULL;
-        if (decoded) json_decref(decoded);
-        return schedule_attach_wire_hex(worker_value, raw, raw_length);
+        return schedule_attach_wire_hex(json_object(), raw, raw_length);
     }
     if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
         json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, raw_length);
@@ -3902,7 +3891,7 @@ static json_t *do_read_schedule_details(
     }
     json_int_t exception_count = json_integer_value(exception_count_json);
     json_decref(exception_count_value);
-    if (exception_count < 0 || exception_count > 512 ||
+    if (exception_count < 0 || exception_count > 256 ||
         exception_offset > exception_count) {
         if (schedule_default) json_decref(schedule_default);
         if (present_value) json_decref(present_value);
