@@ -159,6 +159,7 @@ int avic_bacnet_cov_client_notification_matches(
             continue;
 
         int saw_allowed_property = 0;
+        int subscription_matches = 1;
         for (const BACNET_PROPERTY_VALUE *property = notification->listOfValues;
              property; property = property->next) {
             const uint32_t property_id = (uint32_t)property->propertyIdentifier;
@@ -169,18 +170,23 @@ int avic_bacnet_cov_client_notification_matches(
                 continue;
             }
             if (subscription->property_subscription) {
-                if (property_id != subscription->property_identifier) return 0;
-                if (subscription->array_index != BACNET_ARRAY_ALL &&
-                    array_index != subscription->array_index) return 0;
+                if (property_id != subscription->property_identifier ||
+                    (subscription->array_index != BACNET_ARRAY_ALL &&
+                        array_index != subscription->array_index)) {
+                    subscription_matches = 0;
+                    break;
+                }
                 saw_allowed_property = 1;
                 continue;
             }
             if (property_id != PROP_PRESENT_VALUE ||
-                property->propertyArrayIndex != BACNET_ARRAY_ALL)
-                return 0;
+                property->propertyArrayIndex != BACNET_ARRAY_ALL) {
+                subscription_matches = 0;
+                break;
+            }
             saw_allowed_property = 1;
         }
-        if (saw_allowed_property) return 1;
+        if (subscription_matches && saw_allowed_property) return 1;
     }
     return 0;
 }
