@@ -134,9 +134,20 @@ export function bacnetPointManagerRow(point, sample) {
   // A BACnet application value of NULL is a real value, not a missing
   // Runtime sample. Nullish coalescing here would incorrectly fall back to
   // the entire sample object and render "[object Object]" in the table.
-  const value = bacnetPointManagerSampleValue(sample);
-  const quality = sample?.quality || (sample ? "unknown" : "no-runtime-sample");
-  const statusFlags = Number(sample?.status_flags ?? 0);
+  const hasRuntimeEnvelope = sample?.value !== null
+    && typeof sample?.value === "object"
+    && Object.prototype.hasOwnProperty.call(sample.value, "quality");
+  const runtimeSample = hasRuntimeEnvelope ? sample.value : sample;
+  const value = sample?.value === null && sample?.last_write_value !== undefined
+    ? null : bacnetPointManagerSampleValue(runtimeSample);
+  const quality = runtimeSample?.quality
+    || (sample?.value === null && sample?.last_write_value !== undefined
+      ? "no-runtime-sample" : sample ? "unknown" : "no-runtime-sample");
+  const statusFlags = Number(runtimeSample?.status_flags ?? 0);
+  const lastWriteValue = sample?.last_write_value;
+  const formattedWriteValue = lastWriteValue
+    && Object.prototype.hasOwnProperty.call(lastWriteValue, "value")
+    ? displayValue(lastWriteValue.value) : "—";
   const faultCause = Number.isSafeInteger(statusFlags) && (statusFlags & 0x02) !== 0
     ? "BACnet Status_Flags.FAULT"
     : quality === "bad" ? "Bad quality; specific cause not supplied"
@@ -188,7 +199,7 @@ export function bacnetPointManagerRow(point, sample) {
     conversion: proxy.conversion === undefined || proxy.conversion === null
       ? "None" : displayValue(JSON.stringify(proxy.conversion)),
     read_value: displayValue(value),
-    write_value: "Not modeled",
+    write_value: formattedWriteValue,
     fault_cause: point?.fault_cause || faultCause,
   };
 }
