@@ -1131,6 +1131,12 @@ pub trait BacnetServerRpcDispatcher: Send {
     /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
     fn tick(&mut self, _runtime: &mut StationRuntime) {}
 
+    /// Clock-aware owner tick. Implementations may consume durable Station
+    /// publication events using the same monotonic clock as COV lease state.
+    fn tick_with_clock(&mut self, runtime: &mut StationRuntime, _now_monotonic_ms: u64) {
+        self.tick(runtime);
+    }
+
     fn dispatch(
         &mut self,
         runtime: &mut StationRuntime,
@@ -3145,6 +3151,9 @@ fn run_owner(
     let mut completed_bacnet_server_rpcs: VecDeque<CompletedStationBacnetServerRpc> =
         VecDeque::new();
     loop {
+        if let Some(dispatcher) = bacnet_server_dispatcher.as_mut() {
+            dispatcher.tick_with_clock(&mut runtime, clock.now_ms());
+        }
         poll_pending_bacnet_server_rpcs(
             &mut pending_bacnet_server_rpcs,
             &mut runtime,
@@ -3172,9 +3181,6 @@ fn run_owner(
                     clock.now_ns(),
                 ) {
                     continue;
-                }
-                if let Some(dispatcher) = bacnet_server_dispatcher.as_mut() {
-                    dispatcher.tick(&mut runtime);
                 }
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime, clock.now_ns());
