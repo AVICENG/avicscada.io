@@ -1653,6 +1653,64 @@ pub struct HostControlProvisioningDeps {
     pub bacnet_point_write_slot: Option<crate::host_control_runtime::HostControlClientSlot>,
 }
 
+/// Record rejected BACnet command admission attempts as durably as successful ones.
+/// This is intentionally called at the admission boundary, before reservation or Worker dispatch.
+fn audit_bacnet_point_admission_denied(
+    deps: &HostControlProvisioningDeps,
+    request: &PointCommandAdmissionRequest,
+    reason: &str,
+) -> Result<(), &'static str> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "bacnet_point_admission_audit_clock_unavailable")?
+        .as_secs();
+    let seed = format!(
+        "{}:bacnet-point-admission:{}:{}:{}",
+        request.command_id, request.principal_id, request.station_id, request.point_id
+    );
+    let digest = Sha256::digest(seed.as_bytes());
+    let event_id = format!(
+        "bacnet-admission-{}",
+        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    );
+    deps.audit_chain
+        .append(AuditEvent {
+            event_id,
+            occurred_at: format!("unix-seconds:{now_unix}"),
+            actor_id: if request.principal_id.trim().is_empty() {
+                "unauthenticated".to_owned()
+            } else {
+                request.principal_id.clone()
+            },
+            action: "bacnet.point_command.admission".to_owned(),
+            resource_type: "station_point".to_owned(),
+            resource_id: if request.point_id.trim().is_empty() {
+                "invalid-point".to_owned()
+            } else {
+                request.point_id.clone()
+            },
+            outcome: "denied".to_owned(),
+            details: serde_json::json!({
+                "command_id": request.command_id,
+                "station_id": request.station_id,
+                "driver_instance_id": request.driver_instance_id,
+                "worker_id": request.worker_id,
+                "artifact_id": request.artifact_id,
+                "worker_session_id": request.worker_session_id,
+                "generation": request.generation,
+                "fencing_epoch": request.fencing_epoch,
+                "device_instance": request.device_instance,
+                "object_type": request.object_type,
+                "object_instance": request.object_instance,
+                "property_id": request.property_id,
+                "priority": request.bacnet_priority,
+                "reason": reason,
+            }),
+        })
+        .map(|_| ())
+        .map_err(|_| "bacnet_point_admission_audit_failed")
+}
+
 /// Resolve BACnet LEASE → ARB → VALID from the durable Station owner.
 /// This is the production admission path: provisioning approval alone never
 /// grants a point command, and no APDU-supplied identity is used as authority.
@@ -5429,7 +5487,13 @@ fn run_bacnet_point_write_command_once(
         deadline_ns: deadline_monotonic_ns,
         now_ns,
     };
-    let admission = station_backed_bacnet_point_command_admission(deps, &admission_request)?;
+    let admission = match station_backed_bacnet_point_command_admission(deps, &admission_request) {
+        Ok(admission) => admission,
+        Err(reason) => {
+            audit_bacnet_point_admission_denied(deps, &admission_request, reason)?;
+            return Err(reason);
+        }
+    };
     // Re-read the principal/point grant after obtaining the Station Point
     // snapshot. The WAL owner and lease must still match the first admission
     // evidence; a concurrent grant, revoke or owner transition invalidates it.
