@@ -79,6 +79,7 @@ pub struct TcpClientRuntime {
     pub socket_status: TcpSocketStatus,
     pub endpoint: String,
     pub port: u16,
+    pub socket_option_timeout_ms: u64,
     pub transaction_id: u16,
     pub disable_transaction_id_check: bool,
     pub max_transaction_id: u16,
@@ -99,6 +100,8 @@ impl TcpClientRuntime {
             socket_status: config.socket_status,
             endpoint: config.ip_address.clone(),
             port: config.port,
+            socket_option_timeout_ms: crate::profiles::TcpClientNetworkConfig::default().socket_option_timeout_ms,
+            socket_option_timeout_ms: crate::profiles::TcpClientNetworkConfig::default().socket_option_timeout_ms,
             transaction_id: 0,
             disable_transaction_id_check: false,
             max_transaction_id,
@@ -115,6 +118,10 @@ impl TcpClientRuntime {
             max_transaction_id: config.max_transaction_id, reconnect_attempt: 0,
             last_error: None, pending: BTreeSet::new() }
     }
+    pub fn apply_network_config(&mut self, config: &crate::profiles::TcpClientNetworkConfig) {
+        self.socket_option_timeout_ms = config.socket_option_timeout_ms;
+    }
+
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
         if !enabled { self.phase = TransportPhase::Stopped; self.socket_status = TcpSocketStatus::Closed; self.pending.clear(); return Err(TransportError::Disabled); }
         if self.endpoint.trim().is_empty() || self.port == 0 || self.endpoint.contains('#') {
