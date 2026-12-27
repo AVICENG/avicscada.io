@@ -273,18 +273,20 @@ pub struct SerialBusRuntime {
     pub phase: TransportPhase,
     pub data_mode: ModbusDataMode,
     pub inter_message_delay_ms: u32,
-    pub last_transmit_ms: Option<u64>,
+    pub last_receive_ms: Option<u64>,
     pub rx_priority: bool,
     pub generation: u64,
 }
 impl SerialBusRuntime {
     pub fn start(mode: ModbusDataMode, delay_ms: u32, rx_priority: bool, generation: u64) -> Self {
         Self { phase: TransportPhase::Connected, data_mode: mode, inter_message_delay_ms: delay_ms,
-            last_transmit_ms: None, rx_priority, generation }
+            last_receive_ms: None, rx_priority, generation }
     }
     pub fn transmit_allowed_at(&self, now_ms: u64) -> bool {
-        self.last_transmit_ms.map_or(true, |last| now_ms.saturating_sub(last) >= u64::from(self.inter_message_delay_ms))
+        self.last_receive_ms.map_or(true, |last| now_ms.saturating_sub(last) >= u64::from(self.inter_message_delay_ms))
     }
-    pub fn record_transmit(&mut self, now_ms: u64) { self.last_transmit_ms = Some(now_ms); }
-    pub fn stop(&mut self) { self.phase = TransportPhase::Stopped; self.last_transmit_ms = None; }
+    /// Niagara receive() timestamps the last complete received message; the
+    /// next transmit waits interMessageDelay from this point, not from TX.
+    pub fn record_receive(&mut self, now_ms: u64) { self.last_receive_ms = Some(now_ms); }
+    pub fn stop(&mut self) { self.phase = TransportPhase::Stopped; self.last_receive_ms = None; }
 }
