@@ -127,3 +127,18 @@ pub fn dispatch_next_serial_frame(
         mode, &frame, memory, bridge, admission,
     ))
 }
+
+/// Dispatch the next queued serial frame through the multi-device Unit ID
+/// registry. None at the outer level means no complete frame is queued;
+/// None inside the result means Niagara found no enabled device for that ID.
+pub fn dispatch_next_serial_frame_for_units(
+    stream: &mut SerialServerStream,
+    mode: TransportMode,
+    registry: &mut crate::server_units::ServerUnitRegistry,
+    admission: &mut impl crate::station_bridge::StationCommandAdmission,
+) -> Option<Result<Option<crate::serial_server_runtime::SerialServerResponse>, crate::serial_server_runtime::SerialServerError>> {
+    let frame = stream.pop_ready()?;
+    Some(crate::serial_server_runtime::dispatch_serial_server_frame_for_units(
+        mode, &frame, registry, admission,
+    ))
+}
