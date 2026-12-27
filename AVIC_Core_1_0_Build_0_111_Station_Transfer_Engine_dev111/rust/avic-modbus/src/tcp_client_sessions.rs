@@ -43,6 +43,18 @@ impl TcpClientSessionManager {
         }
     }
 
+    pub fn from_gateway_config(
+        config: &crate::profiles::TcpGatewayConfig,
+        max_transaction_id: u16,
+        maximum_buffer_bytes: usize,
+    ) -> Self {
+        Self {
+            runtime: TcpClientRuntime::from_gateway_config(config, max_transaction_id),
+            decoder: TcpClientFrameDecoder::new(maximum_buffer_bytes),
+            pending: BTreeMap::new(),
+        }
+    }
+
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
         let result = self.runtime.begin_connect(enabled);
         if result.is_err() {
@@ -90,6 +102,13 @@ impl TcpClientSessionManager {
     /// Feed an arbitrary socket read. All complete ADUs are decoded in order;
     /// incomplete headers and bodies remain buffered for the next read.
     pub fn receive(&mut self, bytes: &[u8]) -> Result<Vec<(u16, DecodedResponse)>, TcpClientSessionError> {
+        self.receive_routed(bytes).map(|items| items.into_iter()
+            .map(|(transaction_id, _unit_id, response)| (transaction_id, response)).collect())
+    }
+
+    /// Gateway variant retains Unit ID so the Station can update the exact
+    /// BModbusTcpGatewayDevice that owns the completed request.
+    pub fn receive_routed(&mut self, bytes: &[u8]) -> Result<Vec<(u16, u8, DecodedResponse)>, TcpClientSessionError> {
         let frames = match self.decoder.push(bytes) {
             Ok(frames) => frames,
             Err(error) => {
@@ -128,6 +147,10 @@ impl TcpClientSessionManager {
                     TransportError::UnknownTransaction(expected_id),
                 )));
             };
+            let unit_id = match &request {
+                PendingRequest::Read(request) => request.unit_id,
+                PendingRequest::Write(request) => request.unit_id,
+            };
             let response = match request {
                 PendingRequest::Read(request) => self.runtime.decode_read_response(expected_id, &request, &frame),
                 PendingRequest::Write(request) => self.runtime.decode_write_response(expected_id, &request, &frame),
@@ -135,7 +158,7 @@ impl TcpClientSessionManager {
             match response {
                 Ok(response) => {
                     self.pending.remove(&expected_id);
-                    decoded.push((expected_id, response));
+                    decoded.push((expected_id, unit_id, response));
                 }
                 Err(error) => {
                     self.fail_connection();
