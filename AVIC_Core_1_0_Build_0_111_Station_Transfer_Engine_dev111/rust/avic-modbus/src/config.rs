@@ -26,6 +26,34 @@ impl Default for ModbusConfig {
 }
 
 /// Niagara BModbusClientConfig extends BModbusConfig.
+impl ModbusClientConfig {
+    /// BModbusClientDevice.isPresetMultiple/isForceMultiple and numeric
+    /// conversion use device overrides only when overrideNetwork is enabled.
+    pub const fn effective_write_flags(
+        self, network_use_force_multiple_coil: bool,
+        network_use_preset_multiple_register: bool,
+    ) -> (bool, bool) {
+        if self.common.override_network {
+            (self.use_force_multiple_coil, self.use_preset_multiple_register)
+        } else {
+            (network_use_force_multiple_coil, network_use_preset_multiple_register)
+        }
+    }
+
+    pub const fn effective_data_order(
+        self, network: crate::profiles::ModbusDataOrderConfig,
+    ) -> crate::profiles::ModbusDataOrderConfig {
+        if self.common.override_network {
+            crate::profiles::ModbusDataOrderConfig {
+                long_byte_order: self.common.long_byte_order,
+                float_byte_order: self.common.float_byte_order,
+            }
+        } else {
+            network
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ModbusClientConfig {
     pub common: ModbusConfig,
