@@ -323,6 +323,7 @@ pub enum DecodedResponse {
     WriteEcho { function_code: u8, start_address: u16, value_or_quantity: u16 },
     WriteReadRegisters { data: Vec<u8> },
     FileRecord { function_code: u8, data: Vec<u8> },
+    Exception { function_code: u8, exception_code: u8 },
 }
 
 /// Decode the unit/function/data payload after transport framing has been
@@ -436,7 +437,10 @@ pub fn decode_tcp_write_response(
     }
     if payload[1] == (request.function_code | constants::ERROR_FUNCTION) {
         if payload.len() != 3 { return Err(WireError::FrameTooShort); }
-        return Err(WireError::ModbusException { function_code: request.function_code, exception_code: payload[2] });
+        return Ok(DecodedResponse::Exception {
+            function_code: request.function_code,
+            exception_code: payload[2],
+        });
     }
     if payload[1] != request.function_code {
         return Err(WireError::FunctionCodeMismatch { expected: request.function_code, actual: payload[1] });
