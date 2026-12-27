@@ -1499,6 +1499,17 @@ mod wire_tests {
     }
 
     #[test]
+    fn effective_period_accepts_only_fully_open_niagara_date_boundaries() {
+        let open_start = decode_effective_period("a4ffffffffa47e0c1f05").unwrap();
+        let range: super::BacnetDateRange = serde_json::from_value(open_start).unwrap();
+        assert!(range.is_valid());
+
+        let partial_start = decode_effective_period("a47eff1905a47e0c1f05").unwrap();
+        let range: super::BacnetDateRange = serde_json::from_value(partial_start).unwrap();
+        assert!(!range.is_valid());
+    }
+
+    #[test]
     fn rust_wire_decoder_reads_calendar_entry_and_special_event() {
         let calendar = decode_calendar_date_list("a47e0c1905").unwrap();
         assert_eq!(calendar["entries"][0]["kind"], "date");
