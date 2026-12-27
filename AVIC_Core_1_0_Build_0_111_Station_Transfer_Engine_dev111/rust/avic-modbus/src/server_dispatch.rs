@@ -171,20 +171,29 @@ fn dispatch_inner(
             let byte_count = usize::from(request[2]);
             if byte_count == 0 || request.len() != 3 + byte_count || byte_count < 9 { return Err(ServerDispatchError::MalformedRequest); }
             let mut cursor = 3usize;
+            let mut writes: Vec<(u16, u16, Vec<u8>)> = Vec::new();
             while cursor < request.len() {
                 if request[cursor] != 6 || cursor + 7 > request.len() { return Err(ServerDispatchError::MalformedRequest); }
                 let file = u16::from_be_bytes([request[cursor + 1], request[cursor + 2]]);
                 let start = u16::from_be_bytes([request[cursor + 3], request[cursor + 4]]);
                 let count = u16::from_be_bytes([request[cursor + 5], request[cursor + 6]]);
-                let data_len = usize::from(count) * 2;
+                let data_len = usize::from(count).checked_mul(2).ok_or(ServerDispatchError::MalformedRequest)?;
                 let data_start = cursor + 7;
                 let data_end = data_start.checked_add(data_len).ok_or(ServerDispatchError::MalformedRequest)?;
                 if count == 0 || data_end > request.len() { return Err(ServerDispatchError::MalformedRequest); }
-                memory.write_file_records(file, start, count, &request[data_start..data_end])?;
+                writes.push((file, start, request[data_start..data_end].to_vec()));
                 cursor = data_end;
             }
+            if cursor != request.len() || writes.is_empty() { return Err(ServerDispatchError::MalformedRequest); }
+            // Validate the entire compound request before any Station command.
+            // The Station implementation performs rights, lease/arbiter/valid
+            // admission and audit; absent that implementation, fail closed.
+            for (file, start, data) in writes {
+                admission.admit_file_record_write(file, start, &data)
+                    .map_err(|error| ServerDispatchError::Station(BridgeError::StationAdmission(error)))?;
+            }
             Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..].to_vec() })
-        },
+
         other => Err(ServerDispatchError::UnsupportedFunction(other)),
     }
 }
