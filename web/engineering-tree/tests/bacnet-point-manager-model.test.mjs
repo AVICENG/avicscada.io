@@ -94,7 +94,7 @@ test("unmodeled Niagara fields remain explicit and are never fabricated", () => 
   assert.equal(row.enabled, "Not modeled");
   assert.equal(row.device_facets, "Not available");
   assert.equal(row.conversion, "None");
-  assert.equal(row.write_value, "Not modeled");
+  assert.equal(row.write_value, "—");
   assert.equal(row.read_value, "—");
   assert.equal(row.read_status, "no-runtime-sample");
   assert.equal(row.write_status, "readonly");
@@ -139,6 +139,27 @@ test("Point Manager reads BACnet identity from the canonical nested Station Prox
   // No live Priority_Array evidence is supplied: canonical access alone
   // must never enable a BACnet command.
   assert.equal(row.write_status, "readonly");
+});
+
+test("Point Manager displays only Station-confirmed lastWriteValue and clears it after relinquish", () => {
+  const point = {
+    bacnet_proxy: { object_type: 1, object_instance: 7, property_id: 85 },
+    access: "read_write",
+  };
+  const written = bacnetPointManagerRow(point, {
+    point_id: "ahu.output",
+    value: { value: 24.5, quality: "good", status_flags: 0 },
+    last_write_value: { kind: "real", value: 22.0 },
+  });
+  assert.equal(written.read_value, "24.5");
+  assert.equal(written.write_value, "22");
+
+  const relinquished = bacnetPointManagerRow(point, {
+    point_id: "ahu.output",
+    value: { value: 24.5, quality: "good", status_flags: 0 },
+    last_write_value: null,
+  });
+  assert.equal(relinquished.write_value, "—");
 });
 
 test("Point Manager displays Niagara PropertyInfo and ASN enumeration labels", () => {
