@@ -69,7 +69,7 @@ pub use server_units::{ServerUnitDevice, ServerUnitRegistry, ServerUnitRegistryE
 
 pub use tcp_server_runtime::{dispatch_tcp_server_chunk, dispatch_tcp_server_chunk_for_units, encode_tcp_server_response, TcpServerFrameDecoder, TcpServerFrameError, TcpServerRequest, MBAP_HEADER_BYTES, MAX_MBAP_LENGTH, MIN_MBAP_LENGTH};
 
-pub use serial_server_runtime::{dispatch_serial_server_frame, SerialServerError, SerialServerResponse};
+pub use serial_server_runtime::{dispatch_serial_server_frame, dispatch_serial_server_frame_for_units, SerialServerError, SerialServerResponse};
 
 pub use serial_server_stream::{dispatch_next_serial_frame, SerialServerStream, SerialServerStreamConfig, SerialStreamError};
 
