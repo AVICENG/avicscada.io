@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::profiles::{DeviceDataMode, ModbusDataMode, TcpClientDeviceConfig, TcpSocketStatus, TcpSlaveNetworkConfig};
-use crate::protocol::{decode_tcp_response, DecodedResponse, ReadRequest, WireError, WriteRequest};
+use crate::protocol::{decode_response_payload, DecodedResponse, ReadRequest, WireError, WriteRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportPhase { Stopped, Connecting, Connected, Backoff, Faulted }
@@ -16,6 +16,7 @@ pub enum TransportError {
     UnknownConnection(u64),
     DuplicateConnection(u64),
     TransactionIdExhausted,
+    UnknownTransaction(u16),
     UnexpectedTransactionId { expected: u16, received: u16 },
 }
 
@@ -146,12 +147,21 @@ impl TcpClientRuntime {
     pub fn decode_read_response(
         &mut self, expected: u16, request: &ReadRequest, frame: &[u8],
     ) -> Result<DecodedResponse, TcpClientResponseError> {
-        if frame.len() < 6 { return Err(TcpClientResponseError::ShortFrame); }
+        if frame.len() < 8 { return Err(TcpClientResponseError::ShortFrame); }
+        if !self.pending.contains(&expected) {
+            return Err(TcpClientResponseError::Transport(TransportError::UnknownTransaction(expected)));
+        }
         let received = u16::from_be_bytes([frame[0], frame[1]]);
         if !self.disable_transaction_id_check && expected != received {
             return Err(TcpClientResponseError::Transport(TransportError::UnexpectedTransactionId { expected, received }));
         }
-        let decoded = decode_tcp_response(request, expected, frame)
+        let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
+        if protocol_id != 0 { return Err(TcpClientResponseError::InvalidMbapProtocolId(protocol_id)); }
+        let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+        if declared != frame.len() - 6 || !(2..=254).contains(&declared) {
+            return Err(TcpClientResponseError::InvalidMbapLength { declared });
+        }
+        let decoded = decode_response_payload(request, &frame[6..])
             .map_err(TcpClientResponseError::Wire)?;
         self.pending.remove(&expected);
         Ok(decoded)
@@ -164,6 +174,7 @@ impl TcpClientRuntime {
         self.complete_transaction(expected, received).map_err(TcpClientResponseError::Transport)
     }
     pub fn complete_transaction(&mut self, expected: u16, received: u16) -> Result<(), TransportError> {
+        if !self.pending.contains(&expected) { return Err(TransportError::UnknownTransaction(expected)); }
         if !self.disable_transaction_id_check && expected != received {
             self.pending.remove(&expected);
             return Err(TransportError::UnexpectedTransactionId { expected, received });
