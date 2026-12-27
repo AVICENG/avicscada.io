@@ -3294,7 +3294,7 @@ static int schedule_kind_from_typed_value(
     if (!type_name || !schedule_kind) return 0;
     if (strcmp(type_name, "boolean") == 0) {
         *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
-    } else if (strcmp(type_name, "real") == 0) {
+    } else if (strcmp(type_name, "real") == 0 || strcmp(type_name, "double") == 0) {
         *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_NUMERIC;
     } else if (strcmp(type_name, "unsigned") == 0 ||
         strcmp(type_name, "signed") == 0 ||
