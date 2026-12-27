@@ -411,7 +411,6 @@ impl BacnetWeeklySchedule {
             for value in values {
                 parsed.push(BacnetScheduleTimeValue::from_worker_value(value)?);
             }
-            let mut parsed = parsed;
             normalize_niagara_time_values(&mut parsed);
             parsed_days.push(parsed);
         }
