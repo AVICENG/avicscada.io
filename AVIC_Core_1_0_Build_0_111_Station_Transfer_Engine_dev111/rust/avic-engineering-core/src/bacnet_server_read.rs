@@ -475,7 +475,12 @@ fn read_schedule_property(
             PROP_PRESENT_VALUE => Ok(BacnetReadPropertyValue::ScheduleValue(
                 program.present_value.clone(),
             )),
-            PROP_STATUS_FLAGS => Ok(BacnetReadPropertyValue::BitString([false; 4])),
+            PROP_STATUS_FLAGS => Ok(BacnetReadPropertyValue::BitString([
+                false,
+                false,
+                false,
+                program.out_of_service,
+            ])),
             PROP_RELIABILITY => Ok(BacnetReadPropertyValue::Enumerated(0)),
             PROP_OUT_OF_SERVICE => Ok(BacnetReadPropertyValue::Boolean(program.out_of_service)),
             PROP_EFFECTIVE_PERIOD => Ok(BacnetReadPropertyValue::ScheduleDateRange(
@@ -2018,6 +2023,10 @@ mod tests {
         assert_eq!(
             read(PROP_OUT_OF_SERVICE, None),
             BacnetReadPropertyValue::Boolean(true)
+        );
+        assert_eq!(
+            read(PROP_STATUS_FLAGS, None),
+            BacnetReadPropertyValue::BitString([false, false, false, true])
         );
         assert!(matches!(
             read(PROP_WEEKLY_SCHEDULE, None),
