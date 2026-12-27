@@ -217,7 +217,7 @@ pub fn verify_crc(frame: &[u8]) -> bool {
 /// compatibility function does not validate LRC or strip CRLF.
 pub fn convert_ascii_to_rtu_niagara(input: &[u8]) -> Vec<u8> {
     let mut output = Vec::with_capacity(input.len() / 2);
-    let mut index = usize::from(!input.is_empty());
+    let mut index = if input.is_empty() { 0 } else { 1 };
     while index < input.len() {
         let high = niagara_hex_digit(input[index]);
         let low = niagara_hex_digit(input.get(index + 1).copied().unwrap_or(0xff));
@@ -290,17 +290,17 @@ fn hex_digit(byte: u8) -> Result<u8, WireError> {
 }
 
 /// Mirrors ModbusMessage.getResponseMsgSize().
-pub fn response_message_size(function_code: u8, quantity: u16) -> Result<usize, WireError> {
+pub fn response_message_size(function_code: u8, quantity: u16) -> usize {
     use constants::*;
     match function_code {
-        READ_COIL_STATUS | READ_INPUT_STATUS => Ok(5 + usize::from(quantity).div_ceil(8)),
-        READ_HOLDING_REGISTER | READ_INPUT_REGISTER => Ok(5 + usize::from(quantity) * 2),
+        READ_COIL_STATUS | READ_INPUT_STATUS => 5 + usize::from(quantity).div_ceil(8),
+        READ_HOLDING_REGISTER | READ_INPUT_REGISTER => 5 + usize::from(quantity) * 2,
         FORCE_SINGLE_COIL
         | PRESET_SINGLE_REGISTER
         | FORCE_MULTIPLE_COILS
-        | PRESET_MULTIPLE_REGISTER => Ok(8),
-        7..=14 => Ok(5),
-        _ => Ok(5),
+        | PRESET_MULTIPLE_REGISTER => 8,
+        7..=14 => 5,
+        _ => 5,
     }
 }
 
@@ -363,10 +363,10 @@ mod tests {
 
     #[test]
     fn response_size_matches_niagara_switch() {
-        assert_eq!(response_message_size(1, 8).unwrap(), 6);
-        assert_eq!(response_message_size(1, 9).unwrap(), 7);
-        assert_eq!(response_message_size(3, 10).unwrap(), 25);
-        assert_eq!(response_message_size(6, 1).unwrap(), 8);
+        assert_eq!(response_message_size(1, 8), 6);
+        assert_eq!(response_message_size(1, 9), 7);
+        assert_eq!(response_message_size(3, 10), 25);
+        assert_eq!(response_message_size(6, 1), 8);
     }
 
     #[test]
@@ -406,7 +406,8 @@ mod tests {
     #[test]
     fn lrc_and_crc_reject_corrupted_frames() {
         let mut ascii = request().encode_ascii();
-        ascii[ascii.len() - 4] ^= 1;
+        let lrc_index = ascii.len() - 4;
+        ascii[lrc_index] ^= 1;
         assert!(decode_ascii_frame(&ascii).is_err());
 
         let mut rtu = request().encode_rtu();
