@@ -1023,54 +1023,107 @@ impl TransactionalEngineeringStore {
                         ScheduleDataType::String => BacnetScheduleValueKind::String,
                         ScheduleDataType::Null => BacnetScheduleValueKind::Unknown,
                     };
-                    let schedule_default = program.map(|program| {
-                        let (value_type, value) = match &program.schedule_default {
-                            crate::bacnet_server_schedule::ScheduleValue::Null => ("null", serde_json::Value::Null),
-                            crate::bacnet_server_schedule::ScheduleValue::Boolean(value) => {
-                                ("boolean", serde_json::json!(value))
-                            }
-                            crate::bacnet_server_schedule::ScheduleValue::Unsigned(value) => {
-                                ("unsigned", serde_json::json!(value))
-                            }
-                            crate::bacnet_server_schedule::ScheduleValue::Signed(value) => {
-                                ("signed", serde_json::json!(value))
-                            }
-                            crate::bacnet_server_schedule::ScheduleValue::Real(value) => {
-                                ("real", serde_json::json!(value))
-                            }
-                            crate::bacnet_server_schedule::ScheduleValue::Enumerated(value) => {
-                                ("enumerated", serde_json::json!(value))
-                            }
-                            crate::bacnet_server_schedule::ScheduleValue::String(value) => {
-                                ("string", serde_json::json!(value))
-                            }
-                        };
-                        serde_json::json!({"value_type":value_type,"value":value})
-                    });
-                    let weekly_schedule = program.map(|program| {
-                        serde_json::json!({
-                            "value_type": "weekly_schedule",
-                            "value": program.weekly_schedule,
-                            "effective_period": program.effective_period,
-                            "priority_for_writing": program.priority_for_writing,
-                            "calendar_reference": program.calendar_reference
+                    let schedule_default = wire_program
+                        .map(|wire| {
+                            let (value_type, value) = match &wire.schedule_default {
+                                crate::bacnet_server_schedule::ScheduleValue::Null => {
+                                    ("null", serde_json::Value::Null)
+                                }
+                                crate::bacnet_server_schedule::ScheduleValue::Boolean(value) => {
+                                    ("boolean", serde_json::json!(value))
+                                }
+                                crate::bacnet_server_schedule::ScheduleValue::Unsigned(value) => {
+                                    ("unsigned", serde_json::json!(value))
+                                }
+                                crate::bacnet_server_schedule::ScheduleValue::Signed(value) => {
+                                    ("signed", serde_json::json!(value))
+                                }
+                                crate::bacnet_server_schedule::ScheduleValue::Real(value) => {
+                                    ("real", serde_json::json!(value))
+                                }
+                                crate::bacnet_server_schedule::ScheduleValue::Enumerated(value) => {
+                                    ("enumerated", serde_json::json!(value))
+                                }
+                                crate::bacnet_server_schedule::ScheduleValue::String(value) => {
+                                    ("string", serde_json::json!(value))
+                                }
+                            };
+                            serde_json::json!({"value_type": value_type, "value": value})
                         })
-                    });
-                    let exception_events = program
-                        .map(|program| {
-                            program
-                                .exception_schedule
-                                .iter()
-                                .map(serde_json::to_value)
-                                .collect::<Result<Vec<_>, _>>()
+                        .or_else(|| {
+                            program.map(|program| {
+                                let (value_type, value) = match &program.schedule_default {
+                                    crate::bacnet_server_schedule::ScheduleValue::Null => {
+                                        ("null", serde_json::Value::Null)
+                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::Boolean(value) => {
+                                        ("boolean", serde_json::json!(value))
+                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::Unsigned(value) => {
+                                        ("unsigned", serde_json::json!(value))
+                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::Signed(value) => {
+                                        ("signed", serde_json::json!(value))
+                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::Real(value) => {
+                                        ("real", serde_json::json!(value))
+                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::Enumerated(value) => {
+                                        ("enumerated", serde_json::json!(value))
+                                    }
+                                    crate::bacnet_server_schedule::ScheduleValue::String(value) => {
+                                        ("string", serde_json::json!(value))
+                                    }
+                                };
+                                serde_json::json!({"value_type": value_type, "value": value})
+                            })
+                        });
+                    let weekly_schedule = wire_program
+                        .map(|wire| {
+                            serde_json::json!({
+                                "value_type": "weekly_schedule",
+                                "value": wire.weekly_schedule,
+                                "effective_period": wire.effective_period,
+                                "priority_for_writing": wire.priority_for_writing,
+                                "calendar_reference": wire.calendar_reference
+                            })
                         })
-                        .transpose()
-                        .map_err(|error| {
-                            EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-                        })?
-                        .unwrap_or_default();
-                    let reference_list = program.map(|program| {
-                        let mut references = program
+                        .or_else(|| {
+                            program.map(|program| {
+                                serde_json::json!({
+                                    "value_type": "weekly_schedule",
+                                    "value": program.weekly_schedule,
+                                    "effective_period": program.effective_period,
+                                    "priority_for_writing": program.priority_for_writing,
+                                    "calendar_reference": program.calendar_reference
+                                })
+                            })
+                        });
+                    let exception_events = if let Some(wire) = wire_program {
+                        wire.exception_schedule
+                            .iter()
+                            .map(serde_json::to_value)
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|error| {
+                                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                            })?
+                    } else {
+                        program
+                            .map(|program| {
+                                program
+                                    .exception_schedule
+                                    .iter()
+                                    .map(serde_json::to_value)
+                                    .collect::<Result<Vec<_>, _>>()
+                            })
+                            .transpose()
+                            .map_err(|error| {
+                                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                            })?
+                            .unwrap_or_default()
+                    };
+                    let reference_list = if let Some(wire) = wire_program {
+                        let mut references = wire
                             .list_of_object_property_references
                             .iter()
                             .map(|reference| {
@@ -1082,13 +1135,13 @@ impl TransactionalEngineeringStore {
                                 })
                             })
                             .collect::<Vec<_>>();
-                        if let Some(instance) = program.calendar_reference {
+                        if let Some(instance) = wire.calendar_reference {
                             references.push(serde_json::json!({
                                 "object_type": 6,
                                 "instance": instance
                             }));
                         }
-                        for exception in &program.exception_schedule {
+                        for exception in &wire.exception_schedule {
                             for date in &exception.dates {
                                 if let ExceptionDate::CalendarReference { instance } = date {
                                     references.push(serde_json::json!({
@@ -1098,8 +1151,40 @@ impl TransactionalEngineeringStore {
                                 }
                             }
                         }
-                        serde_json::Value::Array(references)
-                    });
+                        Some(serde_json::Value::Array(references))
+                    } else {
+                        program.map(|program| {
+                            let mut references = program
+                                .list_of_object_property_references
+                                .iter()
+                                .map(|reference| {
+                                    serde_json::json!({
+                                        "object_type": reference.object_type,
+                                        "instance": reference.object_instance,
+                                        "property_id": reference.property_id,
+                                        "array_index": reference.array_index
+                                    })
+                                })
+                                .collect::<Vec<_>>();
+                            if let Some(instance) = program.calendar_reference {
+                                references.push(serde_json::json!({
+                                    "object_type": 6,
+                                    "instance": instance
+                                }));
+                            }
+                            for exception in &program.exception_schedule {
+                                for date in &exception.dates {
+                                    if let ExceptionDate::CalendarReference { instance } = date {
+                                        references.push(serde_json::json!({
+                                            "object_type": 6,
+                                            "instance": instance
+                                        }));
+                                    }
+                                }
+                            }
+                            serde_json::Value::Array(references)
+                        })
+                    };
                     let station = snapshot
                         .stations
                         .iter_mut()
