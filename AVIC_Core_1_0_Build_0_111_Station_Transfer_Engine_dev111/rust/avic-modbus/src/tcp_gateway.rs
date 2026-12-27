@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use crate::profiles::TcpGatewayConfig;
 use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
 use crate::tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
-use crate::transport_runtime::{TcpClientResponseError, TcpSocketStatus, TransportError};
+use crate::transport_runtime::{TcpSocketStatus, TransportError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpGatewayError {
