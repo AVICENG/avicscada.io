@@ -1894,6 +1894,11 @@ fn schedule_value_from_node(
     let value = match node {
         BacnetCreatorNode::Value(Value::Null) => ScheduleValue::Null,
         BacnetCreatorNode::Value(Value::Boolean(value)) => ScheduleValue::Boolean(*value),
+        BacnetCreatorNode::Value(Value::Enumerated(value))
+            if expected == ScheduleValueType::Boolean && *value <= 1 =>
+        {
+            ScheduleValue::Boolean(*value == 1)
+        }
         BacnetCreatorNode::Value(Value::Unsigned(value)) => {
             let value = u32::try_from(*value).ok()?;
             if expected == ScheduleValueType::Enumerated {
@@ -1907,7 +1912,7 @@ fn schedule_value_from_node(
             ScheduleValue::Signed(value)
         }
         BacnetCreatorNode::Value(Value::Real(value)) => ScheduleValue::Real(f64::from(*value)),
-        BacnetCreatorNode::Value(Value::Double(value)) => ScheduleValue::Real(*value),
+        BacnetCreatorNode::Value(Value::Double(_)) => return None,
         BacnetCreatorNode::Value(Value::Enumerated(value)) => ScheduleValue::Enumerated(*value),
         BacnetCreatorNode::Value(Value::CharacterString { encoding, bytes })
             if *encoding == 0 || *encoding == 5 =>
