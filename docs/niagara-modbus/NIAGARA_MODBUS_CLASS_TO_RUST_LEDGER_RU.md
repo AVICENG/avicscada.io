@@ -290,3 +290,11 @@
 | `ModbusTcpRxDriver` | `tcp_client_sessions.rs`, `transport_runtime.rs` | Pending transaction получает время отправки; timeout снимает только конкретную транзакцию, не закрывая исправный TCP socket. |
 
 Дополнительная сверка серверной таблицы функций показала, что Niagara `ModbusUnsolicitedReceive` обслуживает FC01–06, FC15–16 и FC20–21; FC23 сервером не обрабатывается. Rust server dispatcher приведён к этому поведению: FC23 возвращает Illegal Function, хотя клиентский FC23 codec остаётся отдельной возможностью протокольного слоя (`040f6bde`).
+
+
+### Дополнение: network byte order и typed server point values
+
+- `BModbusNetwork` long/float byte-order свойства перенесены в `ModbusDataOrderConfig`; Java default для обоих — `order3210`. Профили TCP client, TCP gateway, TCP slave, serial slave и async serial теперь несут эти настройки (`c6b0c3fb`, экспорт `5426bf31`, resolver `dc81c44c`).
+- `BModbusServerNumericProxyExt`: typed Station values кодируются через Niagara data type и правильный network long/float order. `ServerUnitDevice.from_config_with_network` применяет эти параметры к server bindings (`eb5b3c93`, `896a2901`, `ba9a17ec`).
+- Добавлен единый путь Station publication в ту же `ServerDeviceMemory`, которую использует входящий Unit ID dispatcher; typed и raw публикации не расходятся по двум копиям памяти (`f016e795`, `99a3c9e1`, `ed66f2bd`).
+- Устранён дублирующийся `AsyncSerialNetworkConfig`: теперь единый Niagara profile формирует `SerialRxConfig`, вместо двух параллельных структур (`fa7d24b1`, `5d2d072c`).
