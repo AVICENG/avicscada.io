@@ -266,17 +266,32 @@ fn decode_one(
 pub fn decode_application_values(
     bytes: &[u8],
 ) -> Result<Vec<BacnetApplicationValue>, BacnetApplicationValueDecodeError> {
+    decode_application_values_with_limits(
+        bytes,
+        MAX_APPLICATION_VALUE_BYTES,
+        MAX_APPLICATION_VALUES,
+    )
+}
+
+/// Decode with explicit bounds for large constructed BACnet properties.
+/// Schedule Weekly_Schedule can contain more than 256 individual tags and
+/// uses a larger property buffer than scalar CreateObject initial values.
+pub fn decode_application_values_with_limits(
+    bytes: &[u8],
+    max_bytes: usize,
+    max_values: usize,
+) -> Result<Vec<BacnetApplicationValue>, BacnetApplicationValueDecodeError> {
     if bytes.is_empty() {
         return Err(BacnetApplicationValueDecodeError::EmptyInput);
     }
-    if bytes.len() > MAX_APPLICATION_VALUE_BYTES {
+    if max_values == 0 || bytes.len() > max_bytes {
         return Err(BacnetApplicationValueDecodeError::InvalidLength);
     }
     let mut values = Vec::new();
     let mut constructed_tags = Vec::new();
     let mut offset = 0usize;
     while offset < bytes.len() {
-        if values.len() >= MAX_APPLICATION_VALUES {
+        if values.len() >= max_values {
             return Err(BacnetApplicationValueDecodeError::TooManyValues);
         }
         let property_state_boolean =
@@ -296,6 +311,9 @@ pub fn decode_application_values(
         offset = offset
             .checked_add(consumed)
             .ok_or(BacnetApplicationValueDecodeError::InvalidLength)?;
+    }
+    if !constructed_tags.is_empty() {
+        return Err(BacnetApplicationValueDecodeError::InvalidLength);
     }
     Ok(values)
 }
