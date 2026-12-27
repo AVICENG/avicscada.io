@@ -238,6 +238,9 @@ pub struct BacnetSchedule {
     pub exception_events: Vec<serde_json::Value>,
     #[serde(default)]
     pub reference_list: Option<serde_json::Value>,
+    /// Typed full-precision BACnet Schedule Creator program for exact restart restore.
+    #[serde(default)]
+    pub wire_program: Option<crate::bacnet_server_schedule::BacnetScheduleWireProgram>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1174,6 +1177,10 @@ pub fn validate_station_document(
                 })
                 || schedule.reference_list.as_ref().is_some_and(|value| {
                     serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule.wire_program.as_ref().is_some_and(|program| {
+                    program.validate().is_err()
+                        || serde_json::to_vec(program).map_or(true, |bytes| bytes.len() > 1_048_576)
                 })
                 || schedule
                     .exception_events
@@ -2830,6 +2837,7 @@ mod tests {
             exception_count: 0,
             exception_events: vec![],
             reference_list: None,
+            wire_program: None,
         });
         assert_eq!(validate_station_document(&document), Ok(()));
 
@@ -2859,6 +2867,7 @@ mod tests {
             exception_count: 513,
             exception_events: vec![],
             reference_list: None,
+            wire_program: None,
         });
         assert_eq!(
             validate_station_document(&oversized),
