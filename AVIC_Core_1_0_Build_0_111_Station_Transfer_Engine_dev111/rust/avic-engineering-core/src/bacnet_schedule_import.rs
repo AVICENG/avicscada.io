@@ -1069,15 +1069,21 @@ impl BacnetCalendarImportAccumulator {
         }
         let mut page_entries = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
-            if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
+            if row.get("array_index").and_then(Value::as_u64)
+                != Some((offset + index + 1) as u64)
+            {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
             }
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(CalendarEntryError::MissingValue);
             }
-            let typed_value = row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?;
+            let typed_value = row
+                .get("typed_value")
+                .ok_or(CalendarEntryError::MissingValue)?;
             let decoded_entry;
-            let typed_value = if let Some(raw_hex) = typed_value.get("wire_hex").and_then(Value::as_str) {
+            let typed_value = if let Some(raw_hex) =
+                typed_value.get("wire_hex").and_then(Value::as_str)
+            {
                 decoded_entry = wire::decode_calendar_entry(raw_hex)
                     .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
                 &decoded_entry
