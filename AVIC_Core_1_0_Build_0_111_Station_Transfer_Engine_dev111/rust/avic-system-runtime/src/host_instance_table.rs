@@ -2462,11 +2462,7 @@ mod tests {
             Ok(None)
         );
         let array_length = table
-            .resolve_bacnet_poll_target(
-                100,
-                1001,
-                &["ahu.array_length_index_zero".to_owned()],
-            )
+            .resolve_bacnet_poll_target(100, 1001, &["ahu.array_length_index_zero".to_owned()])
             .unwrap()
             .expect("BACnet array index zero is the valid array-length read");
         assert_eq!(
