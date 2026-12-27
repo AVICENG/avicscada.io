@@ -67,7 +67,7 @@ pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointVal
 pub use server_dispatch::{dispatch_server_request, dispatch_server_request_for_unit, ServerDispatchError, ServerDispatchResult};
 pub use server_units::{ServerUnitDevice, ServerUnitRegistry, ServerUnitRegistryError};
 
-pub use tcp_server_runtime::{dispatch_tcp_server_chunk, dispatch_tcp_server_chunk_for_units, encode_tcp_server_response, TcpServerFrameDecoder, TcpServerFrameError, TcpServerRequest, MBAP_HEADER_BYTES, MAX_MBAP_LENGTH, MIN_MBAP_LENGTH};
+pub use tcp_server_runtime::{TcpServerPhase, TcpServerRuntime, TcpServerRuntimeError, dispatch_tcp_server_chunk, dispatch_tcp_server_chunk_for_units, encode_tcp_server_response, TcpServerFrameDecoder, TcpServerFrameError, TcpServerRequest, MBAP_HEADER_BYTES, MAX_MBAP_LENGTH, MIN_MBAP_LENGTH};
 
 pub use serial_server_runtime::{dispatch_serial_server_frame, dispatch_serial_server_frame_for_units, SerialServerError, SerialServerResponse};
 
