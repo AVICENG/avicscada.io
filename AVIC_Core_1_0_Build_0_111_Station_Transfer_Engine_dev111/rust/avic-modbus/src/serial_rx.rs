@@ -131,6 +131,12 @@ impl SerialRx {
         Ok(())
     }
 
+    pub fn prepare_exception_status(
+        &mut self, request: crate::exception_status::ExceptionStatusRequest, now_ms: u64,
+    ) -> Result<(), SerialRxError> {
+        self.prepare_request(request.unit_id, request.rtu_response_size(), now_ms)
+    }
+
     /// Mirrors ModbusAsyncRxDriver.setFrameStart(): reset the receive frame.
     pub fn set_frame_start(&mut self, frame_start: u8) {
         self.config.frame_start = frame_start;
