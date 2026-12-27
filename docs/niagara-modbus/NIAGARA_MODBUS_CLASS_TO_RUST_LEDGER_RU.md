@@ -176,3 +176,16 @@
 6. Снять отметку complete только после diff review и green CI.
 
 Пока в этом PR завершены только перечисленные в NIAGARA_MODBUS_PORT_PLAN_RU.md первые domain/wire slices. Остальные классы остаются открытыми.
+
+
+## Перенос крупного серверного/Station слоя (2026-12-27)
+
+Добавлены в Rust crate `avic-modbus`:
+
+- `station_bridge.rs` — единый мост client proxy → canonical Station point image (value/quality/revision), Station point → Modbus server memory и входящая server write → Station command admission. Целевой физический выход не выбирается по входящему Modbus адресу: адрес разрешается через Station-owned `ServerPointBinding`, после чего передаётся только `station_point_id` в `StationCommandAdmission`.
+- `server_dispatch.rs` — единый разбор server request PDU для FC01/02/03/04, FC05/06, FC15/16 и FC20/21; ошибки переводятся в Modbus exception response. FC20/21 используют серверный File Record store.
+- `lib.rs` — публичный экспорт Station bridge и server dispatcher.
+
+**Статус переноса:** это существенный функциональный перенос, но не закрытие всего Niagara Modbus. Новый мост пока требует подключения к реальному Station command gate и transport accept loops. Не объявлять end-to-end готовность до стендового прохождения TCP + RTU/ASCII, client polling, Station write admission и server File Record.
+
+**Проверки отложены по указанию:** сборка, тесты, fmt и clippy не запускались до завершения крупного переноса. После переноса обязательны полная проверка crate и end-to-end acceptance.
