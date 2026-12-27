@@ -110,6 +110,44 @@ impl ServerPointBinding {
         Ok(())
     }
 
+    pub fn encode_station_value(&self, value: &ServerPointValue) -> Result<Vec<u8>, ServerPointError> {
+        self.validate()?;
+        match (self.kind, value) {
+            (ServerPointKind::Numeric { data_type, .. }, ServerPointValue::Numeric(number)) =>
+                Ok(crate::point_data::encode_numeric(*number, data_type, self.byte_order)?),
+            (ServerPointKind::Boolean { .. } | ServerPointKind::RegisterBit { .. }, ServerPointValue::Boolean(bit)) =>
+                Ok(vec![u8::from(*bit)]),
+            _ => Err(ServerPointError::InvalidRegisterKind),
+        }
+    }
+
+    pub fn station_write_value(
+        &self, memory: &mut ServerDeviceMemory, value: &ServerPointValue,
+    ) -> Result<Vec<u8>, ServerPointError> {
+        let encoded = self.encode_station_value(value)?;
+        match self.kind {
+            ServerPointKind::Numeric { .. } => self.station_write_numeric_bytes(memory, &encoded)?,
+            ServerPointKind::Boolean { .. } => self.station_write_boolean(memory, value == &ServerPointValue::Boolean(true))?,
+            ServerPointKind::RegisterBit { register, bit_number } => {
+                let current = match register {
+                    RegisterKind::HoldingRegister => memory.read_holding_registers(self.data_address, 1)?,
+                    RegisterKind::InputRegister => memory.read_input_registers(self.data_address, 1)?,
+                    _ => return Err(ServerPointError::InvalidRegisterKind),
+                };
+                if current.len() != 2 { return Err(ServerPointError::InvalidAddress); }
+                let mut word = u16::from_be_bytes([current[0], current[1]]);
+                let mask = 1u16 << bit_number;
+                if value == &ServerPointValue::Boolean(true) { word |= mask; } else { word &= !mask; }
+                match register {
+                    RegisterKind::HoldingRegister => memory.write_holding_registers(self.data_address, &word.to_be_bytes())?,
+                    RegisterKind::InputRegister => memory.write_input_registers(self.data_address, &word.to_be_bytes())?,
+                    _ => return Err(ServerPointError::InvalidRegisterKind),
+                }
+            }
+        }
+        Ok(encoded)
+    }
+
     pub fn station_write_numeric_bytes(&self, memory: &mut ServerDeviceMemory, bytes: &[u8]) -> Result<(), ServerPointError> {
         self.validate()?;
         match self.register_kind() {
