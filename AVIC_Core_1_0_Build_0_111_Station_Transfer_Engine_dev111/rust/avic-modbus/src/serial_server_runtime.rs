@@ -34,6 +34,45 @@ fn encode_ascii(payload: &[u8]) -> Vec<u8> {
     frame
 }
 
+/// Multi-device serial slave path. Unit ID selects a single configured
+/// Niagara slave device; unknown or disabled addresses produce no response.
+pub fn dispatch_serial_server_frame_for_units(
+    mode: TransportMode,
+    frame: &[u8],
+    registry: &mut crate::server_units::ServerUnitRegistry,
+    admission: &mut impl StationCommandAdmission,
+) -> Result<Option<SerialServerResponse>, SerialServerError> {
+    let payload = match mode {
+        TransportMode::Rtu => {
+            if frame.len() < 4 || !verify_crc(frame) { return Err(SerialServerError::InvalidFrame); }
+            frame[..frame.len()-2].to_vec()
+        }
+        TransportMode::Ascii => decode_ascii_frame(frame).map_err(|_| SerialServerError::InvalidFrame)?,
+        TransportMode::Tcp => return Err(SerialServerError::UnsupportedMode),
+    };
+    if payload.len() < 2 { return Err(SerialServerError::InvalidFrame); }
+    let unit_id = payload[0];
+    let function_code = payload[1];
+    let Some(device) = registry.get_mut(unit_id) else { return Ok(None); };
+    let Some(result) = crate::server_dispatch::dispatch_server_request_for_unit(
+        &payload, device, admission,
+    ) else { return Ok(None); };
+    let response_payload = result.encode_payload(unit_id);
+    let response_frame = match mode {
+        TransportMode::Rtu => {
+            let crc = niagara_crc_value(&response_payload);
+            let mut out = response_payload;
+            out.push((crc >> 8) as u8);
+            out.push(crc as u8);
+            out
+        }
+        TransportMode::Ascii => encode_ascii(&response_payload),
+        TransportMode::Tcp => unreachable!(),
+    };
+    if response_frame.len() > 1024 { return Err(SerialServerError::ResponseTooLarge(response_frame.len())); }
+    Ok(Some(SerialServerResponse { unit_id, function_code, result, frame: response_frame }))
+}
+
 /// Process exactly one complete RTU or ASCII frame. RTU CRC / ASCII LRC are
 /// validated before Station dispatch; replies preserve the request Unit ID.
 pub fn dispatch_serial_server_frame(
