@@ -4606,7 +4606,7 @@ mod tests {
                 conversion: None,
                 description: Some("Supply air temperature".into()),
                 niagara_type: Some("BNumericPoint".into()),
-            property_name: None,
+                property_name: Some("Present_Value".into()),
                 })
         );
 
