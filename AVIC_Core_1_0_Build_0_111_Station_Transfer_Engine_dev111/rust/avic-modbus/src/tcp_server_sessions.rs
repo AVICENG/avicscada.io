@@ -2,7 +2,6 @@
 //! The Station host supplies accepted socket IDs and byte chunks. Each socket
 //! gets an independent MBAP decoder; close/shutdown discards its partial ADU.
 use std::collections::BTreeMap;
-use crate::server_dispatch::ServerDispatchResult;
 use crate::station_bridge::{StationCommandAdmission, StationModbusBridge};
 use crate::server::ServerDeviceMemory;
 use crate::tcp_server_runtime::{dispatch_tcp_server_chunk, TcpServerFrameDecoder, TcpServerFrameError};
