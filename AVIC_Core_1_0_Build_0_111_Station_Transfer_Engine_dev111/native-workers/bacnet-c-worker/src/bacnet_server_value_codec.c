@@ -248,9 +248,13 @@ static int json_schedule_wire_time_value_encode(
         ? json_object_get(payload, "time") : NULL;
     schedule_value = json_is_object(payload)
         ? json_object_get(payload, "value") : NULL;
-    if (!json_time(time_json, &time) ||
-        time.hour > 23u || time.min > 59u || time.sec > 59u ||
-        time.hundredths > 99u) return -1;
+    if (!json_time(time_json, &time)) return -1;
+    {
+        int unspecified = time.hour == 255u && time.min == 255u &&
+            time.sec == 255u && time.hundredths == 255u;
+        if (!unspecified && (time.hour > 23u || time.min > 59u ||
+            time.sec > 59u || time.hundredths > 99u)) return -1;
+    }
     time_length = bacnet_time_application_encode(
         buffer, (uint32_t)capacity, &time);
     if (time_length <= 0 || (size_t)time_length > capacity) return -1;
