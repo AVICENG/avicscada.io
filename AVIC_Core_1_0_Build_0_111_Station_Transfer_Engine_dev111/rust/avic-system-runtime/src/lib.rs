@@ -71,8 +71,6 @@ pub mod station_control_secret_store_linux;
 #[cfg(windows)]
 pub mod station_control_secret_store_windows;
 pub mod station_control_service;
-#[cfg(test)]
-pub(crate) mod test_support;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
 pub mod station_deployment_envelope;
@@ -93,6 +91,8 @@ pub mod supervisor_session_credentials_linux;
 pub mod supervisor_station_transport_linux;
 #[cfg(windows)]
 pub mod supervisor_station_transport_windows;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
