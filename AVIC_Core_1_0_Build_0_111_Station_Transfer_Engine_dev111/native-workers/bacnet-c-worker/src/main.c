@@ -54,7 +54,6 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet_server_cov_service.h"
 #include "bacnet_server_device_service.h"
 #include "bacnet_server_object_service.h"
-#include "bacnet_schedule_wire.h"
 #include "bacnet_server_cov_transport.h"
 #include "bacnet_server_cov_worker.h"
 #include "bacnet/rp.h"
