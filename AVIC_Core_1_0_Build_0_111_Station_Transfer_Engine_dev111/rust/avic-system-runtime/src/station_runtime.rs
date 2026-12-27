@@ -3452,6 +3452,9 @@ impl StationRuntime {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_subscriptions = self.bacnet_cov_subscriptions.clone();
+        let previous_publisher_state = self.bacnet_cov_publisher_state.clone();
+        let previous_queue = self.bacnet_cov_delivery_queue.clone();
         let proposed = BacnetCovSubscription::new(request, now_monotonic_ms, self.generation)?;
         let key = proposed.key();
         if let Some(current) = self.bacnet_cov_subscriptions.get_mut(&key) {
@@ -3467,11 +3470,21 @@ impl StationRuntime {
                 state.subscription_revision = revision;
             }
             self.bacnet_cov_delivery_queue.remove_subscription(&key);
-            self.persist_bacnet_cov_delivery_state()?;
+            if let Err(error) = self.persist_bacnet_cov_delivery_state() {
+                self.bacnet_cov_subscriptions = previous_subscriptions;
+                self.bacnet_cov_publisher_state = previous_publisher_state;
+                self.bacnet_cov_delivery_queue = previous_queue;
+                return Err(error);
+            }
             return Ok((key, revision));
         }
         self.bacnet_cov_subscriptions.insert(proposed)?;
-        self.persist_bacnet_cov_delivery_state()?;
+        if let Err(error) = self.persist_bacnet_cov_delivery_state() {
+            self.bacnet_cov_subscriptions = previous_subscriptions;
+            self.bacnet_cov_publisher_state = previous_publisher_state;
+            self.bacnet_cov_delivery_queue = previous_queue;
+            return Err(error);
+        }
         Ok((key, 1))
     }
 
@@ -3508,11 +3521,19 @@ impl StationRuntime {
         else {
             return Ok(false);
         };
+        let previous_subscriptions = self.bacnet_cov_subscriptions.clone();
+        let previous_publisher_state = self.bacnet_cov_publisher_state.clone();
+        let previous_queue = self.bacnet_cov_delivery_queue.clone();
         self.bacnet_cov_subscriptions
             .cancel(&key, expected_revision, self.generation)?;
         self.bacnet_cov_publisher_state.states.remove(&key);
         self.bacnet_cov_delivery_queue.remove_subscription(&key);
-        self.persist_bacnet_cov_delivery_state()?;
+        if let Err(error) = self.persist_bacnet_cov_delivery_state() {
+            self.bacnet_cov_subscriptions = previous_subscriptions;
+            self.bacnet_cov_publisher_state = previous_publisher_state;
+            self.bacnet_cov_delivery_queue = previous_queue;
+            return Err(error);
+        }
         Ok(true)
     }
 
@@ -3526,6 +3547,9 @@ impl StationRuntime {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_subscriptions = self.bacnet_cov_subscriptions.clone();
+        let previous_publisher_state = self.bacnet_cov_publisher_state.clone();
+        let previous_queue = self.bacnet_cov_delivery_queue.clone();
         let expired = self.bacnet_cov_subscriptions.expire_due(now_monotonic_ms);
         let count = expired.len();
         for subscription in expired {
@@ -3534,7 +3558,12 @@ impl StationRuntime {
             self.bacnet_cov_delivery_queue.remove_subscription(&key);
         }
         if count > 0 {
-            self.persist_bacnet_cov_delivery_state()?;
+            if let Err(error) = self.persist_bacnet_cov_delivery_state() {
+                self.bacnet_cov_subscriptions = previous_subscriptions;
+                self.bacnet_cov_publisher_state = previous_publisher_state;
+                self.bacnet_cov_delivery_queue = previous_queue;
+                return Err(error);
+            }
         }
         Ok(count)
     }
