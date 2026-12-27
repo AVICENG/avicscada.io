@@ -98,7 +98,7 @@ test("unmodeled Niagara fields remain explicit and are never fabricated", () => 
   assert.equal(row.read_value, "—");
   assert.equal(row.read_status, "no-runtime-sample");
   assert.equal(row.write_status, "readonly");
-  assert.equal(row.fault_cause, "Not modeled");
+  assert.equal(row.fault_cause, "—");
 });
 
 test("only whole Present_Value proxies with verified write access are commandable", () => {
@@ -173,7 +173,7 @@ test("Point Manager does not reinterpret AVIC priority, units or quality as Niag
   }, { value: 21.5, quality: "bad" });
   assert.equal(row.tuning_policy, "None");
   assert.equal(row.facets, "Not configured");
-  assert.equal(row.fault_cause, "Not modeled");
+  assert.equal(row.fault_cause, "Bad quality; specific cause not supplied");
   assert.equal(row.read_status, "bad");
 });
 
