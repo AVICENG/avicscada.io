@@ -125,6 +125,18 @@ impl ReadRequest {
         }
     }
 
+    /// Exact ModbusMessage.getResponseMsgSize() RTU response size from
+    /// Niagara bytecode, including unit/function/byte-count and CRC.
+    pub fn rtu_response_size(self) -> usize {
+        match self.function_code {
+            constants::READ_COIL_STATUS | constants::READ_INPUT_STATUS =>
+                5 + usize::from(self.quantity).div_ceil(8),
+            constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER =>
+                5 + usize::from(self.quantity) * 2,
+            _ => 5,
+        }
+    }
+
     fn rtu_ascii_payload(self) -> [u8; 6] {
         let start = self.start_address.to_be_bytes();
         let quantity = self.quantity.to_be_bytes();
@@ -217,6 +229,15 @@ impl WriteRequest {
             start_address,
             quantity,
             data: data.into(),
+        }
+    }
+
+    /// Exact Niagara ModbusMessage.getResponseMsgSize() for write echoes.
+    pub fn rtu_response_size(&self) -> usize {
+        match self.function_code {
+            constants::FORCE_SINGLE_COIL | constants::PRESET_SINGLE_REGISTER
+            | constants::FORCE_MULTIPLE_COILS | constants::PRESET_MULTIPLE_REGISTER => 8,
+            _ => 5,
         }
     }
 
