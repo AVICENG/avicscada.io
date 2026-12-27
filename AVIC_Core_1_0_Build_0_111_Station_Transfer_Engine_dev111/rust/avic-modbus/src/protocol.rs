@@ -134,6 +134,7 @@ impl ReadRequest {
                 5 + (usize::from(self.quantity) + 7) / 8,
             constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER =>
                 5 + usize::from(self.quantity) * 2,
+            constants::READ_EXCEPTION_STATUS => 4 + usize::from(self.quantity),
             _ => 5,
         }
     }
