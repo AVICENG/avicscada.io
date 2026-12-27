@@ -36,3 +36,4 @@ pub use serial_rx::{AsyncSerialNetworkConfig, SerialDataMode, SerialRx, SerialRx
 
 pub use runtime::{ClientDeviceRuntime, ClientProxyConfig, PollDispatch, PollRegisterKind, PollSpan, ProxyDataSource, ProxyRunState, ProxyRuntime, poll_dispatch, rebuild_proxy_subscription, writable_address_collisions};
 pub use runtime::{build_register_read_plan, build_status_read_plan, slice_poll_register_values, slice_poll_status_values, ClientReadError, ClientWireMode, ReadChunk};
+pub use runtime::{numeric_write_operations, boolean_write_operation, classify_write_response, next_numeric_write_operation, proxy_is_writable, WriteCompletion, WriteOperation};
