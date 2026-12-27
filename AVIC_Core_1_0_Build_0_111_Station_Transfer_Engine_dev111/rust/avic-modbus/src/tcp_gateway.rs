@@ -3,7 +3,7 @@
 //! Station host owns the socket; this layer routes requests/responses and
 //! keeps the gateway's device-address registry.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::profiles::TcpGatewayConfig;
 use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
@@ -21,11 +21,21 @@ impl From<TcpClientSessionError> for TcpGatewayError {
     fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TcpGatewayDeviceHealth {
+    pub requests: u64,
+    pub timeouts: u64,
+    pub ping_failures: u32,
+    pub down: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpGatewayRuntime {
     pub config: TcpGatewayConfig,
     pub session: TcpClientSessionManager,
     device_addresses: BTreeSet<u8>,
+    device_health: BTreeMap<u8, TcpGatewayDeviceHealth>,
+    max_fails_until_device_down: u32,
 }
 
 impl TcpGatewayRuntime {
@@ -33,7 +43,7 @@ impl TcpGatewayRuntime {
         let session = TcpClientSessionManager::from_gateway_config(
             &config, max_transaction_id, maximum_buffer_bytes,
         );
-        Self { config, session, device_addresses: BTreeSet::new() }
+        Self { config, session, device_addresses: BTreeSet::new(), device_health: BTreeMap::new(), max_fails_until_device_down: 2 }
     }
 
     pub fn new_with_network_config(
@@ -45,7 +55,7 @@ impl TcpGatewayRuntime {
         let session = TcpClientSessionManager::from_gateway_config_with_network(
             &config, network, max_transaction_id, maximum_buffer_bytes,
         );
-        Self { config, session, device_addresses: BTreeSet::new() }
+        Self { config, session, device_addresses: BTreeSet::new(), device_health: BTreeMap::new(), max_fails_until_device_down: network.max_fails_until_device_down }
     }
 
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
@@ -93,10 +103,12 @@ impl TcpGatewayRuntime {
         if !self.device_addresses.insert(unit_id) {
             return Err(TcpGatewayError::DuplicateDeviceAddress(unit_id));
         }
+        self.device_health.insert(unit_id, TcpGatewayDeviceHealth::default());
         Ok(())
     }
 
     pub fn remove_device(&mut self, unit_id: u8) -> bool {
+        self.device_health.remove(&unit_id);
         self.device_addresses.remove(&unit_id)
     }
 
@@ -112,8 +124,12 @@ impl TcpGatewayRuntime {
         if !self.device_addresses.contains(&unit_id) {
             return Err(TcpGatewayError::UnknownDeviceAddress(unit_id));
         }
-        self.session.queue_read(ReadRequest::new(unit_id, function_code, start_address, quantity))
-            .map_err(Into::into)
+        let request = self.session.queue_read(ReadRequest::new(unit_id, function_code, start_address, quantity))
+            .map_err(TcpGatewayError::from)?;
+        if let Some(health) = self.device_health.get_mut(&unit_id) {
+            health.requests = health.requests.saturating_add(1);
+        }
+        Ok(request)
     }
 
     pub fn queue_write(
@@ -123,8 +139,12 @@ impl TcpGatewayRuntime {
         if !self.device_addresses.contains(&unit_id) {
             return Err(TcpGatewayError::UnknownDeviceAddress(unit_id));
         }
-        self.session.queue_write(WriteRequest::new(unit_id, function_code, start_address, quantity, data))
-            .map_err(Into::into)
+        let request = self.session.queue_write(WriteRequest::new(unit_id, function_code, start_address, quantity, data))
+            .map_err(TcpGatewayError::from)?;
+        if let Some(health) = self.device_health.get_mut(&unit_id) {
+            health.requests = health.requests.saturating_add(1);
+        }
+        Ok(request)
     }
 
     /// Returns (transaction ID, Unit ID, decoded response) so the Station can
@@ -134,7 +154,42 @@ impl TcpGatewayRuntime {
     ) -> Result<Vec<(u16, u8, DecodedResponse)>, TcpGatewayError> {
         let result = self.session.receive_routed(bytes);
         self.config.socket_status = self.session.runtime.socket_status;
-        result.map_err(Into::into)
+        let responses = result.map_err(TcpGatewayError::from)?;
+        for (_, unit_id, response) in &responses {
+            self.record_response(*unit_id, response);
+        }
+        Ok(responses)
+    }
+
+    pub fn record_timeout(&mut self, unit_id: u8) {
+        if let Some(health) = self.device_health.get_mut(&unit_id) {
+            health.timeouts = health.timeouts.saturating_add(1);
+            health.ping_failures = health.ping_failures.saturating_add(1);
+            if health.ping_failures > self.max_fails_until_device_down { health.down = true; }
+        }
+    }
+
+    pub fn record_response(&mut self, unit_id: u8, response: &DecodedResponse) {
+        if let Some(health) = self.device_health.get_mut(&unit_id) {
+            match response {
+                DecodedResponse::Exception { exception_code: 10 | 11, .. } => {
+                    health.ping_failures = health.ping_failures.saturating_add(1);
+                    if health.ping_failures > self.max_fails_until_device_down { health.down = true; }
+                }
+                _ => {
+                    health.ping_failures = 0;
+                    health.down = false;
+                }
+            }
+        }
+    }
+
+    pub fn device_health(&self, unit_id: u8) -> Option<&TcpGatewayDeviceHealth> {
+        self.device_health.get(&unit_id)
+    }
+
+    pub fn set_max_fails_until_device_down(&mut self, maximum: u32) {
+        self.max_fails_until_device_down = maximum;
     }
 
     pub fn pending_transactions(&self) -> usize { self.session.pending_transactions() }
