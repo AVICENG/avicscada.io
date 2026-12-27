@@ -23,6 +23,7 @@ pub mod server_dispatch;
 pub mod tcp_server_runtime;
 pub mod serial_server_runtime;
 pub mod serial_server_stream;
+pub mod tcp_server_sessions;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -67,3 +68,5 @@ pub use tcp_server_runtime::{dispatch_tcp_server_chunk, encode_tcp_server_respon
 pub use serial_server_runtime::{dispatch_serial_server_frame, SerialServerError, SerialServerResponse};
 
 pub use serial_server_stream::{dispatch_next_serial_frame, SerialServerStream, SerialServerStreamConfig, SerialStreamError};
+
+pub use tcp_server_sessions::{TcpServerSessionConfig, TcpServerSessionManager, TcpSessionError};
