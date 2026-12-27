@@ -62,7 +62,7 @@ static int json_schedule_date(const json_t *value, BACNET_DATE *date)
 }
 
 static int json_schedule_primitive(
-    const json_t *value, BACNET_PRIMITIVE_DATA_VALUE *primitive)
+    const json_t *value, BACNET_APPLICATION_DATA_VALUE *primitive)
 {
     const char *kind;
     json_t *payload;
@@ -71,7 +71,9 @@ static int json_schedule_primitive(
     kind = json_string_value(json_object_get((json_t *)value, "kind"));
     payload = json_object_get((json_t *)value, "value");
     if (!kind) return 0;
-    if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
+    if (strcmp(kind, "null") == 0 && json_is_null(payload)) {
+        primitive->tag = BACNET_APPLICATION_TAG_NULL;
+    } else if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
         primitive->tag = BACNET_APPLICATION_TAG_BOOLEAN;
         primitive->type.Boolean = json_is_true(payload);
     } else if (strcmp(kind, "unsigned") == 0 && json_is_integer(payload)) {
@@ -94,6 +96,13 @@ static int json_schedule_primitive(
         if (integer < 0 || (uint64_t)integer > UINT32_MAX) return 0;
         primitive->tag = BACNET_APPLICATION_TAG_ENUMERATED;
         primitive->type.Enumerated = (uint32_t)integer;
+    } else if (strcmp(kind, "character_string") == 0 && json_is_string(payload)) {
+        const char *text = json_string_value(payload);
+        size_t text_length = json_string_length(payload);
+        if (text_length > 4096u || memchr(text, '\0', text_length) != NULL ||
+            !characterstring_init(&primitive->type.Character_String,
+                CHARACTER_UTF8, text, text_length)) return 0;
+        primitive->tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
     } else {
         return 0;
     }
@@ -108,6 +117,18 @@ static int json_schedule_time_value(
     const char *kind;
     if (!json_is_object(value)) return 0;
     kind = json_string_value(json_object_get((json_t *)value, "kind"));
+    if (kind && strcmp(kind, "schedule_wire_time_value") == 0) {
+        json_t *payload = json_object_get((json_t *)value, "value");
+        json_t *time = json_is_object(payload)
+            ? json_object_get(payload, "time") : NULL;
+        schedule_value = json_is_object(payload)
+            ? json_object_get(payload, "value") : NULL;
+        if (!json_time(time, &time_value->Time) ||
+            time_value->Time.hour > 23u || time_value->Time.min > 59u ||
+            time_value->Time.sec > 59u || time_value->Time.hundredths > 99u ||
+            !json_schedule_primitive(schedule_value, &time_value->Value)) return 0;
+        return 1;
+    }
     if (kind && strcmp(kind, "schedule_time_value") == 0) {
         value = json_object_get((json_t *)value, "value");
         if (!json_is_object(value)) return 0;
@@ -438,7 +459,8 @@ static int server_encode_read_value_inner(
         encoded_length = bacnet_time_value_encode(buffer, &time_value);
         return encoded_length > 0 && (size_t)encoded_length <= capacity
             ? encoded_length : -1;
-    } else if (strcmp(kind, "schedule_exception") == 0 && json_is_object(payload)) {
+    } else if ((strcmp(kind, "schedule_exception") == 0 ||
+            strcmp(kind, "schedule_wire_exception") == 0) && json_is_object(payload)) {
         return json_schedule_exception_encode(payload, buffer, capacity);
     } else if (strcmp(kind, "schedule_object_property_reference") == 0 &&
         json_is_object(payload)) {
@@ -446,10 +468,12 @@ static int server_encode_read_value_inner(
                 payload, &app->type.Device_Object_Property_Reference)) return -1;
         app->tag = BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE;
     } else if (strcmp(kind, "schedule_value") == 0) {
-        BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
+        BACNET_APPLICATION_DATA_VALUE primitive = { 0 };
         if (!json_schedule_primitive(payload, &primitive)) return -1;
         app->tag = primitive.tag;
         switch (primitive.tag) {
+            case BACNET_APPLICATION_TAG_NULL:
+                break;
             case BACNET_APPLICATION_TAG_BOOLEAN:
                 app->type.Boolean = primitive.type.Boolean;
                 break;
@@ -464,6 +488,9 @@ static int server_encode_read_value_inner(
                 break;
             case BACNET_APPLICATION_TAG_ENUMERATED:
                 app->type.Enumerated = primitive.type.Enumerated;
+                break;
+            case BACNET_APPLICATION_TAG_CHARACTER_STRING:
+                app->type.Character_String = primitive.type.Character_String;
                 break;
             default:
                 return -1;
