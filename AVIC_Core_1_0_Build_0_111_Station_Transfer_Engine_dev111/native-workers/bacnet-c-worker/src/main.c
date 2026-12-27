@@ -3276,13 +3276,7 @@ static json_t *read_schedule_discovery_property(
     if (!read_object_property_raw(entry, object_type, object_instance,
             property_id, BACNET_ARRAY_ALL, timeout_ms,
             raw, sizeof(raw), &raw_length)) return NULL;
-    json_t *decoded = NULL;
-    if (object_type == OBJECT_SCHEDULE &&
-        property_id == PROP_WEEKLY_SCHEDULE) {
-        decoded = avic_bacnet_decode_weekly_schedule_property(raw, raw_length);
-    } else {
-        decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
-    }
+    json_t *decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
     if (decoded && json_is_object(decoded)) json_object_del(decoded, "raw_hex");
     return decoded;
 }
