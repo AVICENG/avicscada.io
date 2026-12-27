@@ -2052,6 +2052,37 @@ static avic_bacnet_network_layer_port *destination_source_port(
     return find_port(layer, route->egress_network);
 }
 
+static int rewrite_npdu_source_identity(
+    uint8_t *output, unsigned output_capacity,
+    const uint8_t *input, unsigned input_length,
+    const BACNET_ADDRESS *source_address)
+{
+    BACNET_ADDRESS destination;
+    BACNET_ADDRESS decoded_source;
+    BACNET_NPDU_DATA npdu_data;
+    int decoded_length;
+    int header_length;
+    unsigned payload_length;
+
+    if (output == NULL || input == NULL || source_address == NULL ||
+        input_length < 2u || input_length > output_capacity)
+        return 0;
+    decoded_length = bacnet_npdu_decode(
+        input, (uint16_t)input_length, &destination,
+        &decoded_source, &npdu_data);
+    if (decoded_length <= 0 || npdu_data.network_layer_message != 0u)
+        return 0;
+    payload_length = input_length - (unsigned)decoded_length;
+    header_length = npdu_encode_pdu(
+        output, &destination, (BACNET_ADDRESS *)source_address, &npdu_data);
+    if (header_length <= 0 ||
+        (unsigned)header_length + payload_length > output_capacity)
+        return 0;
+    if (payload_length != 0u)
+        memmove(output + header_length, input + decoded_length, payload_length);
+    return header_length + (int)payload_length;
+}
+
 static int send_with_destination_source(
     avic_bacnet_network_layer *layer,
     BACNET_ADDRESS *destination,
@@ -2081,11 +2112,23 @@ static int send_with_destination_source(
     previous_source_set = layer->local_source_address_set;
     layer->local_source_address = port->source_address;
     layer->local_source_address_set = 1u;
-    result = payload_is_npdu ?
-        avic_bacnet_network_layer_send_npdu(
-            layer, destination, npdu_data, payload, payload_length) :
-        avic_bacnet_network_layer_send(
+    if (payload_is_npdu != 0) {
+        uint8_t rewritten_npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+        int rewritten_length = rewrite_npdu_source_identity(
+            rewritten_npdu, sizeof(rewritten_npdu), payload,
+            payload_length, &port->source_address);
+        if (rewritten_length <= 0) {
+            layer->local_source_address = previous_source;
+            layer->local_source_address_set = previous_source_set;
+            return 0;
+        }
+        result = avic_bacnet_network_layer_send_npdu(
+            layer, destination, npdu_data, rewritten_npdu,
+            (unsigned)rewritten_length);
+    } else {
+        result = avic_bacnet_network_layer_send(
             layer, destination, npdu_data, payload, payload_length);
+    }
     layer->local_source_address = previous_source;
     layer->local_source_address_set = previous_source_set;
     return result;
