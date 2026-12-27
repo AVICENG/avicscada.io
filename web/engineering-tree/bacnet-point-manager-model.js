@@ -79,9 +79,47 @@ export function bacnetPointManagerSampleValue(sample) {
   return sample ?? null;
 }
 
+const BACNET_OBJECT_TYPE_NAMES = [
+  "Analog Input", "Analog Output", "Analog Value", "Binary Input",
+  "Binary Output", "Binary Value", "Calendar", "Command", "Device",
+  "Event Enrollment", "File", "Group", "Loop", "Multi-state Input",
+  "Multi-state Output", "Notification Class", "Program", "Schedule",
+  "Averaging", "Multi-state Value", "Trend Log", "Life Safety Point",
+  "Life Safety Zone", "Accumulator", "Pulse Converter", "Event Log",
+  "Global Group", "Trend Log Multiple", "Load Control", "Structured View",
+  "Access Door", "Timer", "Access Credential", "Access Point", "Access Rights",
+  "Access User", "Access Zone", "Credential Data Input", "Network Security",
+  "Bitstring Value", "Characterstring Value", "Date Pattern Value",
+  "Date Value", "DateTime Pattern Value", "DateTime Value", "Integer Value",
+  "Large Analog Value", "Octetstring Value", "Positive Integer Value",
+  "Time Pattern Value", "Time Value", "Notification Forwarder", "Alert Enrollment",
+  "Channel", "Lighting Output", "Binary Lighting Output", "Network Port",
+  "Elevator Group", "Escalator", "Lift", "Staging",
+];
+const BACNET_ASN_TYPE_NAMES = {
+  0: "Null", 1: "Boolean", 2: "Unsigned", 3: "Signed", 4: "Real",
+  5: "Double", 6: "Octet String", 7: "Character String", 8: "Bit String",
+  9: "Enumerated", 10: "Date", 11: "Time", 12: "Object Identifier",
+  "-2": "Array", "-6": "Unknown Proprietary",
+};
+
 function displayValue(value) {
   return value === null || value === undefined ? "—"
     : typeof value === "string" ? value : String(value);
+}
+
+function displayObjectId(objectType, objectInstance) {
+  if (objectType === undefined || objectInstance === undefined) return "—";
+  const type = Number(objectType);
+  const name = Number.isSafeInteger(type) ? BACNET_OBJECT_TYPE_NAMES[type] : null;
+  const id = String(objectType) + ":" + String(objectInstance);
+  return name ? name + " " + id : id;
+}
+
+function displayAsnType(value) {
+  if (value === undefined || value === null) return "Not modeled";
+  const name = BACNET_ASN_TYPE_NAMES[String(value)];
+  return name ? name + " (" + String(value) + ")" : "ASN " + String(value);
 }
 
 export function bacnetPointManagerRow(point, sample) {
@@ -132,15 +170,15 @@ export function bacnetPointManagerRow(point, sample) {
     type: proxy.niagara_type || point?.niagara_type || "Not modeled",
     out: displayValue(value),
     enabled: proxy.enabled === undefined || proxy.enabled === null ? "Not modeled" : String(proxy.enabled),
-    object_id: objectTypeValue === undefined || objectInstanceValue === undefined
-      ? "—" : String(objectTypeValue) + ":" + String(objectInstanceValue),
-    property_id: String(propertyIdValue ?? "—"),
+    object_id: displayObjectId(objectTypeValue, objectInstanceValue),
+    property_id: proxy.property_name
+      ? String(proxy.property_name) + " (" + String(propertyIdValue ?? "—") + ")"
+      : String(propertyIdValue ?? "—"),
     array_index: arrayIndexValue === null || arrayIndexValue === undefined
       ? "—" : String(arrayIndexValue),
     tuning_policy: proxy.tuning_policy_name || "None",
     // Niagara Data Type is the discovered BACnet ASN type, never AVIC scalar.
-    data_type: proxy.asn_type === undefined || proxy.asn_type === null
-      ? "Not modeled" : String(proxy.asn_type),
+    data_type: displayAsnType(proxy.asn_type),
     read_status: String(quality),
     write_status: writeStatus,
     device_facets: proxy.device_facets === undefined || proxy.device_facets === null
