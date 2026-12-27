@@ -37,12 +37,17 @@ pub enum PingRegisterType {
     Input,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PollFrequency {
-    Fast,
-    #[default]
-    Normal,
-    Slow,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollFrequency {
+    pub tag: String,
+}
+
+impl Default for PollFrequency {
+    fn default() -> Self {
+        Self {
+            tag: "normal".to_owned(),
+        }
+    }
 }
 
 /// Defaults recovered from BModbusClientDevice's property initializer.
@@ -466,7 +471,7 @@ mod tests {
         assert_eq!(config.ping_address, FlexAddress::new(AddressFormat::Hex, "0"));
         assert_eq!(config.ping_address_data_type, DataType::Integer);
         assert_eq!(config.ping_address_register_type, PingRegisterType::Holding);
-        assert_eq!(config.poll_frequency, PollFrequency::Normal);
+        assert_eq!(config.poll_frequency, PollFrequency::default());
     }
 
     #[test]
