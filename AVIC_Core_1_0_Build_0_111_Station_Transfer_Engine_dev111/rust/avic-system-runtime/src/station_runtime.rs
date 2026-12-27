@@ -3685,11 +3685,13 @@ impl StationRuntime {
         if !self.bacnet_device_communication.permits_initiation() {
             return Ok(None);
         }
-        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         // A claim request can arrive before the owner's periodic maintenance
         // timeout runs. Recover here as well; the queue still enforces its
         // bounded retry backoff before the replacement Worker can claim it.
         self.recover_expired_bacnet_cov_deliveries(now_monotonic_ms)?;
+        // Recovery may itself have committed a newer clock checkpoint. A later
+        // failed claim must roll back only to that committed state.
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
         while let Some(mut lease) = self
             .bacnet_cov_delivery_queue
@@ -4523,6 +4525,23 @@ mod tests {
                 received: 2,
             })
         );
+        assert_eq!(runtime.bacnet_cov_last_monotonic_ms, 42);
+    }
+
+    #[test]
+    fn rejected_cov_settlement_does_not_advance_station_clock() {
+        let mut runtime = StationRuntime::new("station-cov-settlement-clock", 1).unwrap();
+        runtime.start().unwrap();
+        runtime.bacnet_cov_last_monotonic_ms = 42;
+        let stale = StationCovError::Queue(BacnetCovQueueError::StaleCandidate);
+
+        assert_eq!(
+            runtime.complete_bacnet_cov_delivery(999, 100),
+            Err(stale.clone())
+        );
+        assert_eq!(runtime.bacnet_cov_last_monotonic_ms, 42);
+
+        assert_eq!(runtime.fail_bacnet_cov_delivery(999, 101), Err(stale));
         assert_eq!(runtime.bacnet_cov_last_monotonic_ms, 42);
     }
 
