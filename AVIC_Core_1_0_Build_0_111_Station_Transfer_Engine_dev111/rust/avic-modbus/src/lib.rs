@@ -20,7 +20,7 @@ pub use config::{
     PollConfigError, PollConfigTable, PollFrequency,
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
-pub use protocol::{ReadRequest, TransportMode, WireError, WriteRequest};
+pub use protocol::{decode_ascii_response, decode_response_payload, decode_rtu_response, decode_tcp_response, DecodedResponse, ReadRequest, TransportMode, WireError, WriteRequest};
 pub use profiles::{
     AsyncSerialDeviceConfig, AsyncSerialNetworkConfig, DeviceDataMode, ModbusDataMode,
     SerialPortConfig, SerialSlaveDeviceConfig, SerialSlaveNetworkConfig, ServerDeviceConfig,
