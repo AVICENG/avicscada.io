@@ -87,6 +87,30 @@ pub fn encode_tcp_server_response(transaction_id: u16, unit_id: u8, result: &Ser
     Ok(frame)
 }
 
+/// Multi-device server path: resolve each MBAP Unit ID to its own Niagara
+/// slave device and its own register/point image. Unknown or disabled units
+/// are ignored and receive no response, as in Niagara's unsolicited receiver.
+pub fn dispatch_tcp_server_chunk_for_units(
+    decoder: &mut TcpServerFrameDecoder,
+    incoming: &[u8],
+    registry: &mut crate::server_units::ServerUnitRegistry,
+    admission: &mut impl crate::station_bridge::StationCommandAdmission,
+) -> Result<Vec<Vec<u8>>, TcpServerFrameError> {
+    let requests = decoder.feed(incoming)?;
+    let mut responses = Vec::with_capacity(requests.len());
+    for request in requests {
+        let Some(device) = registry.get_mut(request.unit_id) else { continue };
+        let mut dispatch_pdu = Vec::with_capacity(request.pdu.len() + 1);
+        dispatch_pdu.push(request.unit_id);
+        dispatch_pdu.extend_from_slice(&request.pdu);
+        let Some(result) = crate::server_dispatch::dispatch_server_request_for_unit(
+            &dispatch_pdu, device, admission,
+        ) else { continue };
+        responses.push(encode_tcp_server_response(request.transaction_id, request.unit_id, &result)?);
+    }
+    Ok(responses)
+}
+
 /// End-to-end TCP session step: decode all complete requests in this socket
 /// chunk, pass each PDU through the shared Station-gated server dispatcher,
 /// and encode one response ADU per request in arrival order.
