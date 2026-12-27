@@ -1,0 +1,107 @@
+//! Niagara Modbus function 07 Read Exception Status request/response.
+//! BModbusClientExceptionStatus uses one or two returned status bytes.
+
+use crate::protocol::{calc_lrc, constants, decode_ascii_frame, niagara_crc_value, verify_crc, DecodedResponse, WireError};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExceptionStatusRequest {
+    pub unit_id: u8,
+    pub bytes_returned: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExceptionStatusError {
+    InvalidBytesReturned(u8),
+    Wire(WireError),
+}
+
+impl From<WireError> for ExceptionStatusError {
+    fn from(value: WireError) -> Self { Self::Wire(value) }
+}
+
+impl ExceptionStatusRequest {
+    pub fn new(unit_id: u8, bytes_returned: u8) -> Result<Self, ExceptionStatusError> {
+        if !(1..=2).contains(&bytes_returned) {
+            return Err(ExceptionStatusError::InvalidBytesReturned(bytes_returned));
+        }
+        Ok(Self { unit_id, bytes_returned })
+    }
+
+    pub fn rtu_response_size(self) -> usize { 4 + usize::from(self.bytes_returned) }
+
+    pub fn encode_rtu(self) -> Vec<u8> {
+        let mut frame = vec![self.unit_id, constants::READ_EXCEPTION_STATUS];
+        let crc = niagara_crc_value(&frame);
+        frame.push((crc >> 8) as u8);
+        frame.push(crc as u8);
+        frame
+    }
+
+    pub fn encode_ascii(self) -> Vec<u8> {
+        let mut payload = vec![self.unit_id, constants::READ_EXCEPTION_STATUS];
+        payload.push(calc_lrc(&payload));
+        let mut frame = Vec::with_capacity(9);
+        frame.push(b':');
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        for byte in payload {
+            frame.push(HEX[(byte >> 4) as usize]);
+            frame.push(HEX[(byte & 0x0f) as usize]);
+        }
+        frame.extend_from_slice(b"\r\n");
+        frame
+    }
+
+    pub fn encode_tcp(self, transaction_id: u16) -> Vec<u8> {
+        let tid = transaction_id.to_be_bytes();
+        vec![tid[0], tid[1], 0, 0, 0, 2, self.unit_id, constants::READ_EXCEPTION_STATUS]
+    }
+
+    fn decode_payload(self, payload: &[u8]) -> Result<DecodedResponse, WireError> {
+        if payload.len() < 2 { return Err(WireError::FrameTooShort); }
+        if payload[0] != self.unit_id {
+            return Err(WireError::UnitIdMismatch { expected: self.unit_id, actual: payload[0] });
+        }
+        if payload[1] == (constants::READ_EXCEPTION_STATUS | constants::ERROR_FUNCTION) {
+            if payload.len() != 3 { return Err(WireError::FrameTooShort); }
+            return Ok(DecodedResponse::Exception { function_code: constants::READ_EXCEPTION_STATUS, exception_code: payload[2] });
+        }
+        if payload[1] != constants::READ_EXCEPTION_STATUS {
+            return Err(WireError::FunctionCodeMismatch { expected: constants::READ_EXCEPTION_STATUS, actual: payload[1] });
+        }
+        let expected = 2 + usize::from(self.bytes_returned);
+        if payload.len() != expected {
+            return Err(WireError::InvalidByteCount { declared: payload.len().saturating_sub(2), actual: usize::from(self.bytes_returned) });
+        }
+        let data = if self.bytes_returned == 1 {
+            u16::from(payload[2])
+        } else {
+            u16::from_be_bytes([payload[2], payload[3]])
+        };
+        Ok(DecodedResponse::ExceptionStatus { data, bytes_returned: self.bytes_returned })
+    }
+
+    pub fn decode_rtu_response(self, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+        if frame.len() < 5 || !verify_crc(frame) { return Err(WireError::InvalidCrc); }
+        self.decode_payload(&frame[..frame.len()-2])
+    }
+
+    pub fn decode_ascii_response(self, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+        let payload = decode_ascii_frame(frame)?;
+        self.decode_payload(&payload)
+    }
+
+    pub fn decode_tcp_response(self, expected_transaction_id: u16, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+        if frame.len() < 9 { return Err(WireError::FrameTooShort); }
+        let actual_id = u16::from_be_bytes([frame[0], frame[1]]);
+        if actual_id != expected_transaction_id {
+            return Err(WireError::TransactionIdMismatch { expected: expected_transaction_id, actual: actual_id });
+        }
+        let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
+        if protocol_id != 0 { return Err(WireError::InvalidMbapProtocolId(protocol_id)); }
+        let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+        if declared != frame.len() - 6 {
+            return Err(WireError::InvalidMbapLength { declared, actual: frame.len() - 6 });
+        }
+        self.decode_payload(&frame[6..])
+    }
+}
