@@ -79,3 +79,61 @@ Rust implementation added in src/protocol.rs: read request framing for ASCII/RTU
 ## Additional exact FlexAddress predicates
 
 The Rust port now exposes each Niagara predicate separately: analog, digital, holding, input, coil and status. Important distinction: Niagara's broad digital predicate accepts the 2xxxx band (0 <= n < 30000), even though the stricter setter rejects 20000–29999 and the specific coil/status predicates do not classify it. The Rust API preserves that behavior rather than flattening all address checks into one validator.
+
+
+## Point Manager UI — точная схема Niagara 4.7
+
+Bytecode BModbusPointManager constructor builds two distinct column sets, not a single shared table:
+
+**Client Point Manager: 23 columns, in source order**
+
+1. Path
+2. Name
+3. Type
+4. Value
+5. Enabled
+6. Tuning
+7. Absolute Address
+8. Fault Cause
+9. Poll Frequency
+10. Data Address
+11. Register Type
+12. Data Type
+13. Status Type
+14. Bit Number
+15. Beginning Bit
+16. Number Of Bits
+17. Data Source
+18. Number Of Registers
+19. Device Facets
+20. Point Facets
+21. Conversion
+22. Device Value (proxy readValue)
+23. Execution Result (proxy writeValue)
+
+**Slave Point Manager: 20 columns, in source order**
+
+1. Path
+2. Name
+3. Type
+4. Value
+5. Enabled
+6. Tuning
+7. Poll Frequency
+8. Data Address
+9. Fault Cause
+10. Register Type
+11. Data Type
+12. Status Type
+13. Bit Number
+14. Beginning Bit
+15. Number Of Bits
+16. Device Facets
+17. Point Facets
+18. Conversion
+19. Device Value
+20. Execution Result
+
+The Add Point dialog initializes count to 1, address format to Modbus, and data type to Niagara's default Integer enum. The dialog offers a point type selector, count, FlexAddress editor, and data-type selector. Point creation selects the native Baja point class and corresponding proxy extension (Boolean/Numeric/String, RegisterBit, EnumBits, NumericBits); AVIC must map those to Station Point data types and Rust proxy/config objects.
+
+The client and slave tables differ deliberately: client includes Absolute Address, Fault Cause, Poll Frequency, Data Address, Data Source and Number of Registers; server/slave omits Absolute Address and Data Source/Number of Registers and has its own register mapping behavior. Preserve the source ordering and field semantics in the HTML5 Point Manager rather than reducing this to a generic point list.
