@@ -567,6 +567,35 @@ static int json_calendar_entry(
     return 1;
 }
 
+static int hex_nibble(char value)
+{
+    if (value >= '0' && value <= '9') return value - '0';
+    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+    if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+    return -1;
+}
+
+/* Rust owns Schedule/Calendar ASN.1 semantics. The worker accepts a bounded
+ * pre-encoded property payload and only copies it into the BACnet APDU path. */
+static int json_encoded_property(
+    const json_t *payload, uint8_t *buffer, size_t capacity)
+{
+    const char *hex;
+    size_t length, i;
+    if (!json_is_string(payload) || !buffer) return -1;
+    hex = json_string_value(payload);
+    length = json_string_length(payload);
+    if (length == 0u || (length & 1u) != 0u || length / 2u > capacity ||
+        length / 2u > 65536u) return -1;
+    for (i = 0; i < length; i += 2u) {
+        int high = hex_nibble(hex[i]);
+        int low = hex_nibble(hex[i + 1u]);
+        if (high < 0 || low < 0) return -1;
+        buffer[i / 2u] = (uint8_t)((high << 4) | low);
+    }
+    return length / 2u <= (size_t)INT_MAX ? (int)(length / 2u) : -1;
+}
+
 static int server_encode_read_value_inner(
     const json_t *value, uint8_t *buffer, size_t capacity,
     BACNET_APPLICATION_DATA_VALUE *app)
@@ -592,6 +621,9 @@ static int server_encode_read_value_inner(
         payload = json_object_iter_value(iter);
     }
     if (!kind) return -1;
+    if (strcmp(kind, "bacnet_encoded_property") == 0) {
+        return json_encoded_property(payload, buffer, capacity);
+    }
     if (strcmp(kind, "null") == 0) {
         app->tag = BACNET_APPLICATION_TAG_NULL;
     } else if (strcmp(kind, "weekly_schedule") == 0 && json_is_array(payload)) {
