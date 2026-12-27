@@ -35,6 +35,7 @@ pub enum ServerPointError {
     Disabled,
     InvalidRegisterKind,
     InvalidAddress,
+    DuplicateWritableAddress { first_point_id: u64, second_point_id: u64, address: u32 },
     Data(PointDataError),
     Memory(ServerMemoryError),
 }
@@ -48,6 +49,10 @@ impl ServerPointBinding {
             | ServerPointKind::Boolean { register }
             | ServerPointKind::RegisterBit { register, .. } => register,
         }
+    }
+
+    pub fn is_writable(&self) -> bool {
+        matches!(self.register_kind(), RegisterKind::HoldingRegister | RegisterKind::DiscreteCoil)
     }
 
     pub fn register_quantity(&self) -> u16 {
@@ -161,6 +166,51 @@ impl ServerPointBinding {
 
 /// Build an index of server point bindings by their Station-owned identity.
 /// Duplicate point IDs are rejected rather than silently shadowed.
+/// Mirrors BModbusServerPointDeviceExt.writablePointAlreadyExists().
+/// Numeric/Boolean writable points may not overlap within one register family;
+/// two RegisterBit points may share a register only when their bit numbers differ.
+pub fn validate_writable_server_point_collisions(
+    points: &[ServerPointBinding],
+) -> Result<(), ServerPointError> {
+    for (index, current) in points.iter().enumerate() {
+        if !current.enabled || !current.is_writable() { continue; }
+        for previous in &points[..index] {
+            if !previous.enabled || !previous.is_writable() || previous.register_kind() != current.register_kind() {
+                continue;
+            }
+            match (previous.kind, current.kind) {
+                (
+                    ServerPointKind::RegisterBit { register: left_register, bit_number: left_bit },
+                    ServerPointKind::RegisterBit { register: right_register, bit_number: right_bit },
+                ) if left_register == right_register
+                    && previous.data_address == current.data_address
+                    && left_bit == right_bit => {
+                        return Err(ServerPointError::DuplicateWritableAddress {
+                            first_point_id: previous.station_point_id,
+                            second_point_id: current.station_point_id,
+                            address: current.data_address,
+                        });
+                    }
+                (ServerPointKind::RegisterBit { .. }, _) | (_, ServerPointKind::RegisterBit { .. }) => {}
+                _ => {
+                    let previous_start = previous.data_address;
+                    let current_start = current.data_address;
+                    let previous_end = previous_start + u32::from(previous.register_quantity());
+                    let current_end = current_start + u32::from(current.register_quantity());
+                    if previous_start < current_end && current_start < previous_end {
+                        return Err(ServerPointError::DuplicateWritableAddress {
+                            first_point_id: previous.station_point_id,
+                            second_point_id: current.station_point_id,
+                            address: previous_start.max(current_start),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn index_server_points(points: &[ServerPointBinding]) -> Result<std::collections::BTreeMap<u64, ServerPointBinding>, u64> {
     let mut index = std::collections::BTreeMap::new();
     for point in points {
