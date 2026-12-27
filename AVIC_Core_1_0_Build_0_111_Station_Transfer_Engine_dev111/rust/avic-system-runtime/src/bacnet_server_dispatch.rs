@@ -2269,10 +2269,23 @@ fn decode_niagara_schedule_creator(
                         if children.len() != 1 {
                             return Err(invalid(0));
                         }
-                        let BacnetCreatorNode::Value(Value::Unsigned(value)) = children[0] else {
+                        let BacnetCreatorNode::Value(Value::ContextPrimitive {
+                            tag_number: 2,
+                            bytes,
+                        }) = &child
+                        else {
                             return Err(invalid(0));
                         };
-                        let value = u8::try_from(value).ok().filter(|value| (1..=16).contains(value)).ok_or_else(|| invalid(0))?;
+                        if bytes.is_empty() || bytes.len() > 4 {
+                            return Err(invalid(0));
+                        }
+                        let raw = bytes
+                            .iter()
+                            .fold(0u32, |value, byte| (value << 8) | u32::from(*byte));
+                        let value = u8::try_from(raw)
+                            .ok()
+                            .filter(|value| (1..=16).contains(value))
+                            .ok_or_else(|| invalid(0))?;
                         if priority.replace(value).is_some() {
                             return Err(invalid(0));
                         }
