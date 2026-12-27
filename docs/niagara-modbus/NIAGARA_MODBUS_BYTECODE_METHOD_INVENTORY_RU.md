@@ -998,3 +998,801 @@ This is a structural inventory, not a claim that every method has already been p
 ## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest`
 - `public com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest(byte[]);`
 - `public int getNumSubRequests();`
+- `public int getFileNumber(int);`
+- `public int getStartingRecordNumber(int);`
+- `public int getRecordLength(int);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.messages.ModbusServerReadFileResponse`
+- `public com.tridium.modbusCore.server.messages.ModbusServerReadFileResponse(int, com.tridium.modbusCore.BModbusDevice, com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest);`
+- `protected com.tridium.modbusCore.messages.ModbusOutputStream formatBaseMessage() throws java.io.IOException;`
+- `public void addSubRequestData(int, int, int, byte[]) throws java.io.IOException;`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.messages.ModbusServerReadRequest`
+- `public com.tridium.modbusCore.server.messages.ModbusServerReadRequest(int, com.tridium.modbusCore.BModbusDevice, byte[]);`
+- `public void setTransactionIdentifier(int);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest`
+- `public com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest(byte[]);`
+- `public int getNumSubRequests();`
+- `public int getFileNumber(int);`
+- `public int getStartingRecordNumber(int);`
+- `public int getRecordLength(int);`
+- `public byte[] getRecordData(int);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.messages.ModbusServerWriteFileResponse`
+- `public com.tridium.modbusCore.server.messages.ModbusServerWriteFileResponse(int, com.tridium.modbusCore.BModbusDevice, com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest);`
+- `protected com.tridium.modbusCore.messages.ModbusOutputStream formatBaseMessage() throws java.io.IOException;`
+- `public void addSubRequestData(int, int, int, byte[]) throws java.io.IOException;`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.messages.ModbusServerWriteReadRequest`
+- `public com.tridium.modbusCore.server.messages.ModbusServerWriteReadRequest(int, com.tridium.modbusCore.BModbusDevice, byte[]);`
+- `public float getFloat(int, int, boolean);`
+- `public int getRegister(int, int, boolean);`
+- `public void setTransactionIdentifier(int);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.messages.ModbusServerWriteRequest`
+- `public com.tridium.modbusCore.server.messages.ModbusServerWriteRequest(int, com.tridium.modbusCore.BModbusDevice, byte[]);`
+- `public float getFloat(int, int, boolean);`
+- `public int getRegister(int, int, boolean);`
+- `public void setTransactionIdentifier(int);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.point.BModbusServerBooleanProxyExt`
+- `public com.tridium.modbusCore.enums.BStatusTypeEnum getStatusType();`
+- `public void setStatusType(com.tridium.modbusCore.enums.BStatusTypeEnum);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.server.point.BModbusServerBooleanProxyExt();`
+- `public void read();`
+- `private void setOutValues(com.tridium.modbusCore.messages.ModbusResponse);`
+- `private void setBinaryOutValues(com.tridium.modbusCore.messages.ModbusResponse);`
+- `public com.tridium.modbusCore.enums.BRegisterTypesEnum determineRegisterType();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `protected boolean isValidAddress(com.tridium.modbusCore.datatypes.BFlexAddress);`
+- `private boolean isCoilStatusType();`
+- `public void doWrite(javax.baja.status.BStatusValue);`
+- `private boolean updateOutput(javax.baja.status.BStatusValue);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.point.BModbusServerNumericProxyExt`
+- `public com.tridium.modbusCore.enums.BRegisterTypeEnum getRegType();`
+- `public void setRegType(com.tridium.modbusCore.enums.BRegisterTypeEnum);`
+- `public com.tridium.modbusCore.enums.BDataTypeEnum getDataType();`
+- `public void setDataType(com.tridium.modbusCore.enums.BDataTypeEnum);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.server.point.BModbusServerNumericProxyExt();`
+- `public void read();`
+- `private void setOutValues(com.tridium.modbusCore.messages.ModbusResponse);`
+- `private void setIntegerOutValues(com.tridium.modbusCore.messages.ModbusResponse, int);`
+- `private void setFloatOutValues(com.tridium.modbusCore.messages.ModbusResponse, int);`
+- `public com.tridium.modbusCore.enums.BRegisterTypesEnum determineRegisterType();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `protected boolean isValidAddress(com.tridium.modbusCore.datatypes.BFlexAddress);`
+- `private boolean isHoldingRegisterType();`
+- `private boolean isDataTypeInteger();`
+- `public boolean isDataTypeLong();`
+- `public boolean isDataTypeSignedLong();`
+- `public boolean isDataTypeUnsignedLong();`
+- `public boolean isDataTypeFloat();`
+- `private boolean isDataTypeSigned();`
+- `public void doWrite(javax.baja.status.BStatusValue);`
+- `private boolean updateOutput(javax.baja.status.BStatusValue);`
+- `private byte[] setIntegerByteArray(double);`
+- `private byte[] setLongByteArray(double);`
+- `private byte[] setFloatByteArray(double);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.point.BModbusServerPointDeviceExt`
+- `public com.tridium.modbusCore.server.point.BModbusServerPointDeviceExt();`
+- `public javax.baja.sys.Type getType();`
+- `public javax.baja.sys.Type getDeviceType();`
+- `public javax.baja.sys.Type getProxyExtType();`
+- `public javax.baja.sys.Type getPointFolderType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+- `public void childParented(javax.baja.sys.Property, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `private boolean writablePointAlreadyExists(com.tridium.modbusCore.server.point.BModbusServerProxyExt);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.point.BModbusServerPointFolder`
+- `public com.tridium.modbusCore.server.point.BModbusServerPointFolder();`
+- `public javax.baja.sys.Type getType();`
+- `public void childParented(javax.baja.sys.Property, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `private boolean writablePointAlreadyExists(com.tridium.modbusCore.server.point.BModbusServerProxyExt);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.point.BModbusServerProxyExt`
+- `public com.tridium.modbusCore.server.point.BModbusServerProxyExt();`
+- `public javax.baja.sys.Type getType();`
+- `public javax.baja.driver.point.BReadWriteMode getMode();`
+- `public javax.baja.sys.Type getDeviceExtType();`
+- `public boolean write(javax.baja.sys.Context) throws java.lang.Exception;`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `protected void convertDeviceToProxy(javax.baja.status.BStatusValue, javax.baja.status.BStatusValue);`
+- `protected final void checkConfiguration();`
+- `protected boolean isValidAddress(com.tridium.modbusCore.datatypes.BFlexAddress);`
+- `public abstract com.tridium.modbusCore.enums.BRegisterTypesEnum determineRegisterType();`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt`
+- `public com.tridium.modbusCore.enums.BRegisterTypeEnum getRegType();`
+- `public void setRegType(com.tridium.modbusCore.enums.BRegisterTypeEnum);`
+- `public int getBitNumber();`
+- `public void setBitNumber(int);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt();`
+- `public void read();`
+- `private void setOutValues(com.tridium.modbusCore.messages.ModbusResponse);`
+- `private void setBinaryOutValues(com.tridium.modbusCore.messages.ModbusResponse);`
+- `public com.tridium.modbusCore.enums.BRegisterTypesEnum determineRegisterType();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `protected boolean isValidAddress(com.tridium.modbusCore.datatypes.BFlexAddress);`
+- `private boolean isHoldingRegisterType();`
+- `public void doWrite(javax.baja.status.BStatusValue);`
+- `private boolean updateOutput(javax.baja.status.BStatusValue);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry`
+- `public boolean getEnabled();`
+- `public void setEnabled(boolean);`
+- `public boolean getCriticalData();`
+- `public void setCriticalData(boolean);`
+- `public int getStartingAddressOffset();`
+- `public void setStartingAddressOffset(int);`
+- `public int getSize();`
+- `public void setSize(int);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry();`
+- `public com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry(boolean, int, int);`
+- `public com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry(com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry);`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+- `public java.lang.String toString(javax.baja.sys.Context);`
+- `public java.lang.String toDebugString();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `public boolean containsAddress(int);`
+- `public byte[] getPersistedData();`
+- `public void setPersistedData(javax.baja.nre.util.IntHashMap, boolean);`
+- `public void setPersistedData(byte[]);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable`
+- `public void addRange(com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry);`
+- `public void clear();`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable();`
+- `public com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable(com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry, java.lang.String);`
+- `public com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable(com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry[]);`
+- `public synchronized com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry[] getModbusRegisterRangeList();`
+- `public synchronized com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry[] getEnabledModbusRegisterRangeList();`
+- `public void addEntry(java.lang.String, com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry);`
+- `public void clearEntries();`
+- `public void setModbusRegisterRangeList(com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry[]);`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `public void removed(javax.baja.sys.Property, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public void added(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `public void doAddRange(com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry);`
+- `public void doClear();`
+- `public boolean containsAddress(int);`
+- `public java.lang.Integer[] getValidAddressArray();`
+- `private static boolean addressExists(java.lang.Integer[], int);`
+- `public void setPersistedData(javax.baja.nre.util.IntHashMap, boolean);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord();`
+- `public void doWrite();`
+- `public byte[] setBytes(byte[], int, int) throws com.tridium.modbusCore.ModbusException;`
+- `public boolean containsRecords(int, int);`
+- `public byte[] getBytes(int, int) throws com.tridium.modbusCore.ModbusException;`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.util.TLinkedListElement`
+- `public abstract com.tridium.modbusCore.server.util.TLinkedListElement getNext();`
+- `public abstract void setNext(com.tridium.modbusCore.server.util.TLinkedListElement);`
+- `public abstract com.tridium.modbusCore.server.util.TLinkedListManager getLinkedListManager();`
+- `public abstract void setLinkedListManager(com.tridium.modbusCore.server.util.TLinkedListManager);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator`
+- `public com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator(com.tridium.modbusCore.server.util.TLinkedListManager);`
+- `public boolean hasMoreElements();`
+- `public java.lang.Object nextElement();`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.server.util.TLinkedListManager`
+- `public com.tridium.modbusCore.server.util.TLinkedListManager(java.lang.String);`
+- `public synchronized int size();`
+- `public synchronized boolean isEmpty();`
+- `public synchronized void signal();`
+- `public synchronized void addToHead(com.tridium.modbusCore.server.util.TLinkedListElement);`
+- `public synchronized void addToTail(com.tridium.modbusCore.server.util.TLinkedListElement);`
+- `public synchronized com.tridium.modbusCore.server.util.TLinkedListElement removeFromHead();`
+- `public synchronized com.tridium.modbusCore.server.util.TLinkedListElement removeFromHead(long) throws java.lang.InterruptedException;`
+- `public java.lang.String getName();`
+- `public java.lang.String toString();`
+- `public java.util.Enumeration elements();`
+- `static com.tridium.modbusCore.server.util.TLinkedListElement access$000(com.tridium.modbusCore.server.util.TLinkedListManager);`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.datatypes.BFlexAddress`
+- `public com.tridium.modbusCore.enums.BAddressFormatEnum getAddressFormat();`
+- `public void setAddressFormat(com.tridium.modbusCore.enums.BAddressFormatEnum);`
+- `public java.lang.String getAddress();`
+- `public void setAddress(java.lang.String);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.datatypes.BFlexAddress();`
+- `public com.tridium.modbusCore.datatypes.BFlexAddress(com.tridium.modbusCore.enums.BAddressFormatEnum, java.lang.String);`
+- `public com.tridium.modbusCore.datatypes.BFlexAddress(java.lang.String);`
+- `public com.tridium.modbusCore.datatypes.BFlexAddress(com.tridium.modbusCore.datatypes.BFlexAddress);`
+- `public boolean isHexFormat();`
+- `public boolean isDecimalFormat();`
+- `public boolean isModbusFormat();`
+- `public boolean isValid();`
+- `public boolean isModbusAnalogAddress();`
+- `public boolean isModbusDigitalAddress();`
+- `public boolean isModbusHoldingAddress();`
+- `public boolean isModbusInputAddress();`
+- `public boolean isModbusCoilAddress();`
+- `public boolean isModbusStatusAddress();`
+- `public java.lang.String getFlexAddress();`
+- `public int getDataAddress();`
+- `public int getDataAddressNoModbusAltering();`
+- `public void setAddressFromInt(int);`
+- `public void setAddressFromString(java.lang.String);`
+- `public java.lang.String toString(javax.baja.sys.Context);`
+- `public java.lang.String toDebugString();`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.datatypes.BModbusConfig`
+- `public boolean getOverrideNetwork();`
+- `public void setOverrideNetwork(boolean);`
+- `public com.tridium.modbusCore.enums.BDataByteOrderEnum getFloatByteOrder();`
+- `public void setFloatByteOrder(com.tridium.modbusCore.enums.BDataByteOrderEnum);`
+- `public com.tridium.modbusCore.enums.BDataByteOrderEnum getLongByteOrder();`
+- `public void setLongByteOrder(com.tridium.modbusCore.enums.BDataByteOrderEnum);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.datatypes.BModbusConfig();`
+- `public com.tridium.modbusCore.datatypes.BModbusConfig(com.tridium.modbusCore.datatypes.BModbusConfig);`
+- `public java.lang.String toString(javax.baja.sys.Context);`
+- `public java.lang.String toDebugString();`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.datatypes.BModbusFileRecord`
+- `public com.tridium.modbusCore.datatypes.BModbusFileRecord();`
+- `public javax.baja.sys.BBlob getData();`
+- `public void setData(javax.baja.sys.BBlob);`
+- `public int getFileNumber();`
+- `public void setFileNumber(int);`
+- `public int getStartingRecordNumber();`
+- `public void setStartingRecordNumber(int);`
+- `public int getRecordLength();`
+- `public void setRecordLength(int);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.BModbusDevice getDevice();`
+- `public com.tridium.modbusCore.BModbusNetwork getNetwork();`
+
+## `modbusCore-rt.jar` — `com.tridium.modbusCore.datatypes.BModbusStringRecord`
+- `public boolean getWriteOnInputChange();`
+- `public void setWriteOnInputChange(boolean);`
+- `public boolean getPadding();`
+- `public void setPadding(boolean);`
+- `public java.lang.String getInput();`
+- `public void setInput(java.lang.String);`
+- `public java.lang.String getOutput();`
+- `public void setOutput(java.lang.String);`
+- `public void write();`
+- `public void fireWriteSuccessful(javax.baja.sys.BValue);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.datatypes.BModbusStringRecord();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `public javax.baja.util.IFuture post(javax.baja.sys.Action, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public abstract void doWrite();`
+- `protected void setOutputBytes(byte[]);`
+- `protected byte[] getInputBytes(int, java.lang.String);`
+- `protected static byte[] getStringBytes(java.lang.String, int, java.lang.String);`
+- `protected static byte[] padBytes(byte[], int, java.lang.String);`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BFlexAddressFE`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusCore.ui.BFlexAddressFE();`
+- `protected void doSetReadonly(boolean);`
+- `protected void doLoadValue(javax.baja.sys.BObject, javax.baja.sys.Context) throws java.lang.Exception;`
+- `protected javax.baja.sys.BObject doSaveValue(javax.baja.sys.BObject, javax.baja.sys.Context) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusController`
+- `public com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusController(com.tridium.modbusCore.ui.BModbusDeviceManager, javax.baja.driver.ui.device.BDeviceManager);`
+- `public javax.baja.workbench.mgr.MgrEdit promptForNew(javax.baja.sys.Context) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusModel`
+- `public com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusModel(com.tridium.modbusCore.ui.BModbusDeviceManager, com.tridium.modbusCore.ui.BModbusDeviceManager);`
+- `public javax.baja.workbench.mgr.MgrTypeInfo[] getNewTypes();`
+- `public javax.baja.sys.BComponent newInstance(javax.baja.workbench.mgr.MgrTypeInfo, int) throws java.lang.Exception;`
+- `public javax.baja.workbench.mgr.MgrColumn[] makeColumns();`
+- `public void addDefaultModbusColumns(java.util.List);`
+- `public void addCustomModbusColumns(java.util.List);`
+- `protected com.tridium.modbusCore.BModbusDevice getModbusDeviceInstance();`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusDeviceManager`
+- `public com.tridium.modbusCore.ui.BModbusDeviceManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected javax.baja.workbench.mgr.MgrModel makeModel();`
+- `protected javax.baja.workbench.mgr.MgrController makeController();`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusAbsAddress`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusAbsAddress();`
+- `public java.lang.Object get(java.lang.Object);`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBeginningBit`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusBeginningBit();`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+- `public void save(javax.baja.workbench.mgr.MgrEditRow, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public java.lang.String toDisplayString(java.lang.Object, java.lang.Object, javax.baja.sys.Context);`
+- `public javax.baja.workbench.BWbEditor toEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor);`
+- `public void fromEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBitNumber`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusBitNumber();`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+- `public void save(javax.baja.workbench.mgr.MgrEditRow, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public java.lang.String toDisplayString(java.lang.Object, java.lang.Object, javax.baja.sys.Context);`
+- `public javax.baja.workbench.BWbEditor toEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor);`
+- `public void fromEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataSource`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataSource();`
+- `public java.lang.Object get(java.lang.Object);`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataType`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataType();`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+- `public void save(javax.baja.workbench.mgr.MgrEditRow, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public java.lang.String toDisplayString(java.lang.Object, java.lang.Object, javax.baja.sys.Context);`
+- `public javax.baja.workbench.BWbEditor toEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor);`
+- `public void fromEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumRegisters`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumRegisters();`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+- `public void save(javax.baja.workbench.mgr.MgrEditRow, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public java.lang.String toDisplayString(java.lang.Object, java.lang.Object, javax.baja.sys.Context);`
+- `public javax.baja.workbench.BWbEditor toEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor);`
+- `public void fromEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumberOfBits`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumberOfBits();`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+- `public void save(javax.baja.workbench.mgr.MgrEditRow, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public java.lang.String toDisplayString(java.lang.Object, java.lang.Object, javax.baja.sys.Context);`
+- `public javax.baja.workbench.BWbEditor toEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor);`
+- `public void fromEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointController`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointController(com.tridium.modbusCore.ui.BModbusPointManager, javax.baja.driver.ui.point.BPointManager);`
+- `public javax.baja.workbench.mgr.MgrEdit promptForNew(javax.baja.sys.Context) throws java.lang.Exception;`
+- `private boolean validAddress(javax.baja.workbench.mgr.MgrTypeInfo, com.tridium.modbusCore.datatypes.BFlexAddress);`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointModel`
+- `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointModel(com.tridium.modbusCore.ui.BModbusPointManager, com.tridium.modbusCore.ui.BModbusPointManager);`
+- `protected javax.baja.workbench.mgr.MgrColumn[] makeColumns();`
+- `public javax.baja.workbench.mgr.MgrTypeInfo[] getNewTypes();`
+- `public void addEnumBitsPointTypes(java.util.List, boolean);`
+- `public void addNumericBitsPointTypes(java.util.List, boolean);`
+- `public void addRegisterBitPointTypes(java.util.List, boolean);`
+- `public javax.baja.sys.BComponent newInstance(javax.baja.workbench.mgr.MgrTypeInfo) throws java.lang.Exception;`
+- `public javax.baja.sys.BComponent newInstance(javax.baja.workbench.mgr.MgrTypeInfo, com.tridium.modbusCore.datatypes.BFlexAddress, int, com.tridium.modbusCore.enums.BDataTypeEnum) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusRegType`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusRegType();`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+- `public void save(javax.baja.workbench.mgr.MgrEditRow, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public java.lang.String toDisplayString(java.lang.Object, java.lang.Object, javax.baja.sys.Context);`
+- `public javax.baja.workbench.BWbEditor toEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor);`
+- `public void fromEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType();`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+- `public void save(javax.baja.workbench.mgr.MgrEditRow, javax.baja.sys.BValue, javax.baja.sys.Context);`
+- `public java.lang.String toDisplayString(java.lang.Object, java.lang.Object, javax.baja.sys.Context);`
+- `public javax.baja.workbench.BWbEditor toEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor);`
+- `public void fromEditor(javax.baja.workbench.mgr.MgrEditRow[], int, javax.baja.workbench.BWbEditor) throws java.lang.Exception;`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager$ModbusType`
+- `public com.tridium.modbusCore.ui.BModbusPointManager$ModbusType(int);`
+- `public java.lang.Object get(java.lang.Object);`
+- `public javax.baja.sys.BValue load(javax.baja.workbench.mgr.MgrEditRow);`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.ui.BModbusPointManager`
+- `public com.tridium.modbusCore.ui.BModbusPointManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected javax.baja.workbench.mgr.MgrModel makeModel();`
+- `protected javax.baja.workbench.mgr.MgrController makeController();`
+- `protected boolean isModbusSlave();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusRegisterBitExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusBooleanExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusEnumBitsExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusNumericExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusNumericBitsExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusStringExt();`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.client.ui.BModbusClientPointManager`
+- `public com.tridium.modbusCore.client.ui.BModbusClientPointManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusRegisterBitExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusBooleanExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusEnumBitsExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusNumericExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusNumericBitsExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusStringExt();`
+
+## `modbusCore-wb.jar` — `com.tridium.modbusCore.server.ui.BModbusServerPointManager`
+- `public com.tridium.modbusCore.server.ui.BModbusServerPointManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected boolean isModbusSlave();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusRegisterBitExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusBooleanExt();`
+- `protected javax.baja.control.ext.BAbstractProxyExt makeModbusNumericExt();`
+
+## `modbusSlave-rt.jar` — `com.tridium.modbusSlave.BModbusSlaveDevice`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusSlave.BModbusSlaveDevice();`
+- `public javax.baja.sys.Type getNetworkType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+- `public int getModbusMode();`
+
+## `modbusSlave-rt.jar` — `com.tridium.modbusSlave.BModbusSlaveDeviceFolder`
+- `public com.tridium.modbusSlave.BModbusSlaveDeviceFolder();`
+- `public javax.baja.sys.Type getType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+
+## `modbusSlave-rt.jar` — `com.tridium.modbusSlave.BModbusSlaveNetwork`
+- `public javax.baja.sys.BRelTime getInterMessageDelay();`
+- `public void setInterMessageDelay(javax.baja.sys.BRelTime);`
+- `public javax.baja.serial.BSerialHelper getSerialPortConfig();`
+- `public void setSerialPortConfig(javax.baja.serial.BSerialHelper);`
+- `public com.tridium.modbusCore.enums.BModbusDataModeEnum getModbusDataMode();`
+- `public void setModbusDataMode(com.tridium.modbusCore.enums.BModbusDataModeEnum);`
+- `public boolean getSnifferMode();`
+- `public void setSnifferMode(boolean);`
+- `public javax.baja.sys.Type getType();`
+- `public javax.baja.sys.Type getDeviceType();`
+- `public javax.baja.sys.Type getDeviceFolderType();`
+- `public final javax.baja.license.Feature getLicenseFeature();`
+- `public com.tridium.modbusSlave.BModbusSlaveNetwork();`
+- `public int getModbusMode();`
+- `public void serviceStarted() throws java.lang.Exception;`
+- `public void startComm() throws java.lang.Exception;`
+- `public javax.baja.log.Log getLog();`
+- `protected com.tridium.basicdriver.comm.Comm makeComm();`
+- `protected void initComm(com.tridium.basicdriver.comm.Comm);`
+- `public void reopenPort();`
+- `private void restartSerialNetwork() throws java.lang.Exception;`
+- `public void atSteadyState();`
+- `protected boolean initializeNetwork();`
+- `protected void startHelpers();`
+- `protected void stopHelpers();`
+- `public com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive unsolicitedReceive();`
+- `protected void processNameSubscriberEvent(javax.baja.sys.BComponentEvent);`
+- `public com.tridium.modbusSlave.BModbusSlaveDevice findModbusDevice(int);`
+
+## `modbusSlave-rt.jar` — `com.tridium.modbusSlave.comm.ModbusSlaveRxDriver`
+- `public com.tridium.modbusSlave.comm.ModbusSlaveRxDriver(com.tridium.modbusSlave.BModbusSlaveNetwork);`
+- `public void setAlive(boolean);`
+- `public boolean isAlive();`
+- `public void run();`
+- `private void processRTUCharacter(int);`
+- `private void processASCIICharacter(int);`
+- `protected void messageComplete();`
+- `protected com.tridium.basicdriver.message.ReceivedMessage receive() throws java.lang.Exception;`
+- `private void logTrace(java.lang.String);`
+- `protected boolean isAsciiProtocol();`
+
+## `modbusSlave-rt.jar` — `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm`
+- `public com.tridium.modbusSlave.comm.ModbusSlaveSerialComm(com.tridium.modbusSlave.BModbusSlaveNetwork);`
+- `protected boolean started() throws java.lang.Exception;`
+- `protected void stopped() throws java.lang.Exception;`
+- `public com.tridium.basicdriver.message.Message transmit(com.tridium.basicdriver.message.Message, javax.baja.sys.BRelTime, int) throws com.tridium.basicdriver.util.BasicException;`
+- `public void transmitNoResponse(com.tridium.basicdriver.message.Message) throws com.tridium.basicdriver.util.BasicException;`
+- `public void receive(com.tridium.basicdriver.message.ReceivedMessage);`
+- `protected void performInterMessageDelay();`
+- `protected void setReceivedMessageTicks(long);`
+- `public javax.baja.serial.BISerialPort getSerialPort();`
+
+## `modbusSlave-rt.jar` — `com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive`
+- `public com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive(com.tridium.modbusSlave.BModbusSlaveNetwork);`
+- `public final void init();`
+- `public final void cleanup();`
+- `public final void start();`
+- `public final void stop();`
+- `public boolean isDying();`
+- `public void atSteadyState();`
+- `public void run();`
+- `private void processReadRequest(com.tridium.modbusSlave.BModbusSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerReadRequest);`
+- `private void processWriteRequest(com.tridium.modbusSlave.BModbusSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerWriteRequest);`
+- `private void processReadFileRequest(com.tridium.modbusSlave.BModbusSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest);`
+- `private void processWriteFileRequest(com.tridium.modbusSlave.BModbusSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest);`
+- `public void receiveMessage(com.tridium.modbusSlave.comm.UnsolicitedMessageElement);`
+- `public com.tridium.modbusSlave.BModbusSlaveDevice findModbusDevice(int);`
+
+## `modbusSlave-rt.jar` — `com.tridium.modbusSlave.comm.UnsolicitedMessageElement`
+- `public com.tridium.modbusSlave.comm.UnsolicitedMessageElement(byte[]);`
+- `public com.tridium.modbusCore.server.util.TLinkedListElement getNext();`
+- `public void setNext(com.tridium.modbusCore.server.util.TLinkedListElement);`
+- `public com.tridium.modbusCore.server.util.TLinkedListManager getLinkedListManager();`
+- `public void setLinkedListManager(com.tridium.modbusCore.server.util.TLinkedListManager);`
+- `public byte[] getMessage();`
+- `public void setMessage(byte[]);`
+- `public java.lang.String toString();`
+
+## `modbusSlave-wb.jar` — `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel`
+- `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel(com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager, com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager);`
+- `public javax.baja.workbench.mgr.MgrTypeInfo[] getNewTypes();`
+- `protected com.tridium.modbusCore.BModbusDevice getModbusDeviceInstance();`
+
+## `modbusSlave-wb.jar` — `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager`
+- `public com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected javax.baja.workbench.mgr.MgrModel makeModel();`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.BModbusTcpDevice`
+- `public java.lang.String getIpAddress();`
+- `public void setIpAddress(java.lang.String);`
+- `public int getPort();`
+- `public void setPort(int);`
+- `public com.tridium.modbusTcp.BSocketStatusEnum getSocketStatus();`
+- `public void setSocketStatus(com.tridium.modbusTcp.BSocketStatusEnum);`
+- `public boolean getDisableTransactionIdCheck();`
+- `public void setDisableTransactionIdCheck(boolean);`
+- `public int getMaxTransactionId();`
+- `public void setMaxTransactionId(int);`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusTcp.BModbusTcpDevice();`
+- `public javax.baja.sys.Type getNetworkType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+- `public void started() throws java.lang.Exception;`
+- `public void stationStarted();`
+- `public void startComm();`
+- `public void stopped() throws java.lang.Exception;`
+- `public void stopComm();`
+- `public int getModbusMode();`
+- `public java.net.InetAddress getInetAddr();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `public com.tridium.basicdriver.message.Message sendModbusMessage(com.tridium.basicdriver.message.Message);`
+- `public com.tridium.modbusTcp.comm.ModbusTcpComm getComm();`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.BModbusTcpDeviceFolder`
+- `public com.tridium.modbusTcp.BModbusTcpDeviceFolder();`
+- `public javax.baja.sys.Type getType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.BModbusTcpGateway`
+- `public java.lang.String getIpAddress();`
+- `public void setIpAddress(java.lang.String);`
+- `public int getPort();`
+- `public void setPort(int);`
+- `public com.tridium.modbusTcp.BSocketStatusEnum getSocketStatus();`
+- `public void setSocketStatus(com.tridium.modbusTcp.BSocketStatusEnum);`
+- `public javax.baja.sys.Type getType();`
+- `public javax.baja.sys.Type getDeviceType();`
+- `public javax.baja.sys.Type getDeviceFolderType();`
+- `public com.tridium.modbusTcp.BModbusTcpGateway();`
+- `protected com.tridium.basicdriver.comm.Comm makeComm();`
+- `protected boolean initializeNetwork();`
+- `public boolean isCommActive();`
+- `public java.net.InetAddress getInetAddr();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `public com.tridium.basicdriver.message.Message sendSync(com.tridium.basicdriver.message.Message, javax.baja.sys.BRelTime, int);`
+- `public javax.baja.agent.AgentList getAgents(javax.baja.sys.Context);`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.BModbusTcpGatewayDevice`
+- `public javax.baja.sys.Type getType();`
+- `public com.tridium.modbusTcp.BModbusTcpGatewayDevice();`
+- `public javax.baja.sys.Type getNetworkType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+- `public int getModbusMode();`
+- `public com.tridium.basicdriver.message.Message sendModbusMessage(com.tridium.basicdriver.message.Message);`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.BModbusTcpGatewayDeviceFolder`
+- `public com.tridium.modbusTcp.BModbusTcpGatewayDeviceFolder();`
+- `public javax.baja.sys.Type getType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.BModbusTcpNetwork`
+- `public javax.baja.sys.BRelTime getSocketOptionTimeout();`
+- `public void setSocketOptionTimeout(javax.baja.sys.BRelTime);`
+- `public javax.baja.sys.Type getType();`
+- `public javax.baja.sys.Type getDeviceType();`
+- `public javax.baja.sys.Type getDeviceFolderType();`
+- `public final javax.baja.license.Feature getLicenseFeature();`
+- `public com.tridium.modbusTcp.BModbusTcpNetwork();`
+- `public int getModbusMode();`
+- `protected com.tridium.basicdriver.comm.Comm makeComm();`
+- `public void startComm() throws java.lang.Exception;`
+- `public void stopComm() throws java.lang.Exception;`
+- `protected boolean initializeNetwork();`
+- `public boolean isCommActive();`
+- `public javax.baja.log.Log getLog();`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.BSocketStatusEnum`
+- `public javax.baja.sys.Type getType();`
+- `public static com.tridium.modbusTcp.BSocketStatusEnum make(int);`
+- `public static com.tridium.modbusTcp.BSocketStatusEnum make(java.lang.String);`
+- `private com.tridium.modbusTcp.BSocketStatusEnum(int);`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.comm.ModbusTcpComm`
+- `public com.tridium.modbusTcp.comm.ModbusTcpComm(com.tridium.modbusCore.BModbusNetwork);`
+- `protected boolean started() throws java.lang.Exception;`
+- `protected void stopped() throws java.lang.Exception;`
+- `public void setDevice(com.tridium.modbusCore.BModbusDevice);`
+- `public com.tridium.modbusCore.BModbusDevice getDevice();`
+- `public java.lang.String devName();`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.comm.ModbusTcpRxDriver`
+- `public com.tridium.modbusTcp.comm.ModbusTcpRxDriver(com.tridium.modbusCore.BModbusNetwork);`
+- `public void startSocketManager();`
+- `public void writeOutputStream(com.tridium.basicdriver.message.Message) throws java.lang.Exception;`
+- `protected com.tridium.basicdriver.message.ReceivedMessage receive() throws java.lang.Exception;`
+- `private boolean isConnected();`
+- `protected synchronized void switchState(int);`
+- `public void stopSocketManager();`
+- `private boolean finiteStateMachine();`
+- `private boolean readMessage();`
+- `protected boolean readMessageFromStream();`
+- `protected void setSocketTimeout();`
+- `public void closeSocket();`
+- `private void failureSocketConnectionInit(java.lang.Exception);`
+- `private void notifyConnectMonitor();`
+- `private void successSocketConnectionInit();`
+- `private void connectSocket() throws java.lang.Exception;`
+- `public void nullStreams();`
+- `private void createStreams() throws java.io.IOException;`
+- `public synchronized void initSocketConnection();`
+- `protected void detailsLn(java.lang.String);`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.comm.ModbusTcpSendRequest`
+- `public com.tridium.modbusTcp.comm.ModbusTcpSendRequest();`
+- `public com.tridium.modbusTcp.comm.ModbusTcpSendRequest(com.tridium.modbusTcp.BModbusTcpDevice, com.tridium.basicdriver.message.Message, boolean);`
+- `public java.lang.String toString();`
+- `public void run();`
+- `public synchronized void execute();`
+- `public synchronized com.tridium.basicdriver.message.Message getResponse(int);`
+
+## `modbusTcp-rt.jar` — `com.tridium.modbusTcp.comm.ModbusTcpTxDriver`
+- `public com.tridium.modbusTcp.comm.ModbusTcpTxDriver();`
+- `public void writeMessage(com.tridium.basicdriver.message.Message);`
+
+## `modbusTcp-wb.jar` — `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager$ModbusTcpModel`
+- `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager$ModbusTcpModel(com.tridium.modbusTcp.ui.BModbusTcpDeviceManager, com.tridium.modbusTcp.ui.BModbusTcpDeviceManager);`
+- `public javax.baja.workbench.mgr.MgrTypeInfo[] getNewTypes();`
+- `protected void addCustomModbusTcpColumns(java.util.List);`
+- `protected com.tridium.modbusCore.BModbusDevice getModbusDeviceInstance();`
+
+## `modbusTcp-wb.jar` — `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager`
+- `public com.tridium.modbusTcp.ui.BModbusTcpDeviceManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected javax.baja.workbench.mgr.MgrModel makeModel();`
+
+## `modbusTcp-wb.jar` — `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel`
+- `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel(com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager, com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager);`
+- `public javax.baja.workbench.mgr.MgrTypeInfo[] getNewTypes();`
+- `public void addCustomModbusColumns(java.util.List);`
+- `protected void addCustomModbusTcpColumns(java.util.List);`
+- `protected com.tridium.modbusCore.BModbusDevice getModbusDeviceInstance();`
+
+## `modbusTcp-wb.jar` — `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager`
+- `public com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected javax.baja.workbench.mgr.MgrModel makeModel();`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice`
+- `public javax.baja.sys.Type getType();`
+- `public int getModbusMode();`
+- `public com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice();`
+- `public javax.baja.sys.Type getNetworkType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder`
+- `public com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder();`
+- `public javax.baja.sys.Type getType();`
+- `public boolean isParentLegal(javax.baja.sys.BComponent);`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork`
+- `public javax.baja.firewall.BServerPort getPort();`
+- `public void setPort(javax.baja.firewall.BServerPort);`
+- `public int getSocketTimeoutInMillis();`
+- `public void setSocketTimeoutInMillis(int);`
+- `public int getMaximumConnections();`
+- `public void setMaximumConnections(int);`
+- `public int getCurrentConnections();`
+- `public void setCurrentConnections(int);`
+- `public javax.baja.sys.Type getType();`
+- `public javax.baja.sys.Type getDeviceType();`
+- `public javax.baja.sys.Type getDeviceFolderType();`
+- `public final javax.baja.license.Feature getLicenseFeature();`
+- `public com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork();`
+- `public int getModbusMode();`
+- `public void serviceStarted() throws java.lang.Exception;`
+- `private void buildComm();`
+- `public void startComm() throws java.lang.Exception;`
+- `public void stopComm() throws java.lang.Exception;`
+- `protected com.tridium.basicdriver.comm.Comm makeComm();`
+- `public void atSteadyState();`
+- `protected boolean initializeNetwork();`
+- `protected void startHelpers();`
+- `protected void stopHelpers();`
+- `public boolean isCommActive();`
+- `public javax.baja.log.Log getLog();`
+- `public void changed(javax.baja.sys.Property, javax.baja.sys.Context);`
+- `public com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive unsolicitedReceive();`
+- `public com.tridium.modbusTcpSlave.comm.ModbusTcpServer tcpServer();`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.comm.ModbusTcpServer`
+- `public com.tridium.modbusTcpSlave.comm.ModbusTcpServer(com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork);`
+- `public void start();`
+- `public void stop();`
+- `public void run();`
+- `private void openPort();`
+- `private void acceptSessions();`
+- `public void closeConnection(int);`
+- `private int addSession(com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession, java.net.Socket);`
+- `private void removeSession(int);`
+- `private int getNumberSessions();`
+- `private void stopSessions();`
+- `public void tcpServerDump();`
+- `public void removeOldSessions(int);`
+- `public boolean isStarted();`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession$ReceiveDriver`
+- `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession$ReceiveDriver(com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession, com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession);`
+- `public void initModbusnMode();`
+- `public void run();`
+- `private void messageComplete(byte[], int);`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession`
+- `public com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession(java.net.Socket, com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork);`
+- `public boolean start();`
+- `public synchronized void stop();`
+- `public void setSessionId(int);`
+- `public synchronized void sendMessage(com.tridium.modbusCore.messages.ModbusMessage);`
+- `private void output(com.tridium.modbusCore.messages.ModbusMessage);`
+- `static boolean access$000(com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession);`
+- `static java.io.InputStream access$100(com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession);`
+- `static com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork access$200(com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession);`
+- `static boolean access$002(com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession, boolean);`
+- `static int access$300(com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession);`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive`
+- `public com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive(com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork);`
+- `public final void init();`
+- `public final void cleanup();`
+- `public final void start();`
+- `public final void stop();`
+- `public boolean isDying();`
+- `public void atSteadyState();`
+- `public void run();`
+- `private com.tridium.modbusCore.messages.ModbusResponse processReadRequest(com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerReadRequest);`
+- `private com.tridium.modbusCore.messages.ModbusResponse processWriteRequest(com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerWriteRequest);`
+- `private com.tridium.modbusCore.messages.ModbusResponse processReadFileRequest(com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest, int);`
+- `private com.tridium.modbusCore.messages.ModbusResponse processWriteFileRequest(com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice, com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest, int);`
+- `public void receiveMessage(com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement);`
+- `public com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice findModbusDevice(int);`
+
+## `modbusTcpSlave-rt.jar` — `com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement`
+- `public com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement(byte[], com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession, int);`
+- `public com.tridium.modbusCore.server.util.TLinkedListElement getNext();`
+- `public void setNext(com.tridium.modbusCore.server.util.TLinkedListElement);`
+- `public com.tridium.modbusCore.server.util.TLinkedListManager getLinkedListManager();`
+- `public void setLinkedListManager(com.tridium.modbusCore.server.util.TLinkedListManager);`
+- `public byte[] getMessage();`
+- `public void setMessage(byte[]);`
+- `public com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession getTcpSession();`
+- `public int getTransactionIdentifier();`
+- `public java.lang.String toString();`
+
+## `modbusTcpSlave-wb.jar` — `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel`
+- `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel(com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager, com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager);`
+- `public javax.baja.workbench.mgr.MgrTypeInfo[] getNewTypes();`
+- `protected com.tridium.modbusCore.BModbusDevice getModbusDeviceInstance();`
+
+## `modbusTcpSlave-wb.jar` — `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager`
+- `public com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager();`
+- `public javax.baja.sys.Type getType();`
+- `protected javax.baja.workbench.mgr.MgrModel makeModel();`
+
+## `modbusTcpSlaveMigrator-wb.jar` — `com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter`
+- `public com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter();`
+- `public javax.baja.sys.Type getType();`
+- `public java.util.List<java.lang.String> getConvertTypes();`
+- `public javax.baja.xml.XElem convertXElem(javax.baja.xml.XElem, java.lang.String, javax.baja.util.Version) throws java.lang.Exception;`
+- `public void convertComplex(javax.baja.sys.BComponent, javax.baja.io.ValueDocDecoder$ITypeResolver, javax.baja.sys.BComplex, javax.baja.util.Version);`
