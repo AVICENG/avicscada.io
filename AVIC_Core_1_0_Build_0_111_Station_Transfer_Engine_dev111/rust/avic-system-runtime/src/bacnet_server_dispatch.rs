@@ -3646,14 +3646,14 @@ impl BacnetServerRuntimeDispatcher {
                             revision: 1,
                         },
                     )),
-                    17 => Ok(BacnetStationObjectCreatePlan::Schedule(
+                    17 => Ok(BacnetStationObjectCreatePlan::Schedule(Box::new(
                         decode_niagara_schedule_creator(
                             principal,
                             object_id,
                             decoded,
                             server_device_instance,
                         )?,
-                    )),
+                    ))),
                     _ => Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
                         first_failed_element_number: 0,
