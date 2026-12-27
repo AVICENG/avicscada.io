@@ -206,6 +206,35 @@ impl TcpClientRuntime {
 
     /// Decode a TCP write echo against its original request and retire the
     /// pending transaction only after all response fields have been checked.
+    pub fn encode_exception_status_request(
+        &mut self, request: crate::exception_status::ExceptionStatusRequest,
+    ) -> Result<(u16, Vec<u8>), TransportError> {
+        let transaction_id = self.allocate_transaction_id()?;
+        Ok((transaction_id, request.encode_tcp(transaction_id)))
+    }
+
+    pub fn decode_exception_status_response(
+        &mut self, expected: u16, request: crate::exception_status::ExceptionStatusRequest,
+        frame: &[u8],
+    ) -> Result<DecodedResponse, TcpClientResponseError> {
+        if frame.len() < 9 { return Err(TcpClientResponseError::ShortFrame); }
+        if !self.pending.contains(&expected) {
+            return Err(TcpClientResponseError::Transport(TransportError::UnknownTransaction(expected)));
+        }
+        let received = u16::from_be_bytes([frame[0], frame[1]]);
+        if !self.disable_transaction_id_check && expected != received {
+            return Err(TcpClientResponseError::Transport(TransportError::UnexpectedTransactionId { expected, received }));
+        }
+        let mut normalized = frame.to_vec();
+        if self.disable_transaction_id_check {
+            normalized[0..2].copy_from_slice(&expected.to_be_bytes());
+        }
+        let decoded = request.decode_tcp_response(expected, &normalized)
+            .map_err(TcpClientResponseError::Wire)?;
+        self.pending.remove(&expected);
+        Ok(decoded)
+    }
+
     pub fn decode_write_response(
         &mut self, expected: u16, request: &WriteRequest, frame: &[u8],
     ) -> Result<DecodedResponse, TcpClientResponseError> {
