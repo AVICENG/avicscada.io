@@ -30,14 +30,14 @@
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoil` | config.rs / Poll Config | Rust FC05/FC15 preset planning transferred; Station command wiring pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoils` | config.rs / Poll Config | Rust FC05/FC15 preset planning transferred; Station command wiring pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent` | config.rs / Poll Config | Rust base-address/write planning transferred; Niagara property wiring pending |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$BaseAddressSubscriber` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$BaseAddressSubscriber` | preset.rs / PresetAddressState | Rust base-address recalculation and device status gating transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$ModbusClientWriteRequest` | config.rs / Poll Config | Rust WriteRequest lifecycle/echo validation transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegister` | config.rs / Poll Config | Rust FC06/FC16 preset planning transferred; Station command wiring pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters` | config.rs / Poll Config | Rust FC06/FC16 preset planning transferred; Station command wiring pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters$ModbusWriteFloatRequest` | config.rs / Poll Config | Rust float numeric encoding and register write planning transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientStringRecord` | config.rs / Poll Config | Rust string record encoding/padding transferred; acceptance pending |
 | `com.tridium.modbusCore.client.enums.BCommStatusEnum` | config.rs + client_runtime.rs | Rust enum ordinals and status mapping transferred; acceptance pending |
-| `com.tridium.modbusCore.client.enums.BReplaceExistingEnum` | config.rs + client_runtime.rs | Not yet method-complete |
+| `com.tridium.modbusCore.client.enums.BReplaceExistingEnum` | enums.rs / ReplaceExistingMode | Rust ordinal mapping transferred; Discover/Learn UI workflow pending |
 | `com.tridium.modbusCore.client.point.BModbusClientBooleanProxyExt` | client_proxy.rs / Station Point Runtime | Rust boolean point codec/runtime/Station bridge transferred; acceptance pending |
 | `com.tridium.modbusCore.client.point.BModbusClientEnumBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust enum-bits codec/runtime transferred; Station tree integration pending |
 | `com.tridium.modbusCore.client.point.BModbusClientNumericBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust numeric-bits codec/runtime transferred; Station tree integration pending |
