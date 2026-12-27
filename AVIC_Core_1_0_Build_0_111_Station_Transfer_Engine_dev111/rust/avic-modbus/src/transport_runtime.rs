@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::profiles::{DeviceDataMode, ModbusDataMode, TcpClientDeviceConfig, TcpSocketStatus, TcpSlaveNetworkConfig};
-use crate::protocol::{decode_response_payload, DecodedResponse, ReadRequest, WireError, WriteRequest};
+use crate::protocol::{decode_response_payload, decode_tcp_write_response, DecodedResponse, ReadRequest, WireError, WriteRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportPhase { Stopped, Connecting, Connected, Backoff, Faulted }
@@ -163,6 +163,38 @@ impl TcpClientRuntime {
         }
         let decoded = decode_response_payload(request, &frame[6..])
             .map_err(TcpClientResponseError::Wire)?;
+        self.pending.remove(&expected);
+        Ok(decoded)
+    }
+
+    /// Decode a TCP write echo against its original request and retire the
+    /// pending transaction only after all response fields have been checked.
+    pub fn decode_write_response(
+        &mut self, expected: u16, request: &WriteRequest, frame: &[u8],
+    ) -> Result<DecodedResponse, TcpClientResponseError> {
+        if frame.len() < 8 { return Err(TcpClientResponseError::ShortFrame); }
+        if !self.pending.contains(&expected) {
+            return Err(TcpClientResponseError::Transport(TransportError::UnknownTransaction(expected)));
+        }
+        let received = u16::from_be_bytes([frame[0], frame[1]]);
+        if !self.disable_transaction_id_check && expected != received {
+            return Err(TcpClientResponseError::Transport(TransportError::UnexpectedTransactionId { expected, received }));
+        }
+        let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
+        if protocol_id != 0 { return Err(TcpClientResponseError::InvalidMbapProtocolId(protocol_id)); }
+        let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+        if declared != frame.len() - 6 || !(2..=254).contains(&declared) {
+            return Err(TcpClientResponseError::InvalidMbapLength { declared });
+        }
+        // The shared decoder enforces the transaction ID; when Niagara's
+        // explicit override is enabled, normalize only that header field.
+        let decoded = if self.disable_transaction_id_check {
+            let mut normalized = frame.to_vec();
+            normalized[0..2].copy_from_slice(&expected.to_be_bytes());
+            decode_tcp_write_response(request, expected, &normalized)
+        } else {
+            decode_tcp_write_response(request, expected, frame)
+        }.map_err(TcpClientResponseError::Wire)?;
         self.pending.remove(&expected);
         Ok(decoded)
     }
