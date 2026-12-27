@@ -4377,6 +4377,14 @@ mod tests {
                     property_id: 85,
                     array_index: None,
                     write_priority: 16,
+                enabled: true,
+                    tuning_policy_name: None,
+                    asn_type: None,
+                    facets: None,
+                    device_facets: None,
+                    conversion: None,
+                    description: None,
+                    niagara_type: None,
                 }),
             }],
         }
@@ -4422,7 +4430,15 @@ mod tests {
             property_id: 85,
             array_index: None,
             write_priority: 16,
-        };
+        enabled: true,
+                    tuning_policy_name: None,
+                    asn_type: None,
+                    facets: None,
+                    device_facets: None,
+                    conversion: None,
+                    description: None,
+                    niagara_type: None,
+                };
         let mut candidate = PhysicalPointCandidate {
             id: "bacnet.ai.7".into(),
             name: "Supply Air Temperature".into(),
@@ -4580,7 +4596,15 @@ mod tests {
                 property_id: 85,
                 array_index: None,
                 write_priority: 16,
-            })
+            enabled: true,
+                    tuning_policy_name: None,
+                    asn_type: None,
+                    facets: None,
+                    device_facets: None,
+                    conversion: None,
+                    description: None,
+                    niagara_type: None,
+                })
         );
 
         let mut duplicate = bacnet_acceptance("generation-2");
