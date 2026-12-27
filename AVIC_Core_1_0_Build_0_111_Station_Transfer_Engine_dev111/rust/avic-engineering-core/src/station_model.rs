@@ -2166,6 +2166,29 @@ pub fn validate_station_write(
     Ok(())
 }
 
+/// Shared BACnet ProxyExt fixture for Engineering Core tests.
+/// Keep the test bindings aligned with the canonical Station model fixture.
+#[cfg(test)]
+pub(crate) fn bacnet_proxy_ext_fixture() -> BacnetProxyExt {
+    BacnetProxyExt {
+        device_instance: 1001,
+        object_type: 0,
+        object_instance: 1,
+        property_id: 85,
+        array_index: None,
+        write_priority: 16,
+        enabled: true,
+        tuning_policy_name: None,
+        asn_type: None,
+        facets: None,
+        device_facets: None,
+        conversion: None,
+        description: None,
+        niagara_type: None,
+        property_name: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2238,23 +2261,7 @@ mod tests {
                             source_binding: "analog-input:1/present-value".into(),
                         },
                         quality_semantics: QualitySemantics::ReportedBySource,
-                        bacnet_proxy: Some(BacnetProxyExt {
-                            device_instance: 1001,
-                            object_type: 0,
-                            object_instance: 1,
-                            property_id: 85,
-                            array_index: None,
-                            write_priority: 16,
-                            enabled: true,
-                            tuning_policy_name: None,
-                            asn_type: None,
-                            facets: None,
-                            device_facets: None,
-                            conversion: None,
-                            description: None,
-                            niagara_type: None,
-                            property_name: None,
-                        }),
+                        bacnet_proxy: Some(bacnet_proxy_ext_fixture()),
                     },
                     Point {
                         id: "point-virtual".into(),

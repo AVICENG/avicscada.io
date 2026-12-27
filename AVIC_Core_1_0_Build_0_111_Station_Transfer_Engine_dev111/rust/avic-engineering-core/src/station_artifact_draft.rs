@@ -250,14 +250,7 @@ mod tests {
                 source_binding: "bacnet://device/1001/object/4:1/property/85".into(),
             },
             quality_semantics: QualitySemantics::ReportedBySource,
-            bacnet_proxy: Some(BacnetProxyExt {
-                device_instance: 1001,
-                object_type: 4,
-                object_instance: 1,
-                property_id: 85,
-                array_index: None,
-                write_priority: 16,
-            }),
+            bacnet_proxy: Some(crate::station_model::bacnet_proxy_ext_fixture()),
         });
 
         let draft = StationArtifactDraft::from_compiled_station(&source, 12).unwrap();
@@ -274,14 +267,7 @@ mod tests {
         assert_eq!(point.value_type.scalar, ScalarType::Bool);
         assert_eq!(
             point.bacnet_proxy,
-            Some(BacnetProxyExt {
-                device_instance: 1001,
-                object_type: 4,
-                object_instance: 1,
-                property_id: 85,
-                array_index: None,
-                write_priority: 16,
-            })
+            Some(crate::station_model::bacnet_proxy_ext_fixture())
         );
         assert!(draft.verify_digest().unwrap());
     }
