@@ -31,10 +31,24 @@ export function bacnetPointManagerCanWrite(row) {
     || row?.write_status === "Writable · Priority Array absent";
 }
 
+export function bacnetPointManagerObjectIdentity(point) {
+  const proxy = point?.bacnet_proxy || point || {};
+  const objectType = proxy.object_type ?? point?.object_type;
+  const objectInstance = proxy.object_instance ?? point?.object_instance;
+  const type = Number(objectType);
+  const instance = Number(objectInstance);
+  if (!Number.isSafeInteger(type) || type < 0 || type >= 64
+      || !Number.isSafeInteger(instance) || instance < 0 || instance > 4_194_302) {
+    return null;
+  }
+  return { object_type: type, object_instance: instance };
+}
+
 export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
-  if (!point || !probe
-      || Number(probe.object_type) !== Number(point.object_type)
-      || Number(probe.object_instance) !== Number(point.object_instance)
+  const identity = bacnetPointManagerObjectIdentity(point);
+  if (!identity || !probe
+      || Number(probe.object_type) !== identity.object_type
+      || Number(probe.object_instance) !== identity.object_instance
       || typeof probe.supported !== "boolean") {
     return point;
   }
