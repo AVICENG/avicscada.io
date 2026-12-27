@@ -298,7 +298,7 @@ static int json_weekly_schedule_wire_encode(
         if (length <= 0 || (size_t)length > capacity - used) return -1;
         used += (size_t)length;
         for (entry_index = 0; entry_index < json_array_size(entries); ++entry_index) {
-            length = json_schedule_wire_time_value_encode(
+            length = json_schedule_any_time_value_encode(
                 json_array_get(entries, entry_index), buffer + used, capacity - used);
             if (length <= 0 || (size_t)length > capacity - used) return -1;
             used += (size_t)length;
@@ -566,6 +566,9 @@ static int server_encode_read_value_inner(
     if (strcmp(kind, "null") == 0) {
         app->tag = BACNET_APPLICATION_TAG_NULL;
     } else if (strcmp(kind, "weekly_schedule") == 0 && json_is_array(payload)) {
+        int wire_length = json_weekly_schedule_wire_encode(
+            payload, buffer, capacity);
+        if (wire_length > 0) return wire_length;
         BACNET_WEEKLY_SCHEDULE *weekly = calloc(1u, sizeof(*weekly));
         int weekly_status;
         if (!weekly) return -1;
@@ -653,16 +656,20 @@ static int server_encode_read_value_inner(
         if (!json_schedule_date(start, &app->type.Date_Range.startdate) ||
             !json_schedule_date(end, &app->type.Date_Range.enddate)) return -1;
         app->tag = BACNET_APPLICATION_TAG_DATERANGE;
-    } else if ((strcmp(kind, "schedule_time_value") == 0 ||
-            strcmp(kind, "schedule_wire_time_value") == 0) && json_is_object(payload)) {
+    } else if (strcmp(kind, "schedule_wire_time_value") == 0 &&
+        json_is_object(payload)) {
+        return json_schedule_wire_time_value_encode(value, buffer, capacity);
+    } else if (strcmp(kind, "schedule_time_value") == 0 && json_is_object(payload)) {
         BACNET_TIME_VALUE time_value = { 0 };
         int encoded_length;
         if (!json_schedule_time_value(payload, &time_value)) return -1;
         encoded_length = bacnet_time_value_encode(buffer, &time_value);
         return encoded_length > 0 && (size_t)encoded_length <= capacity
             ? encoded_length : -1;
-    } else if ((strcmp(kind, "schedule_exception") == 0 ||
-            strcmp(kind, "schedule_wire_exception") == 0) && json_is_object(payload)) {
+    } else if (strcmp(kind, "schedule_wire_exception") == 0 &&
+        json_is_object(payload)) {
+        return json_schedule_wire_exception_encode(payload, buffer, capacity);
+    } else if (strcmp(kind, "schedule_exception") == 0 && json_is_object(payload)) {
         return json_schedule_exception_encode(payload, buffer, capacity);
     } else if (strcmp(kind, "schedule_object_property_reference") == 0 &&
         json_is_object(payload)) {
