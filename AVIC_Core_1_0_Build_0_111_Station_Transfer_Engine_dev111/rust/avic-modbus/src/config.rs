@@ -74,7 +74,7 @@ impl Default for ClientDeviceConfig {
             ping_address: FlexAddress::default(),
             ping_address_data_type: DataType::Integer,
             ping_address_register_type: PingRegisterType::Holding,
-            poll_frequency: PollFrequency::Normal,
+            poll_frequency: PollFrequency::default(),
             input_register_base_address: FlexAddress::default(),
             holding_register_base_address: FlexAddress::default(),
             coil_status_base_address: FlexAddress::default(),
@@ -371,7 +371,7 @@ pub fn build_optimum_poll_config(
             }
 
             if run_length > 1 {
-                let base = match register_kind {
+                let base: i32 = match register_kind {
                     RegisterKind::HoldingRegister => 40_001,
                     RegisterKind::InputRegister => 30_001,
                     RegisterKind::DiscreteCoil => 1,
