@@ -723,7 +723,7 @@ pub enum BacnetStationObjectCreatePlan {
     Calendar(BacnetCalendarCreateSpec),
     EventEnrollment(BacnetEventEnrollmentDescriptor),
     NotificationClass(BacnetNotificationClassDescriptor),
-    Schedule(BacnetScheduleCreateSpec),
+    Schedule(Box<BacnetScheduleCreateSpec>),
     TrendLog(BacnetHistoryExportDescriptor),
 }
 
@@ -763,7 +763,7 @@ impl BacnetStationObjectCreatePlan {
                 requested_instance,
             ),
             Self::Schedule(spec) => {
-                create_schedule_object_at_instance(device, policy, spec, requested_instance)
+                create_schedule_object_at_instance(device, policy, *spec, requested_instance)
             }
             Self::TrendLog(descriptor) => {
                 create_trend_log_object_at_instance(device, policy, descriptor, requested_instance)
@@ -1175,7 +1175,7 @@ mod tests {
             }
         );
 
-        let schedule = BacnetStationObjectCreatePlan::Schedule(BacnetScheduleCreateSpec {
+        let schedule = BacnetStationObjectCreatePlan::Schedule(Box::new(BacnetScheduleCreateSpec {
             object_name: "ExplicitSchedule".into(),
             description: String::new(),
             data_type: BacnetScheduleDataType::Boolean,
@@ -1187,7 +1187,7 @@ mod tests {
             folder_id: None,
             program: None,
             wire_program: None,
-        })
+        }))
         .apply(&mut model, enabled(), Some(35))
         .unwrap();
         assert_eq!(
