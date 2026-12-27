@@ -3327,7 +3327,7 @@ int main(void)
     test_station_broadcast_sends_on_every_enabled_port();
     test_unknown_remote_network_requests_router_with_rate_limit();
     test_router_available_learns_unknown_route_and_flushes_pending();
-    test_router_busy_station_send_uses_learned_next_hop();
+    test_router_busy_station_send_uses_avic_local_route_policy();
     test_router_busy_available_reject_and_busy_timeout();
     test_router_busy_available_propagates_to_peer_ports();
     test_i_could_be_router_marks_not_connected_until_i_am();
