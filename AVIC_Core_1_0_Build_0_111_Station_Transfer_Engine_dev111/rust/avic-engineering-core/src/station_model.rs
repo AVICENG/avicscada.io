@@ -3445,4 +3445,41 @@ mod tests {
             Err(StationModelError::RevisionConflict { .. })
         ));
     }
+    #[test]
+    fn bacnet_point_port_projection_uses_station_device_port_binding() {
+        let mut document = fixture();
+        let station = &mut document.stations[0];
+        let network = &mut station.networks[0];
+        network.kind = NetworkKind::Bacnet;
+        let driver = &mut network.drivers[0];
+        driver.bacnet_ports = vec![BacnetNetworkPort {
+            identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                network_id: "network-a".into(),
+                port_id: "ip/uplink".into(),
+                network_number: 100,
+            },
+            transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+            enabled: true,
+            mstp: None,
+        }];
+        driver.devices[0].port_id = Some("ip/uplink".into());
+
+        let projected = project_bacnet_point_ports(station, "network-a", "driver-a").unwrap();
+        assert_eq!(
+            projected,
+            vec![BacnetPointPortBinding {
+                point_id: "point-a".into(),
+                device_instance: 1001,
+                port_id: "ip/uplink".into(),
+                network_number: 100,
+            }]
+        );
+
+        driver.devices[0].port_id = None;
+        assert_eq!(
+            project_bacnet_point_ports(station, "network-a", "driver-a"),
+            Err("bacnet_point_device_port_missing")
+        );
+    }
+
 }
