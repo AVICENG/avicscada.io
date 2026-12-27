@@ -84,6 +84,13 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/datalink/datalink.h"
 #include "bacnet/datalink/dlenv.h"
 
+typedef enum {
+    AVIC_BACNET_SCHEDULE_KIND_BOOLEAN = 1,
+    AVIC_BACNET_SCHEDULE_KIND_NUMERIC = 2,
+    AVIC_BACNET_SCHEDULE_KIND_ENUM = 3,
+    AVIC_BACNET_SCHEDULE_KIND_STRING = 4
+} avic_bacnet_schedule_kind_t;
+
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 4096u
 #define COV_RESULT_RETENTION_MS 60000u
