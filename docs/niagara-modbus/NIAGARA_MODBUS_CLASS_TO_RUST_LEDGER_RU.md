@@ -163,7 +163,7 @@
 | `com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement` | tcp_server.rs / TCP Slave Station profile | Rust TCP server decoded-request dispatch queue/order transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter` | Rust migration utility (migration-only) | Not yet method-complete |
+| `com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter` | modbusTcpSlaveMigrator-wb.jar | Workbench-only migration helper; intentionally excluded from Rust runtime transfer, HTML5 import migration remains separate |
 
 ## Правило приёмки
 
