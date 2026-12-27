@@ -492,15 +492,14 @@ pub trait DriverAdmissionAuthority: Send + Sync {
     ) -> Result<DriverAdmissionApproval, &'static str>;
 
     /// Resolve the trusted LEASE, ARB and VALID evidence for one physical point
-    /// command. Implementations must bind the authenticated principal and persist
-    /// an audit decision keyed by command_id before returning. The default is
-    /// fail-closed: driver provisioning approval alone never grants point-write access.
+    /// command. Every implementation must bind the authenticated principal and
+    /// persist an audit decision keyed by command_id before returning. There is
+    /// deliberately no default implementation: provisioning approval is not
+    /// command authority.
     fn point_command_admission(
         &self,
-        _request: &PointCommandAdmissionRequest,
-    ) -> Result<PointCommandAdmissionContext, &'static str> {
-        Err("point_command_admission_not_configured")
-    }
+        request: &PointCommandAdmissionRequest,
+    ) -> Result<PointCommandAdmissionContext, &'static str>;
 }
 
 /// A mutually authenticated Supervisor <-> Station Runtime session. The
@@ -13571,6 +13570,13 @@ pub(crate) mod provisioning_fault_injection_tests {
                 test_complete_evidence(),
             )
             .map_err(|_| "test admission failed")
+        }
+
+        fn point_command_admission(
+            &self,
+            _request: &PointCommandAdmissionRequest,
+        ) -> Result<PointCommandAdmissionContext, &'static str> {
+            Err("point_command_admission_not_configured")
         }
     }
 
