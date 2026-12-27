@@ -3833,6 +3833,16 @@ impl StationRuntime {
             }
             return Ok(());
         }
+        // Distinguish an unknown/late delivery ID from a bounded retry queue
+        // that cannot accept a still-live in-flight candidate. The queue's
+        // return_failed() uses None for both cases, so validate identity first.
+        if self
+            .bacnet_cov_delivery_queue
+            .candidate_for_delivery(delivery_id)
+            .is_none()
+        {
+            return Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate));
+        }
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
         self.bacnet_cov_delivery_queue
             .return_failed(delivery_id, now_monotonic_ms)
