@@ -682,11 +682,20 @@ impl BacnetScheduleDetailsAccumulator {
         {
             return Err(CalendarEntryError::MissingValue);
         }
-        let mut parsed_weekly = BacnetWeeklySchedule::from_worker_typed_value(
-            weekly
-                .get("typed_value")
-                .ok_or(CalendarEntryError::MissingValue)?,
-        )?;
+        let weekly_value = weekly
+            .get("typed_value")
+            .ok_or(CalendarEntryError::MissingValue)?;
+        let decoded_weekly;
+        let weekly_value = if let Some(raw_hex) = weekly_value.get("wire_hex").and_then(Value::as_str) {
+            decoded_weekly = wire::decode_weekly(
+                raw_hex,
+                self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
+            ).map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+            &decoded_weekly
+        } else {
+            weekly_value
+        };
+        let mut parsed_weekly = BacnetWeeklySchedule::from_worker_typed_value(weekly_value)?;
         for day in &mut parsed_weekly.days {
             for item in day {
                 item.value =
@@ -741,10 +750,18 @@ impl BacnetScheduleDetailsAccumulator {
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(CalendarEntryError::MissingValue);
             }
-            let mut event = BacnetSpecialEvent::from_worker_typed_value(
-                row.get("typed_value")
-                    .ok_or(CalendarEntryError::MissingValue)?,
-            )?;
+            let typed_event = row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?;
+            let decoded_event;
+            let typed_event = if let Some(raw_hex) = typed_event.get("wire_hex").and_then(Value::as_str) {
+                decoded_event = wire::decode_special_event(
+                    raw_hex,
+                    self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
+                ).map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                &decoded_event
+            } else {
+                typed_event
+            };
+            let mut event = BacnetSpecialEvent::from_worker_typed_value(typed_event)?;
             for item in &mut event.time_values {
                 item.value =
                     normalize_schedule_primitive_value(self.component_kind, item.value.clone())?;
