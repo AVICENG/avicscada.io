@@ -286,3 +286,16 @@ The Rust SerialRx state machine implements the bytecode behavior for:
 - isRxInProcess: compare elapsed time from last received character with minRxFrameEnd.
 
 Rust unit tests cover the above framing cases. Remaining differences to close in the production adapter: serial stream lifecycle/thread cancellation, exact Niagara monotonic tick source, receive buffer capacity semantics, and synchronization in setFrameStart while an RX operation is active. These must be handled by the Rust async serial transport integration, not hidden inside the pure framing state machine.
+
+
+## Response decoding port — latest implementation slice
+
+Added a typed response decoder API in `avic-modbus::protocol`:
+- RTU complete-frame decoder verifies Niagara-compatible CRC before PDU decoding.
+- ASCII complete-frame decoder verifies colon/CRLF envelope, hex and LRC.
+- TCP complete-frame decoder verifies transaction ID, protocol ID zero, MBAP length, unit ID and function code.
+- PDU decoder covers bit reads (FC01/02), register reads (FC03/04), write echoes (FC05/06/15/16), combined write/read register response (FC23), file-record response envelope (FC20/21), and Modbus exception responses.
+- Byte-count, unit-ID, function-code, MBAP, transaction-ID and exception failures are distinct typed errors.
+- Raw register/bit bytes are retained in wire order. Point data type, byte/word order, string conversion and quality mapping remain a separate proxy-extension layer and are not falsely marked complete.
+
+Regression tests added for RTU register reads, TCP response/transaction mismatch, ASCII bit reads, exception response and invalid byte count. These tests are committed but CI has not yet completed on the latest head.
