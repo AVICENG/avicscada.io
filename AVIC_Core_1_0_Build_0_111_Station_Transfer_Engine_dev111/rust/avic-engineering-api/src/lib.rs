@@ -2210,6 +2210,79 @@ async fn import_bacnet_points(
             {
                 return Err(ApiError::BadRequest("Invalid BACnet point candidate"));
             }
+            let discovered_result = verified_objects
+                .get(&(candidate.object_type, candidate.object_instance))
+                .and_then(|record| record.get("result"))
+                .ok_or(ApiError::Unavailable)?;
+            let discovered_properties = discovered_result
+                .get("properties")
+                .and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            let property = discovered_properties
+                .iter()
+                .find(|property| {
+                    property.get("property_id").and_then(serde_json::Value::as_u64)
+                        == Some(candidate.property_id as u64)
+                })
+                .ok_or(ApiError::Conflict)?;
+            let property_metadata = property.get("property_metadata");
+            let asn_type = property_metadata
+                .and_then(|metadata| metadata.get("asn_type"))
+                .and_then(serde_json::Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok());
+            let facet_control = property_metadata
+                .and_then(|metadata| metadata.get("facet_control"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("no");
+            let object_facets = request_supervisor_bacnet_point_command(
+                supervisor_client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "discover_bacnet_point_facets",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_type": candidate.object_type,
+                    "object_instance": candidate.object_instance,
+                    "timeout_ms": 10000
+                }),
+            ).ok();
+            let device_facets = object_facets
+                .as_ref()
+                .and_then(|record| record.get("result"))
+                .and_then(|result| result.get("facets"))
+                .and_then(serde_json::Value::as_array)
+                .map(|facets| {
+                    let selected: Vec<_> = facets.iter().filter(|facet| {
+                        let property_id = facet.get("property_id")
+                            .and_then(serde_json::Value::as_u64);
+                        match facet_control {
+                            "no" => false,
+                            "units" => property_id == Some(117),
+                            _ => property_id != Some(87),
+                        }
+                    }).cloned().collect();
+                    serde_json::Value::Array(selected)
+                });
+            let description = discovered_properties
+                .iter()
+                .find(|item| item.get("property_id").and_then(serde_json::Value::as_u64)
+                    == Some(28))
+                .and_then(|item| item.get("typed_value").and_then(|value| value.get("value"))
+                    .or_else(|| item.get("value")))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            let control_point_facets = if candidate.niagara_type.starts_with("BBoolean") {
+                serde_json::json!({"trueText":"true","falseText":"false"})
+            } else if candidate.niagara_type.starts_with("BNumeric") {
+                serde_json::json!({"units":candidate.unit_code.trim(),"precision":1})
+            } else if candidate.niagara_type.starts_with("BEnum") {
+                serde_json::json!({"range":{"kind":"default"}})
+            } else {
+                serde_json::json!({})
+            };
             let proxy = BacnetProxyExt {
                 device_instance: request.device_instance,
                 object_type: candidate.object_type,
@@ -2217,6 +2290,14 @@ async fn import_bacnet_points(
                 property_id: candidate.property_id,
                 array_index: candidate.array_index,
                 write_priority: 16,
+                enabled: true,
+                tuning_policy_name: None,
+                asn_type,
+                facets: Some(control_point_facets),
+                device_facets,
+                conversion: None,
+                description,
+                niagara_type: Some(candidate.niagara_type.clone()),
             };
             let source_binding = match proxy.array_index {
                 Some(index) => format!(
