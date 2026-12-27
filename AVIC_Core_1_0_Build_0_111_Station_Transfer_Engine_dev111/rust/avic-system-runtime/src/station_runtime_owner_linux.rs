@@ -283,6 +283,67 @@ impl LinuxStationRuntimeOwner {
         )
     }
 
+    /// Start the production BACnet Server with the shared Host Owner queue.
+    ///
+    /// The caller must pass clones of the same HostControlClientSlot to
+    /// HostControlProvisioningDeps::with_bacnet_point_write_slot and this
+    /// Station owner entrypoint. Host attaches its client during startup;
+    /// the dispatcher then submits physical point writes through that exact
+    /// Host owner instead of a disconnected or test-only callback.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_bacnet_server_command_authority_journals_and_host_slot<Authorize, VerifyPassword>(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        mut dispatcher: BacnetServerRuntimeDispatcher,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+        cov_journal_path: impl AsRef<std::path::Path>,
+        command_authority_journal_path: impl AsRef<std::path::Path>,
+        device_handler_journal_path: impl AsRef<std::path::Path>,
+        host_point_write_slot: crate::host_control_runtime::HostControlClientSlot,
+        authorize: Authorize,
+        verify_password: VerifyPassword,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)>
+    where
+        Authorize: FnMut(
+                &avic_engineering_core::bacnet_server_write::BacnetWritePrincipal,
+                &BacnetDeviceAuthorization,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+        VerifyPassword: FnMut(
+                &avic_engineering_core::bacnet_server_write::BacnetWritePrincipal,
+                Option<&str>,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        crate::station_control_service::BacnetServerRpcDispatcher::bind_host_control_client_slot(
+            &mut dispatcher,
+            host_point_write_slot,
+        )
+        .map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("BACnet Server Host Owner queue binding failed: {error}"),
+            )
+        })?;
+        Self::start_with_bacnet_server_command_authority_journals(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            dispatcher,
+            admission_authority,
+            cov_journal_path,
+            command_authority_journal_path,
+            device_handler_journal_path,
+            authorize,
+            verify_password,
+        )
+    }
+
     /// Open the durable command authority WAL before Runtime activation and
     /// place it inside the same Station Owner queue as the Runtime itself.
     pub fn start_with_command_authority_journal(
