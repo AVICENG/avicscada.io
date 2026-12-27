@@ -65,6 +65,24 @@ pub enum DataType {
     UnsignedLong,
 }
 
+/// Niagara BReplaceExistingEnum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ReplaceExistingMode {
+    ReplaceExistingEntries = 0,
+    AppendToExistingEntries = 1,
+}
+
+impl ReplaceExistingMode {
+    pub const fn from_niagara_ordinal(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::ReplaceExistingEntries),
+            1 => Some(Self::AppendToExistingEntries),
+            _ => None,
+        }
+    }
+}
+
 /// Niagara BDataByteOrderEnum; order1032 is the declared default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DataByteOrder {
