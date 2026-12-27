@@ -1143,7 +1143,10 @@ impl TransactionalEngineeringStore {
                         }
                         for exception in &wire.exception_schedule {
                             for date in &exception.dates {
-                                if let crate::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference { instance } = date {
+                                if let crate::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference {
+                                    instance,
+                                } = date
+                                {
                                     references.push(serde_json::json!({
                                         "object_type": 6,
                                         "instance": instance
