@@ -158,8 +158,8 @@ test("Point Manager does not reinterpret AVIC priority, units or quality as Niag
     point_dimension: "temperature",
     unit_code: "degC",
   }, { value: 21.5, quality: "bad" });
-  assert.equal(row.tuning_policy, "Not modeled");
-  assert.equal(row.facets, "Not modeled");
+  assert.equal(row.tuning_policy, "None");
+  assert.equal(row.facets, "Not configured");
   assert.equal(row.fault_cause, "Not modeled");
   assert.equal(row.read_status, "bad");
 });
