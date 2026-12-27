@@ -2229,6 +2229,12 @@ fn decode_niagara_schedule_creator(
             {
                 if children.len() == 3 {
                     let period = schedule_period_from_node(&children[0]).ok_or_else(|| invalid(0))?;
+                    if !matches!(
+                        &children[1],
+                        BacnetCreatorNode::Constructed { tag_number: 2, .. }
+                    ) {
+                        return Err(invalid(0));
+                    }
                     let daily = schedule_daily_from_node(&children[1], value_type)
                         .ok_or_else(|| invalid(0))?;
                     let BacnetCreatorNode::Value(Value::ContextPrimitive {
@@ -2263,6 +2269,12 @@ fn decode_niagara_schedule_creator(
             let daily_node = nodes.get(cursor + 1).ok_or_else(|| invalid(0))?;
             let priority_node = nodes.get(cursor + 2).ok_or_else(|| invalid(0))?;
             let period = schedule_period_from_node(period_node).ok_or_else(|| invalid(0))?;
+            if !matches!(
+                daily_node,
+                BacnetCreatorNode::Constructed { tag_number: 2, .. }
+            ) {
+                return Err(invalid(0));
+            }
             let daily =
                 schedule_daily_from_node(daily_node, value_type).ok_or_else(|| invalid(0))?;
             let BacnetCreatorNode::Value(Value::ContextPrimitive {
