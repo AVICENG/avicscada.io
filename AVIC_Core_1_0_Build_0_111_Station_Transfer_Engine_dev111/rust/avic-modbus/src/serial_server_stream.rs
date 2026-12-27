@@ -109,3 +109,18 @@ impl SerialServerStream {
         Some(frame)
     }
 }
+
+/// Drain one complete queued frame through the same Station-gated dispatcher
+/// used by TCP. The caller owns UART writes and must honor can_transmit().
+pub fn dispatch_next_serial_frame(
+    stream: &mut SerialServerStream,
+    mode: TransportMode,
+    memory: &mut crate::server::ServerDeviceMemory,
+    bridge: &crate::station_bridge::StationModbusBridge,
+    admission: &mut impl crate::station_bridge::StationCommandAdmission,
+) -> Option<Result<crate::serial_server_runtime::SerialServerResponse, crate::serial_server_runtime::SerialServerError>> {
+    let frame = stream.pop_ready()?;
+    Some(crate::serial_server_runtime::dispatch_serial_server_frame(
+        mode, &frame, memory, bridge, admission,
+    ))
+}
