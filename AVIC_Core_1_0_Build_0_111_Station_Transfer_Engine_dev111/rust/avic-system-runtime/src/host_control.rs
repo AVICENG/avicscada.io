@@ -11954,6 +11954,7 @@ impl HostControlRequest {
                                 serde_json::json!({
                                     "point_id": point.point_id,
                                     "value": point.value,
+                                    "last_write_value": point.last_write_value,
                                 })
                             }).collect::<Vec<_>>();
                             Ok(serde_json::json!({
