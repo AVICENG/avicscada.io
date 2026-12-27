@@ -1001,6 +1001,204 @@ impl BacnetCalendarImportAccumulator {
     }
 }
 
+
+/// Rust-owned BACnet Schedule wire decoder. The C worker transports property
+/// octets only; Schedule/Calendar choices and typed values are interpreted here.
+pub mod wire {
+    use super::{BACNET_WILDCARD, MAX_CALENDAR_ENTRIES, MAX_SCHEDULE_EXCEPTION_EVENTS};
+    use crate::bacnet_application_value::{decode_application_values, BacnetApplicationValue as A};
+    use serde_json::{json, Value};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ScheduleWireError {
+        InvalidEncoding, InvalidStructure, InvalidTime, InvalidValue,
+        TooManyEntries, UnsupportedCalendarChoice,
+    }
+
+    fn date(value: &A) -> Result<Value, ScheduleWireError> {
+        let A::Date(raw) = value else { return Err(ScheduleWireError::InvalidStructure); };
+        Ok(json!({"year":raw[0],"month":raw[1],"day":raw[2],"weekday":raw[3]}))
+    }
+
+    fn primitive(value: &A, boolean_schedule: bool) -> Result<Value, ScheduleWireError> {
+        let (kind, raw) = match value {
+            A::Null => ("null", Value::Null),
+            A::Boolean(v) => ("boolean", json!(v)),
+            A::Unsigned(v) => ("unsigned", json!(v)),
+            A::Signed(v) => ("signed", json!(v)),
+            A::Real(v) if v.is_finite() => ("real", json!(v)),
+            A::Double(v) if v.is_finite() => ("double", json!(v)),
+            A::Enumerated(v) if boolean_schedule && *v <= 1 => ("boolean", json!(*v == 1)),
+            A::Enumerated(v) => ("enumerated", json!(v)),
+            A::CharacterString { encoding: 0, bytes } =>
+                ("character_string", json!(String::from_utf8_lossy(bytes).into_owned())),
+            _ => return Err(ScheduleWireError::InvalidValue),
+        };
+        Ok(json!({"value_type":kind,"value":raw}))
+    }
+
+    fn time_value(values: &[A], cursor: &mut usize, boolean_schedule: bool)
+        -> Result<Value, ScheduleWireError> {
+        let time = match values.get(*cursor) {
+            Some(A::Time(raw)) => *raw,
+            _ => return Err(ScheduleWireError::InvalidTime),
+        };
+        *cursor += 1;
+        let unspecified = time == [255,255,255,255];
+        if !unspecified && (time[0] > 23 || time[1] > 59 || time[2] > 59 || time[3] > 99) {
+            return Err(ScheduleWireError::InvalidTime);
+        }
+        let value = values.get(*cursor).ok_or(ScheduleWireError::InvalidValue)?;
+        *cursor += 1;
+        Ok(json!({
+            "time":{"hour":time[0],"minute":time[1],"second":time[2],
+                    "hundredths":time[3],"unspecified":unspecified},
+            "value":primitive(value, boolean_schedule)?
+        }))
+    }
+
+    fn opening(values: &[A], cursor: &mut usize, tag: u32) -> Result<(), ScheduleWireError> {
+        match values.get(*cursor) {
+            Some(A::OpeningTag(actual)) if *actual == tag => { *cursor += 1; Ok(()) },
+            _ => Err(ScheduleWireError::InvalidStructure),
+        }
+    }
+
+    fn closing(values: &[A], cursor: &mut usize, tag: u32) -> Result<(), ScheduleWireError> {
+        match values.get(*cursor) {
+            Some(A::ClosingTag(actual)) if *actual == tag => { *cursor += 1; Ok(()) },
+            _ => Err(ScheduleWireError::InvalidStructure),
+        }
+    }
+
+    fn daily(values: &[A], cursor: &mut usize, tag: u32, boolean_schedule: bool)
+        -> Result<Vec<Value>, ScheduleWireError> {
+        opening(values, cursor, tag)?;
+        let mut rows = Vec::new();
+        while !matches!(values.get(*cursor), Some(A::ClosingTag(actual)) if *actual == tag) {
+            if rows.len() >= 48 { return Err(ScheduleWireError::TooManyEntries); }
+            rows.push(time_value(values, cursor, boolean_schedule)?);
+        }
+        closing(values, cursor, tag)?;
+        if rows.windows(2).any(|pair| {
+            let t = |v: &Value| {
+                let x = &v["time"];
+                (((x["hour"].as_u64().unwrap_or(0)*60+x["minute"].as_u64().unwrap_or(0))*60
+                    +x["second"].as_u64().unwrap_or(0))*100)
+                    +x["hundredths"].as_u64().unwrap_or(0)
+            };
+            t(&pair[0]) >= t(&pair[1])
+        }) { return Err(ScheduleWireError::InvalidTime); }
+        Ok(rows)
+    }
+
+    pub fn decode_weekly(hex: &str, boolean_schedule: bool) -> Result<Value, ScheduleWireError> {
+        let bytes = decode_hex(hex)?;
+        let values = decode_application_values(&bytes).map_err(|_| ScheduleWireError::InvalidEncoding)?;
+        let mut cursor = 0;
+        let mut days = Vec::with_capacity(7);
+        for _ in 0..7 { days.push(daily(&values, &mut cursor, 0, boolean_schedule)?); }
+        if cursor != values.len() { return Err(ScheduleWireError::InvalidStructure); }
+        Ok(json!({"value_type":"weekly_schedule","value":days}))
+    }
+
+    fn decode_hex(hex: &str) -> Result<Vec<u8>, ScheduleWireError> {
+        if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 131072 {
+            return Err(ScheduleWireError::InvalidEncoding);
+        }
+        (0..hex.len()).step_by(2).map(|i|
+            u8::from_str_radix(&hex[i..i+2],16).map_err(|_| ScheduleWireError::InvalidEncoding)
+        ).collect()
+    }
+
+    fn calendar_entry(values: &[A], cursor: &mut usize) -> Result<Value, ScheduleWireError> {
+        match values.get(*cursor) {
+            Some(A::Date(_)) => {
+                let d = date(&values[*cursor])?;
+                *cursor += 1;
+                Ok(json!({"kind":"date","value":d}))
+            }
+            Some(A::OpeningTag(1)) => {
+                opening(values,cursor,1)?;
+                let start = date(values.get(*cursor).ok_or(ScheduleWireError::InvalidStructure)?)?;
+                *cursor += 1;
+                let end = date(values.get(*cursor).ok_or(ScheduleWireError::InvalidStructure)?)?;
+                *cursor += 1;
+                closing(values,cursor,1)?;
+                Ok(json!({"kind":"date_range","value":{"start":start,"end":end}}))
+            }
+            Some(A::ContextPrimitive {tag_number:2,bytes}) if bytes.len()==3 => {
+                let month=bytes[0]; let week=bytes[1]; let day=bytes[2];
+                if !(matches!(month,1..=14)||month==BACNET_WILDCARD)
+                    || !(matches!(week,1..=6)||week==BACNET_WILDCARD)
+                    || !(matches!(day,1..=7)||day==BACNET_WILDCARD) {
+                    return Err(ScheduleWireError::UnsupportedCalendarChoice);
+                }
+                *cursor += 1;
+                Ok(json!({"kind":"week_n_day","value":{
+                    "month":month,"week_of_month":week,"day_of_week":day
+                }}))
+            }
+            _ => Err(ScheduleWireError::UnsupportedCalendarChoice),
+        }
+    }
+
+    pub fn decode_effective_period(hex: &str) -> Result<Value, ScheduleWireError> {
+        let bytes=decode_hex(hex)?;
+        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        if values.len()!=2 { return Err(ScheduleWireError::InvalidStructure); }
+        Ok(json!({"start":date(&values[0])?,"end":date(&values[1])?}))
+    }
+
+    pub fn decode_calendar_date_list(hex: &str) -> Result<Value, ScheduleWireError> {
+        let bytes=decode_hex(hex)?;
+        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        let mut cursor=0; let mut entries=Vec::new();
+        while cursor<values.len() {
+            if entries.len()>=MAX_CALENDAR_ENTRIES { return Err(ScheduleWireError::TooManyEntries); }
+            entries.push(calendar_entry(&values,&mut cursor)?);
+        }
+        Ok(json!({"value_type":"calendar_entries","entries":entries}))
+    }
+
+    pub fn decode_special_event(hex: &str, boolean_schedule: bool) -> Result<Value, ScheduleWireError> {
+        let bytes=decode_hex(hex)?;
+        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        let mut cursor=0;
+        let period=match values.get(cursor) {
+            Some(A::OpeningTag(0)) => {
+                opening(&values,&mut cursor,0)?;
+                let entry=calendar_entry(&values,&mut cursor)?;
+                closing(&values,&mut cursor,0)?;
+                entry
+            }
+            Some(A::ContextPrimitive{tag_number:1,bytes}) if bytes.len()==4 => {
+                let encoded=u32::from_be_bytes([bytes[0],bytes[1],bytes[2],bytes[3]]);
+                cursor+=1;
+                let object_type=encoded>>22; let instance=encoded&0x003f_ffff;
+                if object_type!=6 || instance>4_194_302 { return Err(ScheduleWireError::InvalidStructure); }
+                json!({"kind":"calendar_reference","value":{"object_type":object_type,"instance":instance}})
+            }
+            _=>return Err(ScheduleWireError::InvalidStructure),
+        };
+        let rows=daily(&values,&mut cursor,2,boolean_schedule)?;
+        let priority=match values.get(cursor) {
+            Some(A::ContextPrimitive{tag_number:3,bytes}) if !bytes.is_empty() && bytes.len()<=4 => {
+                bytes.iter().fold(0u32,|v,b|(v<<8)|u32::from(*b))
+            }
+            _=>return Err(ScheduleWireError::InvalidStructure),
+        };
+        cursor+=1;
+        if cursor!=values.len() || !(1..=16).contains(&priority) {
+            return Err(ScheduleWireError::InvalidStructure);
+        }
+        if rows.len()>64 { return Err(ScheduleWireError::TooManyEntries); }
+        Ok(json!({"value_type":"special_event","value":{
+            "period":period,"time_values":rows,"priority":priority
+        }}))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
