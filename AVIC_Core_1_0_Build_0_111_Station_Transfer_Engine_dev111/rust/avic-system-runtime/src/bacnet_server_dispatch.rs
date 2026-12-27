@@ -2098,7 +2098,7 @@ fn decode_niagara_schedule_creator(
     use avic_engineering_core::bacnet_server_schedule::{
         infer_niagara_schedule_value_type, BacnetScheduleWireDailyProgram,
         BacnetScheduleWireException, BacnetScheduleWireProgram, BacnetScheduleWireWeeklyProgram,
-        ScheduleDate, ScheduleDateRange, ScheduleValueType,
+        ScheduleDateRange, ScheduleValueType,
         NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES,
     };
     use std::collections::BTreeMap;
