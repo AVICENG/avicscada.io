@@ -1005,7 +1005,7 @@ impl BacnetCalendarImportAccumulator {
 /// Rust-owned BACnet Schedule wire decoder. The C worker transports property
 /// octets only; Schedule/Calendar choices and typed values are interpreted here.
 pub mod wire {
-    use super::{BACNET_WILDCARD, MAX_CALENDAR_ENTRIES, MAX_SCHEDULE_EXCEPTION_EVENTS};
+    use super::{BACNET_WILDCARD, MAX_CALENDAR_ENTRIES};
     use crate::bacnet_application_value::{decode_application_values, BacnetApplicationValue as A};
     use serde_json::{json, Value};
 
@@ -1196,6 +1196,34 @@ pub mod wire {
         Ok(json!({"value_type":"special_event","value":{
             "period":period,"time_values":rows,"priority":priority
         }}))
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::wire::*;
+
+    #[test]
+    fn rust_wire_decoder_reads_seven_weekly_days() {
+        let decoded = decode_weekly("0e0f0e0f0e0f0e0f0e0f0e0f0e0f", false).unwrap();
+        assert_eq!(decoded["value"].as_array().unwrap().len(), 7);
+        assert!(decoded["value"].as_array().unwrap().iter().all(|day| day.as_array().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn rust_wire_decoder_reads_effective_period_dates() {
+        let decoded = decode_effective_period("a47e0c1905a47e0c1f05").unwrap();
+        assert_eq!(decoded["start"]["day"], 25);
+        assert_eq!(decoded["end"]["day"], 31);
+    }
+
+    #[test]
+    fn rust_wire_decoder_reads_calendar_entry_and_special_event() {
+        let calendar = decode_calendar_date_list("a47e0c1905").unwrap();
+        assert_eq!(calendar["entries"][0]["kind"], "date");
+        let event = decode_special_event("0ea47e0c19050f2eb4070000000044000000002f3901", false).unwrap();
+        assert_eq!(event["value"]["priority"], 1);
+        assert_eq!(event["value"]["time_values"][0]["value"]["value_type"], "real");
     }
 }
 
