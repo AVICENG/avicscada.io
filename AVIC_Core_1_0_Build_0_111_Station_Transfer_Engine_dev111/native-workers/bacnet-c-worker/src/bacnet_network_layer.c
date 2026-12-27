@@ -1955,10 +1955,15 @@ static int network_layer_send_payload(
             local_destination.len = 0u;
         } else {
             route = find_station_send_route(layer, destination->net);
-            if (route != NULL) {
+            if (route != NULL &&
+                route->router_status != AVIC_BACNET_ROUTER_BUSY) {
                 egress = find_port(layer, route->egress_network);
                 link_destination = route->next_hop;
             }
+            /* A known Busy router is a real route, not a usable next hop.
+             * Leave egress unset so the bounded pending queue retains the
+             * application NPDU until Router-Available or Busy timeout. */
+
         }
     }
     if (egress == NULL || egress->enabled == 0u) {
