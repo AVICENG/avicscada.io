@@ -312,3 +312,8 @@
 - `BModbusServerPointDeviceExt.childParented` / `BModbusServerPointFolder.childParented`: перенесена проверка коллизий writable server points. Совпадающие Coil/Holding spans и одинаковый RegisterBit теперь fail-closed при построении Station bridge; разные RegisterBit в одном слове остаются допустимыми.
 - `BModbusServerPointDeviceExt` typed read/write теперь идёт через тот же Unit ID-owned memory: Station readback, numeric encode/decode и network byte order используют общий binding; входящие writes проходят Station admission.
 - UI manager классы Workbench намеренно остаются отдельной задачей HTML5 Device/Point/Network Manager; они не переносятся в Rust runtime.
+
+
+### Дополнение: per-device override (BModbusClientDevice)
+
+Java `isPresetMultiple()` и `isForceMultiple()` сначала проверяют `BModbusConfig.overrideNetwork`: при включённом override берут write flags из `BModbusClientConfig`, иначе — из `BModbusClientNetwork`. Тот же override применяется к long/float byte order. Это перенесено в `ModbusClientConfig.effective_write_flags/effective_data_order` и `PresetWriteMode.resolve`; добавлены preset builders с учётом device + network config.
