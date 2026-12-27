@@ -33,15 +33,15 @@ static int test_rust_encoded_property_passthrough(void)
     uint8_t buffer[MAX_APDU];
     static const uint8_t expected[] = { 0x0e, 0xb4, 6, 30, 15, 25, 0x11, 0x0f };
     int length = encode_json(
-        "{\\"kind\\":\\"bacnet_encoded_property\\",\\"value\\":\\"0eb4061e0f19110f\\"}",
+        "{\"kind\":\"bacnet_encoded_property\",\"value\":\"0eb4061e0f19110f\"}",
         buffer, sizeof(buffer));
     CHECK(length == (int)sizeof(expected));
     CHECK(memcmp(buffer, expected, sizeof(expected)) == 0);
     CHECK(encode_json(
-        "{\\"kind\\":\\"bacnet_encoded_property\\",\\"value\\":\\"0xz1\\"}",
+        "{\"kind\":\"bacnet_encoded_property\",\"value\":\"0xz1\"}",
         buffer, sizeof(buffer)) < 0);
     CHECK(encode_json(
-        "{\\"kind\\":\\"bacnet_encoded_property\\",\\"value\\":\\"abc\\"}",
+        "{\"kind\":\"bacnet_encoded_property\",\"value\":\"abc\"}",
         buffer, sizeof(buffer)) < 0);
     return 1;
 }
