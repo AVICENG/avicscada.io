@@ -2254,7 +2254,18 @@ async fn import_bacnet_points(
             let asn_type = property_metadata
                 .and_then(|metadata| metadata.get("asn_type"))
                 .and_then(serde_json::Value::as_i64)
-                .and_then(|value| i32::try_from(value).ok());
+                .and_then(|value| i32::try_from(value).ok())
+                .or_else(|| {
+                    avic_engineering_core::bacnet_niagara_property_catalog::niagara_property_asn_type(
+                        candidate.object_type,
+                        candidate.property_id,
+                    )
+                });
+            let property_name = property_metadata
+                .and_then(|metadata| metadata.get("name"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| !name.trim().is_empty() && name.len() <= 128)
+                .map(str::to_owned);
             let facet_control = property_metadata
                 .and_then(|metadata| metadata.get("facet_control"))
                 .and_then(serde_json::Value::as_str)
@@ -2307,6 +2318,7 @@ async fn import_bacnet_points(
                 conversion: None,
                 description,
                 niagara_type: Some(candidate.niagara_type.clone()),
+                property_name,
             };
             let source_binding = match proxy.array_index {
                 Some(index) => format!(
@@ -3069,6 +3081,7 @@ async fn learn_bacnet_points(
                         "device_facets": proxy.device_facets,
                         "conversion": proxy.conversion,
                         "description": proxy.description,
+                        "property_name": proxy.property_name,
                         "source_binding": source_binding,
                         "revision": point.revision
                     })
