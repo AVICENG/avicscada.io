@@ -3572,7 +3572,12 @@ impl StationRuntime {
             queued += 1;
         }
         if queued > 0 {
-            self.persist_bacnet_cov_delivery_state()?;
+            if let Err(error) = self.persist_bacnet_cov_delivery_state() {
+                // A failed WAL commit must not leave an in-memory delivery
+                // that can be claimed and sent without durable Station state.
+                self.bacnet_cov_delivery_queue = previous_queue;
+                return Err(error);
+            }
         }
         Ok(queued)
     }
