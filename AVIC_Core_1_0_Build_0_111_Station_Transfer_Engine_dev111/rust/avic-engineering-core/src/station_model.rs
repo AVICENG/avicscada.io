@@ -3490,5 +3490,3 @@ mod tests {
             Err("bacnet_point_device_port_missing")
         );
     }
-
-}
