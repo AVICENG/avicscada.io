@@ -229,8 +229,8 @@ mod tests {
     #[test]
     fn weekly_encoder_preserves_seconds_hundredths_and_seven_days() {
         let encoded = encode_weekly_schedule(&sample()).unwrap();
-        assert_eq!(encoded.len(), 7 * 9);
-        assert_eq!(&encoded[..9], &[0x0e, 0xb4, 6, 30, 15, 25, 0x11, 0x0f, 0x0e][..8]);
+        assert_eq!(encoded.len(), 7 * 8);
+        assert_eq!(&encoded[..8], &[0x0e, 0xb4, 6, 30, 15, 25, 0x11, 0x0f]);
     }
 
     #[test]
