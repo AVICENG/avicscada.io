@@ -1739,11 +1739,11 @@ fn station_backed_bacnet_point_command_admission(
         .operations
         .iter()
         .map(|value| match value.as_str() {
-        "write" => Ok(CommandOperation::Write),
-        "relinquish" => Ok(CommandOperation::Relinquish),
-        "start" => Ok(CommandOperation::Start),
-        "stop" => Ok(CommandOperation::Stop),
-        _ => Err("station_command_lease_operation_unsupported"),
+            "write" => Ok(CommandOperation::Write),
+            "relinquish" => Ok(CommandOperation::Relinquish),
+            "start" => Ok(CommandOperation::Start),
+            "stop" => Ok(CommandOperation::Stop),
+            _ => Err("station_command_lease_operation_unsupported"),
         })
         .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
     let lease = AccessLease {
