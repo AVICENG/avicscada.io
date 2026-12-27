@@ -1090,7 +1090,7 @@ impl BacnetCalendarImportAccumulator {
 /// octets only; Schedule/Calendar choices and typed values are interpreted here.
 pub mod wire {
     use super::{BACNET_WILDCARD, MAX_CALENDAR_ENTRIES};
-    use crate::bacnet_application_value::{decode_application_values, BacnetApplicationValue as A};
+    use crate::bacnet_application_value::{decode_application_values_with_limits, BacnetApplicationValue as A};
     use serde_json::{json, Value};
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1178,7 +1178,7 @@ pub mod wire {
 
     pub fn decode_weekly(hex: &str, boolean_schedule: bool) -> Result<Value, ScheduleWireError> {
         let bytes = decode_hex(hex)?;
-        let values = decode_application_values(&bytes).map_err(|_| ScheduleWireError::InvalidEncoding)?;
+        let values = decode_application_values_with_limits(&bytes, 65_536, 4_096).map_err(|_| ScheduleWireError::InvalidEncoding)?;
         let mut cursor = 0;
         let mut days = Vec::with_capacity(7);
         for _ in 0..7 { days.push(daily(&values, &mut cursor, 0, boolean_schedule)?); }
@@ -1229,7 +1229,7 @@ pub mod wire {
 
     pub fn decode_calendar_entry(hex: &str) -> Result<Value, ScheduleWireError> {
         let bytes=decode_hex(hex)?;
-        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        let values=decode_application_values_with_limits(&bytes, 65_536, 4_096).map_err(|_|ScheduleWireError::InvalidEncoding)?;
         let mut cursor=0;
         let entry=calendar_entry(&values,&mut cursor)?;
         if cursor!=values.len() { return Err(ScheduleWireError::InvalidStructure); }
@@ -1238,14 +1238,14 @@ pub mod wire {
 
     pub fn decode_effective_period(hex: &str) -> Result<Value, ScheduleWireError> {
         let bytes=decode_hex(hex)?;
-        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        let values=decode_application_values_with_limits(&bytes, 65_536, 4_096).map_err(|_|ScheduleWireError::InvalidEncoding)?;
         if values.len()!=2 { return Err(ScheduleWireError::InvalidStructure); }
         Ok(json!({"start":date(&values[0])?,"end":date(&values[1])?}))
     }
 
     pub fn decode_calendar_date_list(hex: &str) -> Result<Value, ScheduleWireError> {
         let bytes=decode_hex(hex)?;
-        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        let values=decode_application_values_with_limits(&bytes, 65_536, 4_096).map_err(|_|ScheduleWireError::InvalidEncoding)?;
         let mut cursor=0; let mut entries=Vec::new();
         while cursor<values.len() {
             if entries.len()>=MAX_CALENDAR_ENTRIES { return Err(ScheduleWireError::TooManyEntries); }
@@ -1256,7 +1256,7 @@ pub mod wire {
 
     pub fn decode_special_event(hex: &str, boolean_schedule: bool) -> Result<Value, ScheduleWireError> {
         let bytes=decode_hex(hex)?;
-        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        let values=decode_application_values_with_limits(&bytes, 65_536, 4_096).map_err(|_|ScheduleWireError::InvalidEncoding)?;
         let mut cursor=0;
         let period=match values.get(cursor) {
             Some(A::OpeningTag(0)) => {
