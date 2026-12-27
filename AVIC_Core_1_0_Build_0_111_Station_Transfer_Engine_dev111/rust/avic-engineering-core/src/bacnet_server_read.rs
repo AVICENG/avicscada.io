@@ -1179,6 +1179,7 @@ mod tests {
                     folder_id: None,
                     property_revision: 1,
                     program: None,
+                    wire_program: None,
                 },
             )
             .unwrap();
@@ -1702,6 +1703,7 @@ mod tests {
             folder_id: None,
             property_revision: 1,
             program: Some(program.clone()),
+                    wire_program: None,
         };
         device.schedule_exports.insert(descriptor).unwrap();
         let id = BacnetObjectId {
