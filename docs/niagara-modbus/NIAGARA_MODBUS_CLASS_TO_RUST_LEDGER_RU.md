@@ -7,106 +7,106 @@
 
 | Niagara class | Target Rust/AVIC component | Completion |
 |---|---|---|
-| `com.tridium.modbusAsync.BModbusAsyncDevice` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.BModbusAsyncDevice` | async_serial.rs / Async Serial profile | Rust profile/session transferred; COM host adapter pending |
 | `com.tridium.modbusAsync.BModbusAsyncDeviceFolder` | async_serial.rs / Async Serial profile | Not yet method-complete |
-| `com.tridium.modbusAsync.BModbusAsyncNetwork` | async_serial.rs / Async Serial profile | Not yet method-complete |
-| `com.tridium.modbusAsync.comm.ModbusAsyncRxDriver` | async_serial.rs / Async Serial profile | Not yet method-complete |
-| `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | async_serial.rs / Async Serial profile | Not yet method-complete |
-| `com.tridium.modbusAsync.comm.ModbusAsyncTxDriver` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.BModbusAsyncNetwork` | async_serial.rs / Async Serial profile | Rust serial profile/session transferred; COM host adapter pending |
+| `com.tridium.modbusAsync.comm.ModbusAsyncRxDriver` | async_serial.rs / Async Serial profile | Rust RX state machine transferred; acceptance pending |
+| `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | async_serial.rs / Async Serial profile | Rust async serial transaction session transferred; acceptance pending |
+| `com.tridium.modbusAsync.comm.ModbusAsyncTxDriver` | async_serial.rs / Async Serial profile | Rust TX framing/response sizing transferred; acceptance pending |
 | `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager$ModbusAsyncModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusCore.BModbusDevice` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.BModbusNetwork` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.BModbusDevice` | core.rs / shared runtime service | Rust device configuration/runtime transferred; full tree lifecycle pending |
+| `com.tridium.modbusCore.BModbusNetwork` | core.rs / shared runtime service | Rust shared network profile, byte-order defaults and runtime transferred; name subscriber pending |
 | `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.client.BModbusClientDevice` | config.rs + client_runtime.rs | Not yet method-complete |
-| `com.tridium.modbusCore.client.BModbusClientNetwork` | config.rs + client_runtime.rs | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BCommStatus` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigEntry` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigTable` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientConfig` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientExceptionStatus` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoil` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoils` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Rust communication status/error mapping transferred; full Java error catalog pending |
+| `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Rust wire/exception response model transferred; acceptance pending |
+| `com.tridium.modbusCore.client.BModbusClientDevice` | config.rs + client_runtime.rs | Rust client point lifecycle, health and polling transferred; acceptance pending |
+| `com.tridium.modbusCore.client.BModbusClientNetwork` | config.rs + client_runtime.rs | Rust network config, polling groups and batching flags transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BCommStatus` | config.rs / Poll Config | Rust BCommStatus code/enum mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigEntry` | config.rs / Poll Config | Rust poll-group entries/planning transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigTable` | config.rs / Poll Config | Rust poll config grouping/contiguous planning transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientConfig` | config.rs / Poll Config | Rust client config/address/data contracts transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientExceptionStatus` | config.rs / Poll Config | Rust FC07 runtime, status bits and timestamps transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoil` | config.rs / Poll Config | Rust FC05/FC15 preset planning transferred; Station command wiring pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoils` | config.rs / Poll Config | Rust FC05/FC15 preset planning transferred; Station command wiring pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent` | config.rs / Poll Config | Rust base-address/write planning transferred; Niagara property wiring pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$BaseAddressSubscriber` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$ModbusClientWriteRequest` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegister` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters$ModbusWriteFloatRequest` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.datatypes.BModbusClientStringRecord` | config.rs / Poll Config | Not yet method-complete |
-| `com.tridium.modbusCore.client.enums.BCommStatusEnum` | config.rs + client_runtime.rs | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$ModbusClientWriteRequest` | config.rs / Poll Config | Rust WriteRequest lifecycle/echo validation transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegister` | config.rs / Poll Config | Rust FC06/FC16 preset planning transferred; Station command wiring pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters` | config.rs / Poll Config | Rust FC06/FC16 preset planning transferred; Station command wiring pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters$ModbusWriteFloatRequest` | config.rs / Poll Config | Rust float numeric encoding and register write planning transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientStringRecord` | config.rs / Poll Config | Rust string record encoding/padding transferred; acceptance pending |
+| `com.tridium.modbusCore.client.enums.BCommStatusEnum` | config.rs + client_runtime.rs | Rust enum ordinals and status mapping transferred; acceptance pending |
 | `com.tridium.modbusCore.client.enums.BReplaceExistingEnum` | config.rs + client_runtime.rs | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientBooleanProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientEnumBitsProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientNumericBitsProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientNumericProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientBooleanProxyExt` | client_proxy.rs / Station Point Runtime | Rust boolean point codec/runtime/Station bridge transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientEnumBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust enum-bits codec/runtime transferred; Station tree integration pending |
+| `com.tridium.modbusCore.client.point.BModbusClientNumericBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust numeric-bits codec/runtime transferred; Station tree integration pending |
+| `com.tridium.modbusCore.client.point.BModbusClientNumericProxyExt` | client_proxy.rs / Station Point Runtime | Rust numeric codec/runtime and byte-order conversion transferred; acceptance pending |
 | `com.tridium.modbusCore.client.point.BModbusClientPointDeviceExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
 | `com.tridium.modbusCore.client.point.BModbusClientPointFolder` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientPollGroup` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientRegisterBitProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientStringProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.datatypes.BFlexAddress` | address.rs / FlexAddress | Not yet method-complete |
-| `com.tridium.modbusCore.datatypes.BModbusConfig` | config.rs / shared data contracts | Not yet method-complete |
-| `com.tridium.modbusCore.datatypes.BModbusFileRecord` | config.rs / shared data contracts | Not yet method-complete |
-| `com.tridium.modbusCore.datatypes.BModbusStringRecord` | config.rs / shared data contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BAddressFormatEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BDataByteOrderEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BDataSourceEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BDataTypeEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BDeviceDataModeEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BModbusDataModeEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BRegisterTypeEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BRegisterTypesEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.enums.BStatusTypeEnum` | enums.rs / enum contracts | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusFC23Request` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusInputStream` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusMessage` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusMessageConst` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusOutputStream` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusRequest` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusResponse` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusReadRequest` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusReceivedMessage` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusResponse` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.messages.ModbusWriteRequest` | protocol.rs / message codecs | Not yet method-complete |
-| `com.tridium.modbusCore.point.BEnumBitsPoint` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BEnumBitsWritable` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BIModbusBooleanProxyExt` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BIModbusEnumBitsProxyExt` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BIModbusNumericBitsProxyExt` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BIModbusNumericProxyExt` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BIModbusReadProxyExt` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BIModbusRegisterBitProxyExt` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BIModbusStringProxyExt` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BModbusProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientPollGroup` | client_proxy.rs / Station Point Runtime | Rust poll-group scheduler/actions transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientProxyExt` | client_proxy.rs / Station Point Runtime | Rust proxy lifecycle/subscriptions/quality bridge transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientRegisterBitProxyExt` | client_proxy.rs / Station Point Runtime | Rust register-bit codec/runtime transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientStringProxyExt` | client_proxy.rs / Station Point Runtime | Rust string encode/decode/padding transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BFlexAddress` | address.rs / FlexAddress | Rust FlexAddress parser/formatter transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BModbusConfig` | config.rs / shared data contracts | Rust client/server config contracts transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BModbusFileRecord` | config.rs / shared data contracts | Rust file-record range/data model transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BModbusStringRecord` | config.rs / shared data contracts | Rust fixed-length string record padding transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BAddressFormatEnum` | enums.rs / enum contracts | Rust enum ordinal/tag mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDataByteOrderEnum` | enums.rs / enum contracts | Rust enum ordinal and Niagara network defaults transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDataSourceEnum` | enums.rs / enum contracts | Rust enum mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDataTypeEnum` | enums.rs / enum contracts | Rust enum mapping and numeric codecs transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDeviceDataModeEnum` | enums.rs / enum contracts | Rust RTU/ASCII/TCP mode mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BModbusDataModeEnum` | enums.rs / enum contracts | Rust RTU/ASCII mode mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BRegisterTypeEnum` | enums.rs / enum contracts | Rust register family mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BRegisterTypesEnum` | enums.rs / enum contracts | Rust register family mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BStatusTypeEnum` | enums.rs / enum contracts | Rust status type mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusFC23Request` | protocol.rs / message codecs | Rust FC23 codec retained as protocol extension; Niagara server dispatcher rejects FC23 |
+| `com.tridium.modbusCore.messages.ModbusInputStream` | protocol.rs / message codecs | Rust frame/response decoders transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusMessage` | protocol.rs / message codecs | Rust message codec, response sizing and transaction checks transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusMessageConst` | protocol.rs / message codecs | Rust function-code constants transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusOutputStream` | protocol.rs / message codecs | Rust RTU/ASCII/TCP request encoders transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusRequest` | protocol.rs / message codecs | Rust FC07 RTU/ASCII/TCP request transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusResponse` | protocol.rs / message codecs | Rust FC07 response/status-bit decoder transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / message codecs | Rust FC20 file-record request parser/dispatcher transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadRequest` | protocol.rs / message codecs | Rust FC01–04/23 request and response codecs transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReceivedMessage` | protocol.rs / message codecs | Rust decoded response/exception model transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusResponse` | protocol.rs / message codecs | Rust response decoder and exception model transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / message codecs | Rust FC21 parser/Station-gated write path transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusWriteRequest` | protocol.rs / message codecs | Rust FC05/06/15/16 encoders and echo decoders transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BEnumBitsPoint` | core.rs / shared runtime service | Rust enum-bits data conversion transferred; Station tree integration pending |
+| `com.tridium.modbusCore.point.BEnumBitsWritable` | core.rs / shared runtime service | Rust enum-bits write conversion transferred; Station command integration pending |
+| `com.tridium.modbusCore.point.BIModbusBooleanProxyExt` | core.rs / shared runtime service | Rust boolean proxy value/quality bridge transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusEnumBitsProxyExt` | core.rs / shared runtime service | Rust enum-bits proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusNumericBitsProxyExt` | core.rs / shared runtime service | Rust numeric-bits proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusNumericProxyExt` | core.rs / shared runtime service | Rust numeric proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusReadProxyExt` | core.rs / shared runtime service | Rust read proxy lifecycle/quality transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusRegisterBitProxyExt` | core.rs / shared runtime service | Rust register-bit proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusStringProxyExt` | core.rs / shared runtime service | Rust string proxy encode/decode transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BModbusProxyExt` | core.rs / shared runtime service | Rust proxy lifecycle/subscription model transferred; acceptance pending |
 | `com.tridium.modbusCore.point.BModbusProxyExt$1` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BNumericBitsPoint` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BNumericBitsWritable` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BRegisterBitPoint` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.point.BRegisterBitWritable` | core.rs / shared runtime service | Not yet method-complete |
-| `com.tridium.modbusCore.server.BModbusServerDevice` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.BModbusServerNetwork` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry` | server.rs / register ranges and persistence | Not yet method-complete |
-| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable` | server.rs / register ranges and persistence | Not yet method-complete |
-| `com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord` | server.rs / register ranges and persistence | Not yet method-complete |
-| `com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.messages.ModbusServerReadFileResponse` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.messages.ModbusServerReadRequest` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileResponse` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.messages.ModbusServerWriteReadRequest` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.messages.ModbusServerWriteRequest` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.point.BModbusServerBooleanProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.point.BModbusServerNumericProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.point.BNumericBitsPoint` | core.rs / shared runtime service | Rust numeric-bits point conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BNumericBitsWritable` | core.rs / shared runtime service | Rust numeric-bits write conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BRegisterBitPoint` | core.rs / shared runtime service | Rust register-bit read conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BRegisterBitWritable` | core.rs / shared runtime service | Rust register-bit write conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.server.BModbusServerDevice` | server.rs / server runtime | Rust server memory/range/persistence/Unit ID runtime transferred; host I/O pending |
+| `com.tridium.modbusCore.server.BModbusServerNetwork` | server.rs / server runtime | Rust server network lifecycle/address registry transferred; host listener integration pending |
+| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry` | server.rs / register ranges and persistence | Rust range validation/persistence transferred; acceptance pending |
+| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable` | server.rs / register ranges and persistence | Rust range table/default/offset validation transferred; acceptance pending |
+| `com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord` | server.rs / register ranges and persistence | Rust fixed-length file record model/padding transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest` | server.rs / server runtime | Rust FC20 parser/response builder transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadFileResponse` | server.rs / server runtime | Rust FC20 response builder transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadRequest` | server.rs / server runtime | Rust FC01–04 server read dispatch transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest` | server.rs / server runtime | Rust FC21 Station-gated write dispatch transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileResponse` | server.rs / server runtime | Rust FC21 echo response builder transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteReadRequest` | server.rs / server runtime | FC23 is not dispatched by Niagara server table; Rust server rejects it as Illegal Function |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteRequest` | server.rs / server runtime | Rust FC05/06/15/16 Station-gated write dispatch transferred; acceptance pending |
+| `com.tridium.modbusCore.server.point.BModbusServerBooleanProxyExt` | server_points.rs / Station Point Runtime | Rust boolean server point binding/publication transferred; acceptance pending |
+| `com.tridium.modbusCore.server.point.BModbusServerNumericProxyExt` | server_points.rs / Station Point Runtime | Rust typed numeric server point and byte-order publication transferred; acceptance pending |
 | `com.tridium.modbusCore.server.point.BModbusServerPointDeviceExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
 | `com.tridium.modbusCore.server.point.BModbusServerPointFolder` | server_points.rs / Station Point Runtime | Not yet method-complete |
 | `com.tridium.modbusCore.server.point.BModbusServerProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt` | server_points.rs / Station Point Runtime | Rust register-bit server binding/publication transferred; acceptance pending |
 | `com.tridium.modbusCore.server.util.TLinkedListElement` | server.rs / server runtime | Not yet method-complete |
 | `com.tridium.modbusCore.server.util.TLinkedListManager` | server.rs / server runtime | Not yet method-complete |
 | `com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator` | server.rs / server runtime | Not yet method-complete |
@@ -129,38 +129,38 @@
 | `com.tridium.modbusCore.ui.BModbusPointManager$ModbusRegType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusCore.ui.BModbusPointManager$ModbusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusSlave.BModbusSlaveDevice` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.BModbusSlaveDevice` | serial_slave.rs / Serial Slave profile | Rust serial server Unit ID/device model transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.BModbusSlaveDeviceFolder` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
-| `com.tridium.modbusSlave.BModbusSlaveNetwork` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
-| `com.tridium.modbusSlave.comm.ModbusSlaveRxDriver` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
-| `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
-| `com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
-| `com.tridium.modbusSlave.comm.UnsolicitedMessageElement` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.BModbusSlaveNetwork` | serial_slave.rs / Serial Slave profile | Rust serial server runtime/inter-message delay transferred; COM host adapter pending |
+| `com.tridium.modbusSlave.comm.ModbusSlaveRxDriver` | serial_slave.rs / Serial Slave profile | Rust RTU/ASCII serial stream framing transferred; acceptance pending |
+| `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_slave.rs / Serial Slave profile | Rust serial server frame dispatcher/transmit response codec transferred; COM host adapter pending |
+| `com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive` | serial_slave.rs / Serial Slave profile | Rust FC01–06/15–16/20–21 server dispatcher and Unit ID routing transferred; acceptance pending |
+| `com.tridium.modbusSlave.comm.UnsolicitedMessageElement` | serial_slave.rs / Serial Slave profile | Rust serial server frame queue/order handling transferred; acceptance pending |
 | `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusTcp.BModbusTcpDevice` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpDevice` | tcp.rs / TCP client or gateway profile | Rust direct TCP client runtime/session transferred; socket host adapter pending |
 | `com.tridium.modbusTcp.BModbusTcpDeviceFolder` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.BModbusTcpGateway` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.BModbusTcpGatewayDevice` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpGateway` | tcp.rs / TCP client or gateway profile | Rust shared TCP gateway session/runtime transferred; socket host adapter pending |
+| `com.tridium.modbusTcp.BModbusTcpGatewayDevice` | tcp.rs / TCP client or gateway profile | Rust gateway child Unit ID routing/health transferred; acceptance pending |
 | `com.tridium.modbusTcp.BModbusTcpGatewayDeviceFolder` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.BModbusTcpNetwork` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.BSocketStatusEnum` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.comm.ModbusTcpComm` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.comm.ModbusTcpRxDriver` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.comm.ModbusTcpSendRequest` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
-| `com.tridium.modbusTcp.comm.ModbusTcpTxDriver` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpNetwork` | tcp.rs / TCP client or gateway profile | Rust TCP client network config/socket timeout/byte order transferred; acceptance pending |
+| `com.tridium.modbusTcp.BSocketStatusEnum` | tcp.rs / TCP client or gateway profile | Rust TCP socket status enum transferred; acceptance pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpComm` | tcp.rs / TCP client or gateway profile | Rust TCP session and MBAP stream framing transferred; socket host adapter pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpRxDriver` | tcp.rs / TCP client or gateway profile | Rust TCP response decoder/timeout transaction handling transferred; acceptance pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpSendRequest` | tcp.rs / TCP client or gateway profile | Rust pending request/response lifecycle transferred; acceptance pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpTxDriver` | tcp.rs / TCP client or gateway profile | Rust TCP request encoders/transaction ID allocator transferred; acceptance pending |
 | `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager$ModbusTcpModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice` | tcp_server.rs / TCP Slave Station profile | Rust server Unit ID device/memory model transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.comm.ModbusTcpServer` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession$ReceiveDriver` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
-| `com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork` | tcp_server.rs / TCP Slave Station profile | Rust TCP server lifecycle/session configuration transferred; socket host adapter pending |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpServer` | tcp_server.rs / TCP Slave Station profile | Rust TCP server connection lifecycle/MBAP decoder transferred; listener host adapter pending |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession` | tcp_server.rs / TCP Slave Station profile | Rust per-socket TCP session manager transferred; acceptance pending |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession$ReceiveDriver` | tcp_server.rs / TCP Slave Station profile | Rust per-session incremental MBAP decoder transferred; acceptance pending |
+| `com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive` | tcp_server.rs / TCP Slave Station profile | Rust TCP server dispatcher/Unit ID routing transferred; acceptance pending |
+| `com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement` | tcp_server.rs / TCP Slave Station profile | Rust TCP server decoded-request dispatch queue/order transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter` | Rust migration utility (migration-only) | Not yet method-complete |
