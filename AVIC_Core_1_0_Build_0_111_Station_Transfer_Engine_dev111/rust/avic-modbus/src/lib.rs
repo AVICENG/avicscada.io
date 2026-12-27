@@ -29,4 +29,4 @@ pub use profiles::{
     TcpSocketStatus,
 };
 pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
-pub use serial_rx::{SerialDataMode, SerialRx, SerialRxConfig};
+pub use serial_rx::{AsyncSerialNetworkConfig, SerialDataMode, SerialRx, SerialRxConfig};
