@@ -82,9 +82,9 @@ impl Default for SerialRxConfig {
 pub struct SerialRx {
     config: SerialRxConfig,
     state: ReceiveState,
-    response_size: Option<usize>,
+    response_size: Option<i32>,
     received_count: usize,
-    sniffer_remaining: usize,
+    sniffer_remaining: i32,
     buffer: Vec<u8>,
     last_character_tick_ms: Option<u64>,
     partial_messages: u64,
@@ -106,7 +106,7 @@ impl SerialRx {
 
     /// Set the expected RTU response length before the corresponding request.
     pub fn set_response_size(&mut self, size: usize) {
-        self.response_size = Some(size);
+        self.response_size = Some(i32::try_from(size).unwrap_or(i32::MAX));
     }
 
     /// Mirrors ModbusAsyncRxDriver.setFrameStart(): reset the receive frame.
@@ -121,10 +121,10 @@ impl SerialRx {
 
         if self.config.mode == SerialDataMode::Rtu && self.config.sniffer_mode {
             if self.sniffer_remaining == 0 {
-                self.sniffer_remaining = self.config.sniffer_buffer_size;
+                self.sniffer_remaining = i32::try_from(self.config.sniffer_buffer_size).unwrap_or(i32::MAX);
             }
             self.buffer.push(byte);
-            self.sniffer_remaining = self.sniffer_remaining.saturating_sub(1);
+            self.sniffer_remaining -= 1;
             if self.sniffer_remaining == 0 && !self.buffer.is_empty() {
                 return Some(self.take_frame());
             }
@@ -178,7 +178,7 @@ impl SerialRx {
         self.received_count += 1;
 
         if let Some(remaining) = self.response_size.as_mut() {
-            *remaining = remaining.saturating_sub(1);
+            *remaining -= 1;
             if *remaining == 0 {
                 return Some(self.take_frame());
             }
@@ -233,7 +233,6 @@ impl SerialRx {
         self.received_count = 0;
         self.sniffer_remaining = 0;
         self.buffer.clear();
-        self.response_size = None;
     }
 }
 
