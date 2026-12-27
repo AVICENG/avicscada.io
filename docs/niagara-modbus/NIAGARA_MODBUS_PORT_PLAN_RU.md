@@ -59,3 +59,23 @@ The first Rust slice in `src/address.rs` and `src/enums.rs` implements these dom
 ## Completion ledger
 
 A class is not considered translated merely because it appears in the inventory. Each class/type must be assigned to one of: Rust domain type, Station service/manager, transport/codec, HTML5 engineering surface, migration-only behavior, or explicitly non-portable Baja framework adapter. For each assignment record source class, source methods/fields, Rust target, edge cases, and tests. No feature is marked complete without implementation plus tests.
+
+## Дополнительно восстановленный bytecode-контракт: message/wire layer
+
+Классы ModbusMessageConst, ModbusMessage, ModbusReadRequest, ModbusOutputStream и ModbusInputStream проверены по javap -p -s -c:
+
+- Function codes: FC01/02/03/04 read; FC05/06 single writes; FC15/16 multiple writes; FC20/21 file records; FC23 read/write registers; error response uses function code + 128.
+- Niagara constants: max read data 255, max write data 16, message timeout 15000 ms, packet buffer 1024 bytes. Эти значения перенесены как reference constants, не заменены произвольными стандартными пределами.
+- ModbusReadRequest.writeRtu() emits unit, function, start address big-endian, quantity big-endian, then CRC bytes.
+- ModbusReadRequest.writeAscii() emits colon, uppercase hex payload, LRC, CRLF.
+- ModbusReadRequest.writeTcp() emits MBAP transaction ID, protocol ID 0, length 6, unit ID, function, start and quantity.
+- ModbusOutputStream.writeInt() writes little-endian; writeWord() writes big-endian. ModbusInputStream.readWord() reads big-endian.
+- Niagara calcCRC() returns the CRC value with swapped integer byte significance; its writer emits the standard Modbus RTU wire bytes low-byte first. Regression vector for unit 1 / FC03 / start 0 / quantity 10 is 01 03 00 00 00 0A C5 CD.
+- ASCII regression vector for the same request is :01030000000AF2\r\n.
+- getResponseMsgSize() calculates bit responses as 5 + ceil(quantity/8), register responses as 5 + 2*quantity, fixed write echoes as 8 bytes, and default response size as 5.
+
+Rust implementation added in src/protocol.rs: read request framing for ASCII/RTU/TCP, LRC/CRC, ASCII decode/validation, response-size calculation, Niagara transaction-ID wrap sequence, and golden-vector tests. Write requests, responses, file records, FC23 and full receive correlation remain separate next slices.
+
+## Additional exact FlexAddress predicates
+
+The Rust port now exposes each Niagara predicate separately: analog, digital, holding, input, coil and status. Important distinction: Niagara's broad digital predicate accepts the 2xxxx band (0 <= n < 30000), even though the stricter setter rejects 20000–29999 and the specific coil/status predicates do not classify it. The Rust API preserves that behavior rather than flattening all address checks into one validator.
