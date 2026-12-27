@@ -57,7 +57,7 @@ impl SerialServerStream {
             if self.config.mode == TransportMode::Rtu
                 && !self.frame.is_empty()
                 && tick_ms.saturating_sub(previous) > self.config.max_inter_character_delay_ms {
-                self.finish_rtu_frame();
+                if let Some(complete) = self.finish_rtu_frame() { self.ready.push_back(complete); }
             }
         }
         match self.config.mode {
@@ -95,7 +95,8 @@ impl SerialServerStream {
         if let Some(previous) = self.last_byte_ms {
             if tick_ms < previous { return Err(SerialStreamError::ClockWentBackwards { previous, current: tick_ms }); }
             if !self.frame.is_empty() && tick_ms.saturating_sub(previous) > self.config.max_inter_character_delay_ms {
-                return Ok(self.finish_rtu_frame());
+                if let Some(complete) = self.finish_rtu_frame() { self.ready.push_back(complete); }
+                return Ok(self.ready.pop_front());
             }
         }
         Ok(None)
