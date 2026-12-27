@@ -96,9 +96,9 @@ impl TcpClientRuntime {
             last_error: None, pending: BTreeSet::new() }
     }
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
-        if !enabled { self.phase = TransportPhase::Stopped; self.socket_status = TcpSocketStatus::Closed; return Err(TransportError::Disabled); }
+        if !enabled { self.phase = TransportPhase::Stopped; self.socket_status = TcpSocketStatus::Closed; self.pending.clear(); return Err(TransportError::Disabled); }
         if self.endpoint.trim().is_empty() || self.port == 0 || self.endpoint.contains('#') {
-            self.phase = TransportPhase::Faulted; self.socket_status = TcpSocketStatus::OpenFailed;
+            self.phase = TransportPhase::Faulted; self.socket_status = TcpSocketStatus::OpenFailed; self.pending.clear();
             return Err(TransportError::InvalidEndpoint);
         }
         self.phase = TransportPhase::Connecting;
@@ -107,7 +107,7 @@ impl TcpClientRuntime {
     }
     pub fn connected(&mut self) {
         self.phase = TransportPhase::Connected; self.socket_status = TcpSocketStatus::Opened;
-        self.reconnect_attempt = 0; self.last_error = None;
+        self.reconnect_attempt = 0; self.last_error = None; self.pending.clear();
     }
     pub fn connect_failed(&mut self, error: impl Into<String>) {
         self.phase = TransportPhase::Backoff; self.socket_status = TcpSocketStatus::OpenFailed;
@@ -139,8 +139,13 @@ impl TcpClientRuntime {
     /// Allocate a transaction ID and encode a function-specific write ADU.
     pub fn encode_write_request(&mut self, request: &WriteRequest) -> Result<(u16, Vec<u8>), TcpClientRequestError> {
         let transaction_id = self.allocate_transaction_id().map_err(TcpClientRequestError::Transport)?;
-        let frame = request.encode_tcp(transaction_id).map_err(TcpClientRequestError::Wire)?;
-        Ok((transaction_id, frame))
+        match request.encode_tcp(transaction_id) {
+            Ok(frame) => Ok((transaction_id, frame)),
+            Err(error) => {
+                self.pending.remove(&transaction_id);
+                Err(TcpClientRequestError::Wire(error))
+            }
+        }
     }
     /// Decode a complete TCP ADU against its original read request, then
     /// retire the transaction only after MBAP and PDU validation succeed.
