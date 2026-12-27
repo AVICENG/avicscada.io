@@ -239,7 +239,11 @@ pub fn read_hex_word_niagara(input: &[u8]) -> u16 {
 
 /// Mirrors ModbusInputStream.readHexByte().
 pub fn read_hex_byte_niagara(input: &[u8]) -> u8 {
-    let high = input.first().copied().map(niagara_hex_digit).unwrap_or(0x0f);
+    let high = input
+        .first()
+        .copied()
+        .map(niagara_hex_digit)
+        .unwrap_or(0x0f);
     let low = input.get(1).copied().map(niagara_hex_digit).unwrap_or(0x0f);
     (high << 4) | low
 }
@@ -289,12 +293,8 @@ fn hex_digit(byte: u8) -> Result<u8, WireError> {
 pub fn response_message_size(function_code: u8, quantity: u16) -> Result<usize, WireError> {
     use constants::*;
     match function_code {
-        READ_COIL_STATUS | READ_INPUT_STATUS => {
-            Ok(5 + usize::from(quantity).div_ceil(8))
-        }
-        READ_HOLDING_REGISTER | READ_INPUT_REGISTER => {
-            Ok(5 + usize::from(quantity) * 2)
-        }
+        READ_COIL_STATUS | READ_INPUT_STATUS => Ok(5 + usize::from(quantity).div_ceil(8)),
+        READ_HOLDING_REGISTER | READ_INPUT_REGISTER => Ok(5 + usize::from(quantity) * 2),
         FORCE_SINGLE_COIL
         | PRESET_SINGLE_REGISTER
         | FORCE_MULTIPLE_COILS
@@ -396,7 +396,10 @@ mod tests {
         assert_eq!(TransportMode::Ascii.niagara_com_type(), 0);
         assert_eq!(TransportMode::Rtu.niagara_com_type(), 1);
         assert_eq!(TransportMode::Tcp.niagara_com_type(), 2);
-        assert_eq!(TransportMode::from_niagara_com_type(2), Some(TransportMode::Tcp));
+        assert_eq!(
+            TransportMode::from_niagara_com_type(2),
+            Some(TransportMode::Tcp)
+        );
         assert_eq!(TransportMode::from_niagara_com_type(3), None);
     }
 
