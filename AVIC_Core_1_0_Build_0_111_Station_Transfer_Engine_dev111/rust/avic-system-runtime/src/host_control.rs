@@ -1380,9 +1380,9 @@ pub trait StationRuntimeControlClient: Send + Sync {
     #[cfg(test)]
     fn register_worker_lane(
         &self,
-        approval: DriverAdmissionApproval,
-        source_id: &str,
-        allowed_point_ids: Vec<String>,
+        _approval: DriverAdmissionApproval,
+        _source_id: &str,
+        _allowed_point_ids: Vec<String>,
     ) -> Result<(), &'static str> {
         Err("station_runtime_not_configured")
     }
@@ -1395,7 +1395,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str>;
 
     #[cfg(test)]
-    fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str> {
+    fn unregister_worker_lane(&self, _worker_id: &str) -> Result<(), &'static str> {
         Err("station_runtime_not_configured")
     }
     #[cfg(not(test))]
@@ -1404,8 +1404,8 @@ pub trait StationRuntimeControlClient: Send + Sync {
     #[cfg(test)]
     fn prepare_binding(
         &self,
-        descriptor: BindingDescriptor,
-        verified_session: VerifiedSession,
+        _descriptor: BindingDescriptor,
+        _verified_session: VerifiedSession,
     ) -> Result<(), &'static str> {
         Err("station_runtime_not_configured")
     }
@@ -1418,8 +1418,8 @@ pub trait StationRuntimeControlClient: Send + Sync {
     #[cfg(test)]
     fn worker_ready(
         &self,
-        session_id: &str,
-        process_identity: ProcessIdentity,
+        _session_id: &str,
+        _process_identity: ProcessIdentity,
     ) -> Result<(), &'static str> {
         Err("station_runtime_not_configured")
     }
@@ -1432,7 +1432,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     #[cfg(test)]
     fn activate_binding(
         &self,
-        session_id: &str,
+        _session_id: &str,
     ) -> Result<TrustedWorkerIngressBinding, &'static str> {
         Err("station_runtime_not_configured")
     }
@@ -1442,7 +1442,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
         session_id: &str,
     ) -> Result<TrustedWorkerIngressBinding, &'static str>;
     #[cfg(test)]
-    fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
+    fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> {
         Err("station_runtime_not_configured")
     }
     #[cfg(not(test))]
@@ -1462,8 +1462,8 @@ pub trait StationRuntimeControlClient: Send + Sync {
     #[cfg(test)]
     fn confirm_process_reaped(
         &self,
-        session_id: &str,
-        process_identity: ProcessIdentity,
+        _session_id: &str,
+        _process_identity: ProcessIdentity,
     ) -> Result<(), &'static str> {
         Err("station_runtime_not_configured")
     }
