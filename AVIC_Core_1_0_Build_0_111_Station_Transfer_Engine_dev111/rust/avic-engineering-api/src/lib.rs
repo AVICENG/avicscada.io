@@ -1010,6 +1010,8 @@ struct RuntimePointValueDto {
 struct RuntimePointDto {
     point_id: String,
     value: Option<RuntimePointValueDto>,
+    /// Station-owned lastWriteValue, cleared only after verified relinquish.
+    last_write_value: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -7957,7 +7959,15 @@ fn request_supervisor_station_point_snapshot(
                     })
                 }
             };
-            points.push(RuntimePointDto { point_id, value });
+            let last_write_value = entry
+                .get("last_write_value")
+                .cloned()
+                .filter(|value| !value.is_null());
+            points.push(RuntimePointDto {
+                point_id,
+                value,
+                last_write_value,
+            });
         }
         if !expected.is_empty() {
             return Err(ApiError::Unavailable);
