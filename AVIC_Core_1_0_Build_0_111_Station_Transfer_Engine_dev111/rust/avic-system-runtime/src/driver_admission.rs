@@ -597,7 +597,7 @@ mod signed_admission_tests {
             crate::host_control::DriverAdmissionAuthority::point_command_admission(
                 &authority, &request,
             ),
-            Err("point_command_admission_not_configured")
+            Err("point_command_authority_requires_station_runtime")
         );
     }
 
@@ -1025,6 +1025,16 @@ mod station_backed_admission_tests {
 
         fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> {
             Err("station_runtime_not_configured")
+        }
+
+        fn command_authority_snapshot_for_principal(
+            &self,
+            _principal_id: &str,
+            _point_id: &str,
+            _operation: &str,
+            _now_ns: u64,
+        ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
+            Err("station_principal_command_authority_snapshot_not_configured")
         }
 
         fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
