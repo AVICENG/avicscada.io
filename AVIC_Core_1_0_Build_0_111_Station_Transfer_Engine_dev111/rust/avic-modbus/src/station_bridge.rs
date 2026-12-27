@@ -121,6 +121,18 @@ impl StationModbusBridge {
             point_images, server_memory: BTreeMap::new(), revision: 0 })
     }
 
+    /// Resolve Niagara BModbusNetwork's shared long/float byte-order
+    /// properties into each numeric server point binding.
+    pub fn apply_server_network_data_order(
+        &mut self, order: &crate::profiles::ModbusDataOrderConfig,
+    ) {
+        for binding in self.server_points.values_mut() {
+            if let ServerPointKind::Numeric { data_type, .. } = binding.kind {
+                binding.byte_order = order.for_data_type(data_type);
+            }
+        }
+    }
+
     pub fn attach_server_memory(&mut self, device_id: u64, memory: ServerDeviceMemory) {
         self.server_memory.insert(device_id, memory);
     }
