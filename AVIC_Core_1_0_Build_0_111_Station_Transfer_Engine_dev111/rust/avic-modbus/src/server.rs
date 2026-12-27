@@ -226,3 +226,201 @@ mod tests {
         assert!(table.valid_address_array().is_empty());
     }
 }
+
+
+/// Niagara server-side device memory image. Register maps are byte-addressed
+/// (two entries per 16-bit register); coil/status maps are bit-addressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerMemoryError {
+    IllegalDataAddress { function_code: u8, address: u32, quantity: u16 },
+    InvalidQuantity,
+    AddressOverflow,
+    FileRecordUnavailable { file_number: u16, start_record: u16, record_count: u16 },
+    FileRecordLengthMismatch { expected: usize, actual: usize },
+}
+
+impl ServerMemoryError {
+    pub const fn modbus_exception_code(&self) -> u8 { 2 }
+}
+
+impl core::fmt::Display for ServerMemoryError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::IllegalDataAddress { function_code, address, quantity } =>
+                write!(f, "illegal data address for FC{function_code}: {address}+{quantity}"),
+            Self::InvalidQuantity => write!(f, "Modbus quantity must be nonzero"),
+            Self::AddressOverflow => write!(f, "Modbus address range overflows"),
+            Self::FileRecordUnavailable { file_number, start_record, record_count } =>
+                write!(f, "file record range unavailable: file {file_number}, record {start_record}, count {record_count}"),
+            Self::FileRecordLengthMismatch { expected, actual } =>
+                write!(f, "file record data length mismatch: expected {expected}, got {actual}"),
+        }
+    }
+}
+impl std::error::Error for ServerMemoryError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerFileRecord {
+    pub file_number: u16,
+    pub start_record: u16,
+    /// Raw Modbus record data; each record is exactly two bytes.
+    pub bytes: Vec<u8>,
+}
+
+impl ServerFileRecord {
+    pub fn record_count(&self) -> usize { self.bytes.len() / 2 }
+    pub fn contains(&self, start: u16, count: u16) -> bool {
+        let begin = usize::from(start);
+        let end = begin.saturating_add(usize::from(count));
+        let own_begin = usize::from(self.start_record);
+        let own_end = own_begin.saturating_add(self.record_count());
+        count > 0 && begin >= own_begin && end <= own_end
+    }
+    pub fn read(&self, start: u16, count: u16) -> Option<Vec<u8>> {
+        if !self.contains(start, count) { return None; }
+        let offset = (usize::from(start) - usize::from(self.start_record)) * 2;
+        Some(self.bytes[offset..offset + usize::from(count) * 2].to_vec())
+    }
+    pub fn write(&mut self, start: u16, count: u16, data: &[u8]) -> Result<Vec<u8>, ServerMemoryError> {
+        let expected = usize::from(count) * 2;
+        if data.len() != expected {
+            return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: data.len() });
+        }
+        if !self.contains(start, count) {
+            return Err(ServerMemoryError::FileRecordUnavailable { file_number: self.file_number, start_record: start, record_count: count });
+        }
+        let offset = (usize::from(start) - usize::from(self.start_record)) * 2;
+        self.bytes[offset..offset + expected].copy_from_slice(data);
+        Ok(data.to_vec())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerDeviceMemory {
+    pub valid_holding_registers: RegisterRangeTable,
+    pub valid_input_registers: RegisterRangeTable,
+    pub valid_coils: RegisterRangeTable,
+    pub valid_discrete_inputs: RegisterRangeTable,
+    holding_register_bytes: BTreeMap<u32, u8>,
+    input_register_bytes: BTreeMap<u32, u8>,
+    coils: BTreeMap<u32, bool>,
+    discrete_inputs: BTreeMap<u32, bool>,
+    pub file_records: Vec<ServerFileRecord>,
+}
+
+impl ServerDeviceMemory {
+    pub fn from_ranges(
+        holding: RegisterRangeTable,
+        input: RegisterRangeTable,
+        coils: RegisterRangeTable,
+        discrete_inputs: RegisterRangeTable,
+    ) -> Self {
+        let mut memory = Self { valid_holding_registers: holding, valid_input_registers: input,
+            valid_coils: coils, valid_discrete_inputs: discrete_inputs, ..Self::default() };
+        for a in memory.valid_holding_registers.valid_address_array() { memory.holding_register_bytes.insert((a as u32)*2, 0); memory.holding_register_bytes.insert((a as u32)*2+1, 0); }
+        for a in memory.valid_input_registers.valid_address_array() { memory.input_register_bytes.insert((a as u32)*2, 0); memory.input_register_bytes.insert((a as u32)*2+1, 0); }
+        for a in memory.valid_coils.valid_address_array() { memory.coils.insert(a as u32, false); }
+        for a in memory.valid_discrete_inputs.valid_address_array() { memory.discrete_inputs.insert(a as u32, false); }
+        memory
+    }
+
+    fn range_end(address: u32, quantity: u16) -> Result<u32, ServerMemoryError> {
+        if quantity == 0 { return Err(ServerMemoryError::InvalidQuantity); }
+        address.checked_add(u32::from(quantity)).ok_or(ServerMemoryError::AddressOverflow)
+    }
+
+    fn check_register_map(map: &BTreeMap<u32, u8>, address: u32, quantity: u16, fc: u8) -> Result<(), ServerMemoryError> {
+        let end = Self::range_end(address, quantity)?;
+        let start_byte = address.checked_mul(2).ok_or(ServerMemoryError::AddressOverflow)?;
+        let end_byte = end.checked_mul(2).ok_or(ServerMemoryError::AddressOverflow)?;
+        if (start_byte..end_byte).any(|i| !map.contains_key(&i)) {
+            return Err(ServerMemoryError::IllegalDataAddress { function_code: fc, address, quantity });
+        }
+        Ok(())
+    }
+
+    fn read_register_map(map: &BTreeMap<u32, u8>, address: u32, quantity: u16, fc: u8) -> Result<Vec<u8>, ServerMemoryError> {
+        Self::check_register_map(map, address, quantity, fc)?;
+        let start = address * 2;
+        Ok((start..start + u32::from(quantity) * 2).map(|i| map[&i]).collect())
+    }
+
+    fn write_register_map(map: &mut BTreeMap<u32, u8>, address: u32, data: &[u8], fc: u8) -> Result<(), ServerMemoryError> {
+        if data.is_empty() || data.len() % 2 != 0 { return Err(ServerMemoryError::InvalidQuantity); }
+        let quantity = u16::try_from(data.len() / 2).map_err(|_| ServerMemoryError::InvalidQuantity)?;
+        Self::check_register_map(map, address, quantity, fc)?;
+        let start = address * 2;
+        for (offset, byte) in data.iter().enumerate() { map.insert(start + offset as u32, *byte); }
+        Ok(())
+    }
+
+    pub fn read_holding_registers(&self, address: u32, quantity: u16) -> Result<Vec<u8>, ServerMemoryError> {
+        Self::read_register_map(&self.holding_register_bytes, address, quantity, 3)
+    }
+    pub fn write_holding_registers(&mut self, address: u32, data: &[u8]) -> Result<(), ServerMemoryError> {
+        Self::write_register_map(&mut self.holding_register_bytes, address, data, 16)
+    }
+    pub fn read_input_registers(&self, address: u32, quantity: u16) -> Result<Vec<u8>, ServerMemoryError> {
+        Self::read_register_map(&self.input_register_bytes, address, quantity, 4)
+    }
+    pub fn write_input_registers(&mut self, address: u32, data: &[u8]) -> Result<(), ServerMemoryError> {
+        Self::write_register_map(&mut self.input_register_bytes, address, data, 4)
+    }
+
+    fn read_bits(map: &BTreeMap<u32, bool>, address: u32, quantity: u16, fc: u8) -> Result<Vec<u8>, ServerMemoryError> {
+        let end = Self::range_end(address, quantity)?;
+        if (address..end).any(|i| !map.contains_key(&i)) {
+            return Err(ServerMemoryError::IllegalDataAddress { function_code: fc, address, quantity });
+        }
+        let mut bytes = vec![0u8; (usize::from(quantity) + 7) / 8];
+        for bit in 0..u32::from(quantity) {
+            if map[&(address + bit)] { bytes[(bit / 8) as usize] |= 1 << (bit % 8); }
+        }
+        Ok(bytes)
+    }
+    pub fn read_coils(&self, address: u32, quantity: u16) -> Result<Vec<u8>, ServerMemoryError> {
+        Self::read_bits(&self.coils, address, quantity, 1)
+    }
+    pub fn read_discrete_inputs(&self, address: u32, quantity: u16) -> Result<Vec<u8>, ServerMemoryError> {
+        Self::read_bits(&self.discrete_inputs, address, quantity, 2)
+    }
+    pub fn write_single_coil(&mut self, address: u32, value: bool) -> Result<(), ServerMemoryError> {
+        let Some(slot) = self.coils.get_mut(&address) else {
+            return Err(ServerMemoryError::IllegalDataAddress { function_code: 5, address, quantity: 1 });
+        };
+        *slot = value;
+        Ok(())
+    }
+    pub fn write_multiple_coils(&mut self, address: u32, quantity: u16, packed: &[u8]) -> Result<(), ServerMemoryError> {
+        let expected = (usize::from(quantity) + 7) / 8;
+        if quantity == 0 || packed.len() != expected {
+            return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: packed.len() });
+        }
+        let end = Self::range_end(address, quantity)?;
+        if (address..end).any(|i| !self.coils.contains_key(&i)) {
+            return Err(ServerMemoryError::IllegalDataAddress { function_code: 15, address, quantity });
+        }
+        for bit in 0..u32::from(quantity) {
+            self.coils.insert(address + bit, packed[(bit / 8) as usize] & (1 << (bit % 8)) != 0);
+        }
+        Ok(())
+    }
+    pub fn write_discrete_input(&mut self, address: u32, value: bool) -> Result<(), ServerMemoryError> {
+        let Some(slot) = self.discrete_inputs.get_mut(&address) else {
+            return Err(ServerMemoryError::IllegalDataAddress { function_code: 2, address, quantity: 1 });
+        };
+        *slot = value;
+        Ok(())
+    }
+    pub fn read_file_records(&self, file: u16, start: u16, count: u16) -> Result<Vec<u8>, ServerMemoryError> {
+        self.file_records.iter().find(|r| r.file_number == file && r.contains(start, count))
+            .and_then(|r| r.read(start, count))
+            .ok_or(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count })
+    }
+    pub fn write_file_records(&mut self, file: u16, start: u16, count: u16, data: &[u8]) -> Result<Vec<u8>, ServerMemoryError> {
+        let Some(record) = self.file_records.iter_mut().find(|r| r.file_number == file && r.contains(start, count)) else {
+            return Err(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count });
+        };
+        record.write(start, count, data)
+    }
+}
