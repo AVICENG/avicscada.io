@@ -17,11 +17,12 @@ use avic_engineering_core::bacnet_server_calendar::{
     BacnetCalendarDate, BacnetCalendarEntry, BacnetTime,
 };
 use avic_engineering_core::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerDevice, BacnetServerValue,
+    BacnetExportObjectType, BacnetObjectId, BacnetServerDevice, BacnetServerValue,
 };
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
+use avic_engineering_core::bacnet_server_cov_publish::BacnetCovSourceSnapshot;
 use avic_engineering_core::bacnet_server_device::{
     BacnetBackupRestorePhase, BacnetDeviceAuditEvent, BacnetDeviceAuthorization,
     BacnetDeviceCommunicationControlRequest, BacnetDeviceCommunicationMode,
@@ -84,6 +85,67 @@ use crate::station_control_service::{
 };
 use crate::station_runtime::StationRuntime;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
+
+fn station_point_export_value(
+    point: &crate::station_runtime::PointValue,
+    object_type: BacnetExportObjectType,
+) -> Option<BacnetServerValue> {
+    if point.quality != crate::station_runtime::PointQuality::Good {
+        return None;
+    }
+    match object_type {
+        BacnetExportObjectType::AnalogInput
+        | BacnetExportObjectType::AnalogOutput
+        | BacnetExportObjectType::AnalogValue => point
+            .value
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(BacnetServerValue::Real),
+        BacnetExportObjectType::BinaryInput
+        | BacnetExportObjectType::BinaryOutput
+        | BacnetExportObjectType::BinaryValue => {
+            point.value.as_bool().map(BacnetServerValue::Boolean)
+        }
+        BacnetExportObjectType::MultiStateInput
+        | BacnetExportObjectType::MultiStateOutput
+        | BacnetExportObjectType::MultiStateValue
+        | BacnetExportObjectType::PositiveIntegerValue => {
+            let raw = point.value.as_u64().or_else(|| {
+                point
+                    .value
+                    .as_f64()
+                    .filter(|value| {
+                        value.is_finite()
+                            && value.fract() == 0.0
+                            && *value >= 1.0
+                            && *value <= u32::MAX as f64
+                    })
+                    .map(|value| value as u64)
+            })?;
+            let value = u32::try_from(raw).ok()?;
+            (value > 0).then_some(BacnetServerValue::Unsigned(value))
+        }
+        BacnetExportObjectType::CharacterStringValue => point
+            .value
+            .as_str()
+            .map(|value| BacnetServerValue::Text(value.to_owned())),
+        BacnetExportObjectType::IntegerValue => {
+            let raw = point.value.as_i64().or_else(|| {
+                point
+                    .value
+                    .as_f64()
+                    .filter(|value| {
+                        value.is_finite()
+                            && value.fract() == 0.0
+                            && *value >= i32::MIN as f64
+                            && *value <= i32::MAX as f64
+                    })
+                    .map(|value| value as i64)
+            })?;
+            i32::try_from(raw).ok().map(BacnetServerValue::Signed)
+        }
+    }
+}
 
 type PrincipalResolver = Box<
     dyn FnMut(
@@ -1926,6 +1988,8 @@ pub struct BacnetServerRuntimeDispatcher {
     durable_point_write_commit: Option<ContextualDurableWriteCommit>,
     durable_point_write_replay_lookup: Option<ContextualDurableWriteReplayLookup>,
     pending_point_writes: BTreeMap<String, PendingPointWriteCommit>,
+    /// Durable Station Point publication cursor consumed by the Server projection.
+    last_point_publication_event_id: u64,
     /// Set only around a dispatcher call whose Station command-authority
     /// preflight has succeeded. Direct dispatch remains fail-closed.
     command_authority_preflight_gate: Option<Arc<AtomicBool>>,
@@ -2085,6 +2149,7 @@ impl BacnetServerRuntimeDispatcher {
             durable_point_write_commit: None,
             durable_point_write_replay_lookup: None,
             pending_point_writes: BTreeMap::new(),
+            last_point_publication_event_id: 0,
             command_authority_preflight_gate: None,
         }
     }
@@ -2271,6 +2336,120 @@ impl BacnetServerRuntimeDispatcher {
                 peer_authorizer(principal, request, binding, objects)
             }));
         self
+    }
+
+    fn publish_station_point_publications(
+        &mut self,
+        runtime: &mut StationRuntime,
+        now_monotonic_ms: u64,
+    ) {
+        const PAGE_SIZE: usize = 256;
+        if runtime.point_publication_sequence() <= self.last_point_publication_event_id {
+            return;
+        }
+
+        let mut cursor = self.last_point_publication_event_id;
+        loop {
+            let events = match runtime.point_publications_since(cursor, PAGE_SIZE) {
+                Some(events) => events,
+                None => {
+                    eprintln!(
+                        "BACnet Server Point projection lost its Station publication cursor: {cursor}"
+                    );
+                    runtime.fault_owner();
+                    return;
+                }
+            };
+            if events.is_empty() {
+                break;
+            }
+            let page_len = events.len();
+            for event in events {
+                if event.event_id <= cursor {
+                    continue;
+                }
+                if event.point.generation == runtime.generation()
+                    && event.point.quality == crate::station_runtime::PointQuality::Good
+                {
+                    let mapped_exports: Vec<_> = self
+                        .device
+                        .export_table
+                        .objects
+                        .values()
+                        .filter(|exported| {
+                            exported.point.station_id == runtime.station_id()
+                                && exported.point.point_id == event.point_id
+                                && exported.point.generation == event.point.generation
+                        })
+                        .cloned()
+                        .collect();
+
+                    for exported in mapped_exports {
+                        let Some(value) =
+                            station_point_export_value(&event.point, exported.object_type)
+                        else {
+                            eprintln!(
+                                "BACnet Server export value type mismatch for Station Point {}",
+                                event.point_id
+                            );
+                            runtime.fault_owner();
+                            return;
+                        };
+                        if value == exported.present_value {
+                            continue;
+                        }
+                        let Some(next_value_revision) = exported.value_revision.checked_add(1)
+                        else {
+                            eprintln!("BACnet Server export value revision exhausted");
+                            runtime.fault_owner();
+                            return;
+                        };
+                        if event.point.sequence == 0 {
+                            eprintln!("BACnet Server Point publication has a zero source revision");
+                            runtime.fault_owner();
+                            return;
+                        }
+                        let source = BacnetCovSourceSnapshot {
+                            object: exported.id,
+                            property: BacnetCovPropertyReference::PRESENT_VALUE,
+                            value: value.clone(),
+                            source_revision: event.point.sequence,
+                            station_generation: event.point.generation,
+                        };
+                        if let Err(error) =
+                            runtime.publish_bacnet_cov_source(&source, now_monotonic_ms)
+                        {
+                            eprintln!(
+                                "BACnet Server COV source publication failed: {error:?}"
+                            );
+                            runtime.fault_owner();
+                            return;
+                        }
+                        match self.device.export_table.get_mut(exported.id) {
+                            Ok(current)
+                                if current.value_revision == exported.value_revision
+                                    && current.present_value == exported.present_value =>
+                            {
+                                current.present_value = value;
+                                current.value_revision = next_value_revision;
+                            }
+                            _ => {
+                                eprintln!(
+                                    "BACnet Server export changed while Station Point publication was being committed"
+                                );
+                                runtime.fault_owner();
+                                return;
+                            }
+                        }
+                    }
+                }
+                cursor = event.event_id;
+                self.last_point_publication_event_id = cursor;
+            }
+            if page_len < PAGE_SIZE {
+                break;
+            }
+        }
     }
 
     pub fn device(&self) -> &BacnetServerDevice {
@@ -3581,6 +3760,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         // Replace any builder-time slot so Station and Host cannot diverge.
         self.host_control_client_slot = Some(slot);
         Ok(())
+    }
+
+    fn tick_with_clock(&mut self, runtime: &mut StationRuntime, now_monotonic_ms: u64) {
+        self.tick(runtime);
+        self.publish_station_point_publications(runtime, now_monotonic_ms);
     }
 
     fn tick(&mut self, runtime: &mut StationRuntime) {
@@ -8792,6 +8976,85 @@ mod host_write_readback_tests {
         )
         .is_err());
         assert_eq!(candidate, before);
+    }
+
+    #[test]
+    fn station_point_publications_update_server_export_and_queue_cov() {
+        let mut runtime = StationRuntime::new("station-1", 9).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.10".to_owned(),
+            port: 47_808,
+            process_id: 55,
+        };
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: BacnetObjectId {
+                        object_type: 1,
+                        instance: 17,
+                    },
+                    monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                100,
+            )
+            .unwrap();
+
+        let mut dispatcher = BacnetServerRuntimeDispatcher::new(
+            test_device(),
+            |_request, _binding| Err("unused".to_owned()),
+            |_principal, _request| Ok(()),
+            |_request| Ok(()),
+            |_device, _events| Ok(()),
+        );
+        let make_point = |sequence| crate::station_runtime::PointValue {
+            value: serde_json::json!(23.5),
+            quality: crate::station_runtime::PointQuality::Good,
+            source_timestamp_ns: Some(10_000_000 + sequence),
+            receive_timestamp_ns: 10_000_001 + sequence,
+            server_timestamp_ns: 10_000_002 + sequence,
+            source_id: "worker-bacnet".to_owned(),
+            generation: 9,
+            sequence,
+            status_flags: 0,
+            schema_version: crate::station_runtime::POINT_VALUE_SCHEMA_VERSION,
+        };
+        runtime
+            .publish_point("ahu.supply.temp", make_point(3))
+            .unwrap();
+
+        dispatcher.tick_with_clock(&mut runtime, 101);
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 102, 50)
+            .unwrap()
+            .expect("Station Point change must create a server COV delivery");
+        assert_eq!(lease.candidate.value, BacnetServerValue::Real(23.5));
+        let exported = dispatcher
+            .device()
+            .export_table
+            .get(BacnetObjectId {
+                object_type: 1,
+                instance: 17,
+            })
+            .unwrap();
+        assert_eq!(exported.present_value, BacnetServerValue::Real(23.5));
+        assert_eq!(exported.value_revision, 4);
+
+        runtime
+            .complete_bacnet_cov_delivery(lease.delivery_id, 103)
+            .unwrap();
+        runtime
+            .publish_point("ahu.supply.temp", make_point(4))
+            .unwrap();
+        dispatcher.tick_with_clock(&mut runtime, 104);
+        assert!(runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 105, 50)
+            .unwrap()
+            .is_none(), "an unchanged Station value must not emit another COV");
     }
 
     #[test]
