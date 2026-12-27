@@ -3637,7 +3637,7 @@ impl StationRuntime {
         if !self.bacnet_device_communication.permits_initiation() {
             return Ok(None);
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
         while let Some(lease) =
             self.bacnet_cov_delivery_queue
@@ -3651,8 +3651,10 @@ impl StationRuntime {
                     && subscription.station_generation == self.generation
                     && !subscription.is_expired_at(now_monotonic_ms)
             }) {
+                self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
                 if let Err(error) = self.persist_bacnet_cov_delivery_state() {
                     self.bacnet_cov_delivery_queue = previous_queue;
+                    self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
                     return Err(error);
                 }
                 return Ok(Some(lease));
@@ -3660,8 +3662,10 @@ impl StationRuntime {
             // Stale subscriptions must never reach the network.
             let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if let Err(error) = self.persist_bacnet_cov_delivery_state() {
             self.bacnet_cov_delivery_queue = previous_queue;
+            self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
             return Err(error);
         }
         Ok(None)
@@ -3681,7 +3685,7 @@ impl StationRuntime {
         if !self.bacnet_device_communication.permits_initiation() {
             return Ok(None);
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         // A claim request can arrive before the owner's periodic maintenance
         // timeout runs. Recover here as well; the queue still enforces its
         // bounded retry backoff before the replacement Worker can claim it.
@@ -3710,16 +3714,20 @@ impl StationRuntime {
                     .unwrap_or(0)
                     .min(u32::MAX as u64)
                     as u32;
+                self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
                 if let Err(error) = self.persist_bacnet_cov_delivery_state() {
                     self.bacnet_cov_delivery_queue = previous_queue;
+                    self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
                     return Err(error);
                 }
                 return Ok(Some(lease));
             }
             let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if let Err(error) = self.persist_bacnet_cov_delivery_state() {
             self.bacnet_cov_delivery_queue = previous_queue;
+            self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
             return Err(error);
         }
         Ok(None)
@@ -3735,7 +3743,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         if let Some((generation, settlement)) =
             self.bacnet_cov_delivery_queue.terminal_outcome(delivery_id)
         {
@@ -3747,7 +3755,11 @@ impl StationRuntime {
             // receipt and publisher baseline before acknowledging the retry.
             // A persistence error faults this Runtime; recovery then replays the
             // last durable snapshot and lets the delivery lease expire/reclaim.
-            self.persist_bacnet_cov_delivery_state()?;
+            self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+            if let Err(error) = self.persist_bacnet_cov_delivery_state() {
+                self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
+                return Err(error);
+            }
             return Ok(());
         }
         let candidate = self
@@ -3769,10 +3781,12 @@ impl StationRuntime {
         self.bacnet_cov_delivery_queue
             .complete(delivery_id)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))?;
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if let Err(error) = self.persist_bacnet_cov_delivery_state() {
             self.bacnet_cov_subscriptions = previous_subscriptions;
             self.bacnet_cov_publisher_state = previous_publisher_state;
             self.bacnet_cov_delivery_queue = previous_queue;
+            self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
             return Err(error);
         }
         Ok(())
@@ -3788,7 +3802,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         if let Some((generation, settlement)) =
             self.bacnet_cov_delivery_queue.terminal_outcome(delivery_id)
         {
@@ -3799,15 +3813,21 @@ impl StationRuntime {
             // commit succeeded but its response was lost. Re-persist the terminal
             // receipt before acknowledging it. Persistence errors fault this
             // Runtime; restart recovery reclaims the still-durable lease.
-            self.persist_bacnet_cov_delivery_state()?;
+            self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+            if let Err(error) = self.persist_bacnet_cov_delivery_state() {
+                self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
+                return Err(error);
+            }
             return Ok(());
         }
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
         self.bacnet_cov_delivery_queue
             .return_failed(delivery_id, now_monotonic_ms)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::Full))?;
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if let Err(error) = self.persist_bacnet_cov_delivery_state() {
             self.bacnet_cov_delivery_queue = previous_queue;
+            self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
             return Err(error);
         }
         Ok(())
@@ -3822,14 +3842,16 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
         let recovered = self
             .bacnet_cov_delivery_queue
             .requeue_expired(now_monotonic_ms);
         if recovered > 0 {
+            self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
             if let Err(error) = self.persist_bacnet_cov_delivery_state() {
                 self.bacnet_cov_delivery_queue = previous_queue;
+                self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
                 return Err(error);
             }
         }
