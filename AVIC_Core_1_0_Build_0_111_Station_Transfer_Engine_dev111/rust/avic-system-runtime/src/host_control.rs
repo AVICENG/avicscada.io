@@ -1653,6 +1653,163 @@ pub struct HostControlProvisioningDeps {
     pub bacnet_point_write_slot: Option<crate::host_control_runtime::HostControlClientSlot>,
 }
 
+/// Resolve BACnet LEASE → ARB → VALID from the durable Station owner.
+/// This is the production admission path: provisioning approval alone never
+/// grants a point command, and no APDU-supplied identity is used as authority.
+fn station_backed_bacnet_point_command_admission(
+    deps: &HostControlProvisioningDeps,
+    request: &PointCommandAdmissionRequest,
+) -> Result<PointCommandAdmissionContext, &'static str> {
+    if request.command_id.trim().is_empty()
+        || request.principal_id.trim().is_empty()
+        || request.station_id.trim().is_empty()
+        || request.point_id.trim().is_empty()
+        || request.now_ns == 0
+        || request.deadline_ns <= request.now_ns
+        || request.generation == 0
+        || request.fencing_epoch == 0
+        || !(1..=16).contains(&request.bacnet_priority)
+    {
+        return Err("bacnet_point_admission_request_invalid");
+    }
+
+    let operation = if matches!(request.value, CommandValue::Null) {
+        "relinquish"
+    } else {
+        "write"
+    };
+    let authority = deps.runtime_client
+        .command_authority_snapshot_for_principal(
+            &request.principal_id,
+            &request.point_id,
+            operation,
+            request.now_ns,
+        )
+        .map_err(|_| "station_command_authority_unavailable")?;
+    if authority.generation != request.generation
+        || authority.fencing_epoch != request.fencing_epoch
+    {
+        return Err("bacnet_point_admission_generation_fenced");
+    }
+    let durable_lease = authority.lease
+        .as_ref()
+        .ok_or("station_command_lease_missing_or_expired")?;
+    if durable_lease.principal_id != request.principal_id
+        || durable_lease.station_id != request.station_id
+        || durable_lease.generation != request.generation
+        || durable_lease.fencing_epoch != request.fencing_epoch
+        || durable_lease.expires_at_ns <= request.now_ns
+        || !durable_lease.point_scope.contains(&request.point_id)
+        || !durable_lease.operations.contains(operation)
+        || (operation == "write"
+            && !durable_lease.allowed_bacnet_priorities
+                .contains(&(request.bacnet_priority as u8)))
+    {
+        return Err("station_command_authority_lease_mismatch");
+    }
+
+    let station_point = deps.runtime_client
+        .bacnet_point_command_snapshot(
+            &request.point_id,
+            request.now_ns,
+            crate::station_runtime::BACNET_POINT_COMMAND_MAX_AGE_NS,
+        )
+        .map_err(|_| "station_runtime_bacnet_command_snapshot_unavailable")?
+        .ok_or("station_runtime_bacnet_command_snapshot_missing")?;
+    if station_point.station_id != request.station_id
+        || station_point.point_id != request.point_id
+        || station_point.driver_id != request.driver_instance_id
+        || station_point.generation != request.generation
+        || !station_point.matches_bacnet_target(
+            request.device_instance,
+            request.object_type,
+            request.object_instance,
+            request.property_id,
+            request.bacnet_priority,
+        )
+    {
+        return Err("bacnet_point_command_station_binding_mismatch");
+    }
+
+    let operations = durable_lease.operations.iter().map(|value| match value.as_str() {
+        "write" => Ok(CommandOperation::Write),
+        "relinquish" => Ok(CommandOperation::Relinquish),
+        "start" => Ok(CommandOperation::Start),
+        "stop" => Ok(CommandOperation::Stop),
+        _ => Err("station_command_lease_operation_unsupported"),
+    }).collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+    let lease = AccessLease {
+        lease_id: durable_lease.lease_id.clone(),
+        principal_id: durable_lease.principal_id.clone(),
+        station_id: durable_lease.station_id.clone(),
+        point_scope: durable_lease.point_scope.clone(),
+        operations,
+        allowed_bacnet_priorities: durable_lease.allowed_bacnet_priorities.clone(),
+        expires_at_ns: durable_lease.expires_at_ns,
+        revoked: false,
+    };
+    let arbitration = ArbitrationSnapshot {
+        active_generation: authority.generation,
+        active_fencing_epoch: authority.fencing_epoch,
+        owner: authority.owner.as_ref().map(|owner| crate::command_admission::CommandOwner {
+            command_id: owner.command_id.clone(),
+            principal_id: owner.principal_id.clone(),
+            priority: owner.command_priority,
+        }),
+    };
+
+    // Persist the admission decision before returning trusted evidence to the
+    // caller. Duplicate command IDs fail closed through the hash-chained audit
+    // journal instead of silently reusing a previous authorization.
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "bacnet_point_admission_audit_clock_unavailable")?
+        .as_secs();
+    let seed = format!(
+        "{}:bacnet-point-admission:{}:{}:{}",
+        request.command_id, request.principal_id, request.station_id, request.point_id
+    );
+    let digest = Sha256::digest(seed.as_bytes());
+    let event_id = format!(
+        "bacnet-admission-{}",
+        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    );
+    deps.audit_chain.append(AuditEvent {
+        event_id,
+        occurred_at: format!("unix-seconds:{now_unix}"),
+        actor_id: request.principal_id.clone(),
+        action: "bacnet.point_command.admission".to_owned(),
+        resource_type: "station_point".to_owned(),
+        resource_id: request.point_id.clone(),
+        outcome: "authorized".to_owned(),
+        details: serde_json::json!({
+            "command_id": request.command_id,
+            "station_id": request.station_id,
+            "driver_instance_id": request.driver_instance_id,
+            "worker_id": request.worker_id,
+            "artifact_id": request.artifact_id,
+            "worker_session_id": request.worker_session_id,
+            "generation": request.generation,
+            "fencing_epoch": request.fencing_epoch,
+            "lease_id": lease.lease_id,
+            "operation": operation,
+            "bacnet_device_instance": request.device_instance,
+            "bacnet_object_type": request.object_type,
+            "bacnet_object_instance": request.object_instance,
+            "property_id": request.property_id,
+            "priority": request.bacnet_priority,
+            "point_revision": station_point.point_revision,
+        }),
+    }).map_err(|_| "bacnet_point_admission_audit_failed")?;
+
+    Ok(PointCommandAdmissionContext {
+        lease,
+        arbitration,
+        station_point,
+        trusted_priority: CommandPriority::Operator,
+    })
+}
+
 impl HostControlProvisioningDeps {
     /// Build production provisioning dependencies with the service-pinned
     /// filesystem trust store. The TrustStoreConfig is created by the Host
@@ -5256,10 +5413,10 @@ fn run_bacnet_point_write_command_once(
         deadline_ns: deadline_monotonic_ns,
         now_ns,
     };
-    let admission = deps
-        .admission_authority
-        .point_command_admission(&admission_request)
-        .map_err(|_| "bacnet_point_command_admission_denied")?;
+    let admission = station_backed_bacnet_point_command_admission(
+        deps,
+        &admission_request,
+    )?;
     // Re-read the principal/point grant after obtaining the Station Point
     // snapshot. The WAL owner and lease must still match the first admission
     // evidence; a concurrent grant, revoke or owner transition invalidates it.
