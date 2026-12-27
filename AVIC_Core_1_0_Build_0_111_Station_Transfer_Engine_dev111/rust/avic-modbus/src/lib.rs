@@ -9,6 +9,7 @@ pub mod address;
 pub mod config;
 pub mod enums;
 pub mod protocol;
+pub mod serial_rx;
 pub mod profiles;
 pub mod server;
 
@@ -28,3 +29,4 @@ pub use profiles::{
     TcpSocketStatus,
 };
 pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
+pub use serial_rx::{SerialDataMode, SerialRx, SerialRxConfig};
