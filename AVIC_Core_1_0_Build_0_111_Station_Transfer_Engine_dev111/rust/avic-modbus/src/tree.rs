@@ -41,6 +41,7 @@ pub fn is_legal_parent(child: ModbusTreeKind, parent: ModbusTreeKind) -> bool {
         SerialSlaveDevice => matches!(parent, SerialSlaveNetwork | SerialSlaveDeviceFolder),
         ClientDeviceFolder => matches!(parent, ClientNetwork | ClientDeviceFolder),
         ClientDevice => matches!(parent, ClientNetwork | ClientDeviceFolder),
+        TcpGateway => matches!(parent, TcpClientNetwork | TcpDeviceFolder),
         TcpDeviceFolder => matches!(parent, TcpClientNetwork | TcpGateway | TcpDeviceFolder),
         TcpDevice => matches!(parent, TcpClientNetwork | TcpDeviceFolder),
         TcpGatewayDeviceFolder => matches!(parent, TcpGateway | TcpGatewayDeviceFolder),
