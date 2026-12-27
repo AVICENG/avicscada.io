@@ -70,6 +70,7 @@ pub enum WireError {
     FunctionCodeMismatch { expected: u8, actual: u8 },
     InvalidByteCount { declared: usize, actual: usize },
     ModbusException { function_code: u8, exception_code: u8 },
+    WriteEchoMismatch { field: String, expected: u16, actual: u16 },
 }
 
 impl fmt::Display for WireError {
@@ -98,6 +99,7 @@ impl fmt::Display for WireError {
             Self::FunctionCodeMismatch { expected, actual } => write!(f, "Modbus function code mismatch: expected {expected}, got {actual}"),
             Self::InvalidByteCount { declared, actual } => write!(f, "Modbus byte count {declared} does not match {actual} data bytes"),
             Self::ModbusException { function_code, exception_code } => write!(f, "Modbus exception {exception_code} for function {function_code}"),
+            Self::WriteEchoMismatch { field, expected, actual } => write!(f, "Modbus write echo {field} mismatch: expected {expected}, got {actual}"),
         }
     }
 }
@@ -421,7 +423,7 @@ pub fn decode_tcp_write_response(
     if payload.len() != 6 { return Err(WireError::FrameTooShort); }
     let address = u16::from_be_bytes([payload[2], payload[3]]);
     if address != request.start_address {
-        return Err(WireError::InvalidByteCount { declared: usize::from(address), actual: usize::from(request.start_address) });
+        return Err(WireError::WriteEchoMismatch { field: "address".to_owned(), expected: request.start_address, actual: address });
     }
     let echoed = u16::from_be_bytes([payload[4], payload[5]]);
     let expected = match request.function_code {
@@ -433,7 +435,7 @@ pub fn decode_tcp_write_response(
         other => return Err(WireError::UnsupportedResponseFunction(other)),
     };
     if echoed != expected {
-        return Err(WireError::InvalidByteCount { declared: usize::from(echoed), actual: usize::from(expected) });
+        return Err(WireError::WriteEchoMismatch { field: "value/quantity".to_owned(), expected, actual: echoed });
     }
     Ok(DecodedResponse::WriteEcho { function_code: request.function_code, start_address: address, value_or_quantity: echoed })
 }
