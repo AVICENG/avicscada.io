@@ -175,6 +175,7 @@ static int json_weekly_schedule(
 static int json_calendar_entry(
     const json_t *value, BACNET_CALENDAR_ENTRY *entry);
 
+/* Wire Schedule path keeps Time's seconds/hundredths; never route it through minute-only values. */
 static int json_schedule_application_value(
     const json_t *value, uint8_t *buffer, size_t capacity)
 {

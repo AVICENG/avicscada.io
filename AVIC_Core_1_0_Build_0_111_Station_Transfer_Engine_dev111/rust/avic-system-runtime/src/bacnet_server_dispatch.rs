@@ -2084,6 +2084,7 @@ fn schedule_wire_references_from_nodes(
     (!result.is_empty()).then_some(result)
 }
 
+// Niagara Schedule object type 17 is decoded before the Station transaction is committed.
 fn decode_niagara_schedule_creator(
     principal: &BacnetWritePrincipal,
     object_id: BacnetObjectId,
