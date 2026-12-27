@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::profiles::TcpClientDeviceConfig;
 use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
+use crate::exception_status::ExceptionStatusRequest;
 use crate::transport_runtime::{
     TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime,
     TransportError, TransportPhase,
@@ -25,6 +26,7 @@ pub enum TcpClientSessionError {
 enum PendingRequest {
     Read { request: ReadRequest, sent_at_ms: u64 },
     Write { request: WriteRequest, sent_at_ms: u64 },
+    ExceptionStatus { request: ExceptionStatusRequest, sent_at_ms: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +114,22 @@ impl TcpClientSessionManager {
         Ok((transaction_id, frame))
     }
 
+    pub fn queue_exception_status(
+        &mut self, request: ExceptionStatusRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let (transaction_id, frame) = self.runtime.encode_exception_status_request(request)
+            .map_err(TcpClientSessionError::Transport)?;
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
+        self.pending.insert(transaction_id, PendingRequest::ExceptionStatus { request, sent_at_ms: now_ms });
+        Ok((transaction_id, frame))
+    }
+
     pub fn queue_write(&mut self, request: WriteRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
         self.queue_write_at(request, 0)
     }
@@ -183,10 +201,12 @@ impl TcpClientSessionManager {
             let unit_id = match &request {
                 PendingRequest::Read { request, .. } => request.unit_id,
                 PendingRequest::Write { request, .. } => request.unit_id,
+                PendingRequest::ExceptionStatus { request, .. } => request.unit_id,
             };
             let response = match request {
                 PendingRequest::Read { request, .. } => self.runtime.decode_read_response(expected_id, &request, &frame),
                 PendingRequest::Write { request, .. } => self.runtime.decode_write_response(expected_id, &request, &frame),
+                PendingRequest::ExceptionStatus { request, .. } => self.runtime.decode_exception_status_response(expected_id, request, &frame),
             };
             match response {
                 Ok(response) => {
@@ -209,6 +229,7 @@ impl TcpClientSessionManager {
             let (unit_id, sent_at_ms) = match pending {
                 PendingRequest::Read { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
                 PendingRequest::Write { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+                PendingRequest::ExceptionStatus { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
             };
             (now_ms.saturating_sub(sent_at_ms) >= timeout_ms).then_some((*transaction_id, unit_id))
         }).collect();
