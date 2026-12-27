@@ -181,6 +181,22 @@ int avic_bacnet_network_layer_send_npdu(
     BACNET_NPDU_DATA *npdu_data,
     const uint8_t *npdu,
     unsigned npdu_length);
+/* Station-originated directed traffic selects the source identity of
+ * the directly connected destination port or the learned route's egress.
+ * Unknown destinations retain the configured Station source identity for
+ * router discovery. */
+int avic_bacnet_network_layer_send_to_destination(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length);
+int avic_bacnet_network_layer_send_npdu_to_destination(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *npdu,
+    unsigned npdu_length);
 /* Send a response using the local SNET/SADR identity of its ingress port.
  * Returns the same sent-or-queued byte count as send(). */
 /* APDU response scoped to the BACnet ingress network. */
