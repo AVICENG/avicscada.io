@@ -246,3 +246,147 @@ pub fn writable_address_collisions(proxies: &[ClientProxyConfig]) -> BTreeSet<St
     }
     collisions
 }
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientWireMode { TcpOrRtu, Ascii }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadChunk {
+    pub function_code: u8,
+    pub start_address: u32,
+    pub quantity: u16,
+    pub destination_byte_offset: usize,
+    pub expected_data_bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientReadError {
+    UnsupportedFunction(u8),
+    EmptyRange,
+    InvalidGroupSize,
+    AddressOverflow,
+    InvalidPollEntry,
+    MissingPollBuffer,
+    PollBufferTooShort { required: usize, actual: usize },
+}
+
+impl core::fmt::Display for ClientReadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::UnsupportedFunction(fc) => write!(f, "unsupported Modbus read function {fc}"),
+            Self::EmptyRange => write!(f, "Modbus read range is empty"),
+            Self::InvalidGroupSize => write!(f, "Modbus poll group size must be nonzero"),
+            Self::AddressOverflow => write!(f, "Modbus address range overflows"),
+            Self::InvalidPollEntry => write!(f, "requested range is outside Niagara poll entry"),
+            Self::MissingPollBuffer => write!(f, "Niagara poll entry has no response buffer"),
+            Self::PollBufferTooShort { required, actual } => write!(f, "poll buffer needs {required} bytes, got {actual}"),
+        }
+    }
+}
+impl std::error::Error for ClientReadError {}
+
+/// Niagara BModbusClientDevice.readRegisters(): register reads are split at
+/// 125 registers, reduced by the configured read-group alignment; ASCII halves
+/// the per-request cap. Remainder handling is retained from bytecode.
+pub fn build_register_read_plan(
+    function_code: u8,
+    start_address: u32,
+    quantity: u16,
+    read_group_size: u16,
+    mode: ClientWireMode,
+) -> Result<Vec<ReadChunk>, ClientReadError> {
+    if function_code != 3 && function_code != 4 { return Err(ClientReadError::UnsupportedFunction(function_code)); }
+    if quantity == 0 { return Err(ClientReadError::EmptyRange); }
+    if read_group_size == 0 { return Err(ClientReadError::InvalidGroupSize); }
+    let end = start_address.checked_add(u32::from(quantity)).ok_or(ClientReadError::AddressOverflow)?;
+    if end > 65_536 { return Err(ClientReadError::AddressOverflow); }
+    let mut cap = 125u16.saturating_sub(125 % read_group_size);
+    if mode == ClientWireMode::Ascii { cap /= 2; }
+    if cap == 0 { return Err(ClientReadError::InvalidGroupSize); }
+    let mut remaining = quantity;
+    let mut address = start_address;
+    let mut byte_offset = 0usize;
+    let mut chunks = Vec::new();
+    while remaining > 0 {
+        let take = if remaining > cap { cap } else { remaining + (remaining % read_group_size) };
+        if take == 0 || take > remaining { return Err(ClientReadError::InvalidGroupSize); }
+        let bytes = usize::from(take) * 2;
+        chunks.push(ReadChunk { function_code, start_address: address, quantity: take,
+            destination_byte_offset: byte_offset, expected_data_bytes: bytes });
+        remaining -= take;
+        address = address.checked_add(u32::from(take)).ok_or(ClientReadError::AddressOverflow)?;
+        byte_offset += bytes;
+    }
+    Ok(chunks)
+}
+
+/// Niagara readStatusRegisters(): discrete reads use a 2000-bit cap, halved
+/// for ASCII, and return packed bytes. Unlike register reads, no group-size
+/// alignment is applied.
+pub fn build_status_read_plan(
+    function_code: u8,
+    start_address: u32,
+    quantity: u16,
+    mode: ClientWireMode,
+) -> Result<Vec<ReadChunk>, ClientReadError> {
+    if function_code != 1 && function_code != 2 { return Err(ClientReadError::UnsupportedFunction(function_code)); }
+    if quantity == 0 { return Err(ClientReadError::EmptyRange); }
+    let end = start_address.checked_add(u32::from(quantity)).ok_or(ClientReadError::AddressOverflow)?;
+    if end > 65_536 { return Err(ClientReadError::AddressOverflow); }
+    let cap = if mode == ClientWireMode::Ascii { 1000u16 } else { 2000u16 };
+    let mut remaining = quantity;
+    let mut address = start_address;
+    let mut bit_offset = 0usize;
+    let mut chunks = Vec::new();
+    while remaining > 0 {
+        let take = remaining.min(cap);
+        let bytes = (usize::from(take) + 7) / 8;
+        chunks.push(ReadChunk { function_code, start_address: address, quantity: take,
+            destination_byte_offset: bit_offset / 8, expected_data_bytes: bytes });
+        remaining -= take;
+        address += u32::from(take);
+        bit_offset += usize::from(take);
+    }
+    Ok(chunks)
+}
+
+/// Port of getHoldingRegisterValues/getInputRegisterValues: validate the
+/// absolute address against the poll entry and slice exactly 2*count bytes.
+pub fn slice_poll_register_values(span: &PollSpan, address: u32, count: u16) -> Result<Vec<u8>, ClientReadError> {
+    if !matches!(span.register_kind, PollRegisterKind::HoldingRegister | PollRegisterKind::InputRegister)
+        || !span.covers(address, count) { return Err(ClientReadError::InvalidPollEntry); }
+    if span.response_bytes.is_empty() { return Err(ClientReadError::MissingPollBuffer); }
+    let offset = (address - span.start_address) as usize * 2;
+    let len = usize::from(count) * 2;
+    let end = offset.checked_add(len).ok_or(ClientReadError::AddressOverflow)?;
+    if end > span.response_bytes.len() {
+        return Err(ClientReadError::PollBufferTooShort { required: end, actual: span.response_bytes.len() });
+    }
+    Ok(span.response_bytes[offset..end].to_vec())
+}
+
+/// Port of getCoilStatusValues/getInputStatusValues: select packed status
+/// bytes by bit-address offset, preserving the first and last partial byte.
+pub fn slice_poll_status_values(span: &PollSpan, address: u32, count: u16) -> Result<Vec<u8>, ClientReadError> {
+    if !matches!(span.register_kind, PollRegisterKind::DiscreteCoil | PollRegisterKind::DiscreteInput)
+        || !span.covers(address, count) { return Err(ClientReadError::InvalidPollEntry); }
+    if span.response_bytes.is_empty() { return Err(ClientReadError::MissingPollBuffer); }
+    let bit_offset = (address - span.start_address) as usize;
+    let first_byte = bit_offset / 8;
+    let bit_shift = bit_offset % 8;
+    let output_len = (bit_shift + usize::from(count) + 7) / 8;
+    let end = first_byte.checked_add(output_len).ok_or(ClientReadError::AddressOverflow)?;
+    if end > span.response_bytes.len() {
+        return Err(ClientReadError::PollBufferTooShort { required: end, actual: span.response_bytes.len() });
+    }
+    let mut output = vec![0u8; output_len];
+    for bit in 0..usize::from(count) {
+        let source_bit = bit_offset + bit;
+        if span.response_bytes[source_bit / 8] & (1 << (source_bit % 8)) != 0 {
+            let target_bit = bit_shift + bit;
+            output[target_bit / 8] |= 1 << (target_bit % 8);
+        }
+    }
+    Ok(output)
+}
