@@ -30,22 +30,21 @@ pub struct SerialServerStream {
     config: SerialServerStreamConfig,
     frame: Vec<u8>,
     last_byte_ms: Option<u64>,
-    last_tx_ms: Option<u64>,
+    last_receive_ms: Option<u64>,
     ready: VecDeque<Vec<u8>>,
     dropped_partial_frames: u64,
 }
 impl SerialServerStream {
     pub fn new(config: SerialServerStreamConfig) -> Result<Self, SerialStreamError> {
         if config.mode == TransportMode::Tcp { return Err(SerialStreamError::UnsupportedMode); }
-        Ok(Self { config, frame: Vec::new(), last_byte_ms: None, last_tx_ms: None,
+        Ok(Self { config, frame: Vec::new(), last_byte_ms: None, last_receive_ms: None,
             ready: VecDeque::new(), dropped_partial_frames: 0 })
     }
     pub fn dropped_partial_frames(&self) -> u64 { self.dropped_partial_frames }
     pub fn queued_frames(&self) -> usize { self.ready.len() }
-    pub fn record_transmit(&mut self, tick_ms: u64) { self.last_tx_ms = Some(tick_ms); }
     pub fn can_transmit(&self, tick_ms: u64) -> bool {
-        if self.config.rx_priority && self.last_byte_ms.is_some() { return false; }
-        self.last_tx_ms.map_or(true, |last| tick_ms.saturating_sub(last) >= self.config.inter_message_delay_ms)
+        if self.config.rx_priority && (self.last_byte_ms.is_some() || !self.ready.is_empty()) { return false; }
+        self.last_receive_ms.map_or(true, |last| tick_ms.saturating_sub(last) >= self.config.inter_message_delay_ms)
     }
     pub fn pop_ready(&mut self) -> Option<Vec<u8>> { self.ready.pop_front() }
 
@@ -57,7 +56,7 @@ impl SerialServerStream {
             if self.config.mode == TransportMode::Rtu
                 && !self.frame.is_empty()
                 && tick_ms.saturating_sub(previous) > self.config.max_inter_character_delay_ms {
-                if let Some(complete) = self.finish_rtu_frame() { self.ready.push_back(complete); }
+                if let Some(complete) = self.finish_rtu_frame() { self.ready.push_back(complete); self.last_receive_ms = Some(tick_ms); }
             }
         }
         match self.config.mode {
@@ -73,6 +72,7 @@ impl SerialServerStream {
                 if byte == b'\\n' {
                     let completed = std::mem::take(&mut self.frame);
                     self.last_byte_ms = None;
+                    self.last_receive_ms = Some(tick_ms);
                     return Ok(Some(completed));
                 }
             }
@@ -98,7 +98,7 @@ impl SerialServerStream {
         if let Some(previous) = self.last_byte_ms {
             if tick_ms < previous { return Err(SerialStreamError::ClockWentBackwards { previous, current: tick_ms }); }
             if !self.frame.is_empty() && tick_ms.saturating_sub(previous) > self.config.max_inter_character_delay_ms {
-                if let Some(complete) = self.finish_rtu_frame() { self.ready.push_back(complete); }
+                if let Some(complete) = self.finish_rtu_frame() { self.ready.push_back(complete); self.last_receive_ms = Some(tick_ms); }
                 return Ok(self.ready.pop_front());
             }
         }
