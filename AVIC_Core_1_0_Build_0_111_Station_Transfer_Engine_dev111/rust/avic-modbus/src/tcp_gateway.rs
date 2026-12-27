@@ -134,8 +134,13 @@ impl TcpGatewayRuntime {
         if let Some(health) = self.device_health.get_mut(&unit_id) {
             health.requests = health.requests.saturating_add(1);
         }
-        self.session.queue_read_at(ReadRequest::new(unit_id, function_code, start_address, quantity), now_ms)
-            .map_err(TcpGatewayError::from)
+        match self.session.queue_read_at(ReadRequest::new(unit_id, function_code, start_address, quantity), now_ms) {
+            Ok(request) => Ok(request),
+            Err(error) => {
+                if matches!(error, TcpClientSessionError::NotConnected) { self.record_timeout(unit_id); }
+                Err(TcpGatewayError::from(error))
+            }
+        }
     }
 
     pub fn queue_write(
@@ -155,8 +160,13 @@ impl TcpGatewayRuntime {
         if let Some(health) = self.device_health.get_mut(&unit_id) {
             health.requests = health.requests.saturating_add(1);
         }
-        self.session.queue_write_at(WriteRequest::new(unit_id, function_code, start_address, quantity, data), now_ms)
-            .map_err(TcpGatewayError::from)
+        match self.session.queue_write_at(WriteRequest::new(unit_id, function_code, start_address, quantity, data), now_ms) {
+            Ok(request) => Ok(request),
+            Err(error) => {
+                if matches!(error, TcpClientSessionError::NotConnected) { self.record_timeout(unit_id); }
+                Err(TcpGatewayError::from(error))
+            }
+        }
     }
 
     /// Returns (transaction ID, Unit ID, decoded response) so the Station can
