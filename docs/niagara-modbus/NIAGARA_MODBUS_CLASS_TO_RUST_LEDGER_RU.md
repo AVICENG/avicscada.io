@@ -196,3 +196,15 @@
 - `server_dispatch.rs`: добавлен FC23 (Write Multiple Registers / Read Holding Registers). Парсер проверяет длину PDU, ненулевые read/write quantities и соответствие byte-count количеству записываемых регистров. Запись проходит через `StationModbusBridge::admit_server_write(FC16,...)`, чтение выполняется из holding-register image, ответ возвращает только считанные регистры с byte-count.
 - Уточнение: FC20/FC21 обработаны на уровне server dispatcher и `ServerDeviceMemory`; FC21 обновляет File Record store и возвращает echo request data. Для полного Niagara parity ещё требуется сверить точные ограничения/ошибки malformed multi-subrequest и persistence lifecycle на bytecode.
 - Проверки по-прежнему отложены до окончания крупного Java→Rust переноса, как потребовано. Новые участки пока не объявляются проверенными.
+
+
+## Перенос TCP server framing (2026-12-27)
+
+Добавлен `avic-modbus::tcp_server_runtime`:
+- инкрементальный MBAP decoder на каждое TCP-соединение;
+- корректная обработка частично пришедших заголовков/тел и нескольких ADU в одном TCP read;
+- проверка Protocol ID и диапазона MBAP Length до выделения PDU;
+- ограничение входного буфера и сброс повреждённого потока;
+- восстановление ответа с исходными Transaction ID и Unit ID через общий `ServerDispatchResult`.
+
+Это перенос framing/session boundary, а не готовый listener/socket loop: accept/read/write/reconnect и привязка сессии к `TcpServerConnections` ещё требуют интеграции с Station host. Сборки и тесты отложены до окончания крупного переноса по запросу.
