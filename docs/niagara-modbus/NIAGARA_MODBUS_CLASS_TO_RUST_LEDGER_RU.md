@@ -208,3 +208,16 @@
 - восстановление ответа с исходными Transaction ID и Unit ID через общий `ServerDispatchResult`.
 
 Добавлен `dispatch_tcp_server_chunk`: полные ADU из конкретной TCP-сессии передаются в единый `dispatch_server_request`, а записи проходят через `StationCommandAdmission`; ответы кодируются с исходными Transaction ID и Unit ID. Это связывает framing с диспетчером, но не заменяет системный listener/socket loop: accept/read/write/reconnect и привязка сессии к `TcpServerConnections` ещё требуют интеграции с Station host. Сборки и тесты отложены до окончания крупного переноса по запросу.
+
+
+## Перенос Serial Server RTU/ASCII (2026-12-27)
+
+Добавлен `serial_server_runtime`:
+- принимает одну полную RTU или ASCII рамку;
+- проверяет CRC16 RTU или ASCII LRC до обработки;
+- передаёт payload в единый `dispatch_server_request`, не создавая отдельную серверную логику;
+- все записи проходят через тот же Station command admission;
+- формирует RTU CRC или ASCII LRC/hex ответ, сохраняя Unit ID;
+- TCP mode отклоняется этим адаптером, поскольку для него отдельный MBAP decoder.
+
+Это framing/dispatch adapter, не физический serial-port driver: открытие COM, управление baud/parity/stop bits, очередь передачи, тайминги half-duplex и восстановление порта остаются интеграцией Station host. Сборка и тесты пока не запускались.
