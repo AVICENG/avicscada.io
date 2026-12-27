@@ -4508,12 +4508,7 @@ mod tests {
                 .bacnet_cov_subscriptions
                 .get(&retry.candidate.subscription_key)
                 .and_then(|subscription| subscription.expires_at_monotonic_ms)
-                .map(|deadline| {
-                    deadline
-                        .saturating_sub(61_025)
-                        .saturating_add(999)
-                        / 1_000
-                })
+                .map(|deadline| deadline.saturating_sub(61_025).saturating_add(999) / 1_000)
                 .unwrap_or(0) as u32;
             assert_eq!(
                 retry.candidate.time_remaining_seconds,
