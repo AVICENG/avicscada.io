@@ -3308,11 +3308,8 @@ impl BacnetServerRuntimeDispatcher {
     /// Ambiguous context-BOOLEAN PropertyStates, unsupported CHOICEs, lossy
     /// recipient forms and malformed references remain fail-closed.
     ///
-    /// Schedule already has a typed Station descriptor and transactional
-    /// persistence path; it remains fail-closed until this APDU adapter can
-    /// decode the complete Schedule program (Effective_Period, Weekly_Schedule,
-    /// Exception_Schedule, Schedule_Default, List_Of_Object_Property_References
-    /// and Priority_For_Writing) without lossy coercion. TrendLog likewise
+    /// Schedule Creator inputs are decoded into the typed, lossless wire
+    /// program and committed through the same Station transaction. TrendLog
     /// remains fail-closed until its complete Creator inputs are mapped to a
     /// trusted Station History binding. Never widen the object-type gate
     /// without that mapping.
@@ -3411,6 +3408,12 @@ impl BacnetServerRuntimeDispatcher {
                 let mut notify_type = None;
                 let mut event_enable_mask = None;
                 for (index, value) in decoded.iter().enumerate() {
+                    // Schedule's full property set is decoded as one typed
+                    // descriptor below; do not pass its properties through
+                    // the Calendar/EventEnrollment scalar adapter.
+                    if request.object_type == 17 {
+                        continue;
+                    }
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     if value.array_index.is_some() || value.priority.is_some() {
                         return Err(BacnetObjectCreateFailure {
