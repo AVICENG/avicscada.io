@@ -287,6 +287,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
             route->egress_network = egress_network;
             route->next_hop = *next_hop;
             route->enabled = 1u;
+            route->learned = 0u;
             route->last_update_ms = layer->now_ms;
             route->router_status = AVIC_BACNET_ROUTER_AVAILABLE;
             route->busy_until_ms = 0u;
@@ -303,6 +304,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
     route->egress_network = egress_network;
     route->next_hop = *next_hop;
     route->enabled = 1u;
+    route->learned = 0u;
     route->last_update_ms = layer->now_ms;
     route->router_status = AVIC_BACNET_ROUTER_AVAILABLE;
     route->busy_until_ms = 0u;
@@ -369,6 +371,8 @@ static avic_bacnet_network_route *find_station_send_route(
         find_route_any(layer, destination_network);
     if (route == NULL || route->enabled == 0u ||
         route->router_status == AVIC_BACNET_ROUTER_UNAVAILABLE ||
+        (route->learned != 0u &&
+            route->router_status == AVIC_BACNET_ROUTER_BUSY) ||
         find_port(layer, route->egress_network) == NULL)
         return NULL;
     return route;
@@ -693,6 +697,12 @@ static void update_router_address(
             layer, destination_network, router_network, router_address);
     layer->pending_count = pending_count;
     if (status != AVIC_BACNET_NETWORK_OK) return;
+    for (size_t i = 0u; i < layer->route_count; ++i) {
+        if (layer->routes[i].destination_network == destination_network) {
+            layer->routes[i].learned = 1u;
+            break;
+        }
+    }
     set_router_status(layer, destination_network,
         AVIC_BACNET_ROUTER_NOT_CONNECTED);
 }
@@ -753,6 +763,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
             if (add_status != AVIC_BACNET_NETWORK_OK)
                 return add_status;
             route = find_route_any(&candidate, dnet);
+            if (route != NULL) route->learned = 1u;
         } else if (!router_address_matches(route, router_network, source)) {
             /* Do not let an unrelated router replace an established next hop. */
             continue;
@@ -906,6 +917,16 @@ static avic_bacnet_network_result learn_router_table(
             if (status != AVIC_BACNET_NETWORK_OK &&
                 status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                 return status;
+            if (status == AVIC_BACNET_NETWORK_OK) {
+                for (size_t route_index = 0u;
+                     route_index < candidate.route_count; ++route_index) {
+                    if (candidate.routes[route_index].destination_network ==
+                        network_number) {
+                        candidate.routes[route_index].learned = 1u;
+                        break;
+                    }
+                }
+            }
             for (size_t route_index = 0u;
                  route_index < candidate.route_count; ++route_index) {
                 avic_bacnet_network_route *route =
@@ -1514,6 +1535,16 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     if (route_status != AVIC_BACNET_NETWORK_OK &&
                         route_status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                         return route_status;
+                    if (route_status == AVIC_BACNET_NETWORK_OK) {
+                        for (size_t route_index = 0u;
+                             route_index < candidate.route_count; ++route_index) {
+                            if (candidate.routes[route_index].destination_network ==
+                                advertised_network) {
+                                candidate.routes[route_index].learned = 1u;
+                                break;
+                            }
+                        }
+                    }
                 }
                 memcpy(layer->routes, candidate.routes, sizeof(layer->routes));
                 layer->route_count = candidate.route_count;
