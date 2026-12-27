@@ -23,8 +23,8 @@ pub enum TcpClientSessionError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PendingRequest {
-    Read(ReadRequest),
-    Write(WriteRequest),
+    Read { request: ReadRequest, sent_at_ms: u64 },
+    Write { request: WriteRequest, sent_at_ms: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +93,12 @@ impl TcpClientSessionManager {
     }
 
     pub fn queue_read(&mut self, request: ReadRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        self.queue_read_at(request, 0)
+    }
+
+    pub fn queue_read_at(
+        &mut self, request: ReadRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
         if self.runtime.phase != TransportPhase::Connected {
             return Err(TcpClientSessionError::NotConnected);
         }
@@ -102,11 +108,17 @@ impl TcpClientSessionManager {
             self.fail_connection();
             return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
         }
-        self.pending.insert(transaction_id, PendingRequest::Read(request));
+        self.pending.insert(transaction_id, PendingRequest::Read { request, sent_at_ms: now_ms });
         Ok((transaction_id, frame))
     }
 
     pub fn queue_write(&mut self, request: WriteRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        self.queue_write_at(request, 0)
+    }
+
+    pub fn queue_write_at(
+        &mut self, request: WriteRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
         if self.runtime.phase != TransportPhase::Connected {
             return Err(TcpClientSessionError::NotConnected);
         }
@@ -116,7 +128,7 @@ impl TcpClientSessionManager {
             self.fail_connection();
             return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
         }
-        self.pending.insert(transaction_id, PendingRequest::Write(request));
+        self.pending.insert(transaction_id, PendingRequest::Write { request, sent_at_ms: now_ms });
         Ok((transaction_id, frame))
     }
 
@@ -169,12 +181,12 @@ impl TcpClientSessionManager {
                 )));
             };
             let unit_id = match &request {
-                PendingRequest::Read(request) => request.unit_id,
-                PendingRequest::Write(request) => request.unit_id,
+                PendingRequest::Read { request, .. } => request.unit_id,
+                PendingRequest::Write { request, .. } => request.unit_id,
             };
             let response = match request {
-                PendingRequest::Read(request) => self.runtime.decode_read_response(expected_id, &request, &frame),
-                PendingRequest::Write(request) => self.runtime.decode_write_response(expected_id, &request, &frame),
+                PendingRequest::Read { request, .. } => self.runtime.decode_read_response(expected_id, &request, &frame),
+                PendingRequest::Write { request, .. } => self.runtime.decode_write_response(expected_id, &request, &frame),
             };
             match response {
                 Ok(response) => {
@@ -188,6 +200,23 @@ impl TcpClientSessionManager {
             }
         }
         Ok(decoded)
+    }
+
+    /// Expire requests whose Niagara sendSync/getResponse timeout elapsed.
+    /// A request timeout does not tear down a healthy TCP socket.
+    pub fn expire_timeouts(&mut self, now_ms: u64, timeout_ms: u64) -> Vec<(u16, u8)> {
+        let expired: Vec<(u16, u8)> = self.pending.iter().filter_map(|(transaction_id, pending)| {
+            let (unit_id, sent_at_ms) = match pending {
+                PendingRequest::Read { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+                PendingRequest::Write { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+            };
+            (now_ms.saturating_sub(sent_at_ms) >= timeout_ms).then_some((*transaction_id, unit_id))
+        }).collect();
+        for (transaction_id, _) in &expired {
+            self.pending.remove(transaction_id);
+            self.runtime.cancel_transaction(*transaction_id);
+        }
+        expired
     }
 
     pub fn pending_transactions(&self) -> usize { self.pending.len() }
