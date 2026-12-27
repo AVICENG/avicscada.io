@@ -102,6 +102,17 @@ pub fn dispatch_for_port(
     }))
 }
 
+/// Signed Station mapping from one BACnet Point to its physical Network Port.
+/// This is part of the canonical engineering contract, not a Worker wire binding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetPointPortBinding {
+    pub point_id: String,
+    pub device_instance: u32,
+    pub port_id: String,
+    pub network_number: u16,
+}
+
 /// One Supervisor launch plan for a Niagara-style BACnet Network.
 ///
 /// All enabled ports are dispatched together to exactly one C worker process.
