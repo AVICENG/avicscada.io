@@ -21,6 +21,7 @@ pub mod transport_runtime;
 pub mod station_bridge;
 pub mod server_dispatch;
 pub mod tcp_server_runtime;
+pub mod serial_server_runtime;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -61,3 +62,5 @@ pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointVal
 pub use server_dispatch::{dispatch_server_request, ServerDispatchError, ServerDispatchResult};
 
 pub use tcp_server_runtime::{dispatch_tcp_server_chunk, encode_tcp_server_response, TcpServerFrameDecoder, TcpServerFrameError, TcpServerRequest, MBAP_HEADER_BYTES, MAX_MBAP_LENGTH, MIN_MBAP_LENGTH};
+
+pub use serial_server_runtime::{dispatch_serial_server_frame, SerialServerError, SerialServerResponse};
