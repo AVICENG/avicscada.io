@@ -1999,24 +1999,22 @@ fn schedule_period_from_node(
 ) -> Option<avic_engineering_core::bacnet_server_schedule::ScheduleExceptionDate> {
     use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
     use avic_engineering_core::bacnet_server_schedule::ScheduleExceptionDate;
-    let BacnetCreatorNode::Constructed { tag_number, children } = node else {
-        return None;
-    };
-    match *tag_number {
-        0 if children.len() == 1 => Some(ScheduleExceptionDate::CalendarEntry {
-            entry: schedule_calendar_entry_from_node(&children[0])?,
-        }),
-        1 if children.len() == 1 => {
-            let BacnetCreatorNode::Value(Value::ObjectIdentifier {
-                object_type: 6,
-                instance,
-            }) = &children[0]
-            else {
+    match node {
+        BacnetCreatorNode::Value(Value::ContextPrimitive {
+            tag_number: 1,
+            bytes,
+        }) if bytes.len() == 4 => {
+            let packed = u32::from_be_bytes(bytes.as_slice().try_into().ok()?);
+            if (packed >> 22) as u16 != 6 {
                 return None;
-            };
-            Some(ScheduleExceptionDate::CalendarReference { instance: *instance })
+            }
+            Some(ScheduleExceptionDate::CalendarReference {
+                instance: packed & 0x003f_ffff,
+            })
         }
-        _ => None,
+        _ => Some(ScheduleExceptionDate::CalendarEntry {
+            entry: decode_calendar_entry(node)?,
+        }),
     }
 }
 
@@ -2248,34 +2246,30 @@ fn decode_niagara_schedule_creator(
             let mut daily = None;
             let mut priority = None;
             for child in children {
-                let BacnetCreatorNode::Constructed { tag_number, .. } = &child else {
-                    return Err(invalid(0));
-                };
-                match *tag_number {
-                    0 => {
-                        if period.replace(schedule_period_from_node(&child).ok_or_else(|| invalid(0))?).is_some() {
+                match &child {
+                    BacnetCreatorNode::Constructed { tag_number: 0, .. } => {
+                        if period
+                            .replace(schedule_period_from_node(&child).ok_or_else(|| invalid(0))?)
+                            .is_some()
+                        {
                             return Err(invalid(0));
                         }
                     }
-                    1 => {
-                        if daily.replace(schedule_daily_from_node(&child, value_type).ok_or_else(|| invalid(0))?).is_some() {
+                    BacnetCreatorNode::Constructed { tag_number: 1, .. } => {
+                        if daily
+                            .replace(
+                                schedule_daily_from_node(&child, value_type)
+                                    .ok_or_else(|| invalid(0))?,
+                            )
+                            .is_some()
+                        {
                             return Err(invalid(0));
                         }
                     }
-                    2 => {
-                        let BacnetCreatorNode::Constructed { children, .. } = &child else {
-                            return Err(invalid(0));
-                        };
-                        if children.len() != 1 {
-                            return Err(invalid(0));
-                        }
-                        let BacnetCreatorNode::Value(Value::ContextPrimitive {
-                            tag_number: 2,
-                            bytes,
-                        }) = &child
-                        else {
-                            return Err(invalid(0));
-                        };
+                    BacnetCreatorNode::Value(Value::ContextPrimitive {
+                        tag_number: 2,
+                        bytes,
+                    }) => {
                         if bytes.is_empty() || bytes.len() > 4 {
                             return Err(invalid(0));
                         }
