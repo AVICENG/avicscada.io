@@ -189,3 +189,10 @@
 **Статус переноса:** это существенный функциональный перенос, но не закрытие всего Niagara Modbus. Новый мост пока требует подключения к реальному Station command gate и transport accept loops. Не объявлять end-to-end готовность до стендового прохождения TCP + RTU/ASCII, client polling, Station write admission и server File Record.
 
 **Проверки отложены по указанию:** сборка, тесты, fmt и clippy не запускались до завершения крупного переноса. После переноса обязательны полная проверка crate и end-to-end acceptance.
+
+
+### Дополнение: server dispatcher FC23 (2026-12-27)
+
+- `server_dispatch.rs`: добавлен FC23 (Write Multiple Registers / Read Holding Registers). Парсер проверяет длину PDU, ненулевые read/write quantities и соответствие byte-count количеству записываемых регистров. Запись проходит через `StationModbusBridge::admit_server_write(FC16,...)`, чтение выполняется из holding-register image, ответ возвращает только считанные регистры с byte-count.
+- Уточнение: FC20/FC21 обработаны на уровне server dispatcher и `ServerDeviceMemory`; FC21 обновляет File Record store и возвращает echo request data. Для полного Niagara parity ещё требуется сверить точные ограничения/ошибки malformed multi-subrequest и persistence lifecycle на bytecode.
+- Проверки по-прежнему отложены до окончания крупного Java→Rust переноса, как потребовано. Новые участки пока не объявляются проверенными.
