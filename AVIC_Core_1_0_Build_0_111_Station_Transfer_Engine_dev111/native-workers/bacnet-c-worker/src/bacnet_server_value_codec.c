@@ -299,7 +299,7 @@ static int json_weekly_schedule_wire_encode(
             json_array_size(entries) > BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE)
             return -1;
         if (used >= capacity) return -1;
-        length = encode_opening_tag(buffer + used, (uint8_t)day_index);
+        length = encode_opening_tag(buffer + used, 0u);
         if (length <= 0 || (size_t)length > capacity - used) return -1;
         used += (size_t)length;
         for (entry_index = 0; entry_index < json_array_size(entries); ++entry_index) {
@@ -308,7 +308,7 @@ static int json_weekly_schedule_wire_encode(
             if (length <= 0 || (size_t)length > capacity - used) return -1;
             used += (size_t)length;
         }
-        length = encode_closing_tag(buffer + used, (uint8_t)day_index);
+        length = encode_closing_tag(buffer + used, 0u);
         if (length <= 0 || (size_t)length > capacity - used) return -1;
         used += (size_t)length;
     }
