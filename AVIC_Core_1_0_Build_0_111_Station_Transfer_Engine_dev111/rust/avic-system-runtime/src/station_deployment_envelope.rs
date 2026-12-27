@@ -972,6 +972,8 @@ pub(crate) mod signature_tests {
         let second_driver = artifact.payload.station.networks[0].drivers[0].clone();
         let mut second_driver = second_driver;
         second_driver.id = "bacnet-2".into();
+        second_driver.devices.clear();
+        second_driver.bacnet_ports.clear();
         artifact.payload.station.networks[0]
             .drivers
             .push(second_driver);
