@@ -77,6 +77,9 @@ pub struct BacnetScheduleExportDescriptor {
     /// Optional BACnet Schedule program; absent for descriptor-only imports.
     #[serde(default)]
     pub program: Option<crate::bacnet_server_schedule::BacnetScheduleProgram>,
+    /// Lossless Niagara BACnet TimeValue schedule; preserves seconds and hundredths.
+    #[serde(default)]
+    pub wire_program: Option<crate::bacnet_server_schedule::BacnetScheduleWireProgram>,
 }
 
 impl BacnetScheduleExportDescriptor {
@@ -128,6 +131,24 @@ impl BacnetScheduleExportDescriptor {
                 BacnetScheduleDataType::Null => {
                     return Err(BacnetResourceError::InvalidScheduleDataType)
                 }
+            };
+            if program.value_type != expected {
+                return Err(BacnetResourceError::InvalidScheduleDataType);
+            }
+        }
+        if self.program.is_some() && self.wire_program.is_some() {
+            return Err(BacnetResourceError::InvalidScheduleProgram);
+        }
+        if let Some(program) = &self.wire_program {
+            program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+            let expected = match self.data_type {
+                BacnetScheduleDataType::Boolean => crate::bacnet_server_schedule::ScheduleValueType::Boolean,
+                BacnetScheduleDataType::Unsigned => crate::bacnet_server_schedule::ScheduleValueType::Unsigned,
+                BacnetScheduleDataType::Signed => crate::bacnet_server_schedule::ScheduleValueType::Signed,
+                BacnetScheduleDataType::Real => crate::bacnet_server_schedule::ScheduleValueType::Real,
+                BacnetScheduleDataType::Enumerated => crate::bacnet_server_schedule::ScheduleValueType::Enumerated,
+                BacnetScheduleDataType::String => crate::bacnet_server_schedule::ScheduleValueType::String,
+                BacnetScheduleDataType::Null => return Err(BacnetResourceError::InvalidScheduleDataType),
             };
             if program.value_type != expected {
                 return Err(BacnetResourceError::InvalidScheduleDataType);
@@ -445,6 +466,7 @@ mod tests {
             folder_id: None,
             property_revision: 1,
             program: None,
+            wire_program: None,
         }
     }
 
