@@ -27,6 +27,7 @@ pub enum PollGroupAction {
     ReadStatus { function_code: u8, start_address: u32, quantity: u16 },
     DeliverDevicePollToProxies,
     ReadUnsubscribedProxy { proxy_id: u64 },
+    ReadAllUnsubscribedProxies,
     PollPointProxy { proxy_id: u64 },
     LogDeviceTimeout,
 }
@@ -51,7 +52,7 @@ pub fn plan_poll_group(item: &PollGroupItem) -> Result<Vec<PollGroupAction>, Pol
             Ok(vec![PollGroupAction::PollPointProxy { proxy_id: *proxy_id }]),
         PollGroupItem::Device(work) if !work.enabled => Ok(vec![PollGroupAction::Noop]),
         PollGroupItem::Device(work) if !work.device_attached =>
-            Ok(vec![PollGroupAction::ReadUnsubscribedProxy { proxy_id: 0 }]),
+            Ok(vec![PollGroupAction::ReadAllUnsubscribedProxies]),
         PollGroupItem::Device(work) => {
             if work.consecutive_points == 0 { return Err(PollGroupError::InvalidQuantity); }
             let action = match work.register_kind {
