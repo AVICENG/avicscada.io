@@ -219,9 +219,11 @@ fn validate_signed_bacnet_topology(
                     && record.protocol == DriverProtocol::BacnetIp
             });
             if !catalog_is_bacnet || !has_verified_manifest {
-                return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    driver.id.clone(),
-                ));
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        driver.id.clone(),
+                    ),
+                );
             }
         }
     }
