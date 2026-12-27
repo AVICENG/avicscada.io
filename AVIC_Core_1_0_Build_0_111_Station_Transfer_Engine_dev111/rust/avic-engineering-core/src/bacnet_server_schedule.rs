@@ -24,6 +24,15 @@ pub const NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES: [u32; 10] =
 pub const NIAGARA_SCHEDULE_CREATOR_SUPPORTED_PROPERTIES: [u32; 15] =
     [75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174];
 
+/// BBacnetScheduleDescriptor.REQUIRED_PROPS from bacnet-rt.jar.
+/// These are descriptor completeness requirements, not CreateObject's
+/// getSupportedInitialValue() list.
+pub const NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES: [u32; 11] =
+    [75, 77, 79, 85, 32, 174, 54, 88, 111, 103, 81];
+
+/// BBacnetScheduleDescriptor.OPTIONAL_PROPS from bacnet-rt.jar.
+pub const NIAGARA_SCHEDULE_DESCRIPTOR_OPTIONAL_PROPERTIES: [u32; 3] = [28, 123, 38];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleValueType {
@@ -1321,6 +1330,26 @@ mod tests {
         for property in NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES {
             assert!(NIAGARA_SCHEDULE_CREATOR_SUPPORTED_PROPERTIES.contains(&property));
         }
+    }
+
+    #[test]
+    fn niagara_schedule_descriptor_required_and_optional_properties_are_distinct() {
+        assert_eq!(
+            NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES,
+            [75, 77, 79, 85, 32, 174, 54, 88, 111, 103, 81]
+        );
+        assert_eq!(
+            NIAGARA_SCHEDULE_DESCRIPTOR_OPTIONAL_PROPERTIES,
+            [28, 123, 38]
+        );
+        assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES
+            .contains(&123));
+        assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES
+            .contains(&38));
+        assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES
+            .contains(&123));
+        assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES
+            .contains(&38));
     }
 
     #[test]
