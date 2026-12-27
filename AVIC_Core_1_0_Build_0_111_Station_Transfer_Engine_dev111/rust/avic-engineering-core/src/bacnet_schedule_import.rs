@@ -725,11 +725,14 @@ impl BacnetScheduleDetailsAccumulator {
             .get("typed_value")
             .ok_or(CalendarEntryError::MissingValue)?;
         let decoded_weekly;
-        let weekly_value = if let Some(raw_hex) = weekly_value.get("wire_hex").and_then(Value::as_str) {
+        let weekly_value = if let Some(raw_hex) =
+            weekly_value.get("wire_hex").and_then(Value::as_str)
+        {
             decoded_weekly = wire::decode_weekly(
                 raw_hex,
                 self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
-            ).map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+            )
+            .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
             &decoded_weekly
         } else {
             weekly_value
@@ -784,19 +787,26 @@ impl BacnetScheduleDetailsAccumulator {
         }
         let mut page_events = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
-            if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
+            if row.get("array_index").and_then(Value::as_u64)
+                != Some((offset + index + 1) as u64)
+            {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
             }
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(CalendarEntryError::MissingValue);
             }
-            let typed_event = row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?;
+            let typed_event = row
+                .get("typed_value")
+                .ok_or(CalendarEntryError::MissingValue)?;
             let decoded_event;
-            let typed_event = if let Some(raw_hex) = typed_event.get("wire_hex").and_then(Value::as_str) {
+            let typed_event = if let Some(raw_hex) =
+                typed_event.get("wire_hex").and_then(Value::as_str)
+            {
                 decoded_event = wire::decode_special_event(
                     raw_hex,
                     self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
-                ).map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                )
+                .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
                 &decoded_event
             } else {
                 typed_event
@@ -812,7 +822,9 @@ impl BacnetScheduleDetailsAccumulator {
             Some(value) if value.is_null() => None,
             Some(value) => {
                 let decoded;
-                let value = if let Some(raw_hex) = value.get("wire_hex").and_then(Value::as_str) {
+                let value = if let Some(raw_hex) =
+                    value.get("wire_hex").and_then(Value::as_str)
+                {
                     decoded = wire::decode_effective_period(raw_hex)
                         .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
                     &decoded
