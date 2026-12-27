@@ -52,6 +52,24 @@ impl From<ServerMemoryError> for BridgeError {
     fn from(value: ServerMemoryError) -> Self { Self::ServerMemory(value) }
 }
 
+impl BridgeError {
+    /// Modbus exception mapping for Station-owned command admission.
+    /// Invalid payloads are rejected as Illegal Data Value, unresolved point
+    /// mappings as Illegal Data Address, and failed Station execution as
+    /// Server Device Failure (never acknowledged as a successful write).
+    pub const fn modbus_exception_code(&self) -> u8 {
+        match self {
+            Self::InvalidWriteFunction(_) => 1,
+            Self::NoWritableStationBinding { .. } | Self::AmbiguousStationBinding { .. }
+            | Self::UnknownPoint(_) | Self::UnknownServerDevice(_) => 2,
+            Self::InvalidWritePayload => 3,
+            Self::StationAdmission(_) | Self::ProxyReadFailed(_) | Self::ProxyNotRunning => 4,
+            Self::DuplicateStationPoint(_) | Self::DuplicateProxy(_) | Self::UnknownProxy(_)
+            | Self::ServerPoint(_) | Self::ServerMemory(_) => 4,
+        }
+    }
+}
+
 /// The only path for a Modbus server write to reach a physical Station output.
 /// Implementations must perform LEASE -> ARB -> VALID admission and audit the
 /// accepted/rejected command before dispatching it to the owning driver.
