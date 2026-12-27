@@ -137,10 +137,7 @@ impl FlexAddress {
 
         if self.format == AddressFormat::Modbus {
             let supported = (parsed < 20_000 && parsed != 0 && parsed != 10_000)
-                || (parsed >= 30_000
-                    && parsed < 50_000
-                    && parsed != 30_000
-                    && parsed != 40_000);
+                || (parsed >= 30_000 && parsed < 50_000 && parsed != 30_000 && parsed != 40_000);
             if !supported {
                 return Err(AddressError::UnsupportedModbusRange(parsed));
             }
