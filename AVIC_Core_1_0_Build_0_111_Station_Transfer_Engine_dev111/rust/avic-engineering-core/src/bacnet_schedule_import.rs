@@ -1560,6 +1560,56 @@ mod tests {
     }
 
     #[test]
+    fn niagara_make_day_sorts_transitions_and_keeps_first_equal_time_value() {
+        let weekly = json!({
+            "value_type": "weekly_schedule",
+            "value": [[
+                {
+                    "time": {"hour": 8, "minute": 0, "second": 0, "hundredths": 0},
+                    "value": {"value_type": "boolean", "value": false}
+                },
+                {
+                    "time": {"hour": 7, "minute": 0, "second": 0, "hundredths": 0},
+                    "value": {"value_type": "boolean", "value": true}
+                },
+                {
+                    "time": {"hour": 8, "minute": 0, "second": 0, "hundredths": 0},
+                    "value": {"value_type": "boolean", "value": true}
+                }
+            ], [], [], [], [], [], []]
+        });
+        let parsed = BacnetWeeklySchedule::from_worker_typed_value(&weekly).unwrap();
+        assert_eq!(parsed.days[0].len(), 2);
+        assert_eq!(parsed.days[0][0].time.hour, 7);
+        assert_eq!(parsed.days[0][1].time.hour, 8);
+        assert_eq!(parsed.days[0][1].value, BacnetSchedulePrimitiveValue::Boolean(false));
+
+        let event = json!({
+            "value_type": "special_event",
+            "value": {
+                "period": {
+                    "kind": "date",
+                    "value": {"year": 126, "month": 12, "day": 25, "weekday": 5}
+                },
+                "time_values": [
+                    {
+                        "time": {"hour": 8, "minute": 0, "second": 0, "hundredths": 0},
+                        "value": {"value_type": "boolean", "value": false}
+                    },
+                    {
+                        "time": {"hour": 7, "minute": 0, "second": 0, "hundredths": 0},
+                        "value": {"value_type": "boolean", "value": true}
+                    }
+                ],
+                "priority": 5
+            }
+        });
+        let parsed_event = BacnetSpecialEvent::from_worker_typed_value(&event).unwrap();
+        assert_eq!(parsed_event.time_values[0].time.hour, 7);
+        assert_eq!(parsed_event.time_values[1].time.hour, 8);
+    }
+
+    #[test]
     fn decodes_niagara_string_schedule_values() {
         let typed = json!({"value_type":"character_string","value":"Occupied"});
         let value = BacnetSchedulePrimitiveValue::from_worker_value(&typed).unwrap();
