@@ -62,7 +62,7 @@ static int json_schedule_date(const json_t *value, BACNET_DATE *date)
 }
 
 static int json_schedule_primitive(
-    const json_t *value, BACNET_APPLICATION_DATA_VALUE *primitive)
+    const json_t *value, BACNET_PRIMITIVE_DATA_VALUE *primitive)
 {
     const char *kind;
     json_t *payload;
@@ -470,7 +470,7 @@ static int server_encode_read_value_inner(
                 payload, &app->type.Device_Object_Property_Reference)) return -1;
         app->tag = BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE;
     } else if (strcmp(kind, "schedule_value") == 0) {
-        BACNET_APPLICATION_DATA_VALUE primitive = { 0 };
+        BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
         if (!json_schedule_primitive(payload, &primitive)) return -1;
         app->tag = primitive.tag;
         switch (primitive.tag) {
