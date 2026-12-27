@@ -968,23 +968,28 @@ pub(crate) mod signature_tests {
 
     #[test]
     fn deployment_envelope_rejects_bacnet_driver_without_verified_manifest() {
-        let artifact = fixture_artifact();
-        let mut manifests = VerifiedStationManifestSet::new(StationDeploymentScope {
-            installation_id: "install-a".into(),
-            project_id: "project-a".into(),
-            station_id: "station-a".into(),
-            artifact_generation: 12,
-        })
-        .unwrap();
-        manifests.seal_deployment_identity().unwrap();
+        let mut artifact = fixture_artifact();
+        let second_driver = artifact.payload.station.networks[0].drivers[0].clone();
+        let mut second_driver = second_driver;
+        second_driver.id = "bacnet-2".into();
+        artifact.payload.station.networks[0]
+            .drivers
+            .push(second_driver);
 
+        let payload = serde_json::to_vec(&artifact.payload).unwrap();
+        let digest = hex_lower(&Sha256::digest(&payload));
+        artifact.payload_sha256 = digest.clone();
+        artifact.artifact_id = format!("sta-{digest}");
+
+        let manifests = fixture_manifest_set();
         assert!(matches!(
             StationDeploymentEnvelope::from_verified_manifest_set(
                 "install-a",
                 &artifact,
                 &manifests,
             ),
-            Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(_))
+            Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(driver))
+                if driver == "bacnet-2"
         ));
     }
 
