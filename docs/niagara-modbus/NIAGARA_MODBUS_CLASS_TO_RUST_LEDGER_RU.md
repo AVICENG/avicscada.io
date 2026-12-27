@@ -277,3 +277,16 @@
 | TCP client transaction/response path | `transport_runtime.rs`, `tcp_client_sessions.rs`, `protocol.rs` | `1ae37d55`, `87dfd24a` | Сформированы read/write request lifecycle и response correlation; дополнительно добавлены per-session decoder, partial/coalesced ADU handling и write echo validation в текущей ветке. |
 
 **Граница текущего переноса:** проверку сборки и тесты ещё не запускал — они остаются после крупного переноса. Физический TCP bind/accept/read/write и COM handle открывает Rust Station host adapter; Modbus crate владеет протокольной обработкой, Unit ID routing, сессиями и Station-gated dispatch.
+
+
+### Дополнение: TCP Gateway, Preset и Exception Status
+
+| Niagara Java classes | Rust target | Перенесённая семантика |
+|---|---|---|
+| `BModbusTcpGateway`, `BModbusTcpGatewayDevice` | `tcp_gateway.rs`, `tcp_client_sessions.rs` | Один общий TCP endpoint обслуживает несколько child Unit ID; ответы маршрутизируются обратно к правильному child device. Учтены endpoint-change reconnect, socket status, max-fails-until-device-down, ping success/failure и per-child request/timeout counters. |
+| `BModbusClientPresetCoils`, `BModbusClientPresetRegisters`, `BModbusClientNetwork` | `preset.rs`, `profiles.rs` | `useForceMultipleCoil` и `usePresetMultipleRegister` выбирают FC05/FC06 либо FC15/FC16; длинные массивы разбиваются на Modbus-лимиты, проверяется полный адресный диапазон. |
+| `ModbusReadExceptionStatusRequest/Response`, `BModbusClientExceptionStatus` | `exception_status.rs`, `comm_status.rs` | FC07 RTU/ASCII/TCP, 1 или 2 байта статуса, response-size, bits 0..15, last-success/last-failed timestamps, fault cause и Niagara initial OK_NOT_ACTIVE status. |
+| `BCommStatus`, `BCommStatusEnum` | `comm_status.rs` | Перенесены enum ordinals и отдельное соответствие errorCode для Modbus exception, CRC/LRC, timeout, down/fault/disabled. |
+| `ModbusTcpRxDriver` | `tcp_client_sessions.rs`, `transport_runtime.rs` | Pending transaction получает время отправки; timeout снимает только конкретную транзакцию, не закрывая исправный TCP socket. |
+
+Дополнительная сверка серверной таблицы функций показала, что Niagara `ModbusUnsolicitedReceive` обслуживает FC01–06, FC15–16 и FC20–21; FC23 сервером не обрабатывается. Rust server dispatcher приведён к этому поведению: FC23 возвращает Illegal Function, хотя клиентский FC23 codec остаётся отдельной возможностью протокольного слоя (`040f6bde`).
