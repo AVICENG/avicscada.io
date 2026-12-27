@@ -31,7 +31,10 @@ impl RegisterRangeEntry {
         if !self.enabled || self.size == 0 {
             return false;
         }
-        let end_inclusive = self.starting_address_offset.wrapping_add(self.size).wrapping_sub(1);
+        let end_inclusive = self
+            .starting_address_offset
+            .wrapping_add(self.size)
+            .wrapping_sub(1);
         address >= self.starting_address_offset && address <= end_inclusive
     }
 
