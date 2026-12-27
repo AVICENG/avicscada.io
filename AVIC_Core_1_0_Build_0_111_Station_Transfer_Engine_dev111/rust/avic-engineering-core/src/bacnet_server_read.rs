@@ -91,7 +91,9 @@ pub enum BacnetReadPropertyValue {
     },
     ScheduleValue(crate::bacnet_server_schedule::ScheduleValue),
     ScheduleTimeValue(crate::bacnet_server_schedule::ScheduleTimeValue),
+    ScheduleWireTimeValue(crate::bacnet_server_schedule::BacnetScheduleWireTimeValue),
     ScheduleException(crate::bacnet_server_schedule::ScheduleException),
+    ScheduleWireException(crate::bacnet_server_schedule::BacnetScheduleWireException),
     ScheduleDateRange(crate::bacnet_server_schedule::ScheduleDateRange),
     ScheduleObjectPropertyReference(crate::bacnet_server_schedule::ScheduleObjectPropertyReference),
 }
@@ -449,7 +451,7 @@ fn read_schedule_property(
         }
         PROP_PROPERTY_LIST => {
             let mut properties = Vec::new();
-            if descriptor.program.is_some() {
+            if descriptor.program.is_some() || descriptor.wire_program.is_some() {
                 // Niagara REQUIRED_PROPS + OPTIONAL_PROPS with the three
                 // mandatory identity properties omitted from Property_List.
                 // Schedule's operational fields are required by the
@@ -468,6 +470,65 @@ fn read_schedule_property(
             );
         }
         _ => {}
+    }
+    if let Some(program) = descriptor.wire_program.as_ref() {
+        return match request.property_id {
+            PROP_PRESENT_VALUE => Err(BacnetReadPropertyError::PropertyNotSupported),
+            PROP_STATUS_FLAGS => Ok(BacnetReadPropertyValue::BitString([false; 4])),
+            PROP_RELIABILITY => Ok(BacnetReadPropertyValue::Enumerated(0)),
+            PROP_OUT_OF_SERVICE => Ok(BacnetReadPropertyValue::Boolean(false)),
+            PROP_EFFECTIVE_PERIOD => Ok(BacnetReadPropertyValue::ScheduleDateRange(
+                program.effective_period.clone(),
+            )),
+            PROP_WEEKLY_SCHEDULE => {
+                let days: Vec<Vec<BacnetReadPropertyValue>> = program
+                    .weekly_schedule
+                    .days
+                    .iter()
+                    .map(|day| {
+                        day.entries
+                            .iter()
+                            .cloned()
+                            .map(BacnetReadPropertyValue::ScheduleWireTimeValue)
+                            .collect()
+                    })
+                    .collect();
+                match request.array_index {
+                    None => Ok(BacnetReadPropertyValue::WeeklySchedule(days)),
+                    Some(0) => Ok(BacnetReadPropertyValue::Unsigned(days.len() as u32)),
+                    Some(index) => days
+                        .get((index - 1) as usize)
+                        .cloned()
+                        .map(BacnetReadPropertyValue::Array)
+                        .ok_or(BacnetReadPropertyError::InvalidArrayIndex),
+                }
+            }
+            PROP_EXCEPTION_SCHEDULE => array_element(
+                program
+                    .exception_schedule
+                    .iter()
+                    .cloned()
+                    .map(BacnetReadPropertyValue::ScheduleWireException)
+                    .collect(),
+                request.array_index,
+            ),
+            PROP_SCHEDULE_DEFAULT => Ok(BacnetReadPropertyValue::ScheduleValue(
+                program.schedule_default.clone(),
+            )),
+            PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES => array_element(
+                program
+                    .list_of_object_property_references
+                    .iter()
+                    .copied()
+                    .map(BacnetReadPropertyValue::ScheduleObjectPropertyReference)
+                    .collect(),
+                request.array_index,
+            ),
+            PROP_PRIORITY_FOR_WRITING => Ok(BacnetReadPropertyValue::Unsigned(u32::from(
+                program.priority_for_writing,
+            ))),
+            _ => Err(BacnetReadPropertyError::UnknownProperty),
+        };
     }
     let Some(program) = descriptor.program.as_ref() else {
         return Err(BacnetReadPropertyError::UnknownProperty);
