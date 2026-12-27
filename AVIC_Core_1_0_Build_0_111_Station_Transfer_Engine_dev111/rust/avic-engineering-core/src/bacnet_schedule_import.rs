@@ -1234,6 +1234,32 @@ mod tests {
     }
 
     #[test]
+    fn schedule_details_accumulator_rejects_exception_count_above_wire_limit() {
+        let mut accumulator = BacnetScheduleDetailsAccumulator::new(
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 17,
+                object_instance: 22,
+            },
+            "learn-22".into(),
+            BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(),
+            None,
+        )
+        .unwrap();
+        let oversized = json!({
+            "device_instance":10,"object_instance":22,
+            "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
+            "exception_count":257,"exception_offset":0,"exception_next_offset":0,
+            "exception_complete":false,"exception_events":[]
+        });
+        assert_eq!(
+            accumulator.push_worker_page(&oversized),
+            Err(CalendarEntryError::TooManyEntries)
+        );
+    }
+
+    #[test]
     fn schedule_details_accumulator_requires_complete_ordered_exception_pages() {
         let mut accumulator = BacnetScheduleDetailsAccumulator::new(
             BacnetScheduleImportBinding {
