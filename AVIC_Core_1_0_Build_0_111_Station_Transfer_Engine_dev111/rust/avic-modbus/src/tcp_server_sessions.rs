@@ -30,6 +30,11 @@ pub struct TcpServerSessionConfig {
 impl Default for TcpServerSessionConfig {
     fn default() -> Self { Self { maximum_connections: 5, maximum_buffer_per_connection: 64 * 1024 } }
 }
+impl TcpServerSessionConfig {
+    pub fn from_network_config(config: &crate::profiles::TcpSlaveNetworkConfig) -> Self {
+        Self { maximum_connections: config.maximum_connections, maximum_buffer_per_connection: 64 * 1024 }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Session {
     peer: String,
