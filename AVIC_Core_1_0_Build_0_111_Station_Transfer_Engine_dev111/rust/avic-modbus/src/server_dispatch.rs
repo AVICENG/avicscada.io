@@ -158,14 +158,15 @@ fn dispatch_inner(
             let write_start = u16::from_be_bytes([request[6], request[7]]);
             let write_quantity = u16::from_be_bytes([request[8], request[9]]);
             let byte_count = usize::from(request[10]);
-            if read_quantity == 0 || write_quantity == 0 || request.len() != 11 + byte_count || byte_count != usize::from(write_quantity) * 2 { return Err(ServerDispatchError::MalformedRequest); }
+            if read_quantity == 0 || read_quantity > 125 || write_quantity == 0 || write_quantity > 121
+                || request.len() != 11 + byte_count || byte_count != usize::from(write_quantity) * 2 { return Err(ServerDispatchError::MalformedRequest); }
             bridge.admit_server_write(constants::PRESET_MULTIPLE_REGISTER, u32::from(write_start), write_quantity, &request[11..], admission)?;
             let data = memory.read_holding_registers(u32::from(read_start), read_quantity)?;
             Ok(ServerDispatchResult::Read { function_code: function, data })
         }
         constants::READ_FILE_RECORD => {
             let byte_count = usize::from(request[2]);
-            if byte_count == 0 || request.len() != 3 + byte_count || byte_count % 7 != 0 { return Err(ServerDispatchError::MalformedRequest); }
+            if byte_count == 0 || byte_count > 245 || request.len() != 3 + byte_count || byte_count % 7 != 0 { return Err(ServerDispatchError::MalformedRequest); }
             let mut cursor = 3usize;
             let mut response_data = Vec::new();
             while cursor < request.len() {
@@ -173,17 +174,19 @@ fn dispatch_inner(
                 let file = u16::from_be_bytes([request[cursor + 1], request[cursor + 2]]);
                 let start = u16::from_be_bytes([request[cursor + 3], request[cursor + 4]]);
                 let count = u16::from_be_bytes([request[cursor + 5], request[cursor + 6]]);
+                if count == 0 || count > 125 { return Err(ServerDispatchError::MalformedRequest); }
                 let bytes = memory.read_file_records(file, start, count)?;
                 let sub_len = u8::try_from(bytes.len() + 1).map_err(|_| ServerDispatchError::MalformedRequest)?;
                 response_data.push(sub_len); response_data.push(6); response_data.extend_from_slice(&bytes);
                 cursor += 7;
             }
-            if response_data.len() > u8::MAX as usize { return Err(ServerDispatchError::MalformedRequest); }
+            // Modbus File Record response byte-count is limited to 250 bytes.
+            if response_data.len() > 250 { return Err(ServerDispatchError::MalformedRequest); }
             Ok(ServerDispatchResult::Read { function_code: function, data: response_data })
         }
         constants::WRITE_FILE_RECORD => {
             let byte_count = usize::from(request[2]);
-            if byte_count == 0 || request.len() != 3 + byte_count || byte_count < 9 { return Err(ServerDispatchError::MalformedRequest); }
+            if byte_count < 9 || byte_count > 245 || request.len() != 3 + byte_count { return Err(ServerDispatchError::MalformedRequest); }
             let mut cursor = 3usize;
             let mut writes: Vec<(u16, u16, Vec<u8>)> = Vec::new();
             while cursor < request.len() {
@@ -191,6 +194,7 @@ fn dispatch_inner(
                 let file = u16::from_be_bytes([request[cursor + 1], request[cursor + 2]]);
                 let start = u16::from_be_bytes([request[cursor + 3], request[cursor + 4]]);
                 let count = u16::from_be_bytes([request[cursor + 5], request[cursor + 6]]);
+                if count == 0 || count > 122 { return Err(ServerDispatchError::MalformedRequest); }
                 let data_len = usize::from(count).checked_mul(2).ok_or(ServerDispatchError::MalformedRequest)?;
                 let data_start = cursor + 7;
                 let data_end = data_start.checked_add(data_len).ok_or(ServerDispatchError::MalformedRequest)?;
