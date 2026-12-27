@@ -216,10 +216,12 @@ fn bacnet_server_host_batch_can_settle(
     if results.is_empty() {
         return false;
     }
-    let allows_partial_prefix = matches!(service, BacnetServerRpcService::WritePropertyMultiple);
-    results.iter().enumerate().all(|(index, result)| {
-        result.is_ok() || (allows_partial_prefix && index + 1 == results.len())
-    })
+    // BACnet WritePropertyMultiple returns an Error PDU when any
+    // WriteAccessSpecification fails, even when earlier specifications were
+    // already applied. Returning ComplexACK with an embedded host error would
+    // falsely report the confirmed service as successful.
+    let _ = service;
+    results.iter().all(Result::is_ok)
 }
 
 struct HostBacnetServerWriteContinuation {
@@ -8655,12 +8657,14 @@ mod bacnet_server_host_batch_result_tests {
     }
 
     #[test]
-    fn wpm_successful_prefix_and_final_failure_are_settleable() {
+    fn wpm_successful_prefix_and_final_failure_never_qualify_for_ack() {
+        // BACnet WPM must report failure, not ComplexACK, if any write
+        // specification fails after a successful prefix.
         let results = vec![
             Ok(serde_json::json!({"readback": 21.5})),
             Err("owning_worker_write_failed".to_owned()),
         ];
-        assert!(bacnet_server_host_batch_can_settle(
+        assert!(!bacnet_server_host_batch_can_settle(
             &BacnetServerRpcService::WritePropertyMultiple,
             &results,
         ));
