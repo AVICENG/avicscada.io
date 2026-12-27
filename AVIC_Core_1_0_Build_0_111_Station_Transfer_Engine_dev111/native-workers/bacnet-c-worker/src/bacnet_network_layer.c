@@ -369,6 +369,7 @@ static avic_bacnet_network_route *find_station_send_route(
         find_route_any(layer, destination_network);
     if (route == NULL || route->enabled == 0u ||
         route->router_status == AVIC_BACNET_ROUTER_UNAVAILABLE ||
+        route->router_status == AVIC_BACNET_ROUTER_BUSY ||
         find_port(layer, route->egress_network) == NULL)
         return NULL;
     return route;
