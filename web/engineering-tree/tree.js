@@ -1159,7 +1159,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const title=document.createElement("h3");title.className="section-title";
   title.textContent="Niagara Point Manager · Station points";host.append(title);
   const note=document.createElement("p");note.className="notice";
-  note.textContent="18-полевая проекция Point Manager. Не реализованные в канонической Station-модели поля отмечены как Not modeled; Read Value берётся только из подтверждённого Runtime snapshot, а не из Learn-кэша.";
+  note.textContent="Niagara Point Manager: ProxyExt и ControlPoint metadata читаются из Station. Device Facets берутся из BACnet Facet discovery с Niagara facetControl; Read Value — только из Runtime snapshot. Write Value и Fault Cause пока не публикуются без подтверждённого Station command/fault record.";
   host.append(note);
   const visibility=new Map(BACNET_POINT_MANAGER_COLUMNS.map(column=>[column.id,column.visible]));
   const chooser=document.createElement("div");chooser.className="manager-selection-toolbar";
