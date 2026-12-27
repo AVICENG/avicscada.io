@@ -383,8 +383,11 @@ int avic_bacnet_cov_transport_test_push_event(uint64_t delivery_id)
 int avic_bacnet_cov_transport_test_retain_unconfirmed_completion(
     uint64_t delivery_id)
 {
+    /* Simulate a datalink-accepted send whose completion arrives after the
+     * event ring filled. The reserved pending slot is independent of ring
+     * occupancy; production send() still reserves capacity before transmission. */
     if (delivery_id == 0u ||
-        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
         return 0;
     }
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
