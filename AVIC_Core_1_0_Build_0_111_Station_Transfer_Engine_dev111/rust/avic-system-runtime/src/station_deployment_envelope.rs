@@ -155,7 +155,7 @@ fn validate_signed_bacnet_topology(
 
         // Reuse the canonical Station projection used by artifact packaging.
         // This keeps signed point→device→link identity single-sourced.
-        let expected = avic_engineering_core::station_model::project_bacnet_point_ports(
+        let mut expected = avic_engineering_core::station_model::project_bacnet_point_ports(
             station,
             &network.id,
             &driver.id,
