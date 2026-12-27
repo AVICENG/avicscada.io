@@ -44,7 +44,7 @@ pub use profiles::{
     AsyncSerialDeviceConfig, AsyncSerialNetworkConfig, DeviceDataMode, ModbusDataMode,
     SerialPortConfig, SerialSlaveDeviceConfig, SerialSlaveNetworkConfig, ServerDeviceConfig,
     TcpClientDeviceConfig,
-    TcpClientNetworkConfig, TcpGatewayConfig, TcpSlaveDeviceConfig, TcpSlaveNetworkConfig,
+    ModbusDataOrderConfig, TcpClientNetworkConfig, TcpGatewayConfig, TcpSlaveDeviceConfig, TcpSlaveNetworkConfig,
     TcpSocketStatus,
 };
 pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
