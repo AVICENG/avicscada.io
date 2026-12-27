@@ -12,6 +12,7 @@ pub enum TransportPhase { Stopped, Connecting, Connected, Backoff, Faulted }
 pub enum TransportError {
     Disabled,
     InvalidEndpoint,
+    UnitIdMismatch { expected: u8, actual: u8 },
     ConnectionLimit { maximum: u16 },
     UnknownConnection(u64),
     DuplicateConnection(u64),
