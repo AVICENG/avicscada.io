@@ -6,6 +6,7 @@ import {
   bacnetPointManagerColumnIds,
   bacnetPointManagerCanWrite,
   bacnetPointManagerWithPriorityArrayProbe,
+  bacnetPointManagerObjectIdentity,
   bacnetPointManagerRow,
 } from "../bacnet-point-manager-model.js";
 
@@ -181,6 +182,41 @@ test("Point Manager write affordance follows the fail-closed Priority_Array stat
   assert.equal(bacnetPointManagerCanWrite(null), false);
 });
 
+
+test("Priority_Array probe resolves identity from canonical nested BacnetProxyExt", () => {
+  const point = {
+    point_id: "ahu.output",
+    access: "read_write",
+    bacnet_proxy: {
+      device_instance: 12001,
+      object_type: 2,
+      object_instance: 7,
+      property_id: 85,
+      array_index: null,
+      write_priority: 8,
+    },
+  };
+  assert.deepEqual(bacnetPointManagerObjectIdentity(point), {
+    object_type: 2,
+    object_instance: 7,
+  });
+  const present = bacnetPointManagerWithPriorityArrayProbe(point, {
+    object_type: 2,
+    object_instance: 7,
+    supported: true,
+    state: "present",
+  });
+  assert.equal(present.priority_array_state, "present");
+  assert.equal(bacnetPointManagerRow(present, null).write_status,
+    "Writable · Priority Array managed");
+  const unrelated = bacnetPointManagerWithPriorityArrayProbe(point, {
+    object_type: 2,
+    object_instance: 8,
+    supported: true,
+    state: "present",
+  });
+  assert.equal(unrelated, point);
+});
 
 test("Priority_Array probe never treats an unreadable array as absent", () => {
   const point = { object_type: 2, object_instance: 7, access: "read_write", property_id: 85 };
