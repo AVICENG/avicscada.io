@@ -2833,7 +2833,9 @@ fn parse_bacnet_point_ports(
         Some(value) => {
             let entries = value
                 .as_array()
-                .filter(|entries| !entries.is_empty() && entries.len() <= MAX_STATION_POINT_BINDINGS)
+                .filter(|entries| {
+                    !entries.is_empty() && entries.len() <= MAX_STATION_POINT_BINDINGS
+                })
                 .ok_or(ArtifactResolveError::InvalidPointBindings(
                     "bacnet_point_ports_count_out_of_bounds",
                 ))?;
@@ -2845,9 +2847,11 @@ fn parse_bacnet_point_ports(
                 )?;
                 let point_id = required_string(object, "point_id")?;
                 let device_instance = u32::try_from(required_u64(object, "device_instance")?)
-                    .map_err(|_| ArtifactResolveError::InvalidPointBindings(
-                        "bacnet_point_port_device_instance_invalid",
-                    ))?;
+                    .map_err(|_| {
+                        ArtifactResolveError::InvalidPointBindings(
+                            "bacnet_point_port_device_instance_invalid",
+                        )
+                    })?;
                 if device_instance > 4_194_302 {
                     return Err(ArtifactResolveError::InvalidPointBindings(
                         "bacnet_point_port_device_instance_invalid",
@@ -2855,9 +2859,11 @@ fn parse_bacnet_point_ports(
                 }
                 let port_id = required_string(object, "port_id")?;
                 let network_number = u16::try_from(required_u64(object, "network_number")?)
-                    .map_err(|_| ArtifactResolveError::InvalidPointBindings(
-                        "bacnet_point_port_network_number_invalid",
-                    ))?;
+                    .map_err(|_| {
+                        ArtifactResolveError::InvalidPointBindings(
+                            "bacnet_point_port_network_number_invalid",
+                        )
+                    })?;
                 if port_id.trim().is_empty()
                     || port_id.len() > 128
                     || port_id.chars().any(char::is_control)
@@ -2886,9 +2892,11 @@ fn parse_bacnet_point_ports(
                 resolved.push(BacnetPointPortBinding {
                     point_id: required_string(object, "point_id")?.to_owned(),
                     device_instance: u32::try_from(required_u64(object, "device_instance")?)
-                        .map_err(|_| ArtifactResolveError::InvalidPointBindings(
-                            "bacnet_point_port_device_instance_invalid",
-                        ))?,
+                        .map_err(|_| {
+                            ArtifactResolveError::InvalidPointBindings(
+                                "bacnet_point_port_device_instance_invalid",
+                            )
+                        })?,
                     port_id: port.port_id.clone(),
                     network_number: port.network_number,
                 });
@@ -2916,8 +2924,7 @@ fn parse_bacnet_point_ports(
         let binding = bindings
             .iter()
             .find(|binding| {
-                binding.get("point_id").and_then(Value::as_str)
-                    == Some(mapping.point_id.as_str())
+                binding.get("point_id").and_then(Value::as_str) == Some(mapping.point_id.as_str())
             })
             .ok_or(ArtifactResolveError::InvalidPointBindings(
                 "bacnet_point_port_point_not_in_manifest",
@@ -3450,7 +3457,10 @@ mod tests {
         assert_eq!(parsed.bacnet_port_dispatches[2].port_id, "mstp-west");
         assert_eq!(parsed.bacnet_point_ports[0].network_number, 200);
         let mut missing_point_ports = value.clone();
-        missing_point_ports.as_object_mut().unwrap().remove("bacnet_point_ports");
+        missing_point_ports
+            .as_object_mut()
+            .unwrap()
+            .remove("bacnet_point_ports");
         assert_eq!(
             parse_and_validate_station_manifest_v1(
                 missing_point_ports.to_string().as_bytes(),
@@ -3502,9 +3512,7 @@ mod tests {
                 12,
             )
             .unwrap_err(),
-            ArtifactResolveError::InvalidPointBindings(
-                "bacnet_point_port_device_instance_invalid"
-            )
+            ArtifactResolveError::InvalidPointBindings("bacnet_point_port_device_instance_invalid")
         );
     }
 
