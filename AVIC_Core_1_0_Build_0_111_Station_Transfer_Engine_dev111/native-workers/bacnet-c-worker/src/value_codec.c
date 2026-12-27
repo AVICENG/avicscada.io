@@ -6,7 +6,6 @@
 #include <stdlib.h>
 
 #include "bacnet/bacapp.h"
-#include "bacnet/calendar_entry.h"
 #include "bacnet/bacstr.h"
 
 #define MAX_VALUE_BYTES 4096u
