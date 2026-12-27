@@ -119,6 +119,7 @@ static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
     return 0;
 }
 
+#ifdef AVIC_BACNET_COV_TRANSPORT_TESTING
 static size_t pending_count(void)
 {
     size_t count = 0u;
@@ -127,6 +128,7 @@ static size_t pending_count(void)
     }
     return count;
 }
+#endif
 
 static int push_event(uint64_t delivery_id, uint8_t invoke_id,
                       avic_bacnet_cov_transport_result_t result, uint8_t reason)
