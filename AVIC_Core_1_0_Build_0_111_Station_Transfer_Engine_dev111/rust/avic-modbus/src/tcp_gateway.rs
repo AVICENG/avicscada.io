@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::profiles::TcpGatewayConfig;
+use crate::exception_status::{ExceptionStatusError, ExceptionStatusRequest};
 use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
 use crate::tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
 use crate::transport_runtime::{TcpSocketStatus, TransportError};
@@ -15,6 +16,7 @@ pub enum TcpGatewayError {
     DuplicateDeviceAddress(u8),
     UnknownDeviceAddress(u8),
     Session(TcpClientSessionError),
+    ExceptionStatus(ExceptionStatusError),
 }
 
 impl From<TcpClientSessionError> for TcpGatewayError {
@@ -135,6 +137,26 @@ impl TcpGatewayRuntime {
             health.requests = health.requests.saturating_add(1);
         }
         match self.session.queue_read_at(ReadRequest::new(unit_id, function_code, start_address, quantity), now_ms) {
+            Ok(request) => Ok(request),
+            Err(error) => {
+                if matches!(error, TcpClientSessionError::NotConnected) { self.record_timeout(unit_id); }
+                Err(TcpGatewayError::from(error))
+            }
+        }
+    }
+
+    pub fn queue_exception_status(
+        &mut self, unit_id: u8, bytes_returned: u8, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpGatewayError> {
+        if !self.device_addresses.contains(&unit_id) {
+            return Err(TcpGatewayError::UnknownDeviceAddress(unit_id));
+        }
+        let request = ExceptionStatusRequest::new(unit_id, bytes_returned)
+            .map_err(TcpGatewayError::ExceptionStatus)?;
+        if let Some(health) = self.device_health.get_mut(&unit_id) {
+            health.requests = health.requests.saturating_add(1);
+        }
+        match self.session.queue_exception_status(request, now_ms) {
             Ok(request) => Ok(request),
             Err(error) => {
                 if matches!(error, TcpClientSessionError::NotConnected) { self.record_timeout(unit_id); }
