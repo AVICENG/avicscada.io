@@ -1962,37 +1962,6 @@ fn schedule_daily_from_node(
     Some(daily)
 }
 
-fn schedule_calendar_entry_from_node(
-    node: &BacnetCreatorNode,
-) -> Option<avic_engineering_core::bacnet_server_calendar::BacnetCalendarEntry> {
-    match node {
-        BacnetCreatorNode::Constructed { tag_number: 0, children }
-            if children.len() == 2 =>
-        {
-            let start = schedule_date_from_node(&children[0])?;
-            let end = schedule_date_from_node(&children[1])?;
-            let start = avic_engineering_core::bacnet_server_calendar::BacnetCalendarDate {
-                year: u8::try_from(start.year - 1900).ok()?,
-                month: start.month,
-                day: start.day,
-                weekday: 255,
-            };
-            let end = avic_engineering_core::bacnet_server_calendar::BacnetCalendarDate {
-                year: u8::try_from(end.year - 1900).ok()?,
-                month: end.month,
-                day: end.day,
-                weekday: 255,
-            };
-            let entry = avic_engineering_core::bacnet_server_calendar::BacnetCalendarEntry::DateRange {
-                start,
-                end,
-            };
-            entry.validate().ok()?;
-            Some(entry)
-        }
-        _ => decode_calendar_entry(node),
-    }
-}
 
 fn schedule_period_from_node(
     node: &BacnetCreatorNode,
@@ -2238,60 +2207,75 @@ fn decode_niagara_schedule_creator(
 
     let mut exception_schedule = Vec::new();
     if property(38).is_some() {
-        for node in root_nodes(38)? {
-            let BacnetCreatorNode::Constructed { children, .. } = node else {
-                return Err(invalid(0));
-            };
-            let mut period = None;
-            let mut daily = None;
-            let mut priority = None;
-            for child in children {
-                match &child {
-                    BacnetCreatorNode::Constructed { tag_number: 0, .. } => {
-                        if period
-                            .replace(schedule_period_from_node(&child).ok_or_else(|| invalid(0))?)
-                            .is_some()
-                        {
-                            return Err(invalid(0));
-                        }
-                    }
-                    BacnetCreatorNode::Constructed { tag_number: 1, .. } => {
-                        if daily
-                            .replace(
-                                schedule_daily_from_node(&child, value_type)
-                                    .ok_or_else(|| invalid(0))?,
-                            )
-                            .is_some()
-                        {
-                            return Err(invalid(0));
-                        }
-                    }
-                    BacnetCreatorNode::Value(Value::ContextPrimitive {
+        let nodes = root_nodes(38)?;
+        let mut cursor = 0usize;
+        while cursor < nodes.len() {
+            if let BacnetCreatorNode::Constructed {
+                tag_number: u32::MAX,
+                children,
+            } = &nodes[cursor]
+            {
+                if children.len() == 3 {
+                    let period = schedule_period_from_node(&children[0]).ok_or_else(|| invalid(0))?;
+                    let daily = schedule_daily_from_node(&children[1], value_type)
+                        .ok_or_else(|| invalid(0))?;
+                    let BacnetCreatorNode::Value(Value::ContextPrimitive {
                         tag_number: 2,
                         bytes,
-                    }) => {
-                        if bytes.is_empty() || bytes.len() > 4 {
-                            return Err(invalid(0));
-                        }
-                        let raw = bytes
-                            .iter()
-                            .fold(0u32, |value, byte| (value << 8) | u32::from(*byte));
-                        let value = u8::try_from(raw)
-                            .ok()
-                            .filter(|value| (1..=16).contains(value))
-                            .ok_or_else(|| invalid(0))?;
-                        if priority.replace(value).is_some() {
-                            return Err(invalid(0));
-                        }
+                    }) = &children[2]
+                    else {
+                        return Err(invalid(0));
+                    };
+                    if bytes.is_empty() || bytes.len() > 4 {
+                        return Err(invalid(0));
                     }
-                    _ => return Err(invalid(0)),
+                    let raw = bytes
+                        .iter()
+                        .fold(0u32, |value, byte| (value << 8) | u32::from(*byte));
+                    let priority = u8::try_from(raw)
+                        .ok()
+                        .filter(|value| (1..=16).contains(value))
+                        .ok_or_else(|| invalid(0))?;
+                    exception_schedule.push(BacnetScheduleWireException {
+                        dates: vec![period],
+                        daily_program: daily,
+                        event_priority: priority,
+                    });
+                    cursor += 1;
+                    continue;
                 }
+                return Err(invalid(0));
             }
+
+            let period_node = nodes.get(cursor).ok_or_else(|| invalid(0))?;
+            let daily_node = nodes.get(cursor + 1).ok_or_else(|| invalid(0))?;
+            let priority_node = nodes.get(cursor + 2).ok_or_else(|| invalid(0))?;
+            let period = schedule_period_from_node(period_node).ok_or_else(|| invalid(0))?;
+            let daily =
+                schedule_daily_from_node(daily_node, value_type).ok_or_else(|| invalid(0))?;
+            let BacnetCreatorNode::Value(Value::ContextPrimitive {
+                tag_number: 2,
+                bytes,
+            }) = priority_node
+            else {
+                return Err(invalid(0));
+            };
+            if bytes.is_empty() || bytes.len() > 4 {
+                return Err(invalid(0));
+            }
+            let raw = bytes
+                .iter()
+                .fold(0u32, |value, byte| (value << 8) | u32::from(*byte));
+            let priority = u8::try_from(raw)
+                .ok()
+                .filter(|value| (1..=16).contains(value))
+                .ok_or_else(|| invalid(0))?;
             exception_schedule.push(BacnetScheduleWireException {
-                dates: vec![period.ok_or_else(|| invalid(0))?],
-                daily_program: daily.ok_or_else(|| invalid(0))?,
-                event_priority: priority.ok_or_else(|| invalid(0))?,
+                dates: vec![period],
+                daily_program: daily,
+                event_priority: priority,
             });
+            cursor += 3;
             if exception_schedule.len() > 256 {
                 return Err(invalid(0));
             }
