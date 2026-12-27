@@ -170,7 +170,7 @@ const TREND_LOG_INITIAL: &[u32] = &[
     77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72,
 ];
 const TREND_LOG_PROPERTIES: &[u32] = &[
-    77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 142, 143, 127, 128,
+    77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353, 205, 142, 143, 127, 128,
 ];
 
 pub const fn creator_property_contract(
@@ -909,8 +909,8 @@ mod tests {
                     77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72,
                 ][..],
                 &[
-                    77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 142,
-                    143, 127, 128,
+                    77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353,
+                    205, 142, 143, 127, 128,
                 ][..],
             ),
         ];
@@ -936,14 +936,14 @@ mod tests {
             validate_creator_initial_values(6, &[77, 999]),
             Err((BacnetObjectLifecycleError::UnknownInitialValueProperty, 2))
         );
-        // Niagara TrendLogCreator.checkProperties() does not include
-        // EventDetectionEnable (353) or property 205. Neither may be
-        // accepted as a writable Creator property merely because a generic
-        // BACnet property identifier exists.
+        // Niagara TrendLogCreator.checkProperties() includes EventDetectionEnable
+        // (353) and property 205, but neither is in its initial-value allow-list.
+        // They are recognized Creator properties and must fail specifically as
+        // InitialValueNotSupported when supplied as CreateObject initial values.
         for property_id in [353, 205] {
             assert_eq!(
                 validate_creator_initial_values(20, &[property_id]),
-                Err((BacnetObjectLifecycleError::UnknownInitialValueProperty, 1))
+                Err((BacnetObjectLifecycleError::InitialValueNotSupported, 1))
             );
         }
     }
