@@ -1,8 +1,8 @@
 //! Native Rust model for Niagara-compatible BACnet Schedule/Calendar import.
 //!
-//! The C Worker decodes BACnet ASN.1 into a typed JSON envelope. This module
-//! validates and normalizes that envelope into immutable engineering values;
-//! it performs no protocol I/O and grants no write authority.
+//! The C Worker transports bounded BACnet property octets. Rust decodes the
+//! Schedule/Calendar ASN.1 choices and validates immutable engineering values;
+//! this module performs no protocol I/O and grants no write authority.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
