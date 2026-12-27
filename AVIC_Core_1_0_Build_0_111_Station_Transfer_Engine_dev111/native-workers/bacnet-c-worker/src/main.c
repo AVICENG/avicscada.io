@@ -3375,8 +3375,7 @@ static json_t *read_schedule_wire_property(
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EFFECTIVE_PERIOD) {
-        return schedule_attach_wire_hex(
-            avic_bacnet_decode_effective_period(raw, raw_length), raw, raw_length);
+        return schedule_attach_wire_hex(json_object(), raw, raw_length);
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EXCEPTION_SCHEDULE) {
