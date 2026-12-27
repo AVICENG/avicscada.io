@@ -11,9 +11,7 @@ use crate::station_manifest_set::{
 };
 use crate::station_transfer_preflight::StationTransferRequirements;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
-use avic_engineering_core::station_model::{
-    bacnet_device_instance_from_protocol_address, NetworkKind, PointOwner,
-};
+use avic_engineering_core::station_model::NetworkKind;
 use crate::driver_admission::DriverProtocol;
 use crate::host_control::BacnetPointPortBinding;
 use serde::{Deserialize, Serialize};
@@ -148,89 +146,35 @@ fn validate_signed_bacnet_topology(
             ));
         }
 
-        let mut expected = Vec::<BacnetPointPortBinding>::new();
-        for point in &station.points {
-            let (owner_network_id, owner_driver_id, device_id) = match &point.owner {
-                PointOwner::Physical {
-                    network_id,
-                    driver_id,
-                    device_id,
-                    ..
-                } => (network_id, driver_id, device_id),
-                _ if point.bacnet_proxy.is_some() => {
-                    return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                        point.id.clone(),
-                    ));
-                }
-                _ => continue,
-            };
-            let Some(proxy) = point.bacnet_proxy.as_ref() else {
-                continue;
-            };
-            if owner_network_id != &network.id || owner_driver_id != &driver.id {
-                continue;
-            }
-            if !record.point_ids.iter().any(|id| id == &point.id)
-                || !mapped_points.insert(point.id.clone())
+        // Reuse the canonical Station projection used by artifact packaging.
+        // This keeps signed point→device→link identity single-sourced.
+        let expected = avic_engineering_core::station_model::project_bacnet_point_ports(
+            station,
+            &network.id,
+            &driver.id,
+        )
+        .map_err(|_| {
+            StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                record.driver_instance_id.clone(),
+            )
+        })?;
+        for binding in &expected {
+            if !record.point_ids.iter().any(|id| id == &binding.point_id)
+                || !mapped_points.insert(binding.point_id.clone())
             {
                 return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    point.id.clone(),
+                    binding.point_id.clone(),
                 ));
             }
-            let device = driver
-                .devices
-                .iter()
-                .find(|device| device.id == *device_id)
-                .ok_or_else(|| {
-                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                        point.id.clone(),
-                    )
-                })?;
-            if bacnet_device_instance_from_protocol_address(&device.protocol_address)
-                != Some(proxy.device_instance)
-            {
-                return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    point.id.clone(),
-                ));
-            }
-            let port_id = device
-                .port_id
-                .as_ref()
-                .filter(|id| !id.trim().is_empty())
-                .ok_or_else(|| {
-                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                        point.id.clone(),
-                    )
-                })?;
-            let port = network
-                .drivers
-                .iter()
-                .flat_map(|candidate| candidate.bacnet_ports.iter())
-                .find(|port| {
-                    port.identity.network_id == network.id
-                        && port.identity.port_id == *port_id
-                        && port.enabled
-                })
-                .ok_or_else(|| {
-                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                        point.id.clone(),
-                    )
-                })?;
             if !record.bacnet_port_dispatches.iter().any(|dispatch| {
                 dispatch.network_id == network.id
-                    && dispatch.port_id == *port_id
-                    && dispatch.network_number == port.identity.network_number
+                    && dispatch.port_id == binding.port_id
+                    && dispatch.network_number == binding.network_number
             }) {
                 return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    point.id.clone(),
+                    binding.point_id.clone(),
                 ));
             }
-            expected.push(BacnetPointPortBinding {
-                point_id: point.id.clone(),
-                device_instance: proxy.device_instance,
-                port_id: port_id.clone(),
-                network_number: port.identity.network_number,
-            });
         }
         let mut actual = record.bacnet_point_ports.clone();
         expected.sort_by(|a, b| a.point_id.cmp(&b.point_id));
