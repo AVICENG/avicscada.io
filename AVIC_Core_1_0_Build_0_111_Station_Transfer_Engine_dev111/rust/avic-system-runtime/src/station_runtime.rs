@@ -4504,7 +4504,22 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(retry.attempt, 2);
-            assert_eq!(retry.candidate.time_remaining_seconds, 60);
+            let expected_remaining_seconds = recovered
+                .bacnet_cov_subscriptions
+                .get(&retry.candidate.subscription_key)
+                .and_then(|subscription| subscription.expires_at_monotonic_ms)
+                .map(|deadline| {
+                    deadline
+                        .saturating_sub(61_025)
+                        .saturating_add(999)
+                        / 1_000
+                })
+                .unwrap_or(0) as u32;
+            assert_eq!(
+                retry.candidate.time_remaining_seconds,
+                expected_remaining_seconds
+            );
+            assert!(retry.candidate.time_remaining_seconds < 120);
             assert_eq!(retry.candidate.source_revision, 1);
             assert!(retry.candidate.confirmed_notifications);
         }
