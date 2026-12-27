@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const MAX_CALENDAR_ENTRIES: usize = 512;
+/// Match the bounded C BACnet wire decoder's SpecialEvent limit.
+pub const MAX_SCHEDULE_EXCEPTION_EVENTS: usize = 256;
 pub const BACNET_WILDCARD: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -703,7 +705,7 @@ impl BacnetScheduleDetailsAccumulator {
             .get("exception_count")
             .and_then(Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
-            .filter(|value| *value <= MAX_CALENDAR_ENTRIES)
+            .filter(|value| *value <= MAX_SCHEDULE_EXCEPTION_EVENTS)
             .ok_or(CalendarEntryError::TooManyEntries)?;
         let offset = payload
             .get("exception_offset")
