@@ -71,6 +71,14 @@ export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
     priority_array_supported: false, priority_array_state: "unknown" };
 }
 
+export function bacnetPointManagerSampleValue(sample) {
+  if (sample !== null && typeof sample === "object"
+      && Object.prototype.hasOwnProperty.call(sample, "value")) {
+    return sample.value;
+  }
+  return sample ?? null;
+}
+
 function displayValue(value) {
   return value === null || value === undefined ? "—"
     : typeof value === "string" ? value : String(value);
@@ -88,9 +96,7 @@ export function bacnetPointManagerRow(point, sample) {
   // A BACnet application value of NULL is a real value, not a missing
   // Runtime sample. Nullish coalescing here would incorrectly fall back to
   // the entire sample object and render "[object Object]" in the table.
-  const hasSampleValue = sample !== null && typeof sample === "object"
-    && Object.prototype.hasOwnProperty.call(sample, "value");
-  const value = hasSampleValue ? sample.value : sample ?? null;
+  const value = bacnetPointManagerSampleValue(sample);
   const quality = sample?.quality || (sample ? "unknown" : "no-runtime-sample");
   const writablePresentValue = point?.access === "read_write"
     && Number(propertyIdValue) === 85
