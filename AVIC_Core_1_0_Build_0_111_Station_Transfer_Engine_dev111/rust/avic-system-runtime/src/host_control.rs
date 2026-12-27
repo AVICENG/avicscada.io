@@ -832,7 +832,15 @@ impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
 pub trait StationRuntimeControlClient: Send + Sync {
     /// Read a bounded, owner-consistent page of explicitly selected Points.
     /// The caller validates station identity and Generation before publishing it.
-    #[allow(unused_variables)]
+    // Test adapters may omit the Station owner, but omission always denies.
+    #[cfg(test)]
+    fn point_snapshot_page(
+        &self,
+        _point_ids: Vec<String>,
+    ) -> Result<crate::station_control_service::StationPointSnapshotBatch, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn point_snapshot_page(
         &self,
         point_ids: Vec<String>,
@@ -841,7 +849,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Obtain the signed ProxyExt and live Point contract from the sole Station
     /// owner. The Station owner evaluates configured interlocks against current,
     /// good-quality, fresh, current-generation Point Runtime observations.
-    #[allow(unused_variables)]
+    #[cfg(test)]
+    fn bacnet_point_command_snapshot(
+        &self,
+        _point_id: &str,
+        _now_ns: u64,
+        _max_age_ns: u64,
+    ) -> Result<Option<StationPointCommandSnapshot>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn bacnet_point_command_snapshot(
         &self,
         point_id: &str,
