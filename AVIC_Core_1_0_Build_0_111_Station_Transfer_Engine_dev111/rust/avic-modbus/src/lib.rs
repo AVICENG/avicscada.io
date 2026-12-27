@@ -10,6 +10,7 @@ pub mod config;
 pub mod enums;
 pub mod protocol;
 pub mod point_data;
+pub mod runtime;
 pub mod serial_rx;
 pub mod profiles;
 pub mod server;
@@ -32,3 +33,5 @@ pub use profiles::{
 };
 pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
 pub use serial_rx::{AsyncSerialNetworkConfig, SerialDataMode, SerialRx, SerialRxConfig};
+
+pub use runtime::{ClientDeviceRuntime, ClientProxyConfig, PollDispatch, PollRegisterKind, PollSpan, ProxyDataSource, ProxyRunState, ProxyRuntime, poll_dispatch, rebuild_proxy_subscription, writable_address_collisions};
