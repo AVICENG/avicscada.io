@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(
             decoded.wire_program.as_ref().unwrap().weekly_schedule.days[0].entries[0]
                 .time.hundredths_since_midnight().unwrap(),
-            Some(21_600_001)
+            Some(2_160_001)
         );
     }
 
