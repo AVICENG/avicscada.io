@@ -226,6 +226,9 @@ impl SerialRx {
         }
 
         self.partial_messages = self.partial_messages.saturating_add(1);
+        // Niagara resets rxCharTicks to the timeout-detection tick before
+        // returning to IDLE; minRxFrameEnd is measured from this point.
+        self.last_character_tick_ms = Some(tick_ms);
         self.reset_frame();
         true
     }
