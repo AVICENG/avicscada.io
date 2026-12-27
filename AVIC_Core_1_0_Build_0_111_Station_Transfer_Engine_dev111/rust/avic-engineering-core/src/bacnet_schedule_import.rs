@@ -1712,6 +1712,34 @@ mod tests {
     }
 
     #[test]
+    fn calendar_import_accumulator_decodes_raw_date_list_entries_in_rust() {
+        let mut accumulator = BacnetCalendarImportAccumulator::new(
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 4,
+            },
+            "Holiday Calendar".into(),
+            None,
+        )
+        .unwrap();
+        let page = json!({
+            "device_instance":10,"object_instance":4,
+            "entry_count":1,"entry_offset":0,"entry_next_offset":1,
+            "entry_complete":true,
+            "entries":[{
+                "array_index":1,"status":"success",
+                "typed_value":{"wire_hex":"a47e0c1905"}
+            }]
+        });
+        assert!(accumulator.push_worker_page(&page).unwrap());
+        let candidate = accumulator.finish().unwrap();
+        assert_eq!(candidate.entries, vec![
+            BacnetCalendarEntry::Date(date(126, 12, 25, 5))
+        ]);
+    }
+
+    #[test]
     fn decodes_all_three_niagara_calendar_entry_choices() {
         let date_entry = json!({
             "value_type":"calendar_entry",
