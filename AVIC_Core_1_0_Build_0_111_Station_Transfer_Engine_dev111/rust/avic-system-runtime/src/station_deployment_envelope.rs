@@ -5,6 +5,7 @@
 //! deliberately does not mint trust or perform Stage/Activate. A deployment
 //! authority must sign the exact envelope bytes before a target may stage it.
 
+use crate::driver_admission::DriverProtocol;
 use crate::station_artifact_resolver::validate_artifact_identifier;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
@@ -12,7 +13,6 @@ use crate::station_manifest_set::{
 use crate::station_transfer_preflight::StationTransferRequirements;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use avic_engineering_core::station_model::NetworkKind;
-use crate::driver_admission::DriverProtocol;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -86,9 +86,11 @@ fn validate_signed_bacnet_topology(
                 .map(|driver| (network, driver))
         });
         let Some((network, driver)) = driver_location else {
-            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                record.driver_instance_id.clone(),
-            ));
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
         };
         let catalog = artifact.payload.driver_catalog.iter().find(|entry| {
             entry.id == driver.manifest_id && entry.version == driver.manifest_version
@@ -101,16 +103,20 @@ fn validate_signed_bacnet_topology(
                 || !record.bacnet_port_dispatches.is_empty()
                 || !record.bacnet_point_ports.is_empty()
             {
-                return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    record.driver_instance_id.clone(),
-                ));
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        record.driver_instance_id.clone(),
+                    ),
+                );
             }
             continue;
         }
         if !catalog_is_bacnet || network.kind != NetworkKind::Bacnet {
-            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                record.driver_instance_id.clone(),
-            ));
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
         }
 
         // A Niagara BACnet Network is one shared stack with all enabled links.
@@ -122,27 +128,29 @@ fn validate_signed_bacnet_topology(
             .flat_map(|candidate| candidate.bacnet_ports.iter().cloned())
             .collect();
         let expected_network =
-            avic_engineering_core::bacnet_port_contract::dispatch_bacnet_network(
-                &configured_ports,
-            )
-            .map_err(|_| {
+            avic_engineering_core::bacnet_port_contract::dispatch_bacnet_network(&configured_ports)
+                .map_err(|_| {
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        record.driver_instance_id.clone(),
+                    )
+                })?;
+        if expected_network.network_id != network.id {
+            return Err(
                 StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
                     record.driver_instance_id.clone(),
-                )
-            })?;
-        if expected_network.network_id != network.id {
-            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                record.driver_instance_id.clone(),
-            ));
+                ),
+            );
         }
         let mut expected_dispatches = expected_network.ports;
         expected_dispatches.sort_by(|a, b| a.port_id.cmp(&b.port_id));
         let mut actual_dispatches = record.bacnet_port_dispatches.clone();
         actual_dispatches.sort_by(|a, b| a.port_id.cmp(&b.port_id));
         if expected_dispatches != actual_dispatches {
-            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                record.driver_instance_id.clone(),
-            ));
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
         }
 
         // Reuse the canonical Station projection used by artifact packaging.
@@ -161,27 +169,33 @@ fn validate_signed_bacnet_topology(
             if !record.point_ids.iter().any(|id| id == &binding.point_id)
                 || !mapped_points.insert(binding.point_id.clone())
             {
-                return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    binding.point_id.clone(),
-                ));
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        binding.point_id.clone(),
+                    ),
+                );
             }
             if !record.bacnet_port_dispatches.iter().any(|dispatch| {
                 dispatch.network_id == network.id
                     && dispatch.port_id == binding.port_id
                     && dispatch.network_number == binding.network_number
             }) {
-                return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                    binding.point_id.clone(),
-                ));
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        binding.point_id.clone(),
+                    ),
+                );
             }
         }
         let mut actual = record.bacnet_point_ports.clone();
         expected.sort_by(|a, b| a.point_id.cmp(&b.point_id));
         actual.sort_by(|a, b| a.point_id.cmp(&b.point_id));
         if expected != actual {
-            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                record.driver_instance_id.clone(),
-            ));
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
         }
     }
 
@@ -200,10 +214,10 @@ fn validate_signed_bacnet_topology(
                     && entry.version == driver.manifest_version
                     && entry.protocol.0 == "bacnet"
             });
-            let has_verified_manifest = manifests
-                .manifest_records()
-                .any(|record| record.driver_instance_id == driver.id
-                    && record.protocol == DriverProtocol::BacnetIp);
+            let has_verified_manifest = manifests.manifest_records().any(|record| {
+                record.driver_instance_id == driver.id
+                    && record.protocol == DriverProtocol::BacnetIp
+            });
             if !catalog_is_bacnet || !has_verified_manifest {
                 return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
                     driver.id.clone(),
@@ -217,9 +231,9 @@ fn validate_signed_bacnet_topology(
             continue;
         }
         if !mapped_points.contains(&point.id) {
-            return Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
-                point.id.clone(),
-            ));
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(point.id.clone()),
+            );
         }
     }
     Ok(())
@@ -678,8 +692,7 @@ impl StationDeploymentLedger {
 pub(crate) mod signature_tests {
     use super::*;
     use avic_engineering_core::{
-        bacnet_port_contract as bacnet,
-        driver_protocol_config::DriverProtocolConfiguration,
+        bacnet_port_contract as bacnet, driver_protocol_config::DriverProtocolConfiguration,
         station_model as model,
     };
     use ed25519_dalek::SigningKey;
@@ -719,12 +732,10 @@ pub(crate) mod signature_tests {
                             host: "127.0.0.1".into(),
                             port: 47808,
                         },
-                        protocol_configuration: Some(
-                            DriverProtocolConfiguration::Unconfigured {
-                                protocol_id: "bacnet".into(),
-                                transport: model::TransportKind::Ip,
-                            },
-                        ),
+                        protocol_configuration: Some(DriverProtocolConfiguration::Unconfigured {
+                            protocol_id: "bacnet".into(),
+                            transport: model::TransportKind::Ip,
+                        }),
                         bacnet_ports: vec![bacnet::BacnetNetworkPort {
                             identity: bacnet::BacnetPortIdentity {
                                 network_id: "network-a".into(),
@@ -761,7 +772,8 @@ pub(crate) mod signature_tests {
                         network_id: "network-a".into(),
                         driver_id: "bacnet-1".into(),
                         device_id: "device-1".into(),
-                        source_binding: "bacnet://device/1001/object/analog-input:1/property/85".into(),
+                        source_binding: "bacnet://device/1001/object/analog-input:1/property/85"
+                            .into(),
                     },
                     quality_semantics: model::QualitySemantics::ReportedBySource,
                     bacnet_proxy: Some(model::BacnetProxyExt {
