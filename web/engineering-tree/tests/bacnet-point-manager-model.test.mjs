@@ -48,7 +48,7 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   assert.equal(row.read_status, "good");
   assert.equal(row.write_status, "readonly");
   assert.equal(row.facets, "Not configured");
-  assert.equal(row.fault_cause, "Not modeled");
+  assert.equal(row.fault_cause, "—");
 });
 
 test("Point Manager projects persisted Niagara ProxyExt and ControlPoint metadata", () => {
@@ -139,6 +139,19 @@ test("Point Manager reads BACnet identity from the canonical nested Station Prox
   // No live Priority_Array evidence is supplied: canonical access alone
   // must never enable a BACnet command.
   assert.equal(row.write_status, "readonly");
+});
+
+test("Point Manager maps BACnet Status_Flags.FAULT without inventing a fault detail", () => {
+  const faulted = bacnetPointManagerRow({
+    bacnet_proxy: { object_type: 0, object_instance: 1, property_id: 85 },
+  }, { value: 21, quality: "bad", status_flags: 0x02 });
+  assert.equal(faulted.fault_cause, "BACnet Status_Flags.FAULT");
+
+  const badWithoutFaultFlag = bacnetPointManagerRow({
+    bacnet_proxy: { object_type: 0, object_instance: 1, property_id: 85 },
+  }, { value: 21, quality: "bad", status_flags: 0 });
+  assert.equal(badWithoutFaultFlag.fault_cause,
+    "Bad quality; specific cause not supplied");
 });
 
 test("PointValueType scalar is not mislabeled as Niagara BACnet ASN metadata", () => {
