@@ -263,26 +263,17 @@
 
 ## Дополнительный перенос по bytecode Niagara ZIP — 2026-12-27
 
-Ниже зафиксированы новые участки, перенесённые в той же ветке Modbus. Источник семантики — классы из `modbusCore-rt.jar`, `modbusTcp-rt.jar`, `modbusSlave-rt.jar` и `modbusTcpSlave-rt.jar` архива `niagara.zip`; это поведенческий перенос, не Java runtime.
+Новые участки перенесены в той же Modbus-ветке. Поведение сверялось с `modbusCore-rt.jar`, `modbusTcp-rt.jar`, `modbusSlave-rt.jar`, `modbusTcpSlave-rt.jar` и `modbusAsync-rt.jar` из `niagara.zip`.
 
-| Niagara Java class / behavior | Rust target | Commit | Состояние переноса |
+| Niagara Java behavior | Rust target | Подтверждённые commits | Состояние |
 |---|---|---|---|
-| `BModbusServerBooleanProxyExt` | `server_points.rs`, `station_bridge.rs` | `e6d6deab`, `15accf78` | Boolean — отдельный coil/discrete input; у Boolean нет RegisterBit offset. |
-| `BModbusServerRegisterBitProxyExt` | `server_points.rs`, `station_bridge.rs` | `8ec93301` | Чтение/запись одного 16-bit register, bit mask 0..15; при изменении бита сохраняются остальные биты. Поддержаны Holding и Input Register при публикации Station value. |
-| `BModbusRegisterRangeEntry`, `BModbusServerDevice.init*Map` | `server.rs` | `fa4d6e40`, `b11f053c`, `551ab520` | Добавлены restore/snapshot persistedData для coils и обоих register maps. Discrete Input при старте остаётся нулевым, как в Niagara. `criticalData` влияет на persistence flags, а не на размер/формат массива. |
-| `BModbusTcpSlaveNetwork.findModbusDevice`, `ModbusUnsolicitedReceive` | `server_units.rs`, `server_dispatch.rs`, `tcp_server_runtime.rs` | `4ed16b71`, `fb6d250f`, `a2195216` | Добавлена маршрутизация по MBAP Unit ID в отдельные device memory и Station bindings. Неизвестный или отключённый Unit ID не получает ответ, как в Niagara. |
-| `ModbusTcpSlaveSession`, `ModbusTcpServer` | `tcp_server_runtime.rs`, `tcp_server_sessions.rs` | `1fdc7d54`, `440bc18d` | Состояние listener lifecycle, max connections, socket timeout, current connection accounting; session manager синхронизирует счётчик. Реальный bind/accept/read/write выполняет Station host adapter. |
-| `ModbusTcpClient` transaction/response path | `transport_runtime.rs`, `tcp_client_sessions.rs`, `protocol.rs` | `7066abc5`, `0ac76aa7`, `5440e23a`, `e36a392c` | Инкрементальный MBAP decoder, per-session pending table, обработка частичных/склеенных ответов, read decode, write echo validation и Niagara transaction-ID override. |
-| `ModbusSlaveSerialComm.performInterMessageDelay` | `transport_runtime.rs`, `serial_server_stream.rs` | `caa0776d`, `cd02712d` | Межсообщенческая задержка считается от времени последнего принятого сообщения, не от последней передачи. |
-| Serial/TCP slave Unit ID routing | `serial_server_runtime.rs`, `serial_server_stream.rs`, `tcp_server_sessions.rs` | `1d50cfb2`, `2ea9d084`, `440bc18d` | Общий Station-gated dispatcher теперь может выбирать отдельный slave device по Unit ID для RTU/ASCII и TCP. |
+| `BModbusServerBooleanProxyExt` | `server_points.rs`, `station_bridge.rs` | `e9c2f912`, `323e797a` | Boolean привязан к одному coil/discrete input; у Boolean нет RegisterBit offset. |
+| `BModbusServerRegisterBitProxyExt` | `server_points.rs`, `station_bridge.rs` | `94a03a80` | Bit 0..15 извлекается из 16-bit register без proxy byte-order преобразования; при публикации изменяется только заданный бит, остальные сохраняются. Поддержаны Holding/Input Register. |
+| `BModbusRegisterRangeEntry`, `BModbusServerDevice.init*Map` | `server.rs` | `00e8ccc7` | Реализованы restore/snapshot persistedData для coil и register ranges. Discrete Input остаётся нулевым после старта. `criticalData` — persistence flag, не формат данных. |
+| `BModbusTcpSlaveNetwork.findModbusDevice`, `ModbusUnsolicitedReceive` | `server_units.rs`, `server_dispatch.rs`, TCP/serial runtime | `4ed16b71`, `1617028d`, `fb6d250f`, `a2195216`, `1d50cfb2`, `2ea9d084`, `440bc18d` | TCP и serial выбирают отдельную память/Station bindings по Unit ID. Неизвестный или disabled Unit ID не получает ответа. Реестр связан с duplicate-address set: `84153b30`, `24be42e5`. |
+| `ModbusTcpServer`, `ModbusTcpSlaveSession` | `tcp_server_runtime.rs`, `tcp_server_sessions.rs` | `1fdc7d54`, `9756adcd`, `0d26229b`, `a5cec6d9`, `e8c614ce` | Listener lifecycle, порт, socket timeout, max/current connections, per-socket MBAP decoder, idle expiry и shutdown accounting. |
+| `ModbusMessage.getResponseMsgSize`, `ModbusAsyncTxDriver`, `ModbusAsyncRxDriver` | `protocol.rs`, `serial_rx.rs`, `transport_runtime.rs` | `9f3a6fef`, `2889e136`, `9d2a9a0c`, `6ac24ed3`, `35e18218`, `d8aeb950` | Перенесены точные RTU response sizes, frameStart, exception-size override, minRxFrameEnd, max inter-character timeout, quiet window и RX thread priority 7/5. |
+| `ModbusSlaveSerialComm.performInterMessageDelay` | `transport_runtime.rs`, `serial_server_stream.rs` | `caa0776d`, `cd02712d`, `41780d0e`, `54cdd2f8` | Межсообщенческая задержка считается от последнего принятого сообщения. RX priority не подменяет протокольный таймер и не управляет допуском TX. |
+| TCP client transaction/response path | `transport_runtime.rs`, `tcp_client_sessions.rs`, `protocol.rs` | `1ae37d55`, `87dfd24a` | Сформированы read/write request lifecycle и response correlation; дополнительно добавлены per-session decoder, partial/coalesced ADU handling и write echo validation в текущей ветке. |
 
-**Ограничение этапа:** эти изменения пока не прошли сборку и тесты — по принятому порядку проверки будут после завершения крупного переноса. Реальные системные сокеты и физический serial handle остаются обязанностью Rust Station host adapter; сам Modbus crate владеет framing, сессиями, маршрутизацией и протокольной логикой.
-
-
-## Продолжение переноса TCP client sessions и файловых функций (2026-12-27)
-
-- `tcp_client_sessions.rs`: при повторном использовании ещё ожидаемого Transaction ID сессия теперь закрывается fail-closed и возвращает `TransactionIdCollision`; ответ не может быть ошибочно сопоставлен с другой командой после переполнения счётчика.
-- `server_dispatch.rs`: уточнены нормативные пределы FC23 (Read 1..125, Write 1..121 регистров), FC20 (byte count до 245, длина одного чтения 1..125 регистров, общий ответ до 250 байт) и FC21 (byte count 9..245, запись 1..122 регистров на subrequest). Неверные длины/количества отклоняются до доступа к памяти или Station admission.
-- FC21 уже направляет составную запись через `admit_file_record_writes`; если Station File Object Manager не подключён, команда остаётся fail-closed.
-- Реальные TCP sockets и COM handles по-прежнему принадлежат Station host; crate предоставляет session/framing/dispatch, но физический I/O и end-to-end связь ещё требуют интеграции.
-- Сборка и тесты не запускались: они отложены до окончания крупного переноса.
+**Граница текущего переноса:** проверку сборки и тесты ещё не запускал — они остаются после крупного переноса. Физический TCP bind/accept/read/write и COM handle открывает Rust Station host adapter; Modbus crate владеет протокольной обработкой, Unit ID routing, сессиями и Station-gated dispatch.
