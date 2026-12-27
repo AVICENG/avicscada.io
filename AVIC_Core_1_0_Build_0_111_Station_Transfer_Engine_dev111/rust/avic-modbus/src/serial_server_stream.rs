@@ -42,6 +42,9 @@ impl SerialServerStream {
     }
     pub fn dropped_partial_frames(&self) -> u64 { self.dropped_partial_frames }
     pub fn queued_frames(&self) -> usize { self.ready.len() }
+    /// Mirrors ModbusAsyncSerialComm's RX thread priority (7 when enabled,
+    /// otherwise 5); the setting does not change protocol timing.
+    pub fn receiver_thread_priority(&self) -> u8 { if self.config.rx_priority { 7 } else { 5 } }
     pub fn can_transmit(&self, tick_ms: u64) -> bool {
         // Never transmit while a frame is still arriving or queued. rxPriority
         // controls the receiver thread scheduling level, not this gate.
