@@ -2522,9 +2522,7 @@ impl BacnetServerRuntimeDispatcher {
                         if let Err(error) =
                             runtime.publish_bacnet_cov_source(&source, now_monotonic_ms)
                         {
-                            eprintln!(
-                                "BACnet Server COV source publication failed: {error:?}"
-                            );
+                            eprintln!("BACnet Server COV source publication failed: {error:?}");
                             runtime.fault_owner();
                             return;
                         }
@@ -9182,10 +9180,13 @@ mod host_write_readback_tests {
             .publish_point("ahu.supply.temp", make_point(4))
             .unwrap();
         dispatcher.tick_with_clock(&mut runtime, 104);
-        assert!(runtime
-            .claim_next_bacnet_cov_delivery(&subscriber, 105, 50)
-            .unwrap()
-            .is_none(), "an unchanged Station value must not emit another COV");
+        assert!(
+            runtime
+                .claim_next_bacnet_cov_delivery(&subscriber, 105, 50)
+                .unwrap()
+                .is_none(),
+            "an unchanged Station value must not emit another COV"
+        );
     }
 
     #[test]
@@ -9209,9 +9210,7 @@ mod host_write_readback_tests {
             status_flags: 0,
             schema_version: crate::station_runtime::POINT_VALUE_SCHEMA_VERSION,
         };
-        runtime
-            .publish_point("ahu.supply.temp", point)
-            .unwrap();
+        runtime.publish_point("ahu.supply.temp", point).unwrap();
         runtime.set_test_point_receive_monotonic_ns("ahu.supply.temp", 200);
         runtime
             .subscribe_bacnet_cov(
