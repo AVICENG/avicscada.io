@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use crate::station_bridge::{StationCommandAdmission, StationModbusBridge};
 use crate::server::ServerDeviceMemory;
-use crate::tcp_server_runtime::{dispatch_tcp_server_chunk, TcpServerFrameDecoder, TcpServerFrameError};
+use crate::tcp_server_runtime::{dispatch_tcp_server_chunk, dispatch_tcp_server_chunk_for_units, TcpServerFrameDecoder, TcpServerFrameError};
+use crate::server_units::ServerUnitRegistry;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpSessionError {
@@ -68,6 +69,20 @@ impl TcpServerSessionManager {
         session.last_activity_ms = now_ms;
         dispatch_tcp_server_chunk(&mut session.decoder, bytes, memory, bridge, admission).map_err(Into::into)
     }
+    /// Multi-device receive path: each ADU is routed by Unit ID to the
+    /// corresponding Station-owned device memory and proxy bindings.
+    pub fn receive_units(
+        &mut self, connection_id: u64, now_ms: u64, bytes: &[u8],
+        registry: &mut ServerUnitRegistry,
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<Vec<Vec<u8>>, TcpSessionError> {
+        let session = self.sessions.get_mut(&connection_id)
+            .ok_or(TcpSessionError::UnknownConnection(connection_id))?;
+        session.last_activity_ms = now_ms;
+        dispatch_tcp_server_chunk_for_units(&mut session.decoder, bytes, registry, admission)
+            .map_err(Into::into)
+    }
+
     /// Expire idle peers using Niagara TCP slave socket timeout semantics.
     /// Returns IDs for the host to close at the operating-system layer.
     pub fn expire_idle(&mut self, now_ms: u64, timeout_ms: u64) -> Vec<u64> {
