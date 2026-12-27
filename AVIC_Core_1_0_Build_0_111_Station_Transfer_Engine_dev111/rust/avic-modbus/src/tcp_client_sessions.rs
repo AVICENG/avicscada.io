@@ -16,6 +16,7 @@ use crate::transport_runtime::{
 pub enum TcpClientSessionError {
     Request(TcpClientRequestError),
     Response(TcpClientResponseError),
+    Transport(TransportError),
     NotConnected,
 }
 
@@ -57,7 +58,7 @@ impl TcpClientSessionManager {
             return Err(TcpClientSessionError::NotConnected);
         }
         let (transaction_id, frame) = self.runtime.encode_read_request(request)
-            .map_err(|error| TcpClientSessionError::Response(TcpClientResponseError::Transport(error)))?;
+            .map_err(TcpClientSessionError::Transport)?;
         self.pending.insert(transaction_id, PendingRequest::Read(request));
         Ok((transaction_id, frame))
     }
@@ -88,21 +89,31 @@ impl TcpClientSessionManager {
                 self.fail_connection();
                 return Err(TcpClientSessionError::Response(TcpClientResponseError::ShortFrame));
             }
-            let transaction_id = u16::from_be_bytes([frame[0], frame[1]]);
-            let Some(request) = self.pending.get(&transaction_id).cloned() else {
+            let received_id = u16::from_be_bytes([frame[0], frame[1]]);
+            let expected_id = if self.pending.contains_key(&received_id) {
+                received_id
+            } else if self.runtime.disable_transaction_id_check && self.pending.len() == 1 {
+                *self.pending.keys().next().expect("one pending transaction")
+            } else {
                 self.fail_connection();
                 return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
-                    TransportError::UnknownTransaction(transaction_id),
+                    TransportError::UnknownTransaction(received_id),
+                )));
+            };
+            let Some(request) = self.pending.get(&expected_id).cloned() else {
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
+                    TransportError::UnknownTransaction(expected_id),
                 )));
             };
             let response = match request {
-                PendingRequest::Read(request) => self.runtime.decode_read_response(transaction_id, &request, &frame),
-                PendingRequest::Write(request) => self.runtime.decode_write_response(transaction_id, &request, &frame),
+                PendingRequest::Read(request) => self.runtime.decode_read_response(expected_id, &request, &frame),
+                PendingRequest::Write(request) => self.runtime.decode_write_response(expected_id, &request, &frame),
             };
             match response {
                 Ok(response) => {
-                    self.pending.remove(&transaction_id);
-                    decoded.push((transaction_id, response));
+                    self.pending.remove(&expected_id);
+                    decoded.push((expected_id, response));
                 }
                 Err(error) => {
                     self.fail_connection();
