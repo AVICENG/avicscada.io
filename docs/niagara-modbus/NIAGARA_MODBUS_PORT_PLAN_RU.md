@@ -211,7 +211,7 @@ ModbusWriteRequest.formatMessage() bytecode establishes the supported write layo
 
 The Rust WriteRequest codec now covers FC05, FC06, FC15 and FC16 for ASCII/RTU/TCP. FC20/FC21 file records and FC23 read/write remain separate message types.
 
-The client optimizer is now represented by OptimumPollPoint + build_optimum_poll_config(). It expands Long/Float to two addresses, String to numberRegisters addresses, sorts and groups addresses separately by register kind, and emits only contiguous runs of at least two addresses. The start reference is restored by register family (40001/30001/1/10001 plus the zero-based data address); entries are enabled and readGroupSize=1. The source does not deduplicate overlapping point spans before grouping, so the Rust algorithm retains duplicate-address behavior.
+The client optimizer is now represented by OptimumPollPoint + build_optimum_poll_config(). It expands Long/Float to two addresses, String to numberRegisters addresses, sorts and groups addresses separately by register kind, and emits only contiguous runs of at least two addresses. The start reference is restored by register family (40001/30001/1/10001 plus the zero-based data address); entries are enabled and readGroupSize=1. The source advances over duplicate absolute addresses without incrementing the contiguous-run count; the Rust optimizer now mirrors that behavior and has a regression test.
 
 
 ## Class-by-class target assignment ledger
