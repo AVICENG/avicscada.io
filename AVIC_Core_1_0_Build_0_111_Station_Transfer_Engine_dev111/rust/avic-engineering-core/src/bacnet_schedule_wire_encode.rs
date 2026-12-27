@@ -155,7 +155,10 @@ fn calendar_entry(entry: BacnetCalendarEntry, out: &mut Vec<u8>) -> Result<(), S
 }
 
 fn special_event(event: &BacnetScheduleWireException, expected: ScheduleValueType, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
-    if event.dates.is_empty() || event.dates.len() > 256 || !(1..=16).contains(&event.event_priority) {\n        return Err(ScheduleEncodeError::InvalidProgram);\n    }\n    event.daily_program.validate(expected).map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    if event.dates.is_empty() || event.dates.len() > 256 || !(1..=16).contains(&event.event_priority) {
+        return Err(ScheduleEncodeError::InvalidProgram);
+    }
+    event.daily_program.validate(expected).map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     context_open(out, 0); // SpecialEvent.period
     for date in &event.dates {
         match date {
