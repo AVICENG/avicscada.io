@@ -20,6 +20,7 @@ pub mod poll_group;
 pub mod transport_runtime;
 pub mod station_bridge;
 pub mod server_dispatch;
+pub mod tcp_server_runtime;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -58,3 +59,5 @@ pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClien
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
 pub use server_dispatch::{dispatch_server_request, ServerDispatchError, ServerDispatchResult};
+
+pub use tcp_server_runtime::{encode_tcp_server_response, TcpServerFrameDecoder, TcpServerFrameError, TcpServerRequest, MBAP_HEADER_BYTES, MAX_MBAP_LENGTH, MIN_MBAP_LENGTH};
