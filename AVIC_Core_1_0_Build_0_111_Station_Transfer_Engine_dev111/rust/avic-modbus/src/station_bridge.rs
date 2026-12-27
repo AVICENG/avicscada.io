@@ -267,6 +267,14 @@ impl StationModbusBridge {
         Ok(())
     }
 
+    pub fn read_server_point_from_memory(
+        &self, memory: &ServerDeviceMemory, station_point_id: u64,
+    ) -> Result<ServerPointValue, BridgeError> {
+        let binding = self.server_points.get(&station_point_id)
+            .ok_or(BridgeError::UnknownPoint(station_point_id))?;
+        binding.read(memory).map_err(Into::into)
+    }
+
     pub fn publish_server_point_value_to_memory(
         &mut self, memory: &mut ServerDeviceMemory, station_point_id: u64, value: ServerPointValue,
     ) -> Result<(), BridgeError> {
