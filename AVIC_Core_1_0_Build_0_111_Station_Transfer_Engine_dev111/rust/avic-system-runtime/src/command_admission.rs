@@ -166,9 +166,13 @@ pub fn point_contract_from_station(
         writable,
         quality_good: runtime_quality_good,
         fresh: now_ns.saturating_sub(runtime_receive_timestamp_ns) <= max_age_ns,
-        // No trusted Station-owned evaluator is wired into this contract yet.
+        // Base contracts are deliberately non-permissive. The sole Station
+        // Runtime owner replaces this sentinel with its current-generation,
+        // quality- and freshness-checked interlock evaluation before Host
+        // Control can run LEASE → ARB → VALID admission.
         interlocks_permissive: false,
-        // Station Point currently has no signed engineering min/max limits.
+        // The signed Station Point schema has no engineering range fields;
+        // do not synthesize limits from BACnet object type or live telemetry.
         minimum: None,
         maximum: None,
     })
