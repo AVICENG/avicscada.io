@@ -992,11 +992,16 @@ impl BacnetCalendarImportAccumulator {
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(CalendarEntryError::MissingValue);
             }
-            let typed_value = row
-                .get("typed_value")
-                .ok_or(CalendarEntryError::MissingValue)?;
-            self.entries
-                .push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
+            let typed_value = row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?;
+            let decoded_entry;
+            let typed_value = if let Some(raw_hex) = typed_value.get("wire_hex").and_then(Value::as_str) {
+                decoded_entry = wire::decode_calendar_entry(raw_hex)
+                    .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                &decoded_entry
+            } else {
+                typed_value
+            };
+            self.entries.push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
         }
         self.entry_count = Some(count);
         self.next_offset = next;
@@ -1158,6 +1163,15 @@ pub mod wire {
             }
             _ => Err(ScheduleWireError::UnsupportedCalendarChoice),
         }
+    }
+
+    pub fn decode_calendar_entry(hex: &str) -> Result<Value, ScheduleWireError> {
+        let bytes=decode_hex(hex)?;
+        let values=decode_application_values(&bytes).map_err(|_|ScheduleWireError::InvalidEncoding)?;
+        let mut cursor=0;
+        let entry=calendar_entry(&values,&mut cursor)?;
+        if cursor!=values.len() { return Err(ScheduleWireError::InvalidStructure); }
+        Ok(json!({"value_type":"calendar_entry","value":entry}))
     }
 
     pub fn decode_effective_period(hex: &str) -> Result<Value, ScheduleWireError> {
