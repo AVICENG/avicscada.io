@@ -1,0 +1,178 @@
+# Полный class → Rust ledger Niagara Modbus
+
+Источник: все class-файлы из 11 Modbus JAR в niagara.zip (Niagara 4.7.110.32).
+Всего class entries в каталоге: 157. Вложенные/анонимные классы включены.
+
+Это карта назначения каждого скомпилированного Java-класса. Классификация по package/class role — не утверждение, что методовая реализация уже закончена. Каждая строка остаётся незавершённой до проверки полей, методов, defaults, bytecode branches, persistence и Rust tests.
+
+| Niagara class | Target Rust/AVIC component | Completion |
+|---|---|---|
+| `com.tridium.modbusAsync.BModbusAsyncDevice` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.BModbusAsyncDeviceFolder` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.BModbusAsyncNetwork` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.comm.ModbusAsyncRxDriver` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.comm.ModbusAsyncTxDriver` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager$ModbusAsyncModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.BModbusDevice` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.BModbusNetwork` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.client.BModbusClientDevice` | config.rs + client_runtime.rs | Not yet method-complete |
+| `com.tridium.modbusCore.client.BModbusClientNetwork` | config.rs + client_runtime.rs | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BCommStatus` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigEntry` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigTable` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientConfig` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientExceptionStatus` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoil` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoils` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$BaseAddressSubscriber` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$ModbusClientWriteRequest` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegister` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters$ModbusWriteFloatRequest` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientStringRecord` | config.rs / Poll Config | Not yet method-complete |
+| `com.tridium.modbusCore.client.enums.BCommStatusEnum` | config.rs + client_runtime.rs | Not yet method-complete |
+| `com.tridium.modbusCore.client.enums.BReplaceExistingEnum` | config.rs + client_runtime.rs | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientBooleanProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientEnumBitsProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientNumericBitsProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientNumericProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientPointDeviceExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientPointFolder` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientPollGroup` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientRegisterBitProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientStringProxyExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.datatypes.BFlexAddress` | address.rs / FlexAddress | Not yet method-complete |
+| `com.tridium.modbusCore.datatypes.BModbusConfig` | config.rs / shared data contracts | Not yet method-complete |
+| `com.tridium.modbusCore.datatypes.BModbusFileRecord` | config.rs / shared data contracts | Not yet method-complete |
+| `com.tridium.modbusCore.datatypes.BModbusStringRecord` | config.rs / shared data contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BAddressFormatEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BDataByteOrderEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BDataSourceEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BDataTypeEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BDeviceDataModeEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BModbusDataModeEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BRegisterTypeEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BRegisterTypesEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.enums.BStatusTypeEnum` | enums.rs / enum contracts | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusFC23Request` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusInputStream` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusMessage` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusMessageConst` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusOutputStream` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusRequest` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusResponse` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusReadRequest` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusReceivedMessage` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusResponse` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.messages.ModbusWriteRequest` | protocol.rs / message codecs | Not yet method-complete |
+| `com.tridium.modbusCore.point.BEnumBitsPoint` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BEnumBitsWritable` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BIModbusBooleanProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BIModbusEnumBitsProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BIModbusNumericBitsProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BIModbusNumericProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BIModbusReadProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BIModbusRegisterBitProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BIModbusStringProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BModbusProxyExt` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BModbusProxyExt$1` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BNumericBitsPoint` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BNumericBitsWritable` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BRegisterBitPoint` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BRegisterBitWritable` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.server.BModbusServerDevice` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.BModbusServerNetwork` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry` | server.rs / register ranges and persistence | Not yet method-complete |
+| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable` | server.rs / register ranges and persistence | Not yet method-complete |
+| `com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord` | server.rs / register ranges and persistence | Not yet method-complete |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadFileResponse` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadRequest` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileResponse` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteReadRequest` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteRequest` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerBooleanProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerNumericProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerPointDeviceExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerPointFolder` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.util.TLinkedListElement` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.util.TLinkedListManager` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.ui.BModbusClientPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.server.ui.BModbusServerPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BFlexAddressFE` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusController` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusAbsAddress` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBeginningBit` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBitNumber` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataSource` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumRegisters` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumberOfBits` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointController` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusRegType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusSlave.BModbusSlaveDevice` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.BModbusSlaveDeviceFolder` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.BModbusSlaveNetwork` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.comm.ModbusSlaveRxDriver` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.comm.UnsolicitedMessageElement` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpDevice` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpDeviceFolder` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpGateway` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpGatewayDevice` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpGatewayDeviceFolder` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpNetwork` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BSocketStatusEnum` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.comm.ModbusTcpComm` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.comm.ModbusTcpRxDriver` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.comm.ModbusTcpSendRequest` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.comm.ModbusTcpTxDriver` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager$ModbusTcpModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpServer` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession$ReceiveDriver` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
+| `com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter` | Rust migration utility (migration-only) | Not yet method-complete |
+
+## Правило приёмки
+
+Для каждого класса:
+1. Зафиксировать все public/protected methods и свойства.
+2. Извлечь default values, enum ordinals, facets/ranges и lifecycle callbacks.
+3. Разобрать ветвления bytecode и ошибки, включая unusual/legacy behavior.
+4. Назначить Rust domain/service/transport/UI target; Baja base class заменять Station contract, а не JVM shim.
+5. Добавить тесты по happy path, границам, ошибкам, restart/persistence и concurrency.
+6. Снять отметку complete только после diff review и green CI.
+
+Пока в этом PR завершены только перечисленные в NIAGARA_MODBUS_PORT_PLAN_RU.md первые domain/wire slices. Остальные классы остаются открытыми.
