@@ -1187,12 +1187,22 @@ pub mod wire {
     }
 
     fn decode_hex(hex: &str) -> Result<Vec<u8>, ScheduleWireError> {
-        if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 131072 {
+        if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 131_072 {
             return Err(ScheduleWireError::InvalidEncoding);
         }
-        (0..hex.len()).step_by(2).map(|i|
-            u8::from_str_radix(&hex[i..i+2],16).map_err(|_| ScheduleWireError::InvalidEncoding)
-        ).collect()
+        let digit = |value: u8| -> Option<u8> {
+            match value {
+                b'0'..=b'9' => Some(value - b'0'),
+                b'a'..=b'f' => Some(value - b'a' + 10),
+                b'A'..=b'F' => Some(value - b'A' + 10),
+                _ => None,
+            }
+        };
+        hex.as_bytes().chunks_exact(2).map(|pair| {
+            let high = digit(pair[0]).ok_or(ScheduleWireError::InvalidEncoding)?;
+            let low = digit(pair[1]).ok_or(ScheduleWireError::InvalidEncoding)?;
+            Ok((high << 4) | low)
+        }).collect()
     }
 
     fn calendar_entry(values: &[A], cursor: &mut usize) -> Result<Value, ScheduleWireError> {
