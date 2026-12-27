@@ -1025,6 +1025,7 @@ impl TransactionalEngineeringStore {
                     };
                     let schedule_default = program.map(|program| {
                         let (value_type, value) = match &program.schedule_default {
+                            crate::bacnet_server_schedule::ScheduleValue::Null => ("null", serde_json::Value::Null),
                             crate::bacnet_server_schedule::ScheduleValue::Boolean(value) => {
                                 ("boolean", serde_json::json!(value))
                             }
