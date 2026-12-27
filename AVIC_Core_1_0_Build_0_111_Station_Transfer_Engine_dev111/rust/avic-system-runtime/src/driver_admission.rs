@@ -733,7 +733,6 @@ impl StationBackedDriverAdmissionAuthority {
         use crate::command_admission::{
             AccessLease, CommandOperation, CommandPriority, CommandRequest,
         };
-    
         if r.command_id.trim().is_empty()
             || r.installation_id.trim().is_empty()
             || r.project_id.trim().is_empty()
@@ -1092,7 +1091,6 @@ mod station_backed_admission_tests {
     }
 }
 
-
 #[cfg(test)]
 mod station_backed_admission_success_tests {
     use super::*;
@@ -1258,7 +1256,10 @@ mod station_backed_admission_success_tests {
         assert_eq!(admitted.lease.lease_id, "lease-a");
         assert_eq!(admitted.station_point.point_revision, 4);
         assert_eq!(admitted.station_point.proxy.device_instance, 1001);
-        assert_eq!(admitted.trusted_priority, crate::command_admission::CommandPriority::Operator);
+        assert_eq!(
+            admitted.trusted_priority,
+            crate::command_admission::CommandPriority::Operator
+        );
         assert_eq!(audit.verify().unwrap().records, 1);
 
         drop(authority);
