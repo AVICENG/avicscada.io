@@ -298,3 +298,9 @@
 - `BModbusServerNumericProxyExt`: typed Station values кодируются через Niagara data type и правильный network long/float order. `ServerUnitDevice.from_config_with_network` применяет эти параметры к server bindings (`eb5b3c93`, `896a2901`, `ba9a17ec`).
 - Добавлен единый путь Station publication в ту же `ServerDeviceMemory`, которую использует входящий Unit ID dispatcher; typed и raw публикации не расходятся по двум копиям памяти (`f016e795`, `99a3c9e1`, `ed66f2bd`).
 - Устранён дублирующийся `AsyncSerialNetworkConfig`: теперь единый Niagara profile формирует `SerialRxConfig`, вместо двух параллельных структур (`fa7d24b1`, `5d2d072c`).
+
+
+### Дополнение: полный async serial client transaction
+
+- `ModbusAsyncSerialComm` / `ModbusAsyncTxDriver` теперь имеют session manager `AsyncSerialClientSession`: очередь одного outstanding request, RTU/ASCII TX, expected response length, ожидание `minRxFrameEnd` и `interMessageDelay`, RX byte pump, частичный frame timeout и transaction timeout без закрытия serial bus (`05bb4e44`, `a2e9d4aa`, `1b39f86e`).
+- Добавлены единые RTU/ASCII/TCP write-echo decoders: проверяются Unit ID, function, address и echoed value/quantity; исключительные ответы считаются завершённой транзакцией, а не разрывом транспорта (`23fe8658`, экспорт `98a008b1`).
