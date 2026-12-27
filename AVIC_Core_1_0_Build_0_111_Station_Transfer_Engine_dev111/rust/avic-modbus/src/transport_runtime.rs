@@ -273,20 +273,42 @@ pub struct SerialBusRuntime {
     pub phase: TransportPhase,
     pub data_mode: ModbusDataMode,
     pub inter_message_delay_ms: u32,
+    pub min_rx_frame_end_ms: u32,
     pub last_receive_ms: Option<u64>,
+    pub last_rx_character_ms: Option<u64>,
+    /// Niagara uses this only to select the RX thread priority (7 vs 5).
     pub rx_priority: bool,
     pub generation: u64,
 }
 impl SerialBusRuntime {
     pub fn start(mode: ModbusDataMode, delay_ms: u32, rx_priority: bool, generation: u64) -> Self {
-        Self { phase: TransportPhase::Connected, data_mode: mode, inter_message_delay_ms: delay_ms,
-            last_receive_ms: None, rx_priority, generation }
+        Self::start_with_timing(mode, delay_ms, 20, rx_priority, generation)
+    }
+    pub fn start_with_timing(
+        mode: ModbusDataMode, delay_ms: u32, min_rx_frame_end_ms: u32,
+        rx_priority: bool, generation: u64,
+    ) -> Self {
+        Self { phase: TransportPhase::Connected, data_mode: mode,
+            inter_message_delay_ms: delay_ms, min_rx_frame_end_ms,
+            last_receive_ms: None, last_rx_character_ms: None, rx_priority, generation }
     }
     pub fn transmit_allowed_at(&self, now_ms: u64) -> bool {
-        self.last_receive_ms.map_or(true, |last| now_ms.saturating_sub(last) >= u64::from(self.inter_message_delay_ms))
+        let quiet = self.last_rx_character_ms.map_or(true, |last|
+            now_ms.saturating_sub(last) >= u64::from(self.min_rx_frame_end_ms));
+        let spacing = self.last_receive_ms.map_or(true, |last|
+            now_ms.saturating_sub(last) >= u64::from(self.inter_message_delay_ms));
+        quiet && spacing
     }
-    /// Niagara receive() timestamps the last complete received message; the
-    /// next transmit waits interMessageDelay from this point, not from TX.
+    /// Updated for each received byte; Niagara isRxInProcess uses this tick
+    /// and minRxFrameEnd to prevent a new TX during the RX quiet window.
+    pub fn record_rx_character(&mut self, now_ms: u64) { self.last_rx_character_ms = Some(now_ms); }
+    /// Comm.receive timestamps a completed message; interMessageDelay is
+    /// measured from this timestamp, not from the previous transmit.
     pub fn record_receive(&mut self, now_ms: u64) { self.last_receive_ms = Some(now_ms); }
-    pub fn stop(&mut self) { self.phase = TransportPhase::Stopped; self.last_receive_ms = None; }
+    pub fn receiver_thread_priority(&self) -> u8 { if self.rx_priority { 7 } else { 5 } }
+    pub fn stop(&mut self) {
+        self.phase = TransportPhase::Stopped;
+        self.last_receive_ms = None;
+        self.last_rx_character_ms = None;
+    }
 }
