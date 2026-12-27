@@ -1990,6 +1990,8 @@ pub struct BacnetServerRuntimeDispatcher {
     pending_point_writes: BTreeMap<String, PendingPointWriteCommit>,
     /// Durable Station Point publication cursor consumed by the Server projection.
     last_point_publication_event_id: u64,
+    /// Recovered history is a baseline, not a burst of new COV changes.
+    point_publication_cursor_initialized: bool,
     /// Set only around a dispatcher call whose Station command-authority
     /// preflight has succeeded. Direct dispatch remains fail-closed.
     command_authority_preflight_gate: Option<Arc<AtomicBool>>,
@@ -2150,6 +2152,7 @@ impl BacnetServerRuntimeDispatcher {
             durable_point_write_replay_lookup: None,
             pending_point_writes: BTreeMap::new(),
             last_point_publication_event_id: 0,
+            point_publication_cursor_initialized: false,
             command_authority_preflight_gate: None,
         }
     }
@@ -2344,9 +2347,18 @@ impl BacnetServerRuntimeDispatcher {
         now_monotonic_ms: u64,
     ) {
         const PAGE_SIZE: usize = 256;
-        if runtime.state() != crate::station_runtime::StationRuntimeState::Running
-            || runtime.point_publication_sequence() <= self.last_point_publication_event_id
-        {
+        if runtime.state() != crate::station_runtime::StationRuntimeState::Running {
+            return;
+        }
+        if !self.point_publication_cursor_initialized {
+            // The Server projection is loaded from its durable engineering
+            // model. Start after the recovered Point WAL tail; do not replay
+            // historical values as thousands of fresh COV notifications.
+            self.last_point_publication_event_id = runtime.point_publication_sequence();
+            self.point_publication_cursor_initialized = true;
+            return;
+        }
+        if runtime.point_publication_sequence() <= self.last_point_publication_event_id {
             return;
         }
 
@@ -9013,6 +9025,9 @@ mod host_write_readback_tests {
             |_request| Ok(()),
             |_device, _events| Ok(()),
         );
+        // Initialize the dispatcher cursor against the recovered Station WAL
+        // before accepting live telemetry; history must not be replayed as new COV.
+        dispatcher.tick_with_clock(&mut runtime, 100);
         let make_point = |sequence| crate::station_runtime::PointValue {
             value: serde_json::json!(23.5),
             quality: crate::station_runtime::PointQuality::Good,
