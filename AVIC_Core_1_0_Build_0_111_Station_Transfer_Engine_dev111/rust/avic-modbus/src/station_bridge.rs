@@ -267,6 +267,63 @@ impl StationModbusBridge {
         Ok(())
     }
 
+    pub fn publish_server_point_value_to_memory(
+        &mut self, memory: &mut ServerDeviceMemory, station_point_id: u64, value: ServerPointValue,
+    ) -> Result<(), BridgeError> {
+        let binding = *self.server_points.get(&station_point_id)
+            .ok_or(BridgeError::UnknownPoint(station_point_id))?;
+        let encoded = binding.station_write_value(memory, &value)?;
+        self.revision = self.revision.saturating_add(1);
+        let image = self.point_images.entry(station_point_id).or_insert(StationPointImage {
+            point_id: station_point_id, value: None, quality: PointQuality::Stale,
+            revision: 0, source: PointValueSource::StationServer, error: None,
+        });
+        image.value = Some(encoded);
+        image.quality = PointQuality::Good;
+        image.revision = self.revision;
+        image.source = PointValueSource::StationServer;
+        image.error = None;
+        Ok(())
+    }
+
+    pub fn publish_server_point_bytes_to_memory(
+        &mut self, memory: &mut ServerDeviceMemory, station_point_id: u64, value: &[u8],
+    ) -> Result<(), BridgeError> {
+        let binding = *self.server_points.get(&station_point_id)
+            .ok_or(BridgeError::UnknownPoint(station_point_id))?;
+        match binding.kind {
+            ServerPointKind::Boolean { .. } => binding.station_write_boolean(memory, value.first().copied().unwrap_or(0) != 0)?,
+            ServerPointKind::Numeric { .. } => binding.station_write_numeric_bytes(memory, value)?,
+            ServerPointKind::RegisterBit { register, bit_number } => {
+                let current = match register {
+                    crate::enums::RegisterKind::HoldingRegister => memory.read_holding_registers(binding.data_address, 1)?,
+                    crate::enums::RegisterKind::InputRegister => memory.read_input_registers(binding.data_address, 1)?,
+                    _ => return Err(BridgeError::InvalidWritePayload),
+                };
+                if current.len() != 2 { return Err(BridgeError::InvalidWritePayload); }
+                let mut word = u16::from_be_bytes([current[0], current[1]]);
+                let mask = 1u16 << bit_number;
+                if value.first().copied().unwrap_or(0) != 0 { word |= mask; } else { word &= !mask; }
+                match register {
+                    crate::enums::RegisterKind::HoldingRegister => memory.write_holding_registers(binding.data_address, &word.to_be_bytes())?,
+                    crate::enums::RegisterKind::InputRegister => memory.write_input_registers(binding.data_address, &word.to_be_bytes())?,
+                    _ => return Err(BridgeError::InvalidWritePayload),
+                }
+            }
+        }
+        self.revision = self.revision.saturating_add(1);
+        let image = self.point_images.entry(station_point_id).or_insert(StationPointImage {
+            point_id: station_point_id, value: None, quality: PointQuality::Stale,
+            revision: 0, source: PointValueSource::StationServer, error: None,
+        });
+        image.value = Some(value.to_vec());
+        image.quality = PointQuality::Good;
+        image.revision = self.revision;
+        image.source = PointValueSource::StationServer;
+        image.error = None;
+        Ok(())
+    }
+
     pub fn point_image(&self, station_point_id: u64) -> Option<&StationPointImage> {
         self.point_images.get(&station_point_id)
     }
