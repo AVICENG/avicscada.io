@@ -2344,7 +2344,9 @@ impl BacnetServerRuntimeDispatcher {
         now_monotonic_ms: u64,
     ) {
         const PAGE_SIZE: usize = 256;
-        if runtime.point_publication_sequence() <= self.last_point_publication_event_id {
+        if runtime.state() != crate::station_runtime::StationRuntimeState::Running
+            || runtime.point_publication_sequence() <= self.last_point_publication_event_id
+        {
             return;
         }
 
