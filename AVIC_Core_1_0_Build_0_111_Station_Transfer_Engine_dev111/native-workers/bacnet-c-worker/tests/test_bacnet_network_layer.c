@@ -3053,6 +3053,92 @@ static void test_reply_uses_ingress_port_station_identity(void)
     assert(memcmp(layer.local_source_address.adr, ip_source.adr, 6u) == 0);
 }
 
+static void test_async_send_uses_destination_egress_port_identity(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip_capture, mstp_capture;
+    BACNET_ADDRESS ip_source, mstp_source, destination, router;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    uint8_t encoded_npdu[32];
+    int offset;
+
+    memset(&ip_capture, 0, sizeof(ip_capture));
+    memset(&mstp_capture, 0, sizeof(mstp_capture));
+    memset(&ip_source, 0, sizeof(ip_source));
+    memset(&mstp_source, 0, sizeof(mstp_source));
+    memset(&destination, 0, sizeof(destination));
+    memset(&router, 0, sizeof(router));
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip_capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp_capture) == AVIC_BACNET_NETWORK_OK);
+
+    ip_source.net = 100u;
+    ip_source.len = 6u;
+    ip_source.mac_len = 6u;
+    memset(ip_source.adr, 0x11, 6u);
+    memset(ip_source.mac, 0x11, 6u);
+    mstp_source.net = 200u;
+    mstp_source.len = 1u;
+    mstp_source.mac_len = 1u;
+    mstp_source.adr[0] = 42u;
+    mstp_source.mac[0] = 42u;
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 100u, &ip_source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_port_source_address(
+        &layer, 200u, &mstp_source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &ip_source) == AVIC_BACNET_NETWORK_OK);
+    npdu_encode_npdu_data(&data, false, MESSAGE_PRIORITY_NORMAL);
+
+    /* Asynchronous COV/client traffic to a directly attached MS/TP
+     * destination must use that port's Station MAC, not the IP identity. */
+    destination.net = 200u;
+    destination.len = 1u;
+    destination.adr[0] = 9u;
+    assert(avic_bacnet_network_layer_send_to_destination(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(mstp_capture.sends == 1u);
+    offset = bacnet_npdu_decode(mstp_capture.npdu,
+        mstp_capture.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 0u);
+    assert(decoded_source.net == 200u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 42u);
+
+    /* A routed remote DNET uses the identity of the selected route egress. */
+    router.mac_len = 1u;
+    router.mac[0] = 7u;
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 200u, &router) == AVIC_BACNET_NETWORK_OK);
+    destination.net = 400u;
+    destination.len = 1u;
+    destination.adr[0] = 40u;
+    uint16_t encoded_length = make_npdu(
+        encoded_npdu, sizeof(encoded_npdu), 400u, 40u, 255u,
+        apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_send_npdu_to_destination(
+        &layer, &destination, &data, encoded_npdu, encoded_length) > 0);
+    assert(mstp_capture.sends == 2u);
+    offset = bacnet_npdu_decode(mstp_capture.npdu,
+        mstp_capture.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 400u);
+    assert(decoded_source.net == 200u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 42u);
+
+    /* Temporary source selection must not leak into later Station traffic. */
+    assert(layer.local_source_address_set != 0u);
+    assert(layer.local_source_address.net == 100u);
+    assert(layer.local_source_address.len == 6u);
+    assert(memcmp(layer.local_source_address.adr, ip_source.adr, 6u) == 0);
+}
+
 static void test_local_source_address_requires_matching_link_identity(void)
 {
     avic_bacnet_network_layer layer;
@@ -3198,6 +3284,7 @@ int main(void)
     test_failed_router_discovery_send_does_not_rate_limit_retry();
     test_faulted_mstp_port_isolated_from_ip_and_peer_mstp();
     test_reply_uses_ingress_port_station_identity();
+    test_async_send_uses_destination_egress_port_identity();
     test_local_source_address_requires_matching_link_identity();
     test_rejects_oversized_npdu_address_fields();
     test_direct_network_forwarding_preserves_snet_sadr();
