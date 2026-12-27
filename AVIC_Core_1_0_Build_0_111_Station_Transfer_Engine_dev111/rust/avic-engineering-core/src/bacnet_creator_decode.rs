@@ -6,7 +6,8 @@
 //! the resulting tree; this module never guesses property semantics.
 
 use crate::bacnet_application_value::{
-    decode_application_values, BacnetApplicationValue, BacnetApplicationValueDecodeError,
+    decode_application_values_with_limits, BacnetApplicationValue,
+    BacnetApplicationValueDecodeError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -143,7 +144,7 @@ pub fn decode_creator_values(
 }
 
 pub fn decode_creator_value(bytes: &[u8]) -> Result<BacnetCreatorNode, BacnetCreatorDecodeError> {
-    let values = decode_application_values(bytes)?;
+    let values = decode_application_values_with_limits(bytes, 65_536, BACNET_CREATOR_MAX_NODES)?;
     decode_creator_values(&values)
 }
 
