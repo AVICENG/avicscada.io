@@ -1438,7 +1438,11 @@ mod wire_tests {
     fn rust_wire_decoder_reads_seven_weekly_days() {
         let decoded = decode_weekly("0e0f0e0f0e0f0e0f0e0f0e0f0e0f", false).unwrap();
         assert_eq!(decoded["value"].as_array().unwrap().len(), 7);
-        assert!(decoded["value"].as_array().unwrap().iter().all(|day| day.as_array().unwrap().is_empty()));
+        assert!(decoded["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|day| day.as_array().unwrap().is_empty()));
     }
 
     #[test]
@@ -1447,11 +1451,21 @@ mod wire_tests {
         for _day in 0..7 {
             raw.push(0x0e);
             for index in 0..48u8 {
-                raw.extend_from_slice(&[0xb4, index / 2, (index % 2) * 30, 0, 0, 0x11]);
+                raw.extend_from_slice(&[
+                    0xb4,
+                    index / 2,
+                    (index % 2) * 30,
+                    0,
+                    0,
+                    0x11,
+                ]);
             }
             raw.push(0x0f);
         }
-        let hex = raw.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let hex = raw
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         let decoded = decode_weekly(&hex, true).unwrap();
         assert_eq!(decoded["value"][0].as_array().unwrap().len(), 48);
         assert_eq!(decoded["value"][6].as_array().unwrap().len(), 48);
@@ -1468,9 +1482,14 @@ mod wire_tests {
     fn rust_wire_decoder_reads_calendar_entry_and_special_event() {
         let calendar = decode_calendar_date_list("a47e0c1905").unwrap();
         assert_eq!(calendar["entries"][0]["kind"], "date");
-        let event = decode_special_event("0ea47e0c19050f2eb4070000000044000000002f3901", false).unwrap();
+        let event =
+            decode_special_event("0ea47e0c19050f2eb4070000000044000000002f3901", false)
+                .unwrap();
         assert_eq!(event["value"]["priority"], 1);
-        assert_eq!(event["value"]["time_values"][0]["value"]["value_type"], "real");
+        assert_eq!(
+            event["value"]["time_values"][0]["value"]["value_type"],
+            "real"
+        );
     }
 }
 
