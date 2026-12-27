@@ -368,6 +368,25 @@ pub struct BacnetWeeklySchedule {
     pub days: Vec<Vec<BacnetScheduleTimeValue>>,
 }
 
+fn normalize_niagara_time_values(values: &mut Vec<BacnetScheduleTimeValue>) {
+    // Niagara ScheduleSupport0.makeDay() uses a time-only TreeSet comparator:
+    // sort transitions by time and retain the first inserted value for ties.
+    values.sort_by_key(|value| value.time.key());
+    let mut normalized = Vec::with_capacity(values.len());
+    for value in values.drain(..) {
+        if normalized
+            .last()
+            .is_some_and(|previous: &BacnetScheduleTimeValue| {
+                previous.time.key() == value.time.key()
+            })
+        {
+            continue;
+        }
+        normalized.push(value);
+    }
+    *values = normalized;
+}
+
 impl BacnetWeeklySchedule {
     pub fn from_worker_typed_value(value: &Value) -> Result<Self, CalendarEntryError> {
         if value.get("value_type").and_then(Value::as_str) != Some("weekly_schedule") {
@@ -392,12 +411,8 @@ impl BacnetWeeklySchedule {
             for value in values {
                 parsed.push(BacnetScheduleTimeValue::from_worker_value(value)?);
             }
-            if parsed
-                .windows(2)
-                .any(|pair| pair[0].time.key() >= pair[1].time.key())
-            {
-                return Err(CalendarEntryError::InvalidScheduleValue);
-            }
+            let mut parsed = parsed;
+            normalize_niagara_time_values(&mut parsed);
             parsed_days.push(parsed);
         }
         Ok(Self { days: parsed_days })
@@ -486,6 +501,7 @@ impl BacnetSpecialEvent {
         for row in rows {
             time_values.push(BacnetScheduleTimeValue::from_worker_value(row)?);
         }
+        normalize_niagara_time_values(&mut time_values);
         let priority = body
             .get("priority")
             .and_then(Value::as_u64)
