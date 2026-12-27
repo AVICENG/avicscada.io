@@ -22,7 +22,7 @@ pub use config::{
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
 pub use protocol::{decode_ascii_response, decode_response_payload, decode_rtu_response, decode_tcp_response, DecodedResponse, ReadRequest, TransportMode, WireError, WriteRequest};
-pub use point_data::{decode_boolean, decode_float, decode_numeric, decode_register_bit, decode_register_dword, decode_register_word, encode_numeric, update_register_bit, register_bit_write_function, encode_string_bytes, pad_string_bytes, extract_numeric_bits, numeric_bits_mask, merge_numeric_bits, merge_enum_bits, NiagaraDataType, NumericValue, PointDataError};
+pub use point_data::{decode_boolean, decode_float, decode_numeric, decode_register_bit, decode_register_dword, decode_register_word, encode_numeric, update_register_bit, register_bit_write_function, encode_string_bytes, pad_string_bytes, extract_numeric_bits, numeric_bits_mask, merge_numeric_bits, merge_enum_bits, normalize_numeric_bits_width, validate_enum_ordinal, NiagaraDataType, NumericValue, PointDataError};
 pub use profiles::{
     AsyncSerialDeviceConfig, AsyncSerialNetworkConfig, DeviceDataMode, ModbusDataMode,
     SerialPortConfig, SerialSlaveDeviceConfig, SerialSlaveNetworkConfig, ServerDeviceConfig,
