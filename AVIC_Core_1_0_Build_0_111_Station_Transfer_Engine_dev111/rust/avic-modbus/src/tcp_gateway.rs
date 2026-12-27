@@ -226,7 +226,7 @@ impl TcpGatewayRuntime {
             match response {
                 DecodedResponse::Exception { exception_code, .. } => {
                     health.last_comm_status = Some(crate::comm_status::NiagaraCommStatus::from_error_code(i32::from(*exception_code)));
-                    if matches!(exception_code, 10 | 11) {
+                    if matches!(*exception_code, 10 | 11) {
                         health.ping_failures = health.ping_failures.saturating_add(1);
                         if health.ping_failures > self.max_fails_until_device_down { health.down = true; }
                     } else {
