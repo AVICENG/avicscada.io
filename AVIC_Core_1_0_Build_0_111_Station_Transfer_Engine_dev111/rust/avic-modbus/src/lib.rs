@@ -32,6 +32,7 @@ pub mod exception_status;
 pub mod comm_status;
 pub mod serial_client_sessions;
 pub mod server_queue;
+pub mod tree;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
@@ -73,6 +74,7 @@ pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest, Excepti
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
 pub use serial_client_sessions::{AsyncSerialClientSession, SerialClientResponse, SerialClientSessionError};
 pub use server_queue::{LinkedQueueError, NiagaraLinkedQueue};
+pub use tree::{is_legal_parent, ModbusTreeError, ModbusTreeKind, ModbusTreeNode};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
