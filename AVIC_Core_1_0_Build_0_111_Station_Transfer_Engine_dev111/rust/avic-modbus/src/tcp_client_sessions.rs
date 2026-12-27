@@ -53,6 +53,17 @@ impl TcpClientSessionManager {
         session
     }
 
+    pub fn from_gateway_config_with_network(
+        config: &crate::profiles::TcpGatewayConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        max_transaction_id: u16,
+        maximum_buffer_bytes: usize,
+    ) -> Self {
+        let mut session = Self::from_gateway_config(config, max_transaction_id, maximum_buffer_bytes);
+        session.runtime.apply_network_config(network);
+        session
+    }
+
     pub fn from_gateway_config(
         config: &crate::profiles::TcpGatewayConfig,
         max_transaction_id: u16,
