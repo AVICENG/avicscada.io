@@ -31,6 +31,7 @@ pub mod preset;
 pub mod exception_status;
 pub mod comm_status;
 pub mod serial_client_sessions;
+pub mod server_queue;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -71,6 +72,7 @@ pub use preset::{build_coil_preset_requests, build_register_preset_requests, Pre
 pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
 pub use serial_client_sessions::{AsyncSerialClientSession, SerialClientResponse, SerialClientSessionError};
+pub use server_queue::{LinkedQueueError, NiagaraLinkedQueue};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
