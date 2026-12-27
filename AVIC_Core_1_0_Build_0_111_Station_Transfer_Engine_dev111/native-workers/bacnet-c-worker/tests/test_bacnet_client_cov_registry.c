@@ -199,6 +199,15 @@ static void test_registry_rejects_malformed_endpoints_without_consuming_capacity
         &malformed, &notification) == 0);
 
     malformed = valid;
+    malformed.len = 0u;
+    malformed.mac_len = 0u;
+    assert(avic_bacnet_cov_client_apply(
+        &malformed, 1001u, 909u, OBJECT_ANALOG_INPUT, 4u,
+        0, 0u, BACNET_ARRAY_ALL, 0) == 0);
+    assert(avic_bacnet_cov_client_notification_matches(
+        &malformed, &notification) == 0);
+
+    malformed = valid;
     malformed.len = (uint8_t)(MAX_MAC_LEN + 1u);
     assert(avic_bacnet_cov_client_apply(
         &malformed, 1001u, 909u, OBJECT_ANALOG_INPUT, 4u,
