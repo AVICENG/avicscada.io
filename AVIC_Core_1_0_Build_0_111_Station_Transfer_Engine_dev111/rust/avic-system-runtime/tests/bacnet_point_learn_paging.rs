@@ -632,7 +632,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
     );
 
     // Release the same AO priority slot with BACnet NULL. This must be a
-    // second Station-reserved command, and the C Worker must independently
+    // second sequence-fenced command, and the C Worker must independently
     // read Priority_Array[16] back as NULL before reporting success.
     let relinquish_command_id = "22222222-3333-4444-8555-666666666666";
     let relinquish_frame = CommandDispatchFrame {
@@ -681,7 +681,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             relinquish_payload,
             Duration::from_secs(12),
         )
-        .expect("Station-reserved BACnet NULL relinquish must reach the C Worker");
+        .expect("sequence-fenced BACnet NULL relinquish must reach the C Worker");
     let relinquish = IpcEnvelope::parse(&relinquish_frame_bytes)
         .expect("parse supervised BACnet relinquish response");
     assert_eq!(relinquish.kind, "write_result");
@@ -697,7 +697,10 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         Some(2)
     );
     assert_eq!(
-        relinquish.payload.get("acknowledged").and_then(Value::as_bool),
+        relinquish
+            .payload
+            .get("acknowledged")
+            .and_then(Value::as_bool),
         Some(true)
     );
     let relinquished_slot = relinquish
