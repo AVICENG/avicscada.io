@@ -134,7 +134,13 @@ avic_mstp_serial_status avic_mstp_serial_configure_inherited(
         COMMTIMEOUTS timeouts;
         DWORD baud = baud_constant(config->baud_rate);
         HANDLE handle = serial_handle(native_handle);
-        if (config->direction_control != AVIC_MSTP_DIRECTION_NONE)
+        /* Windows serial drivers expose automatic half-duplex direction
+         * through RTS_CONTROL_TOGGLE. It asserts RTS for transmitted bytes
+         * and releases it after the transmit queue drains. Active-low wiring
+         * cannot be represented portably by the Win32 DCB contract, so keep
+         * that profile fail-closed instead of silently reversing polarity. */
+        if (config->direction_control == AVIC_MSTP_DIRECTION_RTS_ACTIVE_LOW ||
+            config->direction_control == AVIC_MSTP_DIRECTION_KERNEL_RS485)
             return AVIC_MSTP_SERIAL_UNSUPPORTED_RS485;
         if (baud == 0u || !GetCommState(handle, &dcb))
             return AVIC_MSTP_SERIAL_CONFIG_FAILED;
@@ -149,10 +155,12 @@ avic_mstp_serial_status avic_mstp_serial_configure_inherited(
         dcb.fOutxDsrFlow = FALSE;
         dcb.fDtrControl = DTR_CONTROL_DISABLE;
         dcb.fDsrSensitivity = FALSE;
+        dcb.fRtsControl = config->direction_control ==
+            AVIC_MSTP_DIRECTION_RTS_ACTIVE_HIGH
+            ? RTS_CONTROL_TOGGLE : RTS_CONTROL_DISABLE;
         dcb.fTXContinueOnXoff = TRUE;
         dcb.fOutX = FALSE;
         dcb.fInX = FALSE;
-        dcb.fRtsControl = RTS_CONTROL_DISABLE;
         if (!SetCommState(handle, &dcb)) return AVIC_MSTP_SERIAL_CONFIG_FAILED;
         timeouts.ReadIntervalTimeout = MAXDWORD;
         timeouts.ReadTotalTimeoutMultiplier = 0;
