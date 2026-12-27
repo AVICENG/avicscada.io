@@ -10,6 +10,7 @@ pub mod constants {
     pub const READ_INPUT_REGISTER: u8 = 4;
     pub const FORCE_SINGLE_COIL: u8 = 5;
     pub const PRESET_SINGLE_REGISTER: u8 = 6;
+    pub const READ_EXCEPTION_STATUS: u8 = 7;
     pub const FORCE_MULTIPLE_COILS: u8 = 15;
     pub const PRESET_MULTIPLE_REGISTER: u8 = 16;
     pub const READ_FILE_RECORD: u8 = 20;
