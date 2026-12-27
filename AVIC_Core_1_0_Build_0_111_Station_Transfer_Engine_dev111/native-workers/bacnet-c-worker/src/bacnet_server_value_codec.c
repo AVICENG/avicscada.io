@@ -474,7 +474,15 @@ static int server_encode_read_value_inner(
                 !characterstring_init(&app->type.Character_String,
                     CHARACTER_UTF8, text, text_length)) return -1;
             app->tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
-            return bacapp_encode_application_data(buffer, app);
+            {
+                uint8_t encoded[MAX_APDU];
+                int encoded_length = bacapp_encode_application_data(encoded, app);
+                if (encoded_length <= 0 ||
+                    (size_t)encoded_length > capacity ||
+                    (size_t)encoded_length > sizeof(encoded)) return -1;
+                memcpy(buffer, encoded, (size_t)encoded_length);
+                return encoded_length;
+            }
         }
         BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
         if (!json_schedule_primitive(payload, &primitive)) return -1;
