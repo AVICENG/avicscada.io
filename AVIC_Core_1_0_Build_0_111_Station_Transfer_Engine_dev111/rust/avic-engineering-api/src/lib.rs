@@ -4436,6 +4436,7 @@ async fn import_bacnet_schedule(
             exception_count,
             exception_events,
             reference_list,
+            wire_program: None,
         };
         let mut calendars: Vec<BacnetCalendar> = Vec::with_capacity(request.calendars.len());
         for candidate in &request.calendars {
