@@ -1188,10 +1188,9 @@ mod tests {
                 folder_id: None,
                 program: None,
                 wire_program: None,
-    
             }))
             .apply(&mut model, enabled(), Some(35))
-        .unwrap();
+            .unwrap();
         assert_eq!(
             schedule,
             BacnetObjectId {
