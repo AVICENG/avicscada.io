@@ -84,7 +84,7 @@
 | `com.tridium.modbusCore.point.BIModbusRegisterBitProxyExt` | core.rs / shared runtime service | Rust register-bit proxy value conversion transferred; acceptance pending |
 | `com.tridium.modbusCore.point.BIModbusStringProxyExt` | core.rs / shared runtime service | Rust string proxy encode/decode transferred; acceptance pending |
 | `com.tridium.modbusCore.point.BModbusProxyExt` | core.rs / shared runtime service | Rust proxy lifecycle/subscription model transferred; acceptance pending |
-| `com.tridium.modbusCore.point.BModbusProxyExt$1` | core.rs / shared runtime service | Not yet method-complete |
+| `com.tridium.modbusCore.point.BModbusProxyExt$1` | config.rs / MODBUS_NO_ADDRESS_CHECK_CONTEXT | Rust BasicContext marker transferred; context-aware call-site integration pending |
 | `com.tridium.modbusCore.point.BNumericBitsPoint` | core.rs / shared runtime service | Rust numeric-bits point conversion transferred; acceptance pending |
 | `com.tridium.modbusCore.point.BNumericBitsWritable` | core.rs / shared runtime service | Rust numeric-bits write conversion transferred; acceptance pending |
 | `com.tridium.modbusCore.point.BRegisterBitPoint` | core.rs / shared runtime service | Rust register-bit read conversion transferred; acceptance pending |
