@@ -2286,7 +2286,7 @@ async fn import_bacnet_points(
             let control_point_facets = if candidate.niagara_type.starts_with("BBoolean") {
                 serde_json::json!({"trueText":"true","falseText":"false"})
             } else if candidate.niagara_type.starts_with("BNumeric") {
-                serde_json::json!({"units":candidate.unit_code.trim(),"precision":1})
+                serde_json::json!({"units":candidate.unit_code.trim(),"precision":1,"min":"-Infinity","max":"Infinity"})
             } else if candidate.niagara_type.starts_with("BEnum") {
                 serde_json::json!({"range":{"kind":"default"}})
             } else {
