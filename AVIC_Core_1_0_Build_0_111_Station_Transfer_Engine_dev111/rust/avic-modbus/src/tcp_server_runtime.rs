@@ -3,6 +3,89 @@
 //! headers/bodies and emits every complete ADU without assuming read boundaries.
 use crate::server_dispatch::ServerDispatchResult;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TcpServerPhase { Stopped, Starting, Listening, Stopping, Faulted }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpServerRuntimeError {
+    Disabled,
+    InvalidPort,
+    InvalidTransition { from: TcpServerPhase, operation: &'static str },
+    ConnectionLimit { maximum: u16 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpServerRuntime {
+    pub phase: TcpServerPhase,
+    pub port: u16,
+    pub socket_timeout_ms: u32,
+    pub maximum_connections: u16,
+    pub current_connections: u16,
+    pub last_error: Option<String>,
+}
+
+impl TcpServerRuntime {
+    pub fn from_config(config: &crate::profiles::TcpSlaveNetworkConfig) -> Self {
+        Self { phase: TcpServerPhase::Stopped, port: config.port,
+            socket_timeout_ms: config.socket_timeout_ms, maximum_connections: config.maximum_connections,
+            current_connections: 0, last_error: None }
+    }
+
+    pub fn begin_start(&mut self, enabled: bool, base_down: bool, base_fault: bool) -> Result<(), TcpServerRuntimeError> {
+        if !enabled || base_down || base_fault {
+            self.phase = TcpServerPhase::Stopped;
+            self.current_connections = 0;
+            return Err(TcpServerRuntimeError::Disabled);
+        }
+        if self.port == 0 { self.phase = TcpServerPhase::Faulted; return Err(TcpServerRuntimeError::InvalidPort); }
+        if self.phase == TcpServerPhase::Listening { return Ok(()); }
+        self.phase = TcpServerPhase::Starting;
+        self.current_connections = 0;
+        self.last_error = None;
+        Ok(())
+    }
+
+    /// Host adapter calls this only after the OS listener successfully binds.
+    pub fn listener_opened(&mut self) -> Result<(), TcpServerRuntimeError> {
+        if self.phase != TcpServerPhase::Starting {
+            return Err(TcpServerRuntimeError::InvalidTransition { from: self.phase, operation: "listener_opened" });
+        }
+        self.phase = TcpServerPhase::Listening;
+        Ok(())
+    }
+
+    pub fn listener_failed(&mut self, error: impl Into<String>) {
+        self.phase = TcpServerPhase::Faulted;
+        self.current_connections = 0;
+        self.last_error = Some(error.into());
+    }
+
+    pub fn accept_connection(&mut self) -> Result<(), TcpServerRuntimeError> {
+        if self.phase != TcpServerPhase::Listening {
+            return Err(TcpServerRuntimeError::InvalidTransition { from: self.phase, operation: "accept_connection" });
+        }
+        if self.maximum_connections == 0 || self.current_connections >= self.maximum_connections {
+            return Err(TcpServerRuntimeError::ConnectionLimit { maximum: self.maximum_connections });
+        }
+        self.current_connections += 1;
+        Ok(())
+    }
+
+    pub fn close_connection(&mut self) {
+        self.current_connections = self.current_connections.saturating_sub(1);
+    }
+
+    pub fn is_comm_active(&self, base_active: bool, disabled: bool, down: bool, faulted: bool) -> bool {
+        self.phase == TcpServerPhase::Listening && base_active && !disabled && !down && !faulted
+    }
+
+    pub fn stop(&mut self) {
+        self.phase = TcpServerPhase::Stopping;
+        self.current_connections = 0;
+        self.phase = TcpServerPhase::Stopped;
+    }
+}
+
 pub const MBAP_HEADER_BYTES: usize = 7;
 pub const MIN_MBAP_LENGTH: usize = 2; // unit id + function
 pub const MAX_MBAP_LENGTH: usize = 254; // unit id + maximum 253-byte PDU
