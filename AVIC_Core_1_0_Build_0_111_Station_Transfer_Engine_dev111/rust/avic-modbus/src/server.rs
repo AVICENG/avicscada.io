@@ -237,7 +237,6 @@ pub enum ServerMemoryError {
     InvalidQuantity,
     AddressOverflow,
     FileRecordUnavailable { file_number: u16, start_record: u16, record_count: u16 },
-    FileRecordOverlap { file_number: u16, record: u16 },
     FileRecordLengthMismatch { expected: usize, actual: usize },
     PersistedDataLengthMismatch { expected: usize, actual: usize },
 }
@@ -255,8 +254,6 @@ impl core::fmt::Display for ServerMemoryError {
             Self::AddressOverflow => write!(f, "Modbus address range overflows"),
             Self::FileRecordUnavailable { file_number, start_record, record_count } =>
                 write!(f, "file record range unavailable: file {file_number}, record {start_record}, count {record_count}"),
-            Self::FileRecordOverlap { file_number, record } =>
-                write!(f, "file {file_number} has overlapping record {record}"),
             Self::FileRecordLengthMismatch { expected, actual } =>
                 write!(f, "file record data length mismatch: expected {expected}, got {actual}"),
             Self::PersistedDataLengthMismatch { expected, actual } =>
@@ -522,75 +519,15 @@ impl ServerDeviceMemory {
         Ok(())
     }
     pub fn read_file_records(&self, file: u16, start: u16, count: u16) -> Result<Vec<u8>, ServerMemoryError> {
-        let expected = usize::from(count) * 2;
-        if count == 0 {
-            return Err(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count });
-        }
-        let request_start = u32::from(start);
-        let request_end = request_start + u32::from(count);
-        let mut output = vec![0u8; expected];
-        let mut covered = vec![false; usize::from(count)];
-        for record in self.file_records.iter().filter(|record| record.file_number == file) {
-            let record_start = u32::from(record.start_record);
-            let record_end = record_start + record.record_count() as u32;
-            let overlap_start = request_start.max(record_start);
-            let overlap_end = request_end.min(record_end);
-            if overlap_start >= overlap_end { continue; }
-            for record_number in overlap_start..overlap_end {
-                let request_index = (record_number - request_start) as usize;
-                if covered[request_index] {
-                    return Err(ServerMemoryError::FileRecordOverlap { file_number: file, record: record_number as u16 });
-                }
-                let source_index = (record_number - record_start) as usize * 2;
-                let target_index = request_index * 2;
-                output[target_index..target_index + 2].copy_from_slice(&record.bytes[source_index..source_index + 2]);
-                covered[request_index] = true;
-            }
-        }
-        if covered.iter().any(|present| !present) {
-            return Err(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count });
-        }
-        Ok(output)
+        self.file_records.iter().find(|r| r.file_number == file && r.contains(start, count))
+            .and_then(|r| r.read(start, count))
+            .ok_or(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count })
     }
 
     pub fn write_file_records(&mut self, file: u16, start: u16, count: u16, data: &[u8]) -> Result<Vec<u8>, ServerMemoryError> {
-        let expected = usize::from(count) * 2;
-        if data.len() != expected {
-            return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: data.len() });
-        }
-        if count == 0 {
+        let Some(record) = self.file_records.iter_mut().find(|r| r.file_number == file && r.contains(start, count)) else {
             return Err(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count });
-        }
-        let request_start = u32::from(start);
-        let request_end = request_start + u32::from(count);
-        let mut covered = vec![false; usize::from(count)];
-        let mut writes: Vec<(usize, u16, u16, usize)> = Vec::new();
-        for (record_index, record) in self.file_records.iter().enumerate().filter(|(_, record)| record.file_number == file) {
-            let record_start = u32::from(record.start_record);
-            let record_end = record_start + record.record_count() as u32;
-            let overlap_start = request_start.max(record_start);
-            let overlap_end = request_end.min(record_end);
-            if overlap_start >= overlap_end { continue; }
-            for record_number in overlap_start..overlap_end {
-                let request_index = (record_number - request_start) as usize;
-                if covered[request_index] {
-                    return Err(ServerMemoryError::FileRecordOverlap { file_number: file, record: record_number as u16 });
-                }
-                covered[request_index] = true;
-            }
-            let overlap_count = (overlap_end - overlap_start) as u16;
-            let data_offset = (overlap_start - request_start) as usize * 2;
-            writes.push((record_index, overlap_start as u16, overlap_count, data_offset));
-        }
-        if covered.iter().any(|present| !present) {
-            return Err(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count });
-        }
-        for (record_index, record_start, record_count, data_offset) in writes {
-            let byte_count = usize::from(record_count) * 2;
-            self.file_records[record_index].write(
-                record_start, record_count, &data[data_offset..data_offset + byte_count],
-            )?;
-        }
-        Ok(data.to_vec())
+        };
+        record.write(start, count, data)
     }
 }
