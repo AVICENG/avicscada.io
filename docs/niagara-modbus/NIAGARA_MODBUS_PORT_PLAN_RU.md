@@ -137,3 +137,38 @@ Bytecode BModbusPointManager constructor builds two distinct column sets, not a 
 The Add Point dialog initializes count to 1, address format to Modbus, and data type to Niagara's default Integer enum. The dialog offers a point type selector, count, FlexAddress editor, and data-type selector. Point creation selects the native Baja point class and corresponding proxy extension (Boolean/Numeric/String, RegisterBit, EnumBits, NumericBits); AVIC must map those to Station Point data types and Rust proxy/config objects.
 
 The client and slave tables differ deliberately: client includes Absolute Address, Fault Cause, Poll Frequency, Data Address, Data Source and Number of Registers; server/slave omits Absolute Address and Data Source/Number of Registers and has its own register mapping behavior. Preserve the source ordering and field semantics in the HTML5 Point Manager rather than reducing this to a generic point list.
+
+
+## Poll Config and Server Register Ranges — bytecode findings
+
+### Client Poll Config Entry / Table
+
+BDevicePollConfigEntry defaults and constraints recovered from its static initializer:
+
+- enabled = true
+- startAddress = default FlexAddress
+- dataType = holdingRegister
+- consecutivePointsToPoll = 0, facets range 0..9999
+- readGroupSize = 1, facets range 1..2
+- readStatus = BCommStatus(-2) (not active)
+- a private byteArray is a runtime cache, not a user-facing configuration property.
+
+validateAddress() auto-selects register type from Modbus FlexAddress: 4xxxx → holdingRegister, 3xxxx → inputRegister, 0xxxx → discreteCoil, 1xxxx → discreteInput. It leaves the configured type unchanged when the address is not in one of these four specific bands.
+
+BDevicePollConfigTable.doLearnOptimumDevicePollConfig(replaceExistingEntries) asks its parent client device for getOptimumDevicePollConfigEntryList(); if replacement is requested it clears current entries first, then appends the computed entries. The table exposes active and possible entry groups separately for input registers, holding registers, binary coils and binary inputs. This is not a generic interval list: preserve those four register classes and the replace/append semantics.
+
+BModbusClientDevice.getOptimumDevicePollConfigEntryList() groups point addresses independently by register class after sorting absolute data addresses. It recognizes multi-register numeric values (Long/Float) and String points as occupying adjacent addresses, then groups contiguous addresses (difference exactly 1) into a poll entry; the constructed entry is enabled, uses readGroupSize=1, and carries the consecutive run length. A single isolated address is not emitted as an optimum group. Preserve this Niagara behavior and verify its consequences against a Niagara station before changing it.
+
+### Server Register Range Entry / Table
+
+BModbusRegisterRangeEntry defaults:
+
+- enabled = true
+- criticalData = false
+- startingAddressOffset = 1
+- size = 64
+- offset and size are positive integer properties with upper bound 2147483647.
+
+containsAddress(x) is true only when enabled and offset <= x <= offset + size - 1 (inclusive). BModbusRegisterRangeTable.containsAddress() scans enabled entries. getValidAddressArray() expands enabled ranges into unique zero-based addresses: for each configured offset, it adds offset-1 through offset+size-2, removes duplicates and sorts ascending. This is an observable Niagara server mapping convention and must be preserved in the Rust server register image.
+
+The range entry also persists register data as a BBlob; criticalData changes the persisted byte layout from one byte per address to two bytes per address. The exact persisted-data layout and restore path are still under bytecode review; do not mark server persistence complete until that format is reproduced and round-trip tested.
