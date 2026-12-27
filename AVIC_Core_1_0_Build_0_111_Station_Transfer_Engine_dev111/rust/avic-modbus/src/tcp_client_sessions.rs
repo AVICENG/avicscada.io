@@ -43,7 +43,12 @@ impl TcpClientSessionManager {
     }
 
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
-        self.runtime.begin_connect(enabled)
+        let result = self.runtime.begin_connect(enabled);
+        if result.is_err() {
+            self.decoder.reset();
+            self.pending.clear();
+        }
+        result
     }
 
     /// Called by the Station host only after the TCP connect succeeds.
