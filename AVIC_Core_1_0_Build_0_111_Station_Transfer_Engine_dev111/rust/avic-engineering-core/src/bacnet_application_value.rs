@@ -312,9 +312,6 @@ pub fn decode_application_values_with_limits(
             .checked_add(consumed)
             .ok_or(BacnetApplicationValueDecodeError::InvalidLength)?;
     }
-    if !constructed_tags.is_empty() {
-        return Err(BacnetApplicationValueDecodeError::InvalidLength);
-    }
     Ok(values)
 }
 
