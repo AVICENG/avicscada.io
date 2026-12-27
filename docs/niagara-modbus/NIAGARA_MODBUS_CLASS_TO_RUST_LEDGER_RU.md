@@ -107,9 +107,9 @@
 | `com.tridium.modbusCore.server.point.BModbusServerPointFolder` | server_points.rs / Station Point Runtime | Not yet method-complete |
 | `com.tridium.modbusCore.server.point.BModbusServerProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
 | `com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt` | server_points.rs / Station Point Runtime | Rust register-bit server binding/publication transferred; acceptance pending |
-| `com.tridium.modbusCore.server.util.TLinkedListElement` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.util.TLinkedListManager` | server.rs / server runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator` | server.rs / server runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.util.TLinkedListElement` | server_queue.rs / owned queue values | Rust ownership replaces intrusive link/manager pointer; acceptance pending |
+| `com.tridium.modbusCore.server.util.TLinkedListManager` | server_queue.rs / NiagaraLinkedQueue | Head/tail insert, synchronized size/empty, signal and blocking/timed head removal transferred; acceptance pending |
+| `com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator` | server_queue.rs / snapshot | Rust queue snapshot enumeration transferred; acceptance pending |
 | `com.tridium.modbusCore.client.ui.BModbusClientPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusCore.server.ui.BModbusServerPointManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusCore.ui.BFlexAddressFE` | HTML5 Device/Point/Network Manager | Not yet method-complete |
