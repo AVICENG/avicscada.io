@@ -60,10 +60,6 @@ pub enum NumericValue {
     Float(f32),
 }
 
-fn word(data: &[u8], offset: usize) -> u16 {
-    u16::from_be_bytes([data[offset], data[offset + 1]])
-}
-
 /// Niagara ModbusResponse.getRegister(offset, 2, long3210, signed).
 /// The 3210 order reverses bytes within a 16-bit word.
 pub fn decode_register_word(data: &[u8], long_3210_order: bool) -> Result<u16, PointDataError> {
@@ -167,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn 32_bit_integer_order_matches_niagara_get_register() {
+    fn thirty_two_bit_integer_order_matches_niagara_get_register() {
         assert_eq!(decode_register_dword(&[0x12,0x34,0x56,0x78], false).unwrap(), 0x34127856);
         assert_eq!(decode_register_dword(&[0x12,0x34,0x56,0x78], true).unwrap(), 0x78563412);
     }
