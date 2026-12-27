@@ -53,6 +53,7 @@ impl Default for PollFrequency {
 /// Defaults recovered from BModbusClientDevice's property initializer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientDeviceConfig {
+    pub device_address: u8,
     pub modbus: ModbusClientConfig,
     pub ping_address: FlexAddress,
     pub ping_address_data_type: DataType,
@@ -68,6 +69,7 @@ pub struct ClientDeviceConfig {
 impl Default for ClientDeviceConfig {
     fn default() -> Self {
         Self {
+            device_address: 1,
             modbus: ModbusClientConfig::default(),
             ping_address: FlexAddress::default(),
             ping_address_data_type: DataType::Integer,
@@ -463,6 +465,7 @@ mod tests {
     #[test]
     fn client_device_config_defaults_match_niagara_initializers() {
         let config = ClientDeviceConfig::default();
+        assert_eq!(config.device_address, 1);
         assert!(!config.modbus.common.override_network);
         assert_eq!(config.modbus.common.float_byte_order, DataByteOrder::Order3210);
         assert_eq!(config.modbus.common.long_byte_order, DataByteOrder::Order3210);
