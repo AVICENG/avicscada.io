@@ -3639,18 +3639,29 @@ impl StationRuntime {
         }
         let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
-        while let Some(lease) =
+        while let Some(mut lease) =
             self.bacnet_cov_delivery_queue
                 .claim_next(subscriber, now_monotonic_ms, lease_ms)
         {
             let current = self
                 .bacnet_cov_subscriptions
                 .get(&lease.candidate.subscription_key);
-            if current.is_some_and(|subscription| {
+            if let Some(subscription) = current.filter(|subscription| {
                 subscription.revision == lease.candidate.subscription_revision
                     && subscription.station_generation == self.generation
                     && !subscription.is_expired_at(now_monotonic_ms)
             }) {
+                lease.candidate.time_remaining_seconds = subscription
+                    .expires_at_monotonic_ms
+                    .map(|deadline| {
+                        deadline
+                            .saturating_sub(now_monotonic_ms)
+                            .saturating_add(999)
+                            / 1_000
+                    })
+                    .unwrap_or(0)
+                    .min(u32::MAX as u64)
+                    as u32;
                 self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
                 if let Err(error) = self.persist_bacnet_cov_delivery_state() {
                     self.bacnet_cov_delivery_queue = previous_queue;
@@ -4489,10 +4500,11 @@ mod tests {
                 .unwrap()
                 .is_none());
             let retry = recovered
-                .claim_next_bacnet_cov_delivery(&subscriber, 5_025, 50)
+                .claim_next_bacnet_cov_delivery(&subscriber, 61_025, 50)
                 .unwrap()
                 .unwrap();
             assert_eq!(retry.attempt, 2);
+            assert_eq!(retry.candidate.time_remaining_seconds, 60);
             assert_eq!(retry.candidate.source_revision, 1);
             assert!(retry.candidate.confirmed_notifications);
         }
