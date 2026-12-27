@@ -2,6 +2,9 @@
 
 use crate::{AddressFormat, DataByteOrder, DataType, FlexAddress, RegisterKind};
 
+/// Niagara BModbusProxyExt$1 BasicContext marker.
+pub const MODBUS_NO_ADDRESS_CHECK_CONTEXT: &str = "Modbus:noAddressCheck";
+
 /// Niagara BModbusConfig common settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModbusConfig {
