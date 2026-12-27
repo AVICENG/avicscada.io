@@ -4109,7 +4109,9 @@ mod tests {
                 },
                 quality_semantics:
                     avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
-                bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(1001, 5, 1, 85, None, 16)),
+                bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(
+                    1001, 5, 1, 85, None, 16,
+                )),
             });
         station
             .interlocks
@@ -7059,7 +7061,9 @@ mod tests {
                     source_binding: "analog-input:1/present-value".into(),
                 },
                 quality_semantics: QualitySemantics::ReportedBySource,
-                bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(1001, 0, 1, 85, None, 16)),
+                bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(
+                1001, 0, 1, 85, None, 16,
+            )),
             }],
             interlocks: vec![],
             bacnet_schedules: vec![],
