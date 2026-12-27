@@ -3366,9 +3366,8 @@ static json_t *read_schedule_wire_property(
     avic_bacnet_schedule_kind_t schedule_kind)
 {
     (void)schedule_kind;
-    /* Weekly/Exception Schedule values are bounded at 64 KiB by the
-     * schedule wire decoder. Do not truncate them at the generic 4 KiB
-     * scalar-property buffer before the bounded decoder sees the payload. */
+    /* Schedule/Calendar properties are transported as raw wire octets.
+     * Keep the 64 KiB property bound; Rust owns their semantic decoding. */
     uint8_t raw[65536u];
     size_t raw_length = 0u;
     if (!read_object_property_raw(entry, object_type, object_instance,
