@@ -8216,6 +8216,27 @@ mod tests {
     }
 
     #[test]
+    fn schedule_effective_period_decodes_niagara_unspecified_date_boundary() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
+        use avic_engineering_core::bacnet_server_schedule::ScheduleDate;
+
+        let unspecified = BacnetCreatorNode::Value(Value::Date([255, 255, 255, 255]));
+        assert_eq!(
+            schedule_date_from_node(&unspecified),
+            Some(ScheduleDate {
+                year: 2155,
+                month: 255,
+                day: 255,
+            })
+        );
+
+        let partially_unspecified =
+            BacnetCreatorNode::Value(Value::Date([126, 255, 1, 255]));
+        assert_eq!(schedule_date_from_node(&partially_unspecified), None);
+    }
+
+    #[test]
     fn calendar_date_list_decodes_date_date_range_and_week_n_day_choices() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
 
