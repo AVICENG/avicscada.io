@@ -188,12 +188,10 @@ fn dispatch_inner(
             // Validate the entire compound request before any Station command.
             // The Station implementation performs rights, lease/arbiter/valid
             // admission and audit; absent that implementation, fail closed.
-            for (file, start, data) in writes {
-                admission.admit_file_record_write(file, start, &data)
-                    .map_err(|error| ServerDispatchError::Station(BridgeError::StationAdmission(error)))?;
-            }
+            admission.admit_file_record_writes(&writes)
+                .map_err(|error| ServerDispatchError::Station(BridgeError::StationAdmission(error)))?;
             Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..].to_vec() })
-
+        }
         other => Err(ServerDispatchError::UnsupportedFunction(other)),
     }
 }
