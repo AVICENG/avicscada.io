@@ -4385,6 +4385,7 @@ mod tests {
                     conversion: None,
                     description: Some("Supply air temperature".into()),
                     niagara_type: Some("BNumericPoint".into()),
+                property_name: None,
                 }),
             }],
         }
@@ -4438,6 +4439,7 @@ mod tests {
                     conversion: None,
                     description: None,
                     niagara_type: None,
+                property_name: None,
                 };
         let mut candidate = PhysicalPointCandidate {
             id: "bacnet.ai.7".into(),
@@ -4604,7 +4606,8 @@ mod tests {
                 conversion: None,
                 description: Some("Supply air temperature".into()),
                 niagara_type: Some("BNumericPoint".into()),
-            })
+            property_name: None,
+                })
         );
 
         let mut duplicate = bacnet_acceptance("generation-2");
