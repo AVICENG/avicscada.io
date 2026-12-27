@@ -212,3 +212,44 @@ ModbusWriteRequest.formatMessage() bytecode establishes the supported write layo
 The Rust WriteRequest codec now covers FC05, FC06, FC15 and FC16 for ASCII/RTU/TCP. FC20/FC21 file records and FC23 read/write remain separate message types.
 
 The client optimizer is now represented by OptimumPollPoint + build_optimum_poll_config(). It expands Long/Float to two addresses, String to numberRegisters addresses, sorts and groups addresses separately by register kind, and emits only contiguous runs of at least two addresses. The start reference is restored by register family (40001/30001/1/10001 plus the zero-based data address); entries are enabled and readGroupSize=1. The source does not deduplicate overlapping point spans before grouping, so the Rust algorithm retains duplicate-address behavior.
+
+
+## Class-by-class target assignment ledger
+
+This ledger prevents a false “translated” claim based only on class inventory. Every registered Baja type and class file must end in one of these target categories:
+
+| Niagara source family | Rust / AVIC target | Current state |
+|---|---|---|
+| modbusCore-rt address + enums | address.rs, enums.rs | Initial behavior port + tests |
+| modbusCore-rt messages/streams | protocol.rs | Read/write ASCII/RTU/TCP framing; response parsing and remaining FCs open |
+| modbusCore-rt client config/poll table | config.rs | Defaults, status, address validation, interval containment and contiguous optimizer |
+| modbusCore-rt server range/device | server.rs | Range table, default entry model, persisted-data encoding; live register image and FC handlers open |
+| modbusCore-rt client proxy extensions | future proxy.rs / Station Point Runtime | Not started |
+| modbusCore-rt server proxy extensions | future server_points.rs / Station Point Runtime | Not started |
+| modbusCore-rt file records / FC23 | future file_record.rs / protocol.rs | Not started |
+| modbusTcp-rt | future tcp.rs + TcpClientDeviceConfig | Bytecode defaults inspected; transport/session lifecycle not started |
+| modbusAsync-rt | future async_serial.rs + AsyncSerialNetworkConfig | Bytecode defaults inspected; transport/timing engine not started |
+| modbusSlave-rt | future serial_slave.rs | Bytecode defaults inspected; server serial lifecycle not started |
+| modbusTcpSlave-rt | future tcp_server.rs + TcpSlaveNetworkConfig | Bytecode defaults inspected; server socket lifecycle not started |
+| modbusCore-wb | HTML5 Device Manager + Client/Server Point Manager | 23-column client and 20-column slave tables mapped; UI not started |
+| modbusTcp-wb / modbusAsync-wb / modbusSlave-wb / modbusTcpSlave-wb | HTML5 network/device managers | Types catalogued; UI actions and forms not started |
+| modbusTcpSlaveMigrator-wb | one-time Rust migration utility, if AVIC needs it | Not started; not part of runtime |
+
+Completion rule: for each source class, record its properties, defaults, public/protected methods, state transitions, error paths, and persistence format; map it to one Rust/HTML5 target; then add behavior tests. A class is not complete until its method behavior and edge cases are represented. A Baja base class with no AVIC equivalent is mapped to an explicit Station service contract, not copied as a Java framework shim.
+
+## Separate Niagara transport profiles — extracted defaults
+
+The source bytecode distinguishes these profiles and they must not be collapsed into a single “serial/tcp mode” switch:
+
+- TCP client network: socketOptionTimeout = 1 minute.
+- TCP client device: deviceAddress = 1 (property range 0..255), ipAddress placeholder "###.###.###.###", port = 502, socketStatus = closed, disableTransactionIdCheck = false, maxTransactionId = 65535.
+- TCP gateway: separate gateway object with ipAddress placeholder, port 502 and socketStatus closed.
+- Async serial network: interMessageDelay = 0 ms, maxRxInterCharacterDelay = 50 ms, minRxFrameEnd = 20 ms, rxPriority = false, data mode RTU, snifferMode = false, RTU sniffer buffer size = 8.
+- Async serial device: data mode = useNetworkDataMode.
+- Serial Slave network: interMessageDelay = 0 ms, data mode RTU, snifferMode = false; serial port configuration is a separate Baja helper object.
+- TCP Slave network: port = 502, socket timeout = 30000 ms, maximum connections = 5 (range 1..100), current connections = 0.
+- TCP Slave device: deviceAddress = 1 (property range 0..255).
+- Base Modbus device: deviceAddress = 1 (property range 1..247); common ModbusConfig is attached to each device.
+- Server device: four separate range tables (coils, status/discrete inputs, holding registers, input registers); each starts with one enabled range offset=1,size=64.
+
+Data mode enum ordinals are ASCII=0, RTU=1; per-device mode is useNetworkDataMode=0, ASCII=1, RTU=2. TCP socket status ordinals are closed=0, openPending=1, openFailed=2, opened=3. These are Niagara enum ordinals, not arbitrary AVIC status values.
