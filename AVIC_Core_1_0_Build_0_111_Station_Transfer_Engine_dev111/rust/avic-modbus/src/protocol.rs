@@ -596,13 +596,14 @@ fn hex_digit(byte: u8) -> Result<u8, WireError> {
 pub fn response_message_size(function_code: u8, quantity: u16) -> usize {
     use constants::*;
     match function_code {
-        READ_COIL_STATUS | READ_INPUT_STATUS => 5 + usize::from(quantity).div_ceil(8),
+        READ_COIL_STATUS | READ_INPUT_STATUS => 5 + (usize::from(quantity) + 7) / 8,
         READ_HOLDING_REGISTER | READ_INPUT_REGISTER => 5 + usize::from(quantity) * 2,
         FORCE_SINGLE_COIL
         | PRESET_SINGLE_REGISTER
         | FORCE_MULTIPLE_COILS
         | PRESET_MULTIPLE_REGISTER => 8,
-        7..=14 => 5,
+        READ_EXCEPTION_STATUS => 4 + usize::from(quantity),
+        8..=14 => 5,
         _ => 5,
     }
 }
