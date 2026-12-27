@@ -150,6 +150,10 @@ impl TcpClientRuntime {
         self.phase = TransportPhase::Stopped; self.socket_status = TcpSocketStatus::Closed;
         self.pending.clear();
     }
+    pub fn cancel_transaction(&mut self, transaction_id: u16) -> bool {
+        self.pending.remove(&transaction_id)
+    }
+
     pub fn allocate_transaction_id(&mut self) -> Result<u16, TransportError> {
         if self.phase != TransportPhase::Connected { return Err(TransportError::InvalidEndpoint); }
         let max = self.max_transaction_id;
