@@ -2848,6 +2848,11 @@ fn parse_bacnet_point_ports(
                     .map_err(|_| ArtifactResolveError::InvalidPointBindings(
                         "bacnet_point_port_device_instance_invalid",
                     ))?;
+                if device_instance > 4_194_302 {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "bacnet_point_port_device_instance_invalid",
+                    ));
+                }
                 let port_id = required_string(object, "port_id")?;
                 let network_number = u16::try_from(required_u64(object, "network_number")?)
                     .map_err(|_| ArtifactResolveError::InvalidPointBindings(
@@ -3456,6 +3461,49 @@ mod tests {
             .unwrap_err(),
             ArtifactResolveError::InvalidPointBindings(
                 "bacnet_point_ports_required_for_multi_port_network"
+            )
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_reserved_bacnet_device_instance_in_point_port_map() {
+        let mut value = manifest(
+            "bacnet-ip",
+            json!([{
+                "device_instance": 2001,
+                "object_type": 2,
+                "object_instance": 1001,
+                "property_id": 85,
+                "point_id": "ahu_supply_temp"
+            }]),
+        );
+        value["bacnet_network_ports"] = json!([{
+            "identity": {
+                "network_id": "network-A",
+                "port_id": "ip-main",
+                "network_number": 100
+            },
+            "transport": "ip",
+            "enabled": true,
+            "mstp": null
+        }]);
+        value["bacnet_point_ports"] = json!([{
+            "point_id": "ahu_supply_temp",
+            "device_instance": 4_194_303_u64,
+            "port_id": "ip-main",
+            "network_number": 100
+        }]);
+
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_port_device_instance_invalid"
             )
         );
     }
