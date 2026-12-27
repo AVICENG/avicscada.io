@@ -67,6 +67,8 @@ impl TcpGatewayRuntime {
         max_transaction_id: u16,
         maximum_buffer_bytes: usize,
     ) -> Self {
+        let mut config = config;
+        config.data_order = network.data_order;
         let session = TcpClientSessionManager::from_gateway_config_with_network(
             &config, network, max_transaction_id, maximum_buffer_bytes,
         );
