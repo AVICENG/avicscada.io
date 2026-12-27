@@ -1175,20 +1175,22 @@ mod tests {
             }
         );
 
-        let schedule = BacnetStationObjectCreatePlan::Schedule(Box::new(BacnetScheduleCreateSpec {
-            object_name: "ExplicitSchedule".into(),
-            description: String::new(),
-            data_type: BacnetScheduleDataType::Boolean,
-            binding: BacnetScheduleBinding {
-                station_id: "station-1".into(),
-                schedule_id: "explicit-schedule".into(),
-                generation: 1,
-            },
-            folder_id: None,
-            program: None,
-            wire_program: None,
-        }))
-        .apply(&mut model, enabled(), Some(35))
+        let schedule =
+            BacnetStationObjectCreatePlan::Schedule(Box::new(BacnetScheduleCreateSpec {
+                object_name: "ExplicitSchedule".into(),
+                description: String::new(),
+                data_type: BacnetScheduleDataType::Boolean,
+                binding: BacnetScheduleBinding {
+                    station_id: "station-1".into(),
+                    schedule_id: "explicit-schedule".into(),
+                    generation: 1,
+                },
+                folder_id: None,
+                program: None,
+                wire_program: None,
+    
+            }))
+            .apply(&mut model, enabled(), Some(35))
         .unwrap();
         assert_eq!(
             schedule,
