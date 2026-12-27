@@ -390,3 +390,73 @@ pub fn slice_poll_status_values(span: &PollSpan, address: u32, count: u16) -> Re
     }
     Ok(output)
 }
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteOperation {
+    pub function_code: u8,
+    pub address: u32,
+    pub quantity: u16,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteCompletion { Accepted, Failed(u8) }
+
+/// Niagara accepts Modbus exception 5 (Acknowledge/Pending) as an accepted
+/// asynchronous write; every other exception is a write failure.
+pub const fn classify_write_response(exception_code: Option<u8>) -> WriteCompletion {
+    match exception_code {
+        None | Some(0) | Some(5) => WriteCompletion::Accepted,
+        Some(code) => WriteCompletion::Failed(code),
+    }
+}
+
+/// Build the exact numeric output transaction sequence used by
+/// BModbusClientNumericProxyExt.updateOutput(). FC06 is default, FC16 is
+/// selected by the device preset-multiple flag. The legacy FC06 32-bit path
+/// issues a second single-register write at address+1 using the second word.
+pub fn numeric_write_operations(
+    address: u32,
+    data: &[u8],
+    preset_multiple: bool,
+) -> Result<Vec<WriteOperation>, ClientReadError> {
+    if data.len() != 2 && data.len() != 4 { return Err(ClientReadError::InvalidPollEntry); }
+    let function_code = if preset_multiple { 16 } else { 6 };
+    if data.len() == 4 && function_code == 6 {
+        let next_address = address.checked_add(1).ok_or(ClientReadError::AddressOverflow)?;
+        Ok(vec![
+            WriteOperation { function_code: 6, address, quantity: 2, data: data.to_vec() },
+            WriteOperation { function_code: 6, address: next_address, quantity: 1, data: data[2..4].to_vec() },
+        ])
+    } else {
+        Ok(vec![WriteOperation { function_code, address, quantity: (data.len() / 2) as u16, data: data.to_vec() }])
+    }
+}
+
+/// Boolean proxy writes are single-coil FC05 by default and FC15 when the
+/// network force-multiple-coil option is enabled. Input status is read-only.
+pub fn boolean_write_operation(address: u32, value: bool, force_multiple: bool) -> WriteOperation {
+    WriteOperation { function_code: if force_multiple { 15 } else { 5 }, address,
+        quantity: 1, data: vec![if value { 0xff } else { 0x00 }, 0x00] }
+}
+
+/// A writable proxy is read/write only for holding registers or coils.
+/// Input registers and discrete inputs are read-only, matching Niagara's
+/// point extension mode decisions.
+pub const fn proxy_is_writable(register_kind: PollRegisterKind) -> bool {
+    matches!(register_kind, PollRegisterKind::HoldingRegister | PollRegisterKind::DiscreteCoil)
+}
+
+/// FC06's legacy multi-register behavior requires a second write after the
+/// first successful/accepted response. A first response failure stops sequence.
+pub fn next_numeric_write_operation(
+    operations: &[WriteOperation],
+    completed_index: usize,
+    exception_code: Option<u8>,
+) -> Result<Option<WriteOperation>, u8> {
+    match classify_write_response(exception_code) {
+        WriteCompletion::Failed(code) => Err(code),
+        WriteCompletion::Accepted => Ok(operations.get(completed_index + 1).cloned()),
+    }
+}
