@@ -2928,6 +2928,7 @@ mod tests {
         assert_eq!(proxy.conversion, None);
         assert_eq!(proxy.description, None);
         assert_eq!(proxy.niagara_type, None);
+        assert_eq!(proxy.property_name, None);
         assert!(proxy.is_valid());
     }
 
