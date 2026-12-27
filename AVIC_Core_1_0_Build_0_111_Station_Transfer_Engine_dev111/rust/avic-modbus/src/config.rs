@@ -1,6 +1,6 @@
 //! Niagara client poll configuration contracts.
 
-use crate::{AddressFormat, FlexAddress, RegisterKind};
+use crate::{AddressFormat, DataType, FlexAddress, RegisterKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommStatusDescription {
@@ -191,6 +191,117 @@ impl PollConfigEntry {
     }
 }
 
+/// A Niagara client proxy point projected into the optimum poll planner.
+/// register_span is 1 for ordinary/bit points, 2 for Long/Float numeric points,
+/// and numberRegisters for String points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptimumPollPoint {
+    pub register_kind: RegisterKind,
+    pub absolute_data_address: i32,
+    pub register_span: u16,
+}
+
+impl OptimumPollPoint {
+    pub const fn single(register_kind: RegisterKind, absolute_data_address: i32) -> Self {
+        Self {
+            register_kind,
+            absolute_data_address,
+            register_span: 1,
+        }
+    }
+
+    pub const fn numeric(
+        register_kind: RegisterKind,
+        absolute_data_address: i32,
+        data_type: DataType,
+    ) -> Self {
+        let register_span = match data_type {
+            DataType::Long | DataType::Float => 2,
+            DataType::Integer | DataType::SignedInteger | DataType::UnsignedLong => 1,
+        };
+        Self {
+            register_kind,
+            absolute_data_address,
+            register_span,
+        }
+    }
+
+    pub const fn string(
+        register_kind: RegisterKind,
+        absolute_data_address: i32,
+        number_registers: u16,
+    ) -> Self {
+        Self {
+            register_kind,
+            absolute_data_address,
+            register_span: if number_registers == 0 { 1 } else { number_registers },
+        }
+    }
+}
+
+/// Mirrors BModbusClientDevice.getOptimumDevicePollConfigEntryList().
+/// Addresses are grouped separately by register kind; only contiguous runs of
+/// two or more addresses produce poll entries. Isolated addresses are omitted.
+pub fn build_optimum_poll_config(
+    points: &[OptimumPollPoint],
+) -> Result<Vec<PollConfigEntry>, PollConfigError> {
+    let register_kinds = [
+        RegisterKind::HoldingRegister,
+        RegisterKind::InputRegister,
+        RegisterKind::DiscreteCoil,
+        RegisterKind::DiscreteInput,
+    ];
+    let mut result = Vec::new();
+
+    for register_kind in register_kinds {
+        let mut addresses = Vec::new();
+        for point in points.iter().filter(|point| point.register_kind == register_kind) {
+            let span = point.register_span.max(1);
+            for offset in 0..span {
+                addresses.push(point.absolute_data_address.wrapping_add(i32::from(offset)));
+            }
+        }
+        addresses.sort_unstable();
+
+        let mut index = 0;
+        while index < addresses.len() {
+            let start = addresses[index];
+            let mut run_length = 1usize;
+            let mut cursor = index + 1;
+            while cursor < addresses.len()
+                && addresses[cursor].wrapping_sub(addresses[cursor - 1]) == 1
+            {
+                run_length += 1;
+                cursor += 1;
+            }
+
+            if run_length > 1 {
+                let base = match register_kind {
+                    RegisterKind::HoldingRegister => 40_001,
+                    RegisterKind::InputRegister => 30_001,
+                    RegisterKind::DiscreteCoil => 1,
+                    RegisterKind::DiscreteInput => 10_001,
+                };
+                let reference = base.wrapping_add(start);
+                let mut address =
+                    FlexAddress::new(AddressFormat::Modbus, reference.to_string());
+                address.set_address_from_int(reference);
+                let count = u16::try_from(run_length)
+                    .map_err(|_| PollConfigError::ConsecutivePointsOutOfRange(u16::MAX))?;
+                result.push(PollConfigEntry::new(
+                    true,
+                    register_kind,
+                    address,
+                    count,
+                    1,
+                )?);
+            }
+            index = cursor;
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PollConfigTable {
     entries: Vec<PollConfigEntry>,
@@ -314,6 +425,54 @@ mod tests {
         assert_eq!(table.entries().len(), 2);
         table.learn_optimum_device_poll_config([entry], true);
         assert_eq!(table.entries().len(), 1);
+    }
+
+    #[test]
+    fn optimum_poll_planner_groups_contiguous_addresses_by_register_type() {
+        let points = [
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 0),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 1),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 2),
+            OptimumPollPoint::single(RegisterKind::InputRegister, 0),
+            OptimumPollPoint::single(RegisterKind::InputRegister, 1),
+            OptimumPollPoint::single(RegisterKind::DiscreteCoil, 7),
+        ];
+        let entries = build_optimum_poll_config(&points).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].start_address.address(), "40001");
+        assert_eq!(entries[0].consecutive_points_to_poll, 3);
+        assert_eq!(entries[1].start_address.address(), "30001");
+        assert_eq!(entries[1].consecutive_points_to_poll, 2);
+    }
+
+    #[test]
+    fn optimum_poll_planner_expands_long_float_and_string_spans() {
+        let points = [
+            OptimumPollPoint::numeric(
+                RegisterKind::HoldingRegister,
+                10,
+                DataType::Float,
+            ),
+            OptimumPollPoint::string(RegisterKind::HoldingRegister, 12, 3),
+        ];
+        let entries = build_optimum_poll_config(&points).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].start_address.address(), "40011");
+        assert_eq!(entries[0].consecutive_points_to_poll, 5);
+    }
+
+    #[test]
+    fn optimum_poll_planner_omits_isolated_addresses_and_splits_gaps() {
+        let points = [
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 0),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 4),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 5),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 9),
+        ];
+        let entries = build_optimum_poll_config(&points).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].start_address.address(), "40005");
+        assert_eq!(entries[0].consecutive_points_to_poll, 2);
     }
 
     #[test]
