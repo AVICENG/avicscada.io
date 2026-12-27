@@ -12456,48 +12456,59 @@ impl HostControlRequest {
                     // PollList wire fields are untrusted. Rebuild every object /
                     // property tuple from the active, signed Station Artifact and
                     // require the exact installation/project/station/driver scope.
-                    let point_ids = items
-                        .iter()
-                        .map(|item| {
-                            item.get("point_id")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned)
-                                .ok_or("bacnet_poll_point_identity_invalid")
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let signed_target = table
-                        .resolve_bacnet_poll_target(network_number, device_instance, &point_ids)
-                        .map_err(|_| "bacnet_poll_signed_manifest_invalid")?
-                        .filter(|target| {
-                            target.0 == installation_id
-                                && target.1 == project_id
-                                && target.2 == station_id
-                                && target.3 == driver_instance_id
-                        })
-                        .ok_or("bacnet_poll_target_not_in_signed_station_manifest")?;
-                    let signed_items = signed_target.5;
+                    let signed_items = (|| {
+                        let point_ids = items
+                            .iter()
+                            .map(|item| {
+                                item.get("point_id")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                                    .ok_or("bacnet_poll_point_identity_invalid")
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let signed_target = table
+                            .resolve_bacnet_poll_target(
+                                network_number,
+                                device_instance,
+                                &point_ids,
+                            )
+                            .map_err(|_| "bacnet_poll_signed_manifest_invalid")?
+                            .filter(|target| {
+                                target.0 == installation_id
+                                    && target.1 == project_id
+                                    && target.2 == station_id
+                                    && target.3 == driver_instance_id
+                            })
+                            .ok_or("bacnet_poll_target_not_in_signed_station_manifest")?;
+                        Ok::<_, &'static str>(signed_target.5)
+                    })();
 
-                    // Niagara BBacnetDevice.poll(): retry the same signed,
-                    // device-scoped PollList with ReadProperty only for Reject 9.
-                    match run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
-                        run_bacnet_point_worker_command(
-                            supervisor, table, &installation_id, &project_id,
-                            &station_id, &driver_instance_id, "poll_batch",
-                            "poll_batch_result",
-                            serde_json::json!({
-                                "network_number": network_number,
-                                "device_instance": device_instance,
-                                "use_rpm": rpm,
-                                "items": signed_items.clone(),
-                                "timeout_ms": timeout_ms
-                            }),
-                            None,
-                        )
-                    }) {
-                        Ok(result) if result.get("batch_error").is_some() => {
-                            Err("bacnet_poll_worker_batch_failed")
+                    match signed_items {
+                        Err(error) => Err(error),
+                        Ok(signed_items) => {
+                            // Niagara BBacnetDevice.poll(): retry the same signed,
+                            // device-scoped PollList with ReadProperty only for Reject 9.
+                            match run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
+                                run_bacnet_point_worker_command(
+                                    supervisor, table, &installation_id, &project_id,
+                                    &station_id, &driver_instance_id, "poll_batch",
+                                    "poll_batch_result",
+                                    serde_json::json!({
+                                        "network_number": network_number,
+                                        "device_instance": device_instance,
+                                        "use_rpm": rpm,
+                                        "items": signed_items.clone(),
+                                        "timeout_ms": timeout_ms
+                                    }),
+                                    None,
+                                )
+                            }) {
+                                Ok(result) if result.get("batch_error").is_some() => {
+                                    Err("bacnet_poll_worker_batch_failed")
+                                }
+                                result => result,
+                            }
                         }
-                        result => result,
                     }
                 } else {
                     Err("durable_instance_state_unavailable")
