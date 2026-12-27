@@ -2139,6 +2139,31 @@ async fn import_bacnet_points(
             )?;
         }
 
+        // Niagara BacnetPointManager applies one device-facet read per
+        // object, then filters the returned facets per PropertyInfo.facetControl.
+        // Cache by the verified object identity; never trust browser-supplied facets.
+        let mut device_facets_by_object = BTreeMap::new();
+        for (object_type, object_instance) in verified_objects.keys() {
+            let facets = request_supervisor_bacnet_point_command(
+                supervisor_client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "discover_bacnet_point_facets",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_type": object_type,
+                    "object_instance": object_instance,
+                    "timeout_ms": 10000
+                }),
+            ).ok()
+                .and_then(|record| record.get("result").cloned())
+                .and_then(|result| result.get("facets").cloned());
+            device_facets_by_object.insert((*object_type, *object_instance), facets);
+        }
+
         // Grant physical BACnet write access only when the remote object is
         // commandable, the imported binding is Present_Value, and the live
         // Priority_Array probe succeeds. Unknown or unreadable arrays remain
@@ -2234,25 +2259,9 @@ async fn import_bacnet_points(
                 .and_then(|metadata| metadata.get("facet_control"))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("no");
-            let object_facets = request_supervisor_bacnet_point_command(
-                supervisor_client.clone(),
-                installation_id.clone(),
-                project_id.clone(),
-                station_id.clone(),
-                driver_id.clone(),
-                next_supervisor_request_id(),
-                "discover_bacnet_point_facets",
-                serde_json::json!({
-                    "device_instance": request.device_instance,
-                    "object_type": candidate.object_type,
-                    "object_instance": candidate.object_instance,
-                    "timeout_ms": 10000
-                }),
-            ).ok();
-            let device_facets = object_facets
-                .as_ref()
-                .and_then(|record| record.get("result"))
-                .and_then(|result| result.get("facets"))
+            let device_facets = device_facets_by_object
+                .get(&(candidate.object_type, candidate.object_instance))
+                .and_then(Option::as_ref)
                 .and_then(serde_json::Value::as_array)
                 .map(|facets| {
                     let selected: Vec<_> = facets.iter().filter(|facet| {
