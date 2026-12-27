@@ -31,6 +31,7 @@ impl PendingSerialRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SerialClientSessionError {
     RequestAlreadyPending,
+    Stopped,
     WaitForQuietPeriod { remaining_ms: u64 },
     Receiver(SerialRxError),
     Wire(WireError),
@@ -60,10 +61,6 @@ pub struct AsyncSerialClientSession {
 
 impl AsyncSerialClientSession {
     pub fn new(config: AsyncSerialNetworkConfig, frame_start: u8, generation: u64) -> Self {
-        let mode = match config.data_mode {
-            ModbusDataMode::Rtu => crate::serial_rx::SerialDataMode::Rtu,
-            ModbusDataMode::Ascii => crate::serial_rx::SerialDataMode::Ascii,
-        };
         let receiver = SerialRx::new(config.receiver_config(frame_start));
         let bus = SerialBusRuntime::start_with_timing(
             config.data_mode,
@@ -72,7 +69,6 @@ impl AsyncSerialClientSession {
             config.rx_priority,
             generation,
         );
-        let _ = mode;
         Self { config, receiver, bus, pending: None }
     }
 
@@ -86,7 +82,6 @@ impl AsyncSerialClientSession {
             ModbusDataMode::Ascii => request.encode_ascii(),
         };
         self.pending = Some(PendingSerialRequest::Read { request, sent_at_ms: now_ms });
-        self.bus.phase = TransportPhase::Connected;
         Ok(frame)
     }
 
@@ -100,7 +95,6 @@ impl AsyncSerialClientSession {
             ModbusDataMode::Ascii => request.encode_ascii(),
         };
         self.pending = Some(PendingSerialRequest::Write { request, sent_at_ms: now_ms });
-        self.bus.phase = TransportPhase::Connected;
         Ok(frame)
     }
 
@@ -114,11 +108,11 @@ impl AsyncSerialClientSession {
             ModbusDataMode::Ascii => request.encode_ascii(),
         };
         self.pending = Some(PendingSerialRequest::ExceptionStatus { request, sent_at_ms: now_ms });
-        self.bus.phase = TransportPhase::Connected;
         Ok(frame)
     }
 
     fn ensure_transmit_ready(&self, now_ms: u64) -> Result<(), SerialClientSessionError> {
+        if self.bus.phase != TransportPhase::Connected { return Err(SerialClientSessionError::Stopped); }
         if self.pending.is_some() { return Err(SerialClientSessionError::RequestAlreadyPending); }
         if !self.bus.transmit_allowed_at(now_ms) {
             let quiet_remaining = self.bus.last_rx_character_ms
