@@ -1636,6 +1636,22 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_point_write_slot_rejects_a_second_host_owner() {
+        let first = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
+        let second = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
+        let slot = HostControlClientSlot::default();
+
+        slot.attach(first.client()).unwrap();
+        let error = slot
+            .attach(second.client())
+            .expect_err("the Station bridge must stay bound to its first Host owner");
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+
+        first.shutdown().unwrap();
+        second.shutdown().unwrap();
+    }
+
+    #[test]
     fn bacnet_point_write_slot_routes_to_attached_host_owner_and_never_fabricates_ack() {
         let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
         let slot = HostControlClientSlot::default();
