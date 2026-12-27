@@ -131,6 +131,11 @@ impl TcpGatewayRuntime {
         self.device_addresses.iter().copied()
     }
 
+    pub fn is_comm_active(&self, base_active: bool, disabled: bool, down: bool, faulted: bool) -> bool {
+        self.session.runtime.phase == crate::transport_runtime::TransportPhase::Connected
+            && base_active && !disabled && !down && !faulted
+    }
+
     pub fn socket_status(&self) -> TcpSocketStatus { self.session.runtime.socket_status }
 
     pub fn queue_read(
