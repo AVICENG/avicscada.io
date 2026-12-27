@@ -1,0 +1,155 @@
+//! Niagara TCP/serial transport runtime lifecycle.
+//! Rust owns all Modbus transport state; this module contains no C worker code.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use crate::profiles::{DeviceDataMode, ModbusDataMode, TcpClientDeviceConfig, TcpSocketStatus, TcpSlaveNetworkConfig};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportPhase { Stopped, Connecting, Connected, Backoff, Faulted }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransportError {
+    Disabled,
+    InvalidEndpoint,
+    ConnectionLimit { maximum: u16 },
+    UnknownConnection(u64),
+    DuplicateConnection(u64),
+    TransactionIdExhausted,
+    UnexpectedTransactionId { expected: u16, received: u16 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpClientRuntime {
+    pub phase: TransportPhase,
+    pub socket_status: TcpSocketStatus,
+    pub endpoint: String,
+    pub port: u16,
+    pub transaction_id: u16,
+    pub disable_transaction_id_check: bool,
+    pub max_transaction_id: u16,
+    pub reconnect_attempt: u32,
+    pub last_error: Option<String>,
+    pending: BTreeSet<u16>,
+}
+
+impl TcpClientRuntime {
+    pub fn from_config(config: &TcpClientDeviceConfig) -> Self {
+        Self { phase: TransportPhase::Stopped, socket_status: config.socket_status,
+            endpoint: config.ip_address.clone(), port: config.port, transaction_id: 0,
+            disable_transaction_id_check: config.disable_transaction_id_check,
+            max_transaction_id: config.max_transaction_id, reconnect_attempt: 0,
+            last_error: None, pending: BTreeSet::new() }
+    }
+    pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
+        if !enabled { self.phase = TransportPhase::Stopped; self.socket_status = TcpSocketStatus::Closed; return Err(TransportError::Disabled); }
+        if self.endpoint.trim().is_empty() || self.port == 0 || self.endpoint.contains('#') {
+            self.phase = TransportPhase::Faulted; self.socket_status = TcpSocketStatus::OpenFailed;
+            return Err(TransportError::InvalidEndpoint);
+        }
+        self.phase = TransportPhase::Connecting;
+        self.socket_status = TcpSocketStatus::OpenPending;
+        Ok(())
+    }
+    pub fn connected(&mut self) {
+        self.phase = TransportPhase::Connected; self.socket_status = TcpSocketStatus::Opened;
+        self.reconnect_attempt = 0; self.last_error = None;
+    }
+    pub fn connect_failed(&mut self, error: impl Into<String>) {
+        self.phase = TransportPhase::Backoff; self.socket_status = TcpSocketStatus::OpenFailed;
+        self.reconnect_attempt = self.reconnect_attempt.saturating_add(1);
+        self.last_error = Some(error.into()); self.pending.clear();
+    }
+    pub fn disconnected(&mut self) {
+        self.phase = TransportPhase::Backoff; self.socket_status = TcpSocketStatus::Closed;
+        self.pending.clear();
+    }
+    pub fn stop(&mut self) {
+        self.phase = TransportPhase::Stopped; self.socket_status = TcpSocketStatus::Closed;
+        self.pending.clear();
+    }
+    pub fn allocate_transaction_id(&mut self) -> Result<u16, TransportError> {
+        if self.phase != TransportPhase::Connected { return Err(TransportError::InvalidEndpoint); }
+        let max = self.max_transaction_id;
+        for _ in 0..=max {
+            self.transaction_id = if self.transaction_id >= max { 0 } else { self.transaction_id + 1 };
+            if self.pending.insert(self.transaction_id) { return Ok(self.transaction_id); }
+        }
+        Err(TransportError::TransactionIdExhausted)
+    }
+    pub fn complete_transaction(&mut self, expected: u16, received: u16) -> Result<(), TransportError> {
+        if !self.disable_transaction_id_check && expected != received {
+            self.pending.remove(&expected);
+            return Err(TransportError::UnexpectedTransactionId { expected, received });
+        }
+        self.pending.remove(&expected);
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpServerConnections {
+    pub config: TcpSlaveNetworkConfig,
+    active: BTreeMap<u64, String>,
+    waiting: VecDeque<(u64, String)>,
+}
+impl TcpServerConnections {
+    pub fn new(config: TcpSlaveNetworkConfig) -> Self {
+        Self { config, active: BTreeMap::new(), waiting: VecDeque::new() }
+    }
+    pub fn accept(&mut self, connection_id: u64, peer: impl Into<String>) -> Result<(), TransportError> {
+        if self.active.contains_key(&connection_id) || self.waiting.iter().any(|(id, _)| *id == connection_id) {
+            return Err(TransportError::DuplicateConnection(connection_id));
+        }
+        let peer = peer.into();
+        if self.config.maximum_connections == 0 || self.active.len() >= usize::from(self.config.maximum_connections) {
+            return Err(TransportError::ConnectionLimit { maximum: self.config.maximum_connections });
+        }
+        self.active.insert(connection_id, peer);
+        self.config.current_connections = self.active.len().min(u16::MAX as usize) as u16;
+        Ok(())
+    }
+    pub fn close(&mut self, connection_id: u64) -> Result<String, TransportError> {
+        let peer = self.active.remove(&connection_id).ok_or(TransportError::UnknownConnection(connection_id))?;
+        self.config.current_connections = self.active.len().min(u16::MAX as usize) as u16;
+        Ok(peer)
+    }
+    pub fn active_connections(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.active.iter().map(|(id, peer)| (*id, peer.as_str()))
+    }
+    pub fn shutdown(&mut self) -> Vec<u64> {
+        let ids = self.active.keys().copied().collect();
+        self.active.clear(); self.waiting.clear(); self.config.current_connections = 0;
+        ids
+    }
+}
+
+/// Device-level data mode inherits the network mode unless an explicit
+/// per-device override is selected (Niagara DeviceDataMode ordinal 0).
+pub const fn resolve_serial_data_mode(device: DeviceDataMode, network: ModbusDataMode) -> ModbusDataMode {
+    match device {
+        DeviceDataMode::UseNetworkDataMode => network,
+        DeviceDataMode::Ascii => ModbusDataMode::Ascii,
+        DeviceDataMode::Rtu => ModbusDataMode::Rtu,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialBusRuntime {
+    pub phase: TransportPhase,
+    pub data_mode: ModbusDataMode,
+    pub inter_message_delay_ms: u32,
+    pub last_transmit_ms: Option<u64>,
+    pub rx_priority: bool,
+    pub generation: u64,
+}
+impl SerialBusRuntime {
+    pub fn start(mode: ModbusDataMode, delay_ms: u32, rx_priority: bool, generation: u64) -> Self {
+        Self { phase: TransportPhase::Connected, data_mode: mode, inter_message_delay_ms: delay_ms,
+            last_transmit_ms: None, rx_priority, generation }
+    }
+    pub fn transmit_allowed_at(&self, now_ms: u64) -> bool {
+        self.last_transmit_ms.map_or(true, |last| now_ms.saturating_sub(last) >= u64::from(self.inter_message_delay_ms))
+    }
+    pub fn record_transmit(&mut self, now_ms: u64) { self.last_transmit_ms = Some(now_ms); }
+    pub fn stop(&mut self) { self.phase = TransportPhase::Stopped; self.last_transmit_ms = None; }
+}
