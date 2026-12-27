@@ -1,0 +1,229 @@
+//! Single Station-owned Modbus bridge.
+//!
+//! Niagara client proxy values enter the canonical Station point image here.
+//! Server writes are resolved against the signed Station point map and handed
+//! to the Station command-admission interface; wire addresses never select a
+//! physical output or bypass Station authorization.
+
+use std::collections::BTreeMap;
+
+use crate::runtime::{ClientProxyConfig, ProxyRuntime};
+use crate::server::{ServerDeviceMemory, ServerMemoryError};
+use crate::server_points::{index_server_points, ServerPointBinding, ServerPointError, ServerPointKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointQuality { Good, Stale, Fault }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StationPointImage {
+    pub point_id: u64,
+    pub value: Option<Vec<u8>>,
+    pub quality: PointQuality,
+    pub revision: u64,
+    pub source: PointValueSource,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointValueSource { ModbusClient, StationServer, StationCommand }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BridgeError {
+    DuplicateStationPoint(u64),
+    UnknownProxy(u64),
+    UnknownPoint(u64),
+    ProxyNotRunning,
+    ProxyReadFailed(String),
+    InvalidWriteFunction(u8),
+    InvalidWritePayload,
+    NoWritableStationBinding { function_code: u8, address: u32 },
+    AmbiguousStationBinding { function_code: u8, address: u32 },
+    StationAdmission(String),
+    ServerPoint(ServerPointError),
+    ServerMemory(ServerMemoryError),
+}
+
+impl From<ServerPointError> for BridgeError {
+    fn from(value: ServerPointError) -> Self { Self::ServerPoint(value) }
+}
+impl From<ServerMemoryError> for BridgeError {
+    fn from(value: ServerMemoryError) -> Self { Self::ServerMemory(value) }
+}
+
+/// The only path for a Modbus server write to reach a physical Station output.
+/// Implementations must perform LEASE -> ARB -> VALID admission and audit the
+/// accepted/rejected command before dispatching it to the owning driver.
+pub trait StationCommandAdmission {
+    fn admit_and_execute(&mut self, station_point_id: u64, value: &[u8]) -> Result<(), String>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientProxyBinding {
+    pub station_point_id: u64,
+    pub proxy: ProxyRuntime,
+}
+
+pub struct StationModbusBridge {
+    client_proxies: BTreeMap<u64, ClientProxyBinding>,
+    server_points: BTreeMap<u64, ServerPointBinding>,
+    point_images: BTreeMap<u64, StationPointImage>,
+    server_memory: BTreeMap<u64, ServerDeviceMemory>,
+    revision: u64,
+}
+
+impl StationModbusBridge {
+    pub fn new(server_points: &[ServerPointBinding]) -> Result<Self, BridgeError> {
+        let indexed = index_server_points(server_points)
+            .map_err(BridgeError::DuplicateStationPoint)?;
+        let mut point_images = BTreeMap::new();
+        for id in indexed.keys() {
+            point_images.insert(*id, StationPointImage {
+                point_id: *id, value: None, quality: PointQuality::Stale,
+                revision: 0, source: PointValueSource::StationServer, error: None,
+            });
+        }
+        Ok(Self { client_proxies: BTreeMap::new(), server_points: indexed,
+            point_images, server_memory: BTreeMap::new(), revision: 0 })
+    }
+
+    pub fn attach_server_memory(&mut self, device_id: u64, memory: ServerDeviceMemory) {
+        self.server_memory.insert(device_id, memory);
+    }
+
+    pub fn server_memory(&self, device_id: u64) -> Option<&ServerDeviceMemory> {
+        self.server_memory.get(&device_id)
+    }
+
+    pub fn server_memory_mut(&mut self, device_id: u64) -> Option<&mut ServerDeviceMemory> {
+        self.server_memory.get_mut(&device_id)
+    }
+
+    pub fn register_client_proxy(
+        &mut self, proxy_id: u64, station_point_id: u64, config: ClientProxyConfig,
+    ) -> Result<(), BridgeError> {
+        if !self.point_images.contains_key(&station_point_id) {
+            self.point_images.insert(station_point_id, StationPointImage {
+                point_id: station_point_id, value: None, quality: PointQuality::Stale,
+                revision: 0, source: PointValueSource::ModbusClient, error: None,
+            });
+        }
+        self.client_proxies.insert(proxy_id, ClientProxyBinding {
+            station_point_id, proxy: ProxyRuntime::new(config),
+        });
+        Ok(())
+    }
+
+    pub fn client_proxy_mut(&mut self, proxy_id: u64) -> Result<&mut ProxyRuntime, BridgeError> {
+        self.client_proxies.get_mut(&proxy_id).map(|entry| &mut entry.proxy)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))
+    }
+
+    /// Successful client point poll -> proxy decode buffer -> canonical Station
+    /// point image. A failed poll marks quality Fault and never publishes stale
+    /// bytes as a new value.
+    pub fn complete_client_point_poll(
+        &mut self, proxy_id: u64, response: Result<Vec<u8>, String>,
+    ) -> Result<(), BridgeError> {
+        let binding = self.client_proxies.get_mut(&proxy_id)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+        if binding.proxy.state != crate::runtime::ProxyRunState::Running {
+            return Err(BridgeError::ProxyNotRunning);
+        }
+        binding.proxy.accept_point_poll(response);
+        let image = self.point_images.get_mut(&binding.station_point_id)
+            .ok_or(BridgeError::UnknownPoint(binding.station_point_id))?;
+        if let Some(error) = binding.proxy.read_error.clone() {
+            image.quality = PointQuality::Fault;
+            image.error = Some(error.clone());
+            return Err(BridgeError::ProxyReadFailed(error));
+        }
+        if let Some(value) = binding.proxy.last_value.clone() {
+            self.revision = self.revision.saturating_add(1);
+            image.value = Some(value);
+            image.quality = PointQuality::Good;
+            image.revision = self.revision;
+            image.source = PointValueSource::ModbusClient;
+            image.error = None;
+            Ok(())
+        } else {
+            image.quality = PointQuality::Stale;
+            Err(BridgeError::ProxyReadFailed("poll completed without a value".into()))
+        }
+    }
+
+    /// Station value -> server memory. The binding comes from the Station model,
+    /// not from the Modbus request or an incoming client-supplied address.
+    pub fn publish_server_point(
+        &mut self, device_id: u64, station_point_id: u64, value: &[u8],
+    ) -> Result<(), BridgeError> {
+        let binding = *self.server_points.get(&station_point_id)
+            .ok_or(BridgeError::UnknownPoint(station_point_id))?;
+        let memory = self.server_memory.get_mut(&device_id)
+            .ok_or(BridgeError::ServerMemory(ServerMemoryError::IllegalDataAddress {
+                function_code: 0, address: 0, quantity: 1,
+            }))?;
+        match binding.kind {
+            ServerPointKind::Boolean { register, .. } => {
+                let bit = value.first().copied().unwrap_or(0) != 0;
+                let adjusted = ServerPointBinding { kind: ServerPointKind::Boolean { register, bit_number: 0 }, ..binding };
+                adjusted.station_write_boolean(memory, bit)?;
+            }
+            ServerPointKind::Numeric { .. } | ServerPointKind::RegisterBit { .. } => {
+                binding.station_write_numeric_bytes(memory, value)?;
+            }
+        }
+        self.revision = self.revision.saturating_add(1);
+        let image = self.point_images.entry(station_point_id).or_insert(StationPointImage {
+            point_id: station_point_id, value: None, quality: PointQuality::Stale,
+            revision: 0, source: PointValueSource::StationServer, error: None,
+        });
+        image.value = Some(value.to_vec());
+        image.quality = PointQuality::Good;
+        image.revision = self.revision;
+        image.source = PointValueSource::StationServer;
+        image.error = None;
+        Ok(())
+    }
+
+    pub fn point_image(&self, station_point_id: u64) -> Option<&StationPointImage> {
+        self.point_images.get(&station_point_id)
+    }
+
+    /// Decode FC05/06/15/16 write intent, resolve it only through the Station
+    /// server bindings, then delegate to Station's admission gate. No direct
+    /// server-memory mutation occurs on a remote write.
+    pub fn admit_server_write(
+        &self, function_code: u8, address: u32, quantity: u16, data: &[u8],
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<u64, BridgeError> {
+        let value = match function_code {
+            5 if quantity == 1 && data.len() == 2 && (data == [0xff, 0] || data == [0, 0]) => data.to_vec(),
+            6 if quantity == 1 && data.len() == 2 => data.to_vec(),
+            15 | 16 if quantity > 0 && !data.is_empty() => data.to_vec(),
+            other => return Err(BridgeError::InvalidWriteFunction(other)),
+        };
+        let matches: Vec<_> = self.server_points.values().filter(|point| {
+            if !point.enabled || point.data_address != address { return false; }
+            match (function_code, point.kind) {
+                (5 | 15, ServerPointKind::Boolean { register: crate::enums::RegisterKind::DiscreteCoil, .. }) => true,
+                (6 | 16, ServerPointKind::Numeric { register: crate::enums::RegisterKind::HoldingRegister, .. }) => true,
+                (6 | 16, ServerPointKind::RegisterBit { register: crate::enums::RegisterKind::HoldingRegister, .. }) => true,
+                _ => false,
+            }
+        }).collect();
+        let point = match matches.as_slice() {
+            [] => return Err(BridgeError::NoWritableStationBinding { function_code, address }),
+            [point] => *point,
+            _ => return Err(BridgeError::AmbiguousStationBinding { function_code, address }),
+        };
+        if let ServerPointKind::Numeric { data_type, .. } = point.kind {
+            if usize::from(data_type.register_count()) != usize::from(quantity) {
+                return Err(BridgeError::InvalidWritePayload);
+            }
+        }
+        admission.admit_and_execute(point.station_point_id, &value)
+            .map_err(BridgeError::StationAdmission)?;
+        Ok(point.station_point_id)
+    }
+}
+
