@@ -730,26 +730,46 @@ static avic_bacnet_network_result process_router_busy_or_available(
         if (dnet == 0u || dnet == BACNET_BROADCAST_NETWORK)
             return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     }
-    /* Router-Busy/Available only changes the state of routes already
-     * learned from this same next-hop. These messages are congestion-control
-     * updates, not route advertisements; unknown DNETs must remain pending
-     * until I-Am-Router-To-Network or Initialize-Routing-Table learns a path. */
+    /* Niagara's BBacnetNetworkLayer.processRouterBusyToNetwork and
+     * processRouterAvailableToNetwork update an existing DNET entry or call
+     * updateRouterAddress when the DNET is not yet known. Apply the whole
+     * advertised list to a private candidate so route-capacity failure cannot
+     * leave a partially learned/updated table. */
     avic_bacnet_network_layer candidate = *layer;
+    /* add_route normally flushes pending NPDUs. Defer all replay I/O until
+     * every DNET has been accepted and the candidate is published. */
+    candidate.pending_count = 0u;
     for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
         uint16_t dnet = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
         avic_bacnet_network_route *route = find_route_any(&candidate, dnet);
-        if (!router_address_matches(route, router_network, source))
+
+        if (route == NULL) {
+            avic_bacnet_network_result add_status =
+                avic_bacnet_network_layer_add_route(
+                    &candidate, dnet, router_network, source);
+            if (add_status == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
+                continue; /* A configured local port is directly connected. */
+            if (add_status != AVIC_BACNET_NETWORK_OK)
+                return add_status;
+            route = find_route_any(&candidate, dnet);
+        } else if (!router_address_matches(route, router_network, source)) {
+            /* Do not let an unrelated router replace an established next hop. */
             continue;
+        }
+
+        if (route == NULL)
+            return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
         route->router_status = status;
         route->last_update_ms = candidate.now_ms;
         route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
             router_busy_deadline(candidate.now_ms) : 0u;
-        if (status == AVIC_BACNET_ROUTER_AVAILABLE)
-            forget_route_discovery(&candidate, dnet);
+        forget_route_discovery(&candidate, dnet);
     }
 
-    /* Publish the full status-list update before replaying queued traffic. */
+    /* Restore the untouched accepted queue and publish all route changes
+     * before replaying any queued application NPDU. */
+    candidate.pending_count = layer->pending_count;
     *layer = candidate;
     if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
         for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
