@@ -842,6 +842,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_not_configured")
     }
     #[cfg(not(test))]
+    #[cfg(test)]
+    fn point_snapshot_page(
+        &self,
+        point_ids: Vec<String>,
+    ) -> Result<crate::station_control_service::StationPointSnapshotBatch, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn point_snapshot_page(
         &self,
         point_ids: Vec<String>,
@@ -860,6 +868,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_not_configured")
     }
     #[cfg(not(test))]
+    #[cfg(test)]
+    fn bacnet_point_command_snapshot(
+        &self,
+        point_id: &str,
+        now_ns: u64,
+        max_age_ns: u64,
+    ) -> Result<Option<StationPointCommandSnapshot>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn bacnet_point_command_snapshot(
         &self,
         point_id: &str,
@@ -869,6 +887,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Resolve the generic Station ARB owner from the same owner thread and
     /// durable command-authority journal. Incomplete source registration denies.
+    #[cfg(test)]
+    fn station_command_arbitration_snapshot(
+        &self,
+        _point_id: &str,
+        _operation: &str,
+        _now_ns: u64,
+    ) -> Result<ArbitrationSnapshot, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn station_command_arbitration_snapshot(
         &self,
         _point_id: &str,
@@ -878,6 +906,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Read the durable LEASE/ARB journal from the same Station owner turn.
     /// Implementations without a configured journal fail closed.
+    #[cfg(test)]
+    fn command_authority_snapshot(
+        &self,
+        _lease_id: &str,
+        _point_id: &str,
+        _now_ns: u64,
+    ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn command_authority_snapshot(
         &self,
         _lease_id: &str,
@@ -888,6 +926,15 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Station-admin metadata lookup; unlike admission snapshots this includes
     /// expired leases, but excludes records from a fenced generation/epoch.
     /// Callers must complete Station-scoped authorization before using it.
+    #[cfg(test)]
+    fn station_admin_lease(
+        &self,
+        _lease_id: &str,
+        _point_id: &str,
+    ) -> Result<Option<crate::command_authority::CommandLease>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn station_admin_lease(
         &self,
         _lease_id: &str,
@@ -896,6 +943,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Resolve a unique active write lease using the authenticated principal
     /// already bound to this Host Control request. Implementations must deny when no unique lease exists.
+    #[cfg(test)]
+    fn command_authority_snapshot_for_principal(
+        &self,
+        _principal_id: &str,
+        _point_id: &str,
+        _operation: &str,
+        _now_ns: u64,
+    ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn command_authority_snapshot_for_principal(
         &self,
         _principal_id: &str,
@@ -906,6 +964,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Mutate the Station-owned BACnet command lease journal. Audit callbacks
     /// execute on the Station owner thread before the durable authority WAL append.
+    #[cfg(test)]
+    fn grant_command_lease(
+        &self,
+        _lease: crate::command_authority::CommandLease,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn grant_command_lease(
         &self,
         _lease: crate::command_authority::CommandLease,
@@ -913,6 +981,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
         _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
     ) -> Result<(), &'static str>;
 
+    #[cfg(test)]
+    fn renew_command_lease(
+        &self,
+        _lease_id: String,
+        _expires_at_ns: u64,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn renew_command_lease(
         &self,
         _lease_id: String,
@@ -921,6 +1000,15 @@ pub trait StationRuntimeControlClient: Send + Sync {
         _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
     ) -> Result<(), &'static str>;
 
+    #[cfg(test)]
+    fn revoke_command_lease(
+        &self,
+        _lease_id: String,
+        _audit: Box<dyn FnOnce(&str) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn revoke_command_lease(
         &self,
         _lease_id: String,
@@ -929,6 +1017,18 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Acquire exclusive Station ownership for a point command. The audit
     /// callback is executed by the Station owner before the WAL transition.
+    #[cfg(test)]
+    fn acquire_command_owner(
+        &self,
+        _owner: crate::command_authority::PointCommandOwner,
+        _now_ns: u64,
+        _audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn acquire_command_owner(
         &self,
         _owner: crate::command_authority::PointCommandOwner,
@@ -940,6 +1040,18 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Legacy owner release is deliberately fail-closed. A command id and
     /// audit callback are not proof that the remote BACnet slot is NULL.
+    #[cfg(test)]
+    fn release_command_owner(
+        &self,
+        _point_id: String,
+        _command_id: String,
+        _audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn release_command_owner(
         &self,
         _point_id: String,
@@ -949,6 +1061,21 @@ pub trait StationRuntimeControlClient: Send + Sync {
         >,
     ) -> Result<(), &'static str>;
     /// Release only with Station-fenced, independently verified Worker readback.
+    #[cfg(test)]
+    fn release_command_owner_after_readback(
+        &self,
+        _proof: crate::command_authority::BacnetOwnerReadbackProof,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::BacnetOwnerReadbackProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn release_command_owner_after_readback(
         &self,
         _proof: crate::command_authority::BacnetOwnerReadbackProof,
@@ -961,6 +1088,21 @@ pub trait StationRuntimeControlClient: Send + Sync {
         >,
     ) -> Result<(), &'static str>;
     /// Release only when the trusted Host abort path proves dispatch was never attempted.
+    #[cfg(test)]
+    fn release_command_owner_before_dispatch(
+        &self,
+        _proof: crate::command_authority::PreDispatchOwnerReleaseProof,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PreDispatchOwnerReleaseProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn release_command_owner_before_dispatch(
         &self,
         _proof: crate::command_authority::PreDispatchOwnerReleaseProof,
@@ -973,6 +1115,23 @@ pub trait StationRuntimeControlClient: Send + Sync {
         >,
     ) -> Result<(), &'static str>;
     /// Atomically transfer ownership from the exact current command to a new command.
+    #[cfg(test)]
+    fn transfer_command_owner(
+        &self,
+        _previous: crate::command_authority::PointCommandOwner,
+        _owner: crate::command_authority::PointCommandOwner,
+        _now_ns: u64,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PointCommandOwner,
+                ) -> Result<(), ()>
+                + Send,
+        >,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn transfer_command_owner(
         &self,
         _previous: crate::command_authority::PointCommandOwner,
@@ -989,6 +1148,19 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Station-owner admission for outbound client COV subscriptions.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn begin_bacnet_client_cov(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn begin_bacnet_client_cov(
         &self,
         key: crate::bacnet_client_cov::CovKey,
@@ -1002,6 +1174,20 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Same Station-owned admission path with an optional BACnet REAL
     /// COV_Increment. Every adapter must persist the increment with desired state.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn begin_bacnet_client_cov_with_increment(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn begin_bacnet_client_cov_with_increment(
         &self,
         key: crate::bacnet_client_cov::CovKey,
@@ -1014,6 +1200,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str>;
 
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn acknowledge_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        request_id: u8,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn acknowledge_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
@@ -1023,6 +1220,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str>;
 
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn fail_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        request_id: u8,
+        reason: &str,
+        worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn fail_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
@@ -1034,6 +1242,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Reconcile durable COV intent after the Supervisor has attached a new
     /// Ready Worker session. Returned commands are still Station-correlated.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn restart_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn restart_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
@@ -1044,6 +1262,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Advance Station-owned client COV renewals, timeouts, and retry backoff.
     /// The Host dispatcher is the only layer allowed to dispatch returned I/O.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn tick_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn tick_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
@@ -1054,6 +1282,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Publish a point-scoped communication loss for a BACnet poll failure.
     /// Station verifies that every requested Point belongs to this live Worker lane.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn mark_bacnet_poll_points_quality(
+        &self,
+        worker_id: &str,
+        point_ids: Vec<String>,
+        quality: PointQuality,
+    ) -> Result<usize, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn mark_bacnet_poll_points_quality(
         &self,
         worker_id: &str,
@@ -1065,6 +1303,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn take_due_bacnet_poll_lists(
+        &self,
+        max_items: usize,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn take_due_bacnet_poll_lists(
         &self,
         max_items: usize,
@@ -1072,9 +1318,23 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Return a temporarily undispatchable PollList to the Station DIBS queue.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn requeue_bacnet_poll_list(&self, list: NiagaraPollList) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn requeue_bacnet_poll_list(&self, list: NiagaraPollList) -> Result<(), &'static str>;
 
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn record_bacnet_poll_duration(
+        &self,
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn record_bacnet_poll_duration(
         &self,
         frequency: NiagaraPollFrequency,
@@ -1082,6 +1342,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str>;
 
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn bacnet_rpm_capability(
+        &self,
+        network_number: u16,
+        device_instance: u32,
+        advertised_max_apdu: u32,
+    ) -> Result<NiagaraRpmCapability, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn bacnet_rpm_capability(
         &self,
         network_number: u16,
@@ -1090,6 +1360,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<NiagaraRpmCapability, &'static str>;
 
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn update_bacnet_rpm_remote_max_apdu(
+        &self,
+        network_number: u16,
+        device_instance: u32,
+        remote_max_apdu: u32,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn update_bacnet_rpm_remote_max_apdu(
         &self,
         network_number: u16,
@@ -1098,6 +1378,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str>;
 
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn record_bacnet_rpm_reject(
+        &self,
+        network_number: u16,
+        device_instance: u32,
+        reject: NiagaraRpmReject,
+    ) -> Result<NiagaraRpmRecovery, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn record_bacnet_rpm_reject(
         &self,
         network_number: u16,
@@ -1106,6 +1396,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<NiagaraRpmRecovery, &'static str>;
 
     /// Registration is atomic: Err guarantees that no lane was installed.
+    #[cfg(test)]
+    fn register_worker_lane(
+        &self,
+        approval: DriverAdmissionApproval,
+        source_id: &str,
+        allowed_point_ids: Vec<String>,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
@@ -1113,30 +1413,80 @@ pub trait StationRuntimeControlClient: Send + Sync {
         allowed_point_ids: Vec<String>,
     ) -> Result<(), &'static str>;
 
+    #[cfg(test)]
+    fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn unregister_worker_lane(&self, worker_id: &str) -> Result<(), &'static str>;
 
+    #[cfg(test)]
+    fn prepare_binding(
+        &self,
+        descriptor: BindingDescriptor,
+        verified_session: VerifiedSession,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn prepare_binding(
         &self,
         descriptor: BindingDescriptor,
         verified_session: VerifiedSession,
     ) -> Result<(), &'static str>;
+    #[cfg(test)]
+    fn worker_ready(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn worker_ready(
         &self,
         session_id: &str,
         process_identity: ProcessIdentity,
     ) -> Result<(), &'static str>;
+    #[cfg(test)]
+    fn activate_binding(
+        &self,
+        session_id: &str,
+    ) -> Result<TrustedWorkerIngressBinding, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn activate_binding(
         &self,
         session_id: &str,
     ) -> Result<TrustedWorkerIngressBinding, &'static str>;
+    #[cfg(test)]
+    fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn revoke_binding(&self, session_id: &str) -> Result<(), &'static str>;
 
     /// Read the Station Runtime owner's monotonic clock used for lease deadlines.
     /// Host-local Instant origins are not interchangeable with this clock.
+    #[cfg(test)]
+    fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn monotonic_now_ms(&self) -> Result<u64, &'static str>;
 
     /// Confirm Supervisor's completed OS process-tree reap against the exact
     /// ProcessIdentity previously accepted by WorkerReady.
+    #[cfg(test)]
+    fn confirm_process_reaped(
+        &self,
+        session_id: &str,
+        process_identity: ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn confirm_process_reaped(
         &self,
         session_id: &str,
@@ -1145,10 +1495,24 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Revoke the current ACTIVE session before stopping or restarting its Worker.
     /// The Station owner must serialize this with enqueue and publication.
+    #[cfg(test)]
+    fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str>;
 
     /// Renew the active Worker lease through the Station Runtime owner. The
     /// caller supplies a monotonically increasing revision for this session.
+    #[cfg(test)]
+    fn renew_worker_binding_lease(
+        &self,
+        _session_id: &str,
+        _renewal_revision: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn renew_worker_binding_lease(
         &self,
         _session_id: &str,
@@ -1157,6 +1521,15 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// The Station owner durably reserves the exact command and current lease
     /// before Host Control can write to a protocol Worker.
+    #[cfg(test)]
+    fn reserve_command_before_dispatch(
+        &self,
+        _frame: CommandDispatchFrame,
+        _binding: TrustedCommandBinding,
+    ) -> Result<u64, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn reserve_command_before_dispatch(
         &self,
         _frame: CommandDispatchFrame,
@@ -1165,6 +1538,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Persist the Niagara lastWriteLevel transition before the physical BACnet write.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn begin_bacnet_priority_write(
+        &self,
+        point_id: &str,
+        command_id: &str,
+        requested_priority: u8,
+        requested_value: crate::bacnet_priority::BacnetPriorityWriteValue,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn begin_bacnet_priority_write(
         &self,
         point_id: &str,
@@ -1174,6 +1558,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str>;
 
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn begin_bacnet_priority_relinquish(
+        &self,
+        point_id: &str,
+        command_id: &str,
+        priority: u8,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn begin_bacnet_priority_relinquish(
         &self,
         point_id: &str,
@@ -1181,6 +1575,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
         priority: u8,
     ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str>;
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn pending_bacnet_priority_transition(
+        &self,
+        point_id: &str,
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn pending_bacnet_priority_transition(
         &self,
         point_id: &str,
@@ -1188,6 +1590,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Confirm only after the C Worker independently reads the requested slot.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn confirm_bacnet_priority_new_slot(
+        &self,
+        token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn confirm_bacnet_priority_new_slot(
         &self,
         token: u64,
@@ -1195,6 +1605,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Confirm only after the previous slot is independently read back as NULL.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn confirm_bacnet_priority_previous_relinquished(
+        &self,
+        token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn confirm_bacnet_priority_previous_relinquished(
         &self,
         token: u64,
@@ -1202,6 +1620,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Block the point after any ambiguous Worker outcome until Priority_Array reconciliation.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn mark_bacnet_priority_uncertain(
+        &self,
+        token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn mark_bacnet_priority_uncertain(
         &self,
         token: u64,
@@ -1209,6 +1635,15 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Clear the fail-closed gate only from a fresh independent Priority_Array observation.
     #[allow(unused_variables)]
+    #[cfg(test)]
+    fn reconcile_bacnet_priority(
+        &self,
+        point_id: &str,
+        observations: Vec<crate::bacnet_priority::PrioritySlotObservation>,
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
+        Err("station_runtime_not_configured")
+    }
+    #[cfg(not(test))]
     fn reconcile_bacnet_priority(
         &self,
         point_id: &str,
