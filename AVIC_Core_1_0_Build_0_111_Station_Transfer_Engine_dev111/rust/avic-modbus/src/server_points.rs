@@ -9,7 +9,7 @@ use crate::server::{ServerDeviceMemory, ServerMemoryError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerPointKind {
     Numeric { data_type: NiagaraDataType, register: RegisterKind },
-    Boolean { register: RegisterKind, bit_number: u8 },
+    Boolean { register: RegisterKind },
     RegisterBit { register: RegisterKind, bit_number: u8 },
 }
 
@@ -66,7 +66,6 @@ impl ServerPointBinding {
             ServerPointKind::Numeric { .. } if kind.is_bit_access() => Err(ServerPointError::InvalidRegisterKind),
             ServerPointKind::Boolean { .. } if !kind.is_bit_access() => Err(ServerPointError::InvalidRegisterKind),
             ServerPointKind::RegisterBit { .. } if kind.is_bit_access() => Err(ServerPointError::InvalidRegisterKind),
-            ServerPointKind::Boolean { bit_number, .. } if bit_number > 7 => Err(ServerPointError::Data(PointDataError::InvalidBitNumber(bit_number))),
             ServerPointKind::RegisterBit { bit_number, .. } if bit_number > 15 => Err(ServerPointError::Data(PointDataError::InvalidBitNumber(bit_number))),
             _ => Ok(()),
         }
@@ -87,8 +86,8 @@ impl ServerPointBinding {
                 let reverse = self.byte_order == DataByteOrder::Order3210;
                 Ok(ServerPointValue::Numeric(decode_numeric(&bytes, data_type, reverse, reverse)?))
             }
-            ServerPointKind::Boolean { bit_number, .. } =>
-                Ok(ServerPointValue::Boolean(decode_boolean(&bytes, bit_number)?)),
+            ServerPointKind::Boolean { .. } =>
+                Ok(ServerPointValue::Boolean(decode_boolean(&bytes, 0)?)),
             ServerPointKind::RegisterBit { bit_number, .. } => {
                 let reverse = self.byte_order == DataByteOrder::Order3210;
                 Ok(ServerPointValue::Boolean(decode_register_bit(&bytes, bit_number, reverse)?))
