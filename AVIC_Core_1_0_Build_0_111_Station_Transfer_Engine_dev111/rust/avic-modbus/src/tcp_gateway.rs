@@ -138,6 +138,13 @@ impl TcpGatewayRuntime {
             && base_active && !disabled && !down && !faulted
     }
 
+    pub fn is_device_comm_active(
+        &self, unit_id: u8, base_active: bool, disabled: bool, faulted: bool,
+    ) -> bool {
+        self.is_comm_active(base_active, disabled, false, faulted)
+            && self.device_health.get(&unit_id).is_some_and(|health| !health.down)
+    }
+
     pub fn socket_status(&self) -> TcpSocketStatus { self.session.runtime.socket_status }
 
     pub fn queue_read(
