@@ -1912,7 +1912,7 @@ fn schedule_value_from_node(
             ScheduleValue::Signed(value)
         }
         BacnetCreatorNode::Value(Value::Real(value)) => ScheduleValue::Real(f64::from(*value)),
-        BacnetCreatorNode::Value(Value::Double(_)) => return None,
+        BacnetCreatorNode::Value(Value::Double(value)) => ScheduleValue::Real(*value),
         BacnetCreatorNode::Value(Value::Enumerated(value)) => ScheduleValue::Enumerated(*value),
         BacnetCreatorNode::Value(Value::CharacterString { encoding, bytes })
             if *encoding == 0 || *encoding == 5 =>
@@ -8185,6 +8185,25 @@ mod tests {
                     BacnetCreatorNode::Value(Value::Boolean(true)),
                 ],
             }
+        );
+    }
+
+    #[test]
+    fn schedule_creator_accepts_bacnet_double_as_niagara_numeric_schedule_value() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
+        use avic_engineering_core::bacnet_server_schedule::{ScheduleValue, ScheduleValueType};
+
+        let node = BacnetCreatorNode::Value(Value::Double(12.5));
+        assert_eq!(
+            schedule_value_from_node(&node, ScheduleValueType::Real),
+            Some(ScheduleValue::Real(12.5))
+        );
+
+        let non_finite = BacnetCreatorNode::Value(Value::Double(f64::INFINITY));
+        assert_eq!(
+            schedule_value_from_node(&non_finite, ScheduleValueType::Real),
+            None
         );
     }
 
