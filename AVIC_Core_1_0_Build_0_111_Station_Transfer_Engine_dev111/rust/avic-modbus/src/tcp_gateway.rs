@@ -36,6 +36,18 @@ impl TcpGatewayRuntime {
         Self { config, session, device_addresses: BTreeSet::new() }
     }
 
+    pub fn new_with_network_config(
+        config: TcpGatewayConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        max_transaction_id: u16,
+        maximum_buffer_bytes: usize,
+    ) -> Self {
+        let session = TcpClientSessionManager::from_gateway_config_with_network(
+            &config, network, max_transaction_id, maximum_buffer_bytes,
+        );
+        Self { config, session, device_addresses: BTreeSet::new() }
+    }
+
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
         let result = self.session.begin_connect(enabled);
         self.config.socket_status = self.session.runtime.socket_status;
