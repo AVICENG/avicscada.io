@@ -16,6 +16,7 @@ pub mod profiles;
 pub mod server;
 pub mod server_points;
 pub mod server_network;
+pub mod poll_group;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -47,3 +48,5 @@ pub use server::{ServerDeviceMemory, ServerFileRecord, ServerMemoryError};
 pub use server_points::{index_server_points, ServerPointBinding, ServerPointError, ServerPointKind, ServerPointValue};
 
 pub use server_network::{release_removed_tree_addresses, ServerNetworkError, ServerNetworkPhase, ServerNetworkRuntime, ServerTreeNode};
+
+pub use poll_group::{plan_poll_failure, plan_poll_group, plan_unsubscribed_proxy_reads, DevicePollWork, PollGroupAction, PollGroupError, PollGroupItem};
