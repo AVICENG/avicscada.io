@@ -3477,6 +3477,13 @@ mod tests {
             }]
         );
 
+        station.networks[0].drivers[0].bacnet_ports[0].enabled = false;
+        assert_eq!(
+            project_bacnet_point_ports(station, "network-a", "driver-a"),
+            Err("bacnet_point_device_port_unavailable")
+        );
+
+        station.networks[0].drivers[0].bacnet_ports[0].enabled = true;
         station.networks[0].drivers[0].devices[0].port_id = None;
         assert_eq!(
             project_bacnet_point_ports(station, "network-a", "driver-a"),
