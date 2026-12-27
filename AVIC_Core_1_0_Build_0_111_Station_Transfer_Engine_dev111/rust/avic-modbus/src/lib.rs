@@ -7,6 +7,8 @@
 
 pub mod address;
 pub mod enums;
+pub mod protocol;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
+pub use protocol::{ReadRequest, TransportMode, WireError};
