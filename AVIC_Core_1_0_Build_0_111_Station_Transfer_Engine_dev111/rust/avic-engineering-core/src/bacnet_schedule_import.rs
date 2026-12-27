@@ -1304,6 +1304,22 @@ mod wire_tests {
     }
 
     #[test]
+    fn rust_wire_decoder_accepts_maximum_daily_schedule_property() {
+        let mut raw = Vec::new();
+        for _day in 0..7 {
+            raw.push(0x0e);
+            for index in 0..48u8 {
+                raw.extend_from_slice(&[0xb4, index / 2, (index % 2) * 30, 0, 0, 0x11]);
+            }
+            raw.push(0x0f);
+        }
+        let hex = raw.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let decoded = decode_weekly(&hex, true).unwrap();
+        assert_eq!(decoded["value"][0].as_array().unwrap().len(), 48);
+        assert_eq!(decoded["value"][6].as_array().unwrap().len(), 48);
+    }
+
+    #[test]
     fn rust_wire_decoder_reads_effective_period_dates() {
         let decoded = decode_effective_period("a47e0c1905a47e0c1f05").unwrap();
         assert_eq!(decoded["start"]["day"], 25);
