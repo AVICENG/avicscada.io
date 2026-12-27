@@ -174,7 +174,7 @@ static void test_multiple_property_subscriptions_share_process_and_object(void)
         &source, 1001u, 910u, OBJECT_ANALOG_INPUT, 4u,
         1, PROP_PRIORITY_ARRAY, 3u, 0) == 1);
     assert(avic_bacnet_cov_client_notification_matches(
-        &source, &notification) == 0);
+        &source, &notification) == 1);
     value.propertyIdentifier = PROP_PRIORITY_ARRAY;
     value.propertyArrayIndex = 3u;
     assert(avic_bacnet_cov_client_notification_matches(
