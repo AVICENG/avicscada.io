@@ -3230,6 +3230,16 @@ impl StationRuntime {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_test_point_receive_monotonic_ns(
+        &mut self,
+        point_id: &str,
+        receive_monotonic_ns: u64,
+    ) {
+        self.point_receive_monotonic_ns
+            .insert(point_id.to_owned(), receive_monotonic_ns);
+    }
+
     fn validate_point(&self, point_id: &str, point: &PointValue) -> Result<(), PointPublishError> {
         if self.state != StationRuntimeState::Running {
             return Err(PointPublishError::RuntimeNotRunning);
