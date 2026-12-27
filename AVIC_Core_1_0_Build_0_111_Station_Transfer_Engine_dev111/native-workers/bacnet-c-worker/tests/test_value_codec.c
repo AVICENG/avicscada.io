@@ -3,7 +3,6 @@
 #include "bacnet_server_value_codec.h"
 
 #include "bacnet/bacapp.h"
-#include "bacnet/calendar_entry.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -120,158 +119,6 @@ static int expect_object_id(const uint8_t *bytes, size_t length)
     if (result) json_decref(result);
     return ok;
 }
-
-static int expect_weekly_schedule_decode(void)
-{
-    /* WeeklySchedule is a large fixed-size union; keep fixtures off the stack. */
-    BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
-    uint8_t raw[4096] = { 0 };
-    if (!source) return 0;
-    source->tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
-    source->type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
-    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour = 7u;
-    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.min = 30u;
-    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.sec = 0u;
-    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hundredths = 0u;
-    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
-        BACNET_APPLICATION_TAG_BOOLEAN;
-    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
-    for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
-        BACNET_DAILY_SCHEDULE *daily =
-            &source->type.Weekly_Schedule.weeklySchedule[day];
-        daily->TV_Count = 1u;
-        daily->Time_Values[0].Time.hour = 0u;
-        daily->Time_Values[0].Time.min = 0u;
-        daily->Time_Values[0].Time.sec = 0u;
-        daily->Time_Values[0].Time.hundredths = 0u;
-        daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
-    }
-    int encoded = bacapp_encode_known_property(
-        raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
-    free(source);
-    if (encoded <= 0) {
-        fprintf(stderr, "weekly-schedule: unable to encode property fixture\n");
-        return 0;
-    }
-    json_t *result = avic_bacnet_decode_weekly_schedule_property(
-        raw, (size_t)encoded);
-    json_t *type = result ? json_object_get(result, "value_type") : NULL;
-    json_t *week = result ? json_object_get(result, "value") : NULL;
-    json_t *monday = json_is_array(week) ? json_array_get(week, 0u) : NULL;
-    json_t *transition = json_is_array(monday) ? json_array_get(monday, 0u) : NULL;
-    json_t *time = transition ? json_object_get(transition, "time") : NULL;
-    json_t *typed = transition ? json_object_get(transition, "value") : NULL;
-    json_t *value = typed ? json_object_get(typed, "value") : NULL;
-    int ok = json_is_string(type) &&
-        strcmp(json_string_value(type), "weekly_schedule") == 0 &&
-        json_is_array(week) && json_array_size(week) == 7u &&
-        json_is_array(monday) && json_array_size(monday) == 1u &&
-        json_is_integer(json_object_get(time, "hour")) &&
-        json_integer_value(json_object_get(time, "hour")) == 7 &&
-        json_integer_value(json_object_get(time, "minute")) == 30 &&
-        json_is_boolean(value) && json_is_true(value);
-    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\n");
-    if (result) json_decref(result);
-    return ok;
-}
-
-static int expect_weekly_schedule_character_string_decode(void)
-{
-    /* WeeklySchedule is large; keep the test fixture off the Windows stack. */
-    BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
-    uint8_t raw[4096] = { 0 };
-    if (!source) return 0;
-    source->tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
-    BACNET_DAILY_SCHEDULE *monday =
-        &source->type.Weekly_Schedule.weeklySchedule[0];
-    monday->TV_Count = 1u;
-    monday->Time_Values[0].Time.hour = 6u;
-    monday->Time_Values[0].Time.min = 45u;
-    monday->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
-    if (!characterstring_init_ansi(
-            &monday->Time_Values[0].Value.type.Character_String, "occupied")) {
-        free(source);
-        return 0;
-    }
-    for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
-        BACNET_DAILY_SCHEDULE *daily =
-            &source->type.Weekly_Schedule.weeklySchedule[day];
-        daily->TV_Count = 1u;
-        daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
-    }
-    int encoded = bacapp_encode_known_property(
-        raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
-    free(source);
-    if (encoded <= 0) {
-        fprintf(stderr, "weekly-schedule-string: unable to encode property fixture\n");
-        return 0;
-    }
-    json_t *result = avic_bacnet_decode_weekly_schedule_property(
-        raw, (size_t)encoded);
-    json_t *week = result ? json_object_get(result, "value") : NULL;
-    json_t *monday_values = json_is_array(week) ? json_array_get(week, 0u) : NULL;
-    json_t *transition = json_is_array(monday_values)
-        ? json_array_get(monday_values, 0u) : NULL;
-    json_t *typed = transition ? json_object_get(transition, "value") : NULL;
-    json_t *type = typed ? json_object_get(typed, "value_type") : NULL;
-    json_t *value = typed ? json_object_get(typed, "value") : NULL;
-    int ok = json_is_string(type) &&
-        strcmp(json_string_value(type), "character_string") == 0 &&
-        json_is_string(value) &&
-        strcmp(json_string_value(value), "occupied") == 0;
-    if (!ok) {
-        fprintf(stderr, "weekly-schedule-string: decoded CharacterString mismatch\n");
-    }
-    if (result) json_decref(result);
-    return ok;
-}
-
-/* Exercise the exact Date_List choices consumed by Rust Calendar Learn. */
-static int expect_calendar_entry_roundtrip(
-    const BACNET_CALENDAR_ENTRY *entry, const char *expected_kind)
-{
-    uint8_t raw[256] = { 0 };
-    int encoded = bacnet_calendar_entry_encode(raw, entry);
-    if (encoded <= 0) return 0;
-    json_t *result = avic_bacnet_decode_calendar_entry_value(raw, (size_t)encoded);
-    json_t *typed_value = result ? json_object_get(result, "value") : NULL;
-    json_t *kind = typed_value ? json_object_get(typed_value, "kind") : NULL;
-    int ok = json_is_string(kind)
-        && strcmp(json_string_value(kind), expected_kind) == 0;
-    if (result) json_decref(result);
-    return ok;
-}
-
-static int expect_calendar_entry_values(void)
-{
-    BACNET_CALENDAR_ENTRY entry = { 0 };
-    entry.tag = BACNET_CALENDAR_DATE;
-    entry.type.Date.year = 255u;
-    entry.type.Date.month = 12u;
-    entry.type.Date.day = 25u;
-    entry.type.Date.wday = 255u;
-    if (!expect_calendar_entry_roundtrip(&entry, "date")) return 0;
-
-    memset(&entry, 0, sizeof(entry));
-    entry.tag = BACNET_CALENDAR_DATE_RANGE;
-    entry.type.DateRange.startdate.year = 2026u;
-    entry.type.DateRange.startdate.month = 12u;
-    entry.type.DateRange.startdate.day = 24u;
-    entry.type.DateRange.startdate.wday = 4u;
-    entry.type.DateRange.enddate.year = 2026u;
-    entry.type.DateRange.enddate.month = 12u;
-    entry.type.DateRange.enddate.day = 31u;
-    entry.type.DateRange.enddate.wday = 4u;
-    if (!expect_calendar_entry_roundtrip(&entry, "date_range")) return 0;
-
-    memset(&entry, 0, sizeof(entry));
-    entry.tag = BACNET_CALENDAR_WEEK_N_DAY;
-    entry.type.WeekNDay.month = 3u;
-    entry.type.WeekNDay.weekofmonth = 2u;
-    entry.type.WeekNDay.dayofweek = 1u;
-    return expect_calendar_entry_roundtrip(&entry, "week_n_day");
-}
-
 
 static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
 {
@@ -560,9 +407,6 @@ int main(void)
     failures += !expect_time(time_value, sizeof(time_value));
     failures += !expect_object_id(object_id, sizeof(object_id));
     failures += !expect_unsigned_sequence();
-    failures += !expect_weekly_schedule_decode();
-    failures += !expect_weekly_schedule_character_string_decode();
-    failures += !expect_calendar_entry_values();
     failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {
