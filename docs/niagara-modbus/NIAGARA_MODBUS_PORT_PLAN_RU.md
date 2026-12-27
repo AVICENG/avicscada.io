@@ -320,3 +320,14 @@ Verified `ModbusResponse.getRegister/getFloat` byte ordering:
 Implemented public Rust helpers for Niagara ordinal mapping, register span, 16/32-bit conversion, float conversion, signed/unsigned numeric interpretation, register-bit and status-bit extraction. Unit tests cover byte-order permutations, signedness, ordinals, spans, bit indexing, and short payload errors.
 
 Still open at the proxy layer: string encoding/termination/padding, enum-bits and numeric-bits behavior, writable-point duplicate-address rules, write value serialization, quality/stale transitions, poll subscription lifecycle and Station runtime integration. Those require their own bytecode-class passes and must not be treated as done by the numeric helper.
+
+
+### Точная сериализация команд Numeric и RegisterBit (bytecode)
+
+Проверены `BModbusClientNumericProxyExt.updateOutput()`, `setIntegerByteArray()`, `setLongByteArray()`, `setFloatByteArray()` и writable-ветка `BModbusClientRegisterBitProxyExt.updateOutput()` через `javap -p -c -constants`.
+
+- Numeric: округление половины от нуля, затем насыщение в диапазон типа; Integer = 0..65535, SignedInteger = -32768..32767, Long = signed 32-bit, UnsignedLong = 0..4294967295.
+- Long/Float byte order: 3210 = обычный big-endian 4-byte порядок; legacy mode = перестановка 16-bit слов, байты внутри слова сохраняются.
+- Float использует Java `Float.floatToIntBits` семантику, включая канонизацию NaN.
+- RegisterBit writable — не Modbus coil: сначала читает весь holding/input register (FC03/FC04), меняет один LSB-indexed bit, затем пишет полный 16-bit register через FC06 или FC16 (по настройке устройства). При ошибке чтения запись не выполняется; исключение write code 5 трактуется как pending/accepted в Niagara.
+- Rust добавил чистые функции `encode_numeric`, `update_register_bit`, `register_bit_write_function` и регрессионные тесты. Это ещё не Station command path и не end-to-end запись на устройство.
