@@ -9,6 +9,7 @@ pub mod address;
 pub mod config;
 pub mod enums;
 pub mod protocol;
+pub mod point_data;
 pub mod serial_rx;
 pub mod profiles;
 pub mod server;
@@ -21,6 +22,7 @@ pub use config::{
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
 pub use protocol::{decode_ascii_response, decode_response_payload, decode_rtu_response, decode_tcp_response, DecodedResponse, ReadRequest, TransportMode, WireError, WriteRequest};
+pub use point_data::{decode_boolean, decode_float, decode_numeric, decode_register_bit, decode_register_dword, decode_register_word, NiagaraDataType, NumericValue, PointDataError};
 pub use profiles::{
     AsyncSerialDeviceConfig, AsyncSerialNetworkConfig, DeviceDataMode, ModbusDataMode,
     SerialPortConfig, SerialSlaveDeviceConfig, SerialSlaveNetworkConfig, ServerDeviceConfig,
