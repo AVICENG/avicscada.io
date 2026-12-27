@@ -530,6 +530,7 @@ pub struct BacnetScheduleCreateSpec {
     pub binding: BacnetScheduleBinding,
     pub folder_id: Option<String>,
     pub program: Option<crate::bacnet_server_schedule::BacnetScheduleProgram>,
+    pub wire_program: Option<crate::bacnet_server_schedule::BacnetScheduleWireProgram>,
 }
 
 /// Create a local Station Schedule export. DeviceSchedule imports are not
@@ -567,6 +568,7 @@ pub fn create_schedule_object_at_instance(
             folder_id: spec.folder_id,
             property_revision: 1,
             program: spec.program,
+            wire_program: spec.wire_program,
         })
         .map_err(|error| match error {
             BacnetResourceError::DuplicateObjectInstance => {
@@ -1184,6 +1186,7 @@ mod tests {
             },
             folder_id: None,
             program: None,
+            wire_program: None,
         })
         .apply(&mut model, enabled(), Some(35))
         .unwrap();
@@ -1399,6 +1402,7 @@ mod tests {
                 },
                 folder_id: None,
                 program: None,
+                wire_program: None,
             },
         )
         .unwrap();
@@ -1435,6 +1439,7 @@ mod tests {
                 },
                 folder_id: None,
                 program: None,
+                wire_program: None,
             },
         );
         assert_eq!(
