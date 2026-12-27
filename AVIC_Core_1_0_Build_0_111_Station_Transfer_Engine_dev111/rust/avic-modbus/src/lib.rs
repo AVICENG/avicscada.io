@@ -28,6 +28,7 @@ pub mod tcp_server_sessions;
 pub mod tcp_client_sessions;
 pub mod tcp_gateway;
 pub mod preset;
+pub mod exception_status;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -65,6 +66,7 @@ pub use poll_group::{plan_poll_failure, plan_poll_group, plan_unsubscribed_proxy
 pub use tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
 pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime};
 pub use preset::{build_coil_preset_requests, build_register_preset_requests, PresetPlanError};
+pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
