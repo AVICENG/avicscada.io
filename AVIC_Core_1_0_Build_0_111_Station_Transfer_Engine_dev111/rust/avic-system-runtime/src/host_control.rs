@@ -4778,36 +4778,20 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
             }
         };
 
-        confirm_then_release_bacnet_point_owner(
-            "station_runtime_bacnet_priority_relinquish_confirmation_failed",
-            || {
-                deps.runtime_client
-                    .confirm_bacnet_priority_previous_relinquished(transition.token)
-                    .map(|_| ())
-                    .map_err(|_| ())
-            },
-            || {
-                let _ = deps
-                    .runtime_client
-                    .mark_bacnet_priority_uncertain(transition.token);
-            },
-            || {
-                release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
-                    deps,
-                    request_id: &relinquish_request_id,
-                    principal_id: &principal_id,
-                    station_id,
-                    point_id,
-                    expected_priority: transition.requested_priority,
-                    generation: write_generation,
-                    fencing_epoch: write_epoch,
-                    expected_worker_id: write_worker_id.as_str(),
-                    readback_command_id: &relinquish_request_id,
-                    worker_result: &relinquish_result,
-                })
-                .map_err(|_| ())
-            },
-        )?;
+        // This was a priority switch, not a user relinquish: the new slot
+        // remains active and its owner must stay held. Only confirm that the
+        // old slot is NULL; owner retirement is reserved for explicit
+        // relinquish of the currently owned slot below.
+        if deps
+            .runtime_client
+            .confirm_bacnet_priority_previous_relinquished(transition.token)
+            .is_err()
+        {
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(transition.token);
+            return Err("station_runtime_bacnet_priority_relinquish_confirmation_failed");
+        }
         if let Some(object) = result.as_object_mut() {
             object.insert(
                 "relinquished_priority".to_owned(),
@@ -4839,24 +4823,6 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
     Ok(result)
 }
 #[allow(clippy::too_many_arguments)]
-fn confirm_then_release_bacnet_point_owner<C, U, R>(
-    confirmation_error: &'static str,
-    confirm: C,
-    mark_uncertain: U,
-    release_owner: R,
-) -> Result<(), &'static str>
-where
-    C: FnOnce() -> Result<(), ()>,
-    U: FnOnce(),
-    R: FnOnce() -> Result<(), ()>,
-{
-    if confirm().is_err() {
-        mark_uncertain();
-        return Err(confirmation_error);
-    }
-    release_owner().map_err(|_| "bacnet_confirmed_point_owner_release_failed")
-}
-
 fn validate_bacnet_owner_release_snapshot(
     authority: &crate::command_authority::CommandAuthoritySnapshot,
     principal_id: &str,
@@ -4987,13 +4953,9 @@ fn release_confirmed_bacnet_point_owner(
         .and_then(Value::as_u64)
         .filter(|observed| *observed > 0)
         .ok_or("bacnet_owner_readback_timestamp_invalid")?;
-    let slot = payload
-        .get("priority_slot")
-        .ok_or("bacnet_owner_readback_slot_missing")?;
     if reservation_sequence == 0
         || readback_sequence == 0
-        || slot.get("value_type").and_then(Value::as_str) != Some("null")
-        || !slot.get("value").is_some_and(Value::is_null)
+        || !bacnet_owner_readback_slot_is_null(payload, expected_priority)
     {
         return Err("bacnet_owner_readback_not_null_or_unmatched");
     }
@@ -5072,6 +5034,14 @@ fn release_confirmed_bacnet_point_owner(
             }),
         )
         .map_err(|_| "station_command_authority_owner_readback_release_failed")
+}
+
+fn bacnet_owner_readback_slot_is_null(payload: &Value, expected_priority: u8) -> bool {
+    payload.get("priority").and_then(Value::as_u64) == Some(u64::from(expected_priority))
+        && payload.get("priority_slot").is_some_and(|slot| {
+            slot.get("value_type").and_then(Value::as_str) == Some("null")
+                && slot.get("value").is_some_and(Value::is_null)
+        })
 }
 
 fn bacnet_priority_write_value(
@@ -17002,71 +16972,23 @@ mod bacnet_owner_release_validation_tests {
 }
 
 #[cfg(test)]
-mod bacnet_owner_release_order_tests {
-    use super::confirm_then_release_bacnet_point_owner;
-    use std::cell::RefCell;
+mod bacnet_owner_readback_priority_tests {
+    use super::bacnet_owner_readback_slot_is_null;
 
     #[test]
-    fn owner_release_runs_only_after_station_confirmation() {
-        let events = RefCell::new(Vec::new());
-        let result = confirm_then_release_bacnet_point_owner(
-            "confirmation_failed",
-            || {
-                events.borrow_mut().push("station_confirm");
-                Ok(())
-            },
-            || {
-                events.borrow_mut().push("mark_uncertain");
-            },
-            || {
-                events.borrow_mut().push("owner_release");
-                Ok(())
-            },
-        );
-        assert_eq!(result, Ok(()));
-        assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
-    }
+    fn owner_release_requires_null_readback_for_exact_owned_priority() {
+        let old_slot = serde_json::json!({
+            "priority": 8,
+            "priority_slot": { "value_type": "null", "value": null }
+        });
+        assert!(bacnet_owner_readback_slot_is_null(&old_slot, 8));
+        assert!(!bacnet_owner_readback_slot_is_null(&old_slot, 10));
 
-    #[test]
-    fn failed_station_confirmation_keeps_owner_and_marks_transition_uncertain() {
-        let events = RefCell::new(Vec::new());
-        let result = confirm_then_release_bacnet_point_owner(
-            "confirmation_failed",
-            || {
-                events.borrow_mut().push("station_confirm");
-                Err(())
-            },
-            || {
-                events.borrow_mut().push("mark_uncertain");
-            },
-            || {
-                events.borrow_mut().push("owner_release");
-                Ok(())
-            },
-        );
-        assert_eq!(result, Err("confirmation_failed"));
-        assert_eq!(*events.borrow(), vec!["station_confirm", "mark_uncertain"]);
-    }
-
-    #[test]
-    fn owner_release_failure_is_reported_after_station_confirmation() {
-        let events = RefCell::new(Vec::new());
-        let result = confirm_then_release_bacnet_point_owner(
-            "confirmation_failed",
-            || {
-                events.borrow_mut().push("station_confirm");
-                Ok(())
-            },
-            || {
-                events.borrow_mut().push("mark_uncertain");
-            },
-            || {
-                events.borrow_mut().push("owner_release");
-                Err(())
-            },
-        );
-        assert_eq!(result, Err("bacnet_confirmed_point_owner_release_failed"));
-        assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
+        let active_new_slot = serde_json::json!({
+            "priority": 10,
+            "priority_slot": { "value_type": "real", "value": 27.5 }
+        });
+        assert!(!bacnet_owner_readback_slot_is_null(&active_new_slot, 10));
     }
 }
 
