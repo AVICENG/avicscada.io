@@ -2360,7 +2360,6 @@ fn decode_niagara_schedule_creator(
             folder_id: None,
             program: None,
             wire_program: Some(wire_program),
-    
         },
     )
 }
