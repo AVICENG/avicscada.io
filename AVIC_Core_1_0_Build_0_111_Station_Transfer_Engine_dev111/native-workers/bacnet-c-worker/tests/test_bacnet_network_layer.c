@@ -508,6 +508,7 @@ static void test_router_busy_learns_unknown_route_and_waits_for_available(void)
 
     assert(layer.route_count == 1u);
     assert(layer.routes[0].destination_network == 300u);
+    assert(layer.routes[0].learned == 1u);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
     assert(layer.routes[0].busy_until_ms == 31000u);
     assert(layer.discovery_count == 0u);
@@ -662,6 +663,7 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     avic_bacnet_network_layer_set_time(&layer, 1000u);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.routes[0].learned == 0u);
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
@@ -676,8 +678,8 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_BUSY);
     assert(layer.routes[0].busy_until_ms == 31000u);
 
-    /* Niagara Station-originated requests still use the learned next hop
-     * while Router-Busy is advertised; Busy rejects transit forwarding. */
+    /* Explicitly configured Station next hops remain usable while the
+     * remote router advertises Busy; Busy rejects transit forwarding. */
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 0u);
