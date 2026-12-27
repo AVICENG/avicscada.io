@@ -3679,10 +3679,9 @@ static json_t *do_read_schedule_details(
     avic_bacnet_schedule_kind_t schedule_kind;
     if (!schedule_kind_from_typed_value(schedule_default, &schedule_kind) &&
         !schedule_kind_from_typed_value(present_value, &schedule_kind)) {
-        /* Niagara's type inference can be based on referenced PropertyInfo.
-         * Preserve enumerated wire values here; the Rust importer resolves the
-         * component type from the ordered reference list and normalizes binary
-         * enumerations to Boolean only after that evidence is known. */
+        /* This is only a discovery hint when no scalar type is exposed.
+         * Rust validates decoded values against the selected Station component;
+         * this fallback never grants a type or write authority. */
         if (schedule_reference_list_is_present(references)) {
             schedule_kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
         } else {
