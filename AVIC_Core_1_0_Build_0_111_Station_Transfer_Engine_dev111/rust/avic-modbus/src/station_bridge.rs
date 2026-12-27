@@ -268,9 +268,7 @@ impl StationModbusBridge {
                     let point_address = address + offset;
                     let matches: Vec<_> = self.server_points.values().filter(|point| {
                         point.enabled && point.data_address == point_address
-                            && matches!(point.kind, ServerPointKind::Boolean {
-                                register: crate::enums::RegisterKind::DiscreteCoil, ..
-                            })
+                            && matches!(point.kind, ServerPointKind::Boolean { register: crate::enums::RegisterKind::DiscreteCoil })
                     }).collect();
                     let point = match matches.as_slice() {
                         [] => return Err(BridgeError::NoWritableStationBinding { function_code, address: point_address }),
