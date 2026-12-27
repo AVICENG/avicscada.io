@@ -13986,6 +13986,15 @@ pub(crate) mod provisioning_fault_injection_tests {
                         array_index: None,
                         write_priority: u8::try_from(request.bacnet_priority)
                             .map_err(|_| "test priority out of range")?,
+                        enabled: true,
+                        tuning_policy_name: None,
+                        asn_type: None,
+                        facets: None,
+                        device_facets: None,
+                        conversion: None,
+                        description: None,
+                        niagara_type: None,
+                        property_name: None,
                     },
                     contract: PointContract {
                         data_type,
