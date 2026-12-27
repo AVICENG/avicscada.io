@@ -396,3 +396,41 @@ mod tests {
         assert!(validate_enum_ordinal(0, 0).is_err());
     }
 
+
+
+/// Exact BModbusStringRecord padding: Java repeats the complete encoded pad
+/// byte sequence, not merely its first byte. None means NUL padding; an empty
+/// Some slice leaves the zero-initialized remainder unchanged.
+pub fn encode_string_record_bytes(
+    input: &[u8],
+    number_registers: usize,
+    pad: Option<&[u8]>,
+) -> Vec<u8> {
+    let capacity = number_registers.saturating_mul(2);
+    let mut output = vec![0u8; capacity];
+    let copied = input.len().min(capacity);
+    output[..copied].copy_from_slice(&input[..copied]);
+    if copied == capacity { return output; }
+    let pattern = pad.unwrap_or(&[0u8]);
+    if pattern.is_empty() { return output; }
+    for (index, slot) in output[copied..].iter_mut().enumerate() {
+        *slot = pattern[index % pattern.len()];
+    }
+    output
+}
+
+/// Niagara ModbusResponse.getString(n) compares n (register count) to the
+/// response byteCount, then returns exactly byteCount bytes without trimming.
+pub fn decode_string_response(data: &[u8], byte_count: usize, number_registers: usize) -> Result<Vec<u8>, PointDataError> {
+    if number_registers > byte_count {
+        return Err(PointDataError::InsufficientData { required: number_registers, actual: byte_count });
+    }
+    if byte_count > data.len() {
+        return Err(PointDataError::InsufficientData { required: byte_count, actual: data.len() });
+    }
+    Ok(data[..byte_count].to_vec())
+}
+
+/// The server-side BModbusStringRecord display value uses String.trim(); keep
+/// this presentation conversion separate from the exact persisted byte blob.
+pub fn trim_string_record_display(input: &str) -> &str { input.trim() }
