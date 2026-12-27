@@ -14,6 +14,7 @@ pub mod runtime;
 pub mod serial_rx;
 pub mod profiles;
 pub mod server;
+pub mod server_points;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -41,3 +42,5 @@ pub use runtime::{numeric_write_operations, boolean_write_operation, classify_wr
 pub use point_data::{encode_string_record_bytes, decode_string_response, trim_string_record_display};
 
 pub use server::{ServerDeviceMemory, ServerFileRecord, ServerMemoryError};
+
+pub use server_points::{index_server_points, ServerPointBinding, ServerPointError, ServerPointKind, ServerPointValue};
