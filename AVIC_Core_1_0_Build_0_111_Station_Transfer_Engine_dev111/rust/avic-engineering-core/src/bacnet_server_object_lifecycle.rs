@@ -1432,6 +1432,8 @@ mod tests {
         let mut model = device();
         let program = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
+            present_value: ScheduleValue::Boolean(false),
+            out_of_service: false,
             effective_period: ScheduleDateRange {
                 start: ScheduleDate {
                     year: 2026,
