@@ -253,6 +253,28 @@ pub fn numeric_bits_mask(beginning_bit: u8, number_of_bits: u8) -> Result<i32, P
     Ok((low_mask << beginning_bit) as i32)
 }
 
+/// Niagara checkBitFieldSize() behavior: if beginningBit + numberOfBits
+/// exceeds 16, log/configuration code clamps numberOfBits to 16-beginningBit.
+pub fn normalize_numeric_bits_width(beginning_bit: u8, number_of_bits: u8) -> Result<u8, PointDataError> {
+    if beginning_bit > 15 || number_of_bits == 0 {
+        return Err(PointDataError::InvalidBitNumber(beginning_bit));
+    }
+    let available = 16 - beginning_bit;
+    Ok(number_of_bits.min(available))
+}
+
+/// EnumBits rejects ordinals larger than the field mask before issuing IO.
+pub fn validate_enum_ordinal(ordinal: i32, number_of_bits: u8) -> Result<(), PointDataError> {
+    if number_of_bits == 0 || number_of_bits > 16 {
+        return Err(PointDataError::InvalidBitNumber(number_of_bits));
+    }
+    let max = if number_of_bits == 16 { 65535 } else { (1i32 << number_of_bits) - 1 };
+    if ordinal < 0 || ordinal > max {
+        return Err(PointDataError::InvalidBitNumber(number_of_bits));
+    }
+    Ok(())
+}
+
 /// Merge a value into a bit field, preserving every bit outside its mask.
 /// The caller supplies the current parent point output as Niagara does.
 pub fn merge_numeric_bits(current_register: i32, value: i32, beginning_bit: u8, number_of_bits: u8) -> Result<i32, PointDataError> {
@@ -363,5 +385,14 @@ mod tests {
         assert_eq!(merge_numeric_bits(0xa50f, 2, 4, 3).unwrap(), 0xa52f);
         assert_eq!(merge_enum_bits(0xa50f, 5, 4, 3).unwrap(), 0xa55f);
         assert!(numeric_bits_mask(15, 2).is_err());
+    }
+
+    #[test]
+    fn bitfield_width_clamp_and_enum_ordinal_validation_match_niagara() {
+        assert_eq!(normalize_numeric_bits_width(12, 8).unwrap(), 4);
+        assert_eq!(normalize_numeric_bits_width(0, 16).unwrap(), 16);
+        assert!(validate_enum_ordinal(7, 3).is_ok());
+        assert!(validate_enum_ordinal(8, 3).is_err());
+        assert!(validate_enum_ordinal(0, 0).is_err());
     }
 
