@@ -2498,14 +2498,17 @@ impl BacnetServerRuntimeDispatcher {
                             runtime.fault_owner();
                             return;
                         };
-                        if value == exported.present_value {
-                            continue;
-                        }
-                        let Some(next_value_revision) = exported.value_revision.checked_add(1)
-                        else {
-                            eprintln!("BACnet Server export value revision exhausted");
-                            runtime.fault_owner();
-                            return;
+                        let next_value_revision = if value != exported.present_value {
+                            match exported.value_revision.checked_add(1) {
+                                Some(revision) => Some(revision),
+                                None => {
+                                    eprintln!("BACnet Server export value revision exhausted");
+                                    runtime.fault_owner();
+                                    return;
+                                }
+                            }
+                        } else {
+                            None
                         };
                         if event.point.sequence == 0 {
                             eprintln!("BACnet Server Point publication has a zero source revision");
@@ -2526,20 +2529,22 @@ impl BacnetServerRuntimeDispatcher {
                             runtime.fault_owner();
                             return;
                         }
-                        match self.device.export_table.get_mut(exported.id) {
-                            Ok(current)
-                                if current.value_revision == exported.value_revision
-                                    && current.present_value == exported.present_value =>
-                            {
-                                current.present_value = value;
-                                current.value_revision = next_value_revision;
-                            }
-                            _ => {
-                                eprintln!(
-                                    "BACnet Server export changed while Station Point publication was being committed"
-                                );
-                                runtime.fault_owner();
-                                return;
+                        if let Some(next_value_revision) = next_value_revision {
+                            match self.device.export_table.get_mut(exported.id) {
+                                Ok(current)
+                                    if current.value_revision == exported.value_revision
+                                        && current.present_value == exported.present_value =>
+                                {
+                                    current.present_value = value;
+                                    current.value_revision = next_value_revision;
+                                }
+                                _ => {
+                                    eprintln!(
+                                        "BACnet Server export changed while Station Point publication was being committed"
+                                    );
+                                    runtime.fault_owner();
+                                    return;
+                                }
                             }
                         }
                     }
