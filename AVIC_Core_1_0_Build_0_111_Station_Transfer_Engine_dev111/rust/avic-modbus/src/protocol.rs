@@ -422,28 +422,16 @@ pub fn decode_tcp_response(request: &ReadRequest, expected_transaction_id: u16, 
 
 /// Decode a complete TCP write acknowledgement, validating MBAP and the
 /// echoed address/value-or-quantity against the original Niagara write request.
-pub fn decode_tcp_write_response(
-    request: &WriteRequest, expected_transaction_id: u16, frame: &[u8],
+pub fn decode_write_response_payload(
+    request: &WriteRequest, payload: &[u8],
 ) -> Result<DecodedResponse, WireError> {
-    if frame.len() < 9 { return Err(WireError::FrameTooShort); }
-    let transaction_id = u16::from_be_bytes([frame[0], frame[1]]);
-    if transaction_id != expected_transaction_id {
-        return Err(WireError::TransactionIdMismatch { expected: expected_transaction_id, actual: transaction_id });
-    }
-    let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
-    if protocol_id != 0 { return Err(WireError::InvalidMbapProtocolId(protocol_id)); }
-    let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
-    if declared != frame.len() - 6 { return Err(WireError::InvalidMbapLength { declared, actual: frame.len() - 6 }); }
-    let payload = &frame[6..];
+    if payload.len() < 2 { return Err(WireError::FrameTooShort); }
     if payload[0] != request.unit_id {
         return Err(WireError::UnitIdMismatch { expected: request.unit_id, actual: payload[0] });
     }
     if payload[1] == (request.function_code | constants::ERROR_FUNCTION) {
         if payload.len() != 3 { return Err(WireError::FrameTooShort); }
-        return Ok(DecodedResponse::Exception {
-            function_code: request.function_code,
-            exception_code: payload[2],
-        });
+        return Ok(DecodedResponse::Exception { function_code: request.function_code, exception_code: payload[2] });
     }
     if payload[1] != request.function_code {
         return Err(WireError::FunctionCodeMismatch { expected: request.function_code, actual: payload[1] });
@@ -466,6 +454,32 @@ pub fn decode_tcp_write_response(
         return Err(WireError::WriteEchoMismatch { field: "value/quantity".to_owned(), expected, actual: echoed });
     }
     Ok(DecodedResponse::WriteEcho { function_code: request.function_code, start_address: address, value_or_quantity: echoed })
+}
+
+pub fn decode_rtu_write_response(request: &WriteRequest, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+    if frame.len() < 5 { return Err(WireError::FrameTooShort); }
+    if !verify_crc(frame) { return Err(WireError::InvalidCrc); }
+    decode_write_response_payload(request, &frame[..frame.len()-2])
+}
+
+pub fn decode_ascii_write_response(request: &WriteRequest, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+    let payload = decode_ascii_frame(frame)?;
+    decode_write_response_payload(request, &payload)
+}
+
+pub fn decode_tcp_write_response(
+    request: &WriteRequest, expected_transaction_id: u16, frame: &[u8],
+) -> Result<DecodedResponse, WireError> {
+    if frame.len() < 9 { return Err(WireError::FrameTooShort); }
+    let transaction_id = u16::from_be_bytes([frame[0], frame[1]]);
+    if transaction_id != expected_transaction_id {
+        return Err(WireError::TransactionIdMismatch { expected: expected_transaction_id, actual: transaction_id });
+    }
+    let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
+    if protocol_id != 0 { return Err(WireError::InvalidMbapProtocolId(protocol_id)); }
+    let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+    if declared != frame.len() - 6 { return Err(WireError::InvalidMbapLength { declared, actual: frame.len() - 6 }); }
+    decode_write_response_payload(request, &frame[6..])
 }
 
 /// Niagara ModbusOutputStream.writeInt(): least-significant byte first.
