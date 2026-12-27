@@ -4388,7 +4388,7 @@ mod tests {
                     description: Some("Supply air temperature".into()),
                     niagara_type: Some("BNumericPoint".into()),
                     property_name: Some("Present_Value".into()),
-            }),
+                }),
             }],
         }
     }
@@ -4611,7 +4611,7 @@ mod tests {
                 description: Some("Supply air temperature".into()),
                 niagara_type: Some("BNumericPoint".into()),
                 property_name: Some("Present_Value".into()),
-                })
+            })
         );
 
         let mut duplicate = bacnet_acceptance("generation-2");
