@@ -375,6 +375,8 @@ enum Command {
 pub struct PointSnapshotEntry {
     pub point_id: String,
     pub value: Option<PointValue>,
+    /// Station-owned lastWriteValue, present only after confirmed Priority_Array readback.
+    pub last_write_value: Option<crate::bacnet_priority::BacnetPriorityWriteValue>,
 }
 
 /// A bounded, owner-consistent read of explicitly selected points.
@@ -3601,6 +3603,7 @@ fn run_owner(
                     .into_iter()
                     .map(|point_id| PointSnapshotEntry {
                         value: runtime.point_snapshot(&point_id),
+                        last_write_value: runtime.bacnet_last_write_value(&point_id),
                         point_id,
                     })
                     .collect();
