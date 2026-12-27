@@ -40,10 +40,10 @@ use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraRpmCapability, NiagaraRpmRecovery,
     NiagaraRpmReject,
 };
+pub use avic_engineering_core::bacnet_port_contract::BacnetPointPortBinding;
 use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
-pub use avic_engineering_core::bacnet_port_contract::BacnetPointPortBinding;
 use avic_engineering_core::station_model::DeviceOrigin;
 use avic_security_core::{
     audit::{AuditChain, AuditEvent},
