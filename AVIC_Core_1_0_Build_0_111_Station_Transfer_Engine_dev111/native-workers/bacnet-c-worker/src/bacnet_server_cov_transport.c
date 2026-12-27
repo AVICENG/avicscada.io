@@ -204,8 +204,7 @@ int avic_bacnet_cov_transport_send(
 
     if (!destination || !notification || delivery_id == 0u ||
         (confirmed != 0 && confirmed != 1) ||
-        destination->mac_len == 0u || destination->mac_len > MAX_MAC_LEN ||
-        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        destination->mac_len == 0u || destination->mac_len > MAX_MAC_LEN) {
         return 0;
     }
 
@@ -331,7 +330,7 @@ int avic_bacnet_cov_transport_test_track(
     const BACNET_ADDRESS *destination, uint8_t invoke_id, uint64_t delivery_id)
 {
     if (!destination || invoke_id == 0u || delivery_id == 0u ||
-        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
         return 0;
     }
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
@@ -351,7 +350,7 @@ int avic_bacnet_cov_transport_test_track_owned(
     const BACNET_ADDRESS *destination, uint64_t delivery_id, uint8_t *invoke_id)
 {
     if (!destination || !invoke_id || delivery_id == 0u ||
-        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
         return 0;
     }
     uint8_t allocated = tsm_next_free_invokeID();
