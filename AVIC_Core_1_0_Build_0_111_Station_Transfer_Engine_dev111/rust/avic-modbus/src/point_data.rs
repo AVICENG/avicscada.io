@@ -217,6 +217,55 @@ pub const fn register_bit_write_function(preset_multiple: bool) -> u8 {
     if preset_multiple { 16 } else { 6 }
 }
 
+
+/// Niagara BModbusStringRecord.getStringBytes(): allocate exactly two bytes
+/// per register, copy input bytes, then repeat the configured pad byte.
+/// Java uses the platform default charset; this API intentionally accepts
+/// already encoded bytes so the host can select the same charset explicitly.
+pub fn encode_string_bytes(input: &[u8], number_registers: usize, pad: Option<u8>) -> Vec<u8> {
+    let mut output = vec![pad.unwrap_or(0); number_registers.saturating_mul(2)];
+    let count = input.len().min(output.len());
+    output[..count].copy_from_slice(&input[..count]);
+    output
+}
+
+/// Niagara BModbusStringRecord.padBytes(): identical fixed-width padding,
+/// but input is an already decoded byte array from the record.
+pub fn pad_string_bytes(input: &[u8], number_registers: usize, pad: Option<u8>) -> Vec<u8> {
+    encode_string_bytes(input, number_registers, pad)
+}
+
+/// Extract a numeric bit field exactly as NumericBitsProxyExt.getBitsValue:
+/// (register & mask) arithmetic-shifted by beginningBit.
+pub fn extract_numeric_bits(register: i32, beginning_bit: u8, number_of_bits: u8) -> Result<i32, PointDataError> {
+    let mask = numeric_bits_mask(beginning_bit, number_of_bits)?;
+    Ok((register & mask) >> beginning_bit)
+}
+
+/// Niagara checkBitFieldSize clamps an invalid bit-field width to the
+/// available bits in a 16-bit register. Valid bit positions are 0..15.
+pub fn numeric_bits_mask(beginning_bit: u8, number_of_bits: u8) -> Result<i32, PointDataError> {
+    if beginning_bit > 15 || number_of_bits == 0 || number_of_bits > 16
+        || u16::from(beginning_bit) + u16::from(number_of_bits) > 16 {
+        return Err(PointDataError::InvalidBitNumber(beginning_bit));
+    }
+    let low_mask = if number_of_bits == 16 { 0xffffu32 } else { (1u32 << number_of_bits) - 1 };
+    Ok((low_mask << beginning_bit) as i32)
+}
+
+/// Merge a value into a bit field, preserving every bit outside its mask.
+/// The caller supplies the current parent point output as Niagara does.
+pub fn merge_numeric_bits(current_register: i32, value: i32, beginning_bit: u8, number_of_bits: u8) -> Result<i32, PointDataError> {
+    let mask = numeric_bits_mask(beginning_bit, number_of_bits)?;
+    Ok((current_register & !mask) | ((value << beginning_bit) & mask))
+}
+
+/// EnumBits uses the same register mask and offset, but the inserted value is
+/// the enum ordinal; Niagara stores the resulting register value as float.
+pub fn merge_enum_bits(current_register: i32, ordinal: i32, beginning_bit: u8, number_of_bits: u8) -> Result<i32, PointDataError> {
+    merge_numeric_bits(current_register, ordinal, beginning_bit, number_of_bits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +346,22 @@ mod tests {
         assert_eq!(update_register_bit(0x8003, 1, false).unwrap(), 0x8001);
         assert_eq!(register_bit_write_function(false), 6);
         assert_eq!(register_bit_write_function(true), 16);
+    }
+
+    #[test]
+    fn fixed_width_string_encoding_truncates_and_pads_like_niagara() {
+        assert_eq!(encode_string_bytes(b"ABCD", 2, None), b"ABCD");
+        assert_eq!(encode_string_bytes(b"ABCDE", 2, None), b"ABCD");
+        assert_eq!(encode_string_bytes(b"AB", 3, Some(b' ')), b"AB  ");
+        assert_eq!(encode_string_bytes(b"", 2, None), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn numeric_and_enum_bitfields_preserve_unselected_bits() {
+        assert_eq!(numeric_bits_mask(4, 3).unwrap(), 0x70);
+        assert_eq!(extract_numeric_bits(0b1011_0000, 4, 3).unwrap(), 3);
+        assert_eq!(merge_numeric_bits(0xa50f, 2, 4, 3).unwrap(), 0xa52f);
+        assert_eq!(merge_enum_bits(0xa50f, 5, 4, 3).unwrap(), 0xa55f);
+        assert!(numeric_bits_mask(15, 2).is_err());
     }
 
