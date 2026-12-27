@@ -889,6 +889,58 @@ mod tests {
     }
 
     #[test]
+    fn wire_schedule_evaluator_switches_at_exact_hundredth_second() {
+        let mut days = std::array::from_fn(|_| BacnetScheduleWireDailyProgram {
+            entries: vec![],
+        });
+        days[0] = BacnetScheduleWireDailyProgram {
+            entries: vec![
+                BacnetScheduleWireTimeValue {
+                    time: BacnetScheduleTime {
+                        hour: 6, minute: 0, second: 0, hundredths: 0, unspecified: false,
+                    },
+                    value: ScheduleValue::Boolean(true),
+                },
+                BacnetScheduleWireTimeValue {
+                    time: BacnetScheduleTime {
+                        hour: 6, minute: 0, second: 0, hundredths: 1, unspecified: false,
+                    },
+                    value: ScheduleValue::Boolean(false),
+                },
+            ],
+        };
+        let wire = BacnetScheduleWireProgram {
+            value_type: ScheduleValueType::Boolean,
+            effective_period: ScheduleDateRange {
+                start: ScheduleDate { year: 2026, month: 1, day: 1 },
+                end: ScheduleDate { year: 2026, month: 12, day: 31 },
+            },
+            weekly_schedule: BacnetScheduleWireWeeklyProgram { days },
+            exception_schedule: vec![],
+            schedule_default: ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![ScheduleObjectPropertyReference {
+                object_type: 2, object_instance: 10, property_id: 85, array_index: None,
+            }],
+            priority_for_writing: 16,
+            calendar_reference: None,
+        };
+        let date = ScheduleDate { year: 2026, month: 1, day: 5 };
+        let calendars = BacnetCalendarTable::default();
+        assert_eq!(
+            wire.evaluate_at_hundredths(date, 1, 2_159_999, &calendars),
+            Ok(ScheduleValue::Boolean(false))
+        );
+        assert_eq!(
+            wire.evaluate_at_hundredths(date, 1, 2_160_000, &calendars),
+            Ok(ScheduleValue::Boolean(true))
+        );
+        assert_eq!(
+            wire.evaluate_at_hundredths(date, 1, 2_160_001, &calendars),
+            Ok(ScheduleValue::Boolean(false))
+        );
+    }
+
+    #[test]
     fn wire_weekly_program_keeps_all_seven_days_and_exact_precision() {
         let wire = BacnetScheduleWireWeeklyProgram {
             days: std::array::from_fn(|day| wire_day(6 + day as u8, 1, 25)),
