@@ -1,0 +1,91 @@
+//! Niagara Modbus driver tree contracts (device folders and point folders).
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModbusTreeKind {
+    AsyncSerialNetwork,
+    AsyncSerialDeviceFolder,
+    AsyncSerialDevice,
+    SerialSlaveNetwork,
+    SerialSlaveDeviceFolder,
+    SerialSlaveDevice,
+    TcpClientNetwork,
+    TcpDeviceFolder,
+    TcpDevice,
+    TcpGateway,
+    TcpGatewayDeviceFolder,
+    TcpGatewayDevice,
+    TcpSlaveNetwork,
+    TcpSlaveDeviceFolder,
+    TcpSlaveDevice,
+    ClientDevice,
+    ClientPointDeviceExt,
+    ClientPointFolder,
+    ClientProxy,
+    ServerNetwork,
+    ServerDeviceFolder,
+    ServerDevice,
+    ServerPointDeviceExt,
+    ServerPointFolder,
+    ServerProxy,
+}
+
+pub fn is_legal_parent(child: ModbusTreeKind, parent: ModbusTreeKind) -> bool {
+    use ModbusTreeKind::*;
+    match child {
+        AsyncSerialDeviceFolder => matches!(parent, AsyncSerialNetwork | AsyncSerialDeviceFolder),
+        AsyncSerialDevice => matches!(parent, AsyncSerialNetwork | AsyncSerialDeviceFolder),
+        SerialSlaveDeviceFolder => matches!(parent, SerialSlaveNetwork | SerialSlaveDeviceFolder),
+        SerialSlaveDevice => matches!(parent, SerialSlaveNetwork | SerialSlaveDeviceFolder),
+        TcpDeviceFolder => matches!(parent, TcpClientNetwork | TcpGateway | TcpDeviceFolder),
+        TcpDevice => matches!(parent, TcpClientNetwork | TcpDeviceFolder),
+        TcpGatewayDeviceFolder => matches!(parent, TcpGateway | TcpGatewayDeviceFolder),
+        TcpGatewayDevice => matches!(parent, TcpGateway | TcpGatewayDeviceFolder),
+        TcpSlaveDeviceFolder => matches!(parent, TcpSlaveNetwork | TcpSlaveDeviceFolder),
+        TcpSlaveDevice => matches!(parent, TcpSlaveNetwork | TcpSlaveDeviceFolder),
+        ClientPointDeviceExt => parent == ClientDevice,
+        ClientPointFolder => matches!(parent, ClientPointDeviceExt | ClientPointFolder),
+        ClientProxy => matches!(parent, ClientPointDeviceExt | ClientPointFolder),
+        ServerDeviceFolder => matches!(parent, ServerNetwork | ServerDeviceFolder),
+        ServerDevice => matches!(parent, ServerNetwork | ServerDeviceFolder),
+        ServerPointDeviceExt => parent == ServerDevice,
+        ServerPointFolder => matches!(parent, ServerPointDeviceExt | ServerPointFolder),
+        ServerProxy => matches!(parent, ServerPointDeviceExt | ServerPointFolder),
+        _ => false,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModbusTreeError {
+    IllegalParent { child: ModbusTreeKind, parent: ModbusTreeKind },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModbusTreeNode {
+    pub id: u64,
+    pub kind: ModbusTreeKind,
+    pub children: Vec<ModbusTreeNode>,
+}
+
+impl ModbusTreeNode {
+    pub fn new(id: u64, kind: ModbusTreeKind) -> Self {
+        Self { id, kind, children: Vec::new() }
+    }
+
+    pub fn add_child(&mut self, child: ModbusTreeNode) -> Result<(), ModbusTreeError> {
+        if !is_legal_parent(child.kind, self.kind) {
+            return Err(ModbusTreeError::IllegalParent { child: child.kind, parent: self.kind });
+        }
+        self.children.push(child);
+        Ok(())
+    }
+
+    pub fn find(&self, id: u64) -> Option<&ModbusTreeNode> {
+        if self.id == id { return Some(self); }
+        self.children.iter().find_map(|child| child.find(id))
+    }
+
+    pub fn find_mut(&mut self, id: u64) -> Option<&mut ModbusTreeNode> {
+        if self.id == id { return Some(self); }
+        self.children.iter_mut().find_map(|child| child.find_mut(id))
+    }
+}
