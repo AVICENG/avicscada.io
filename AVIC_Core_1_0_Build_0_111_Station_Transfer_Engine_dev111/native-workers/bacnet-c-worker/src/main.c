@@ -3345,8 +3345,11 @@ static json_t *schedule_attach_wire_hex(json_t *value, const uint8_t *raw, size_
     hex[hex_length] = '\0';
     json_t *wire = json_stringn(hex, hex_length);
     free(hex);
-    if (!wire || json_object_set_new(value, "wire_hex", wire) != 0) {
-        if (wire) json_decref(wire);
+    if (!wire) {
+        json_decref(value);
+        return NULL;
+    }
+    if (json_object_set_new(value, "wire_hex", wire) != 0) {
         json_decref(value);
         return NULL;
     }
