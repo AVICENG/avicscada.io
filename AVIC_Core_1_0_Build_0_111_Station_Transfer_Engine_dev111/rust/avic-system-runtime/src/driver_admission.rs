@@ -214,7 +214,7 @@ mod tests {
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_SIGNED_ADMISSION_CATALOG_BYTES: usize = 1024 * 1024;
