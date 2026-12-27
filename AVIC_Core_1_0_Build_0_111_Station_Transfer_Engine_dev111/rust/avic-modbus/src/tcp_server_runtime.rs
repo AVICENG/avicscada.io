@@ -86,3 +86,29 @@ pub fn encode_tcp_server_response(transaction_id: u16, unit_id: u8, result: &Ser
     frame.extend_from_slice(&payload);
     Ok(frame)
 }
+
+/// End-to-end TCP session step: decode all complete requests in this socket
+/// chunk, pass each PDU through the shared Station-gated server dispatcher,
+/// and encode one response ADU per request in arrival order.
+pub fn dispatch_tcp_server_chunk(
+    decoder: &mut TcpServerFrameDecoder,
+    incoming: &[u8],
+    memory: &mut crate::server::ServerDeviceMemory,
+    bridge: &crate::station_bridge::StationModbusBridge,
+    admission: &mut impl crate::station_bridge::StationCommandAdmission,
+) -> Result<Vec<Vec<u8>>, TcpServerFrameError> {
+    let requests = decoder.feed(incoming)?;
+    let mut responses = Vec::with_capacity(requests.len());
+    for request in requests {
+        let mut dispatch_pdu = Vec::with_capacity(request.pdu.len() + 1);
+        dispatch_pdu.push(request.unit_id);
+        dispatch_pdu.extend_from_slice(&request.pdu);
+        let result = crate::server_dispatch::dispatch_server_request(
+            &dispatch_pdu, memory, bridge, admission,
+        );
+        responses.push(encode_tcp_server_response(
+            request.transaction_id, request.unit_id, &result,
+        )?);
+    }
+    Ok(responses)
+}
