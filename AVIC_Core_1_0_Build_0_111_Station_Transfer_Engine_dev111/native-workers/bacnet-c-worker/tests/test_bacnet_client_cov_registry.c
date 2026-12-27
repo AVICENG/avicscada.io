@@ -150,6 +150,37 @@ static void test_object_subscription_accepts_present_value_and_status_flags_only
         &source, &notification) == 0);
 }
 
+static void test_multiple_property_subscriptions_share_process_and_object(void)
+{
+    const BACNET_ADDRESS source = test_address(0x07u);
+    BACNET_PROPERTY_VALUE value;
+    memset(&value, 0, sizeof(value));
+    value.propertyIdentifier = PROP_RELIABILITY;
+    value.propertyArrayIndex = BACNET_ARRAY_ALL;
+    BACNET_COV_DATA notification = test_notification(&value, 910u);
+
+    assert(avic_bacnet_cov_client_apply(
+        &source, 1001u, 910u, OBJECT_ANALOG_INPUT, 4u,
+        1, PROP_PRESENT_VALUE, BACNET_ARRAY_ALL, 0) == 1);
+    assert(avic_bacnet_cov_client_apply(
+        &source, 1001u, 910u, OBJECT_ANALOG_INPUT, 4u,
+        1, PROP_RELIABILITY, BACNET_ARRAY_ALL, 0) == 1);
+    assert(avic_bacnet_cov_client_notification_matches(
+        &source, &notification) == 1);
+
+    value.propertyIdentifier = PROP_PRIORITY_ARRAY;
+    value.propertyArrayIndex = 3u;
+    assert(avic_bacnet_cov_client_apply(
+        &source, 1001u, 910u, OBJECT_ANALOG_INPUT, 4u,
+        1, PROP_PRIORITY_ARRAY, 3u, 0) == 1);
+    assert(avic_bacnet_cov_client_notification_matches(
+        &source, &notification) == 0);
+    value.propertyIdentifier = PROP_PRIORITY_ARRAY;
+    value.propertyArrayIndex = 3u;
+    assert(avic_bacnet_cov_client_notification_matches(
+        &source, &notification) == 1);
+}
+
 static void test_registry_rejects_malformed_endpoints_without_consuming_capacity(void)
 {
     const BACNET_ADDRESS valid = test_address(0x06u);
@@ -225,6 +256,8 @@ int main(void)
     avic_bacnet_cov_client_reset();
     (void)fprintf(stderr, "cov registry: capacity/reset\n");
     (void)fflush(stderr);
+    test_multiple_property_subscriptions_share_process_and_object();
+    avic_bacnet_cov_client_reset();
     test_registry_rejects_malformed_endpoints_without_consuming_capacity();
     avic_bacnet_cov_client_reset();
     test_registry_capacity_and_worker_reset();
