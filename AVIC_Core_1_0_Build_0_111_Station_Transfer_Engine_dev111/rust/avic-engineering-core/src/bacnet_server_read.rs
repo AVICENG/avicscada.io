@@ -1240,7 +1240,7 @@ mod tests {
                     folder_id: None,
                     property_revision: 1,
                     program: None,
-                    wire_program: None,
+            wire_program: None,
                 },
             )
             .unwrap();
@@ -1908,6 +1908,116 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn reads_lossless_wire_schedule_values_without_rounding_time_precision() {
+        use crate::bacnet_server_schedule::{
+            BacnetScheduleTime, BacnetScheduleWireDailyProgram, BacnetScheduleWireProgram,
+            BacnetScheduleWireTimeValue, BacnetScheduleWireWeeklyProgram, ScheduleDate,
+            ScheduleDateRange, ScheduleObjectPropertyReference, ScheduleValue,
+            ScheduleValueType,
+        };
+        use crate::bacnet_server_resources::{
+            BacnetScheduleBinding, BacnetScheduleDataType, BacnetScheduleExportDescriptor,
+            BacnetScheduleSourceMode,
+        };
+
+        let mut device = device();
+        let mut days =
+            std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] });
+        let time_value = BacnetScheduleWireTimeValue {
+            time: BacnetScheduleTime {
+                hour: 6,
+                minute: 0,
+                second: 1,
+                hundredths: 25,
+                unspecified: false,
+            },
+            value: ScheduleValue::Boolean(true),
+        };
+        days[0].entries.push(time_value.clone());
+        let wire_program = BacnetScheduleWireProgram {
+            value_type: ScheduleValueType::Boolean,
+            effective_period: ScheduleDateRange {
+                start: ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: ScheduleDate {
+                    year: 2026,
+                    month: 12,
+                    day: 31,
+                },
+            },
+            weekly_schedule: BacnetScheduleWireWeeklyProgram { days },
+            exception_schedule: vec![],
+            schedule_default: ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![ScheduleObjectPropertyReference {
+                object_type: 2,
+                object_instance: 10,
+                property_id: PROP_PRESENT_VALUE,
+                array_index: None,
+            }],
+            priority_for_writing: 8,
+            calendar_reference: None,
+        };
+        wire_program.validate().unwrap();
+        device
+            .schedule_exports
+            .insert(BacnetScheduleExportDescriptor {
+                object_instance: 12,
+                object_name: "AHU-Wire-Schedule".into(),
+                description: "Full precision schedule".into(),
+                source_mode: BacnetScheduleSourceMode::StationSchedule,
+                data_type: BacnetScheduleDataType::Boolean,
+                binding: BacnetScheduleBinding {
+                    station_id: "station-1".into(),
+                    schedule_id: "ahu.wire".into(),
+                    generation: 1,
+                },
+                folder_id: None,
+                property_revision: 1,
+                program: None,
+                wire_program: Some(wire_program.clone()),
+            })
+            .unwrap();
+
+        let id = BacnetObjectId {
+            object_type: 17,
+            instance: 12,
+        };
+        let read = |property_id, array_index| {
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id,
+                    array_index,
+                },
+            )
+            .unwrap()
+            .value
+        };
+        assert_eq!(
+            read(PROP_SCHEDULE_DEFAULT, None),
+            BacnetReadPropertyValue::ScheduleValue(ScheduleValue::Boolean(false))
+        );
+        assert!(matches!(
+            read(PROP_WEEKLY_SCHEDULE, None),
+            BacnetReadPropertyValue::WeeklySchedule(days)
+                if days.len() == 7
+                    && days[0] == vec![
+                        BacnetReadPropertyValue::ScheduleWireTimeValue(time_value.clone())
+                    ]
+        ));
+        assert_eq!(
+            read(PROP_WEEKLY_SCHEDULE, Some(1)),
+            BacnetReadPropertyValue::Array(vec![
+                BacnetReadPropertyValue::ScheduleWireTimeValue(time_value)
+            ])
+        );
     }
 
     #[test]
