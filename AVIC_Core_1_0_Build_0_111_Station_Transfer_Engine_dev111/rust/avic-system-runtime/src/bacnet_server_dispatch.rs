@@ -2010,11 +2010,11 @@ fn schedule_period_from_node(
             let BacnetCreatorNode::Value(Value::ObjectIdentifier {
                 object_type: 6,
                 instance,
-            }) = children[0]
+            }) = &children[0]
             else {
                 return None;
             };
-            Some(ScheduleExceptionDate::CalendarReference { instance })
+            Some(ScheduleExceptionDate::CalendarReference { instance: *instance })
         }
         _ => None,
     }
@@ -2095,8 +2095,7 @@ fn schedule_wire_references_from_nodes(
             property_id,
             array_index,
         };
-        reference.validate().ok()?;
-        if property_id != 85 || array_index.is_some() {
+            if property_id != 85 || array_index.is_some() {
             return None;
         }
         result.push(reference);
@@ -2205,7 +2204,6 @@ fn decode_niagara_schedule_creator(
         _ => return Err(invalid(0)),
     };
     let effective_period = ScheduleDateRange { start, end };
-    effective_period.validate().map_err(|_| invalid(0))?;
 
     let default_node = scalar_node(174)?;
     let schedule_default =
