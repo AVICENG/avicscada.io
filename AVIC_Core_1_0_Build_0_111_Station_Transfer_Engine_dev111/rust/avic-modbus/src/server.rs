@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersistedDataError {
-    MissingCriticalByte(i32),
+    MissingRegisterByte(i32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,16 +39,17 @@ impl RegisterRangeEntry {
     }
 
     /// Mirrors BModbusRegisterRangeEntry.setPersistedData(IntHashMap, boolean).
-    /// Non-critical values are Boolean-like (nonzero => 0xff, zero/missing => 0).
-    /// Critical values are stored as two raw bytes at keys index*2 and index*2+1.
+    /// `register_data` selects raw two-byte register values; false selects the
+    /// one-byte-per-coil Boolean image. The Niagara criticalData property only
+    /// controls the persistence flags, not this byte layout.
     pub fn encode_persisted_data(
         &self,
         values: &BTreeMap<i32, u8>,
-        critical_data: bool,
+        register_data: bool,
     ) -> Result<Vec<u8>, PersistedDataError> {
         let start = self.starting_address_offset.wrapping_sub(1);
         let mut bytes = Vec::with_capacity(
-            self.size.max(0) as usize * if critical_data { 2 } else { 1 },
+            self.size.max(0) as usize * if register_data { 2 } else { 1 },
         );
         for index in 0..self.size.max(0) {
             let register_index = start.wrapping_add(index);
@@ -57,12 +58,12 @@ impl RegisterRangeEntry {
                 let high = values
                     .get(&key)
                     .copied()
-                    .ok_or(PersistedDataError::MissingCriticalByte(key))?;
+                    .ok_or(PersistedDataError::MissingRegisterByte(key))?;
                 let low_key = key.wrapping_add(1);
                 let low = values
                     .get(&low_key)
                     .copied()
-                    .ok_or(PersistedDataError::MissingCriticalByte(low_key))?;
+                    .ok_or(PersistedDataError::MissingRegisterByte(low_key))?;
                 bytes.push(high);
                 bytes.push(low);
             } else {
@@ -201,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn critical_persistence_fails_on_missing_byte_like_niagara() {
+    fn register_persistence_fails_on_missing_byte_like_niagara() {
         let range = RegisterRangeEntry {
             starting_address_offset: 1,
             size: 1,
@@ -209,7 +210,7 @@ mod tests {
         };
         assert_eq!(
             range.encode_persisted_data(&BTreeMap::new(), true),
-            Err(PersistedDataError::MissingCriticalByte(0))
+            Err(PersistedDataError::MissingRegisterByte(0))
         );
     }
 
