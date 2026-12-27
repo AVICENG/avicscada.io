@@ -151,19 +151,6 @@ fn dispatch_inner(
             bridge.admit_server_write(function, address32, quantity_or_value, data, admission)?;
             Ok(ServerDispatchResult::WriteEcho { function_code: function, address, value_or_quantity: quantity_or_value })
         }
-        constants::WRITE_READ_REGISTER => {
-            if request.len() < 11 { return Err(ServerDispatchError::MalformedRequest); }
-            let read_start = u16::from_be_bytes([request[2], request[3]]);
-            let read_quantity = u16::from_be_bytes([request[4], request[5]]);
-            let write_start = u16::from_be_bytes([request[6], request[7]]);
-            let write_quantity = u16::from_be_bytes([request[8], request[9]]);
-            let byte_count = usize::from(request[10]);
-            if read_quantity == 0 || read_quantity > 125 || write_quantity == 0 || write_quantity > 121
-                || request.len() != 11 + byte_count || byte_count != usize::from(write_quantity) * 2 { return Err(ServerDispatchError::MalformedRequest); }
-            bridge.admit_server_write(constants::PRESET_MULTIPLE_REGISTER, u32::from(write_start), write_quantity, &request[11..], admission)?;
-            let data = memory.read_holding_registers(u32::from(read_start), read_quantity)?;
-            Ok(ServerDispatchResult::Read { function_code: function, data })
-        }
         constants::READ_FILE_RECORD => {
             let byte_count = usize::from(request[2]);
             if byte_count == 0 || byte_count > 245 || request.len() != 3 + byte_count || byte_count % 7 != 0 { return Err(ServerDispatchError::MalformedRequest); }
