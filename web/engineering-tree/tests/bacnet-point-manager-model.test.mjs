@@ -7,6 +7,7 @@ import {
   bacnetPointManagerCanWrite,
   bacnetPointManagerWithPriorityArrayProbe,
   bacnetPointManagerObjectIdentity,
+  bacnetPointManagerSampleValue,
   bacnetPointManagerRow,
 } from "../bacnet-point-manager-model.js";
 
@@ -288,6 +289,14 @@ test("unsupported BACnet object types never appear writable in the Point Manager
   }
 });
 
+
+test("Runtime sample extraction preserves BACnet NULL instead of returning the envelope", () => {
+  assert.equal(bacnetPointManagerSampleValue({ value: null, quality: "good" }), null);
+  assert.equal(bacnetPointManagerSampleValue({ value: 0, quality: "good" }), 0);
+  assert.equal(bacnetPointManagerSampleValue({ value: false, quality: "good" }), false);
+  assert.equal(bacnetPointManagerSampleValue(null), null);
+  assert.equal(bacnetPointManagerSampleValue(undefined), null);
+});
 
 test("Point Manager preserves a real BACnet NULL Runtime value", () => {
   const row = bacnetPointManagerRow({
