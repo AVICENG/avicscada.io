@@ -62,6 +62,9 @@ impl ServerUnitRegistry {
         network: &mut crate::server_network::ServerNetworkRuntime,
         device: ServerUnitDevice,
     ) -> Result<(), ServerUnitRegistryError> {
+        if self.devices.contains_key(&device.unit_id) {
+            return Err(ServerUnitRegistryError::DuplicateUnitId(device.unit_id));
+        }
         let address = i32::from(device.unit_id);
         if !network.is_unique_device_address(address) {
             return Err(ServerUnitRegistryError::DuplicateUnitId(device.unit_id));
