@@ -1429,6 +1429,7 @@ mod tests {
             exception_count: 0,
             exception_events: vec![],
             reference_list: None,
+            wire_program: None,
         });
         let manager_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a/manager/bacnet-schedule-import";
         let children = children_with_station_resources(
