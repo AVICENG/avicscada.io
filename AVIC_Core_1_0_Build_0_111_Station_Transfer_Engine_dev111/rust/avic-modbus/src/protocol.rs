@@ -63,6 +63,13 @@ pub enum WireError {
         required: usize,
         actual: usize,
     },
+    InvalidMbapProtocolId(u16),
+    InvalidMbapLength { declared: usize, actual: usize },
+    TransactionIdMismatch { expected: u16, actual: u16 },
+    UnitIdMismatch { expected: u8, actual: u8 },
+    FunctionCodeMismatch { expected: u8, actual: u8 },
+    InvalidByteCount { declared: usize, actual: usize },
+    ModbusException { function_code: u8, exception_code: u8 },
 }
 
 impl fmt::Display for WireError {
@@ -84,6 +91,13 @@ impl fmt::Display for WireError {
                 f,
                 "function {function_code} requires {required} data bytes, got {actual}"
             ),
+            Self::InvalidMbapProtocolId(value) => write!(f, "invalid Modbus TCP protocol id {value}"),
+            Self::InvalidMbapLength { declared, actual } => write!(f, "Modbus TCP MBAP length {declared} does not match payload length {actual}"),
+            Self::TransactionIdMismatch { expected, actual } => write!(f, "Modbus TCP transaction id mismatch: expected {expected}, got {actual}"),
+            Self::UnitIdMismatch { expected, actual } => write!(f, "Modbus unit id mismatch: expected {expected}, got {actual}"),
+            Self::FunctionCodeMismatch { expected, actual } => write!(f, "Modbus function code mismatch: expected {expected}, got {actual}"),
+            Self::InvalidByteCount { declared, actual } => write!(f, "Modbus byte count {declared} does not match {actual} data bytes"),
+            Self::ModbusException { function_code, exception_code } => write!(f, "Modbus exception {exception_code} for function {function_code}"),
         }
     }
 }
@@ -275,6 +289,108 @@ impl WriteRequest {
             TransportMode::Tcp => self.encode_tcp(transaction_id),
         }
     }
+}
+
+/// Parsed successful response PDU. Register and bit payloads retain their
+/// wire-order bytes; Station point conversion is a separate typed layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodedResponse {
+    ReadBits { function_code: u8, data: Vec<u8> },
+    ReadRegisters { function_code: u8, data: Vec<u8> },
+    WriteEcho { function_code: u8, start_address: u16, value_or_quantity: u16 },
+    WriteReadRegisters { data: Vec<u8> },
+    FileRecord { function_code: u8, data: Vec<u8> },
+}
+
+/// Decode the unit/function/data payload after transport framing has been
+/// removed. The request is supplied to validate request/response pairing.
+pub fn decode_response_payload(request: &ReadRequest, payload: &[u8]) -> Result<DecodedResponse, WireError> {
+    if payload.len() < 2 { return Err(WireError::FrameTooShort); }
+    if payload[0] != request.unit_id {
+        return Err(WireError::UnitIdMismatch { expected: request.unit_id, actual: payload[0] });
+    }
+    let expected = request.function_code;
+    let actual = payload[1];
+    if actual == (expected | constants::ERROR_FUNCTION) {
+        if payload.len() != 3 { return Err(WireError::FrameTooShort); }
+        return Err(WireError::ModbusException { function_code: expected, exception_code: payload[2] });
+    }
+    if actual != expected {
+        return Err(WireError::FunctionCodeMismatch { expected, actual });
+    }
+    match actual {
+        constants::READ_COIL_STATUS | constants::READ_INPUT_STATUS
+        | constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER
+        | constants::WRITE_READ_REGISTER => {
+            if payload.len() < 3 { return Err(WireError::FrameTooShort); }
+            let declared = usize::from(payload[2]);
+            let data = &payload[3..];
+            if declared != data.len() {
+                return Err(WireError::InvalidByteCount { declared, actual: data.len() });
+            }
+            if actual == constants::READ_COIL_STATUS || actual == constants::READ_INPUT_STATUS {
+                let max = usize::from(request.quantity).div_ceil(8);
+                if declared > max { return Err(WireError::InvalidByteCount { declared, actual: max }); }
+                Ok(DecodedResponse::ReadBits { function_code: actual, data: data.to_vec() })
+            } else {
+                let max = usize::from(request.quantity) * 2;
+                if declared > max || declared % 2 != 0 {
+                    return Err(WireError::InvalidByteCount { declared, actual: max });
+                }
+                if actual == constants::WRITE_READ_REGISTER {
+                    Ok(DecodedResponse::WriteReadRegisters { data: data.to_vec() })
+                } else {
+                    Ok(DecodedResponse::ReadRegisters { function_code: actual, data: data.to_vec() })
+                }
+            }
+        }
+        constants::FORCE_SINGLE_COIL | constants::PRESET_SINGLE_REGISTER
+        | constants::FORCE_MULTIPLE_COILS | constants::PRESET_MULTIPLE_REGISTER => {
+            if payload.len() != 6 { return Err(WireError::FrameTooShort); }
+            Ok(DecodedResponse::WriteEcho {
+                function_code: actual,
+                start_address: u16::from_be_bytes([payload[2], payload[3]]),
+                value_or_quantity: u16::from_be_bytes([payload[4], payload[5]]),
+            })
+        }
+        constants::READ_FILE_RECORD | constants::WRITE_FILE_RECORD => {
+            if payload.len() < 3 { return Err(WireError::FrameTooShort); }
+            let declared = usize::from(payload[2]);
+            let data = &payload[3..];
+            if declared != data.len() {
+                return Err(WireError::InvalidByteCount { declared, actual: data.len() });
+            }
+            Ok(DecodedResponse::FileRecord { function_code: actual, data: data.to_vec() })
+        }
+        _ => Err(WireError::UnsupportedResponseFunction(actual)),
+    }
+}
+
+/// Decode a complete RTU response, validating CRC before its PDU.
+pub fn decode_rtu_response(request: &ReadRequest, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+    if frame.len() < 5 { return Err(WireError::FrameTooShort); }
+    if !verify_crc(frame) { return Err(WireError::InvalidCrc); }
+    decode_response_payload(request, &frame[..frame.len() - 2])
+}
+
+/// Decode a complete ASCII response, validating its envelope and LRC.
+pub fn decode_ascii_response(request: &ReadRequest, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+    decode_response_payload(request, &decode_ascii_frame(frame)?)
+}
+
+/// Decode a complete Modbus TCP response and validate its MBAP header.
+pub fn decode_tcp_response(request: &ReadRequest, expected_transaction_id: u16, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+    if frame.len() < 9 { return Err(WireError::FrameTooShort); }
+    let transaction_id = u16::from_be_bytes([frame[0], frame[1]]);
+    if transaction_id != expected_transaction_id {
+        return Err(WireError::TransactionIdMismatch { expected: expected_transaction_id, actual: transaction_id });
+    }
+    let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
+    if protocol_id != 0 { return Err(WireError::InvalidMbapProtocolId(protocol_id)); }
+    let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+    let actual = frame.len() - 6;
+    if declared != actual { return Err(WireError::InvalidMbapLength { declared, actual }); }
+    decode_response_payload(request, &frame[6..])
 }
 
 /// Niagara ModbusOutputStream.writeInt(): least-significant byte first.
@@ -522,6 +638,52 @@ mod tests {
         assert_eq!(response_message_size(1, 9), 7);
         assert_eq!(response_message_size(3, 10), 25);
         assert_eq!(response_message_size(6, 1), 8);
+    }
+
+    #[test]
+    fn decodes_rtu_read_register_response() {
+        let request = ReadRequest::new(1, constants::READ_HOLDING_REGISTER, 0x10, 2);
+        let mut frame = vec![1, 3, 4, 0x12, 0x34, 0xab, 0xcd];
+        let crc = niagara_crc_value(&frame);
+        frame.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+        assert_eq!(decode_rtu_response(&request, &frame).unwrap(),
+            DecodedResponse::ReadRegisters { function_code: 3, data: vec![0x12,0x34,0xab,0xcd] });
+    }
+
+    #[test]
+    fn decodes_tcp_response_and_validates_transaction_id() {
+        let request = ReadRequest::new(7, constants::READ_INPUT_REGISTER, 0, 1);
+        let frame = [0x12,0x34,0,0,0,5,7,4,2,0xbe,0xef];
+        assert_eq!(decode_tcp_response(&request, 0x1234, &frame).unwrap(),
+            DecodedResponse::ReadRegisters { function_code: 4, data: vec![0xbe,0xef] });
+        assert_eq!(decode_tcp_response(&request, 0x1235, &frame),
+            Err(WireError::TransactionIdMismatch { expected: 0x1235, actual: 0x1234 }));
+    }
+
+    #[test]
+    fn decodes_ascii_bit_response() {
+        let request = ReadRequest::new(1, constants::READ_COIL_STATUS, 0, 8);
+        let mut payload = vec![1, 1, 1, 0x5a];
+        payload.push(calc_lrc(&payload));
+        let mut frame = vec![b':'];
+        for byte in payload { frame.extend_from_slice(format!("{byte:02X}").as_bytes()); }
+        frame.extend_from_slice(b"\r\n");
+        assert_eq!(decode_ascii_response(&request, &frame).unwrap(),
+            DecodedResponse::ReadBits { function_code: 1, data: vec![0x5a] });
+    }
+
+    #[test]
+    fn decodes_modbus_exception_without_losing_original_function() {
+        let request = ReadRequest::new(1, constants::READ_HOLDING_REGISTER, 0, 1);
+        assert_eq!(decode_response_payload(&request, &[1, 0x83, 2]),
+            Err(WireError::ModbusException { function_code: 3, exception_code: 2 }));
+    }
+
+    #[test]
+    fn rejects_mismatched_response_byte_count() {
+        let request = ReadRequest::new(1, constants::READ_HOLDING_REGISTER, 0, 2);
+        assert_eq!(decode_response_payload(&request, &[1, 3, 4, 0, 1]),
+            Err(WireError::InvalidByteCount { declared: 4, actual: 2 }));
     }
 
     #[test]
