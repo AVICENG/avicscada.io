@@ -467,7 +467,7 @@ static void test_router_available_learns_unknown_route_and_flushes_pending(void)
     assert(port.destination.mac[0] == router_source.mac[0]);
 }
 
-static void test_router_busy_learns_unknown_route_and_waits_for_available(void)
+static void test_router_busy_station_send_uses_learned_next_hop(void)
 {
     avic_bacnet_network_layer layer;
     capture_t port;
@@ -515,11 +515,13 @@ static void test_router_busy_learns_unknown_route_and_waits_for_available(void)
     assert(layer.pending_count == 1u);
     assert(port.sends == 1u);
 
-    /* Known-busy next hop holds new application traffic without rediscovery. */
+    /* Niagara Station-originated requests use the learned next hop even while
+     * Router-Busy is advertised. Busy blocks transit forwarding, not local
+     * Station commands; only the first unknown-route request remains queued. */
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
-    assert(layer.pending_count == 2u);
-    assert(port.sends == 1u);
+    assert(layer.pending_count == 1u);
+    assert(port.sends == 2u);
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
@@ -534,7 +536,7 @@ static void test_router_busy_learns_unknown_route_and_waits_for_available(void)
 
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 3u); /* discovery + both queued application NPDUs */
+    assert(port.sends == 3u); /* discovery + local send + first queued request */
     assert(port.destination.mac_len == 1u);
     assert(port.destination.mac[0] == router_source.mac[0]);
 }
