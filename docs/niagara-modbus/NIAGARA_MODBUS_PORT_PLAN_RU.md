@@ -253,3 +253,36 @@ The source bytecode distinguishes these profiles and they must not be collapsed 
 - Server device: four separate range tables (coils, status/discrete inputs, holding registers, input registers); each starts with one enabled range offset=1,size=64.
 
 Data mode enum ordinals are ASCII=0, RTU=1; per-device mode is useNetworkDataMode=0, ASCII=1, RTU=2. TCP socket status ordinals are closed=0, openPending=1, openFailed=2, opened=3. These are Niagara enum ordinals, not arbitrary AVIC status values.
+
+
+## Exact bytecode extraction completed — all Modbus JARs
+
+The source archive was reopened from the project Library, not reconstructed from prior notes. All 11 Modbus JARs were extracted again:
+
+| JAR | Class files |
+|---|---:|
+| modbusCore-rt | 95 |
+| modbusCore-wb | 19 |
+| modbusTcp-rt | 11 |
+| modbusTcp-wb | 4 |
+| modbusAsync-rt | 6 |
+| modbusAsync-wb | 2 |
+| modbusSlave-rt | 7 |
+| modbusSlave-wb | 2 |
+| modbusTcpSlave-rt | 8 |
+| modbusTcpSlave-wb | 2 |
+| modbusTcpSlaveMigrator-wb | 1 |
+| **Total** | **157** |
+
+All 157 classes were inspected with javap private/public member signatures and constants; all were also disassembled with JVM bytecode instructions. The complete member-signature inventory is in NIAGARA_MODBUS_BYTECODE_METHOD_INVENTORY_RU.md. This proves structural extraction, not completion of the Rust port. Method bodies must be translated in dependency order and tested before marking any class complete.
+
+## First method-level transport port: ModbusAsyncRxDriver
+
+The Rust SerialRx state machine implements the bytecode behavior for:
+- RTU: ignore bytes until configured frame-start byte; collect the expected response length; when the function byte has its exception bit set, override response length to four bytes.
+- ASCII: wait for ':'; collect through LF; if another ':' arrives during a partial frame, discard the partial frame and restart at that colon.
+- RTU sniffer mode: collect the configured fixed-size byte window.
+- EOF/inter-character timeout: a zero configured timeout disables partial-frame timeout; ASCII uses 1000 ms when timeout checking is enabled; a strictly greater elapsed delay drops a partial message.
+- isRxInProcess: compare elapsed time from last received character with minRxFrameEnd.
+
+Rust unit tests cover the above framing cases. Remaining differences to close in the production adapter: serial stream lifecycle/thread cancellation, exact Niagara monotonic tick source, receive buffer capacity semantics, and synchronization in setFrameStart while an RX operation is active. These must be handled by the Rust async serial transport integration, not hidden inside the pure framing state machine.
