@@ -1381,7 +1381,8 @@ impl StationRuntime {
                 store
                     .append(&payload)
                     .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
-                self.points.insert(event.point_id.clone(), event.point.clone());
+                self.points
+                    .insert(event.point_id.clone(), event.point.clone());
                 last_event_id = event.event_id;
                 events.push_back(event);
             }
@@ -3785,7 +3786,11 @@ impl StationRuntime {
         // A configured physical point with no Station interlock rule has no
         // additional interlock requirement. An unknown point still fails
         // closed; an explicitly configured but incomplete rule also fails.
-        if !station.points.iter().any(|point| point.id == target_point_id) {
+        if !station
+            .points
+            .iter()
+            .any(|point| point.id == target_point_id)
+        {
             return false;
         }
         let Some(rule) = station
@@ -4305,7 +4310,10 @@ mod tests {
             );
             // Recovered values are visible for server projection, but the
             // old process's monotonic freshness is never restored for commands.
-            assert_eq!(recovered.point_receive_monotonic_ns("zone.temperature"), None);
+            assert_eq!(
+                recovered.point_receive_monotonic_ns("zone.temperature"),
+                None
+            );
         }
         std::fs::remove_dir_all(directory).unwrap();
     }
