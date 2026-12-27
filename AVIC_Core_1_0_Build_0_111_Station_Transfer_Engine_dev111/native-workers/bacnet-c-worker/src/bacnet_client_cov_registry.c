@@ -20,7 +20,8 @@ static int address_is_well_formed(const BACNET_ADDRESS *address)
 {
     return address != NULL &&
         address->len <= MAX_MAC_LEN &&
-        address->mac_len <= MAX_MAC_LEN;
+        address->mac_len <= MAX_MAC_LEN &&
+        (address->len != 0u || address->mac_len != 0u);
 }
 
 static int same_address(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b)
