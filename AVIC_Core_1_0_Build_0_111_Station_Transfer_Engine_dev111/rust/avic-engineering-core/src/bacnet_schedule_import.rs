@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const MAX_CALENDAR_ENTRIES: usize = 512;
-/// Match the bounded C BACnet wire decoder's SpecialEvent limit.
+/// Bound SpecialEvent import pages before allocating Station model entries.
 pub const MAX_SCHEDULE_EXCEPTION_EVENTS: usize = 256;
 pub const BACNET_WILDCARD: u8 = 255;
 
