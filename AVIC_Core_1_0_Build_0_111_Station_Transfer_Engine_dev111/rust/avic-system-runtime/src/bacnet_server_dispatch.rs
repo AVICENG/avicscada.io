@@ -9264,7 +9264,9 @@ mod host_write_readback_tests {
         let lease = runtime
             .claim_next_bacnet_cov_delivery(&subscriber, 203, 50)
             .unwrap()
-            .expect("quality recovery must seed the new subscription even at unchanged Present_Value");
+            .expect(
+                "quality recovery must seed the new subscription even at unchanged Present_Value",
+            );
         assert_eq!(lease.candidate.value, BacnetServerValue::Real(21.5));
         assert_eq!(lease.candidate.source_revision, 2);
         assert_eq!(
