@@ -3151,9 +3151,13 @@ fn run_owner(
     let mut completed_bacnet_server_rpcs: VecDeque<CompletedStationBacnetServerRpc> =
         VecDeque::new();
     loop {
+        let now_monotonic_ms = clock.now_ms();
         if let Some(dispatcher) = bacnet_server_dispatcher.as_mut() {
-            dispatcher.tick_with_clock(&mut runtime, clock.now_ms());
+            dispatcher.tick_with_clock(&mut runtime, now_monotonic_ms);
         }
+        // Subscription expiry and in-flight COV lease recovery are Station
+        // owner work; they must not wait for an idle receive timeout.
+        expire_due_bacnet_cov_subscriptions(&mut runtime, now_monotonic_ms);
         poll_pending_bacnet_server_rpcs(
             &mut pending_bacnet_server_rpcs,
             &mut runtime,
@@ -3185,7 +3189,6 @@ fn run_owner(
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime, clock.now_ns());
                 pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
-                expire_due_bacnet_cov_subscriptions(&mut runtime, clock.now_ms());
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
