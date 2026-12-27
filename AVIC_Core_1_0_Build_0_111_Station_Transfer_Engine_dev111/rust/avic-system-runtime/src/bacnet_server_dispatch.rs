@@ -8683,6 +8683,28 @@ mod bacnet_server_host_batch_result_tests {
     }
 
     #[test]
+    fn wpm_single_item_failure_is_a_valid_indexed_error_completion() {
+        let results = vec![Err("owning_worker_write_failed".to_owned())];
+        assert!(bacnet_server_host_batch_can_settle(
+            &BacnetServerRpcService::WritePropertyMultiple,
+            &results,
+        ));
+    }
+
+    #[test]
+    fn wpm_multiple_failures_are_rejected_as_invalid_host_result_order() {
+        let results = vec![
+            Ok(serde_json::json!({"readback": 21.5})),
+            Err("first_failure".to_owned()),
+            Err("unexpected_second_failure".to_owned()),
+        ];
+        assert!(!bacnet_server_host_batch_can_settle(
+            &BacnetServerRpcService::WritePropertyMultiple,
+            &results,
+        ));
+    }
+
+    #[test]
     fn wpm_failure_before_last_executed_item_is_rejected() {
         let results = vec![
             Err("owning_worker_write_failed".to_owned()),
