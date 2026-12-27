@@ -297,11 +297,11 @@ static int bacnet_station_network_send(
             pdu, pdu_length);
     }
     if (is_encoded_npdu) {
-        return avic_bacnet_network_layer_send_npdu(
+        return avic_bacnet_network_layer_send_npdu_to_destination(
             &active_network_worker->network_layer,
             destination, npdu_data, pdu, pdu_length);
     }
-    return avic_bacnet_network_layer_send(
+    return avic_bacnet_network_layer_send_to_destination(
         &active_network_worker->network_layer,
         destination, npdu_data, pdu, pdu_length);
 }
