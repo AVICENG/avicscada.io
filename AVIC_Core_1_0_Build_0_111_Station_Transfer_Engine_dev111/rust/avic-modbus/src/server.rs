@@ -91,6 +91,12 @@ pub struct RegisterRangeTable {
 }
 
 impl RegisterRangeTable {
+    pub fn with_default_range() -> Self {
+        Self {
+            entries: vec![RegisterRangeEntry::default()],
+        }
+    }
+
     pub fn entries(&self) -> &[RegisterRangeEntry] {
         &self.entries
     }
