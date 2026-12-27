@@ -29,6 +29,7 @@ pub struct TcpGatewayDeviceHealth {
     pub timeouts: u64,
     pub ping_failures: u32,
     pub down: bool,
+    pub last_comm_status: Option<crate::comm_status::NiagaraCommStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +216,7 @@ impl TcpGatewayRuntime {
         if let Some(health) = self.device_health.get_mut(&unit_id) {
             health.timeouts = health.timeouts.saturating_add(1);
             health.ping_failures = health.ping_failures.saturating_add(1);
+            health.last_comm_status = Some(crate::comm_status::NiagaraCommStatus::from_error_code(9));
             if health.ping_failures > self.max_fails_until_device_down { health.down = true; }
         }
     }
@@ -222,11 +224,18 @@ impl TcpGatewayRuntime {
     pub fn record_response(&mut self, unit_id: u8, response: &DecodedResponse) {
         if let Some(health) = self.device_health.get_mut(&unit_id) {
             match response {
-                DecodedResponse::Exception { exception_code: 10 | 11, .. } => {
-                    health.ping_failures = health.ping_failures.saturating_add(1);
-                    if health.ping_failures > self.max_fails_until_device_down { health.down = true; }
+                DecodedResponse::Exception { exception_code, .. } => {
+                    health.last_comm_status = Some(crate::comm_status::NiagaraCommStatus::from_error_code(i32::from(*exception_code)));
+                    if matches!(exception_code, 10 | 11) {
+                        health.ping_failures = health.ping_failures.saturating_add(1);
+                        if health.ping_failures > self.max_fails_until_device_down { health.down = true; }
+                    } else {
+                        health.ping_failures = 0;
+                        health.down = false;
+                    }
                 }
                 _ => {
+                    health.last_comm_status = Some(crate::comm_status::NiagaraCommStatus::from_error_code(0));
                     health.ping_failures = 0;
                     health.down = false;
                 }
