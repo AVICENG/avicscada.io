@@ -452,14 +452,12 @@ fn read_schedule_property(
         PROP_PROPERTY_LIST => {
             let mut properties = Vec::new();
             if descriptor.program.is_some() || descriptor.wire_program.is_some() {
-                // Niagara REQUIRED_PROPS + OPTIONAL_PROPS with the three
-                // mandatory identity properties omitted from Property_List.
-                // Schedule's operational fields are required by the
-                // object type. Only the optional Description is exposed in
-                // Property_List by this AVIC descriptor model.
+                // Exact Niagara BBacnetScheduleDescriptor OPTIONAL_PROPS:
+                // Description, Weekly_Schedule and Exception_Schedule.
                 if !descriptor.description.is_empty() {
                     properties.push(PROP_DESCRIPTION);
                 }
+                properties.extend([PROP_WEEKLY_SCHEDULE, PROP_EXCEPTION_SCHEDULE]);
             }
             return array_element(
                 properties
@@ -1846,7 +1844,11 @@ mod tests {
         };
         assert_eq!(
             property_ids,
-            vec![BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION)]
+            vec![
+                BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION),
+                BacnetReadPropertyValue::Unsigned(PROP_WEEKLY_SCHEDULE),
+                BacnetReadPropertyValue::Unsigned(PROP_EXCEPTION_SCHEDULE),
+            ]
         );
         assert_eq!(
             read(PROP_PROPERTY_LIST, Some(0)),
@@ -1867,9 +1869,9 @@ mod tests {
             assert_eq!(
                 ack.results.len(),
                 match selector {
-                    PROP_ALL => 12,
+                    PROP_ALL => 14,
                     PROP_REQUIRED => 11,
-                    PROP_OPTIONAL => 1,
+                    PROP_OPTIONAL => 3,
                     _ => unreachable!(),
                 }
             );
