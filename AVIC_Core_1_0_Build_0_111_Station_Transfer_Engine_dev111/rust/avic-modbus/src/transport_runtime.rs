@@ -101,7 +101,6 @@ impl TcpClientRuntime {
             endpoint: config.ip_address.clone(),
             port: config.port,
             socket_option_timeout_ms: crate::profiles::TcpClientNetworkConfig::default().socket_option_timeout_ms,
-            socket_option_timeout_ms: crate::profiles::TcpClientNetworkConfig::default().socket_option_timeout_ms,
             transaction_id: 0,
             disable_transaction_id_check: false,
             max_transaction_id,
@@ -113,7 +112,9 @@ impl TcpClientRuntime {
 
     pub fn from_config(config: &TcpClientDeviceConfig) -> Self {
         Self { phase: TransportPhase::Stopped, socket_status: config.socket_status,
-            endpoint: config.ip_address.clone(), port: config.port, transaction_id: 0,
+            endpoint: config.ip_address.clone(), port: config.port,
+            socket_option_timeout_ms: crate::profiles::TcpClientNetworkConfig::default().socket_option_timeout_ms,
+            transaction_id: 0,
             disable_transaction_id_check: config.disable_transaction_id_check,
             max_transaction_id: config.max_transaction_id, reconnect_attempt: 0,
             last_error: None, pending: BTreeSet::new() }
