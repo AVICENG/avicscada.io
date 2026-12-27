@@ -79,6 +79,11 @@ impl Default for SerialRxConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialRxError {
+    ReceiveStillInProgress { remaining_ms: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialRx {
     config: SerialRxConfig,
     state: ReceiveState,
@@ -107,6 +112,23 @@ impl SerialRx {
     /// Set the expected RTU response length before the corresponding request.
     pub fn set_response_size(&mut self, size: usize) {
         self.response_size = Some(i32::try_from(size).unwrap_or(i32::MAX));
+    }
+
+    /// Prepare the receiver exactly as ModbusAsyncTxDriver.writeMessage:
+    /// set expected response length, then wait for minRxFrameEnd quiet time
+    /// before changing frameStart and transmitting.
+    pub fn prepare_request(
+        &mut self, frame_start: u8, response_size: usize, now_ms: u64,
+    ) -> Result<(), SerialRxError> {
+        if self.is_rx_in_process(now_ms) {
+            let elapsed = self.last_character_tick_ms.map_or(0, |last| now_ms.saturating_sub(last));
+            return Err(SerialRxError::ReceiveStillInProgress {
+                remaining_ms: self.config.min_frame_end_ms.saturating_sub(elapsed),
+            });
+        }
+        self.set_response_size(response_size);
+        self.set_frame_start(frame_start);
+        Ok(())
     }
 
     /// Mirrors ModbusAsyncRxDriver.setFrameStart(): reset the receive frame.
