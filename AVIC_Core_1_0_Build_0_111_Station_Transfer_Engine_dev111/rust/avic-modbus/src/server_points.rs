@@ -88,10 +88,11 @@ impl ServerPointBinding {
             }
             ServerPointKind::Boolean { .. } =>
                 Ok(ServerPointValue::Boolean(decode_boolean(&bytes, 0)?)),
-            ServerPointKind::RegisterBit { bit_number, .. } => {
-                let reverse = self.byte_order == DataByteOrder::Order3210;
-                Ok(ServerPointValue::Boolean(decode_register_bit(&bytes, bit_number, reverse)?))
-            }
+            // Niagara BModbusServerRegisterBitProxyExt assembles the
+            // register as high-byte << 8 | low-byte and applies bitNumber
+            // directly; it does not apply the proxy byte-order setting.
+            ServerPointKind::RegisterBit { bit_number, .. } =>
+                Ok(ServerPointValue::Boolean(decode_register_bit(&bytes, bit_number, false)?))
         }
     }
 
