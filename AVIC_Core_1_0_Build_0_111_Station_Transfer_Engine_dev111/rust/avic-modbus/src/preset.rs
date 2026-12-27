@@ -71,8 +71,7 @@ pub fn build_register_preset_requests(
         };
         requests.push(WriteRequest::new(unit_id, function, address, quantity, chunk.to_vec()));
     }
-    let end = start_address.checked_add(u16::try_from(register_count).map_err(|_| PresetPlanError::AddressOverflow)?)
-        .ok_or(PresetPlanError::AddressOverflow)?;
-    if end > u16::MAX { return Err(PresetPlanError::AddressOverflow); }
+    let last_offset = u16::try_from(register_count - 1).map_err(|_| PresetPlanError::AddressOverflow)?;
+    start_address.checked_add(last_offset).ok_or(PresetPlanError::AddressOverflow)?;
     Ok(requests)
 }
