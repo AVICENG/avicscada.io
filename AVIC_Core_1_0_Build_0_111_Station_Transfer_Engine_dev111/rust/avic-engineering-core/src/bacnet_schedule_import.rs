@@ -1055,6 +1055,7 @@ impl BacnetCalendarImportAccumulator {
         {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
         }
+        let mut page_entries = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
             if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
@@ -1071,8 +1072,9 @@ impl BacnetCalendarImportAccumulator {
             } else {
                 typed_value
             };
-            self.entries.push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
+            page_entries.push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
         }
+        self.entries.extend(page_entries);
         self.entry_count = Some(count);
         self.next_offset = next;
         Ok(complete)
