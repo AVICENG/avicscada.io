@@ -454,10 +454,11 @@ fn read_schedule_property(
             if descriptor.program.is_some() || descriptor.wire_program.is_some() {
                 // Exact Niagara BBacnetScheduleDescriptor OPTIONAL_PROPS:
                 // Description, Weekly_Schedule and Exception_Schedule.
-                if !descriptor.description.is_empty() {
-                    properties.push(PROP_DESCRIPTION);
-                }
-                properties.extend([PROP_WEEKLY_SCHEDULE, PROP_EXCEPTION_SCHEDULE]);
+                properties.extend([
+                    PROP_DESCRIPTION,
+                    PROP_WEEKLY_SCHEDULE,
+                    PROP_EXCEPTION_SCHEDULE,
+                ]);
             }
             return array_element(
                 properties
