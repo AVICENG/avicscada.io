@@ -1,6 +1,6 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches, bacnetRuntimeReadbackErrorIsRetryable, bacnetRuntimeSnapshotCanReplace } from "./bacnet-runtime-readback.js";
-import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
+import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerObjectIdentity, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
 const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), bacnetCommandLeases: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map(), runtimeRefreshTimer: null, runtimeRefreshInFlight: false, runtimeRefreshPending: false };
@@ -1186,7 +1186,11 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const runtime=state.runtimeByStation.get(runtimeKey);
   const runtimeValue=point=>{
     const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
-    return sample?.value??sample??null;
+    if(sample && typeof sample==="object"
+        && Object.prototype.hasOwnProperty.call(sample,"value")) {
+      return sample.value;
+    }
+    return sample??null;
   };
   if(points.length===0) {
     const row=document.createElement("tr"),cell=document.createElement("td");
@@ -1195,9 +1199,10 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   }
   for(const point of points) {
     const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
-    const priorityRecord=state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(
-      managerNode,{object_type:point.object_type,object_instance:point.object_instance}
-    ));
+    const pointIdentity=bacnetPointManagerObjectIdentity(point);
+    const priorityRecord=pointIdentity
+      ?state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(managerNode,pointIdentity))
+      :null;
     const projectedPoint=bacnetPointManagerWithPriorityArrayProbe(
       point,priorityRecord?.result?.worker?.result
     );
@@ -2926,9 +2931,10 @@ function refreshBacnetPointManagerRuntimeTable(node,snapshot) {
     const point=pointsById.get(row.dataset.runtimePointId);
     if(!point) continue;
     const projected=bacnetPointManagerWithPriorityArrayProbe(point,
-      state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(node,{
-        object_type:point.object_type,object_instance:point.object_instance
-      }))?.result?.worker?.result);
+      (bacnetPointManagerObjectIdentity(point)
+        ?state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(node,
+          bacnetPointManagerObjectIdentity(point)))?.result?.worker?.result
+        :null));
     const cells=bacnetPointManagerRow(projected,samples.get(point.point_id)??null);
     for(const columnId of ["out","read_status","read_value"]) {
       const cell=row.querySelector('[data-column="'+columnId+'"]');
