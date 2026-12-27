@@ -3503,7 +3503,10 @@ static json_t *read_schedule_wire_property(
     BACNET_ARRAY_INDEX array_index, unsigned timeout_ms,
     avic_bacnet_schedule_kind_t schedule_kind)
 {
-    uint8_t raw[MAX_VALUE_BYTES];
+    /* Weekly/Exception Schedule values are bounded at 64 KiB by the
+     * schedule wire decoder. Do not truncate them at the generic 4 KiB
+     * scalar-property buffer before the bounded decoder sees the payload. */
+    uint8_t raw[65536u];
     size_t raw_length = 0u;
     if (!read_object_property_raw(entry, object_type, object_instance,
             property_id, array_index, timeout_ms,
