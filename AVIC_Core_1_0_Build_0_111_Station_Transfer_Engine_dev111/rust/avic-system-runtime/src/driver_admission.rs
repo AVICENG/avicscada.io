@@ -1111,7 +1111,6 @@ mod station_backed_admission_success_tests {
     use crate::host_control::{DriverAdmissionAuthority, StationRuntimeControlClient};
     use crate::station_runtime::StationPointCommandSnapshot;
     use avic_security_core::audit::AuditChain;
-    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     struct ValidStation;
