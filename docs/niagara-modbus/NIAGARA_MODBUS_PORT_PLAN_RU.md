@@ -172,3 +172,28 @@ BModbusRegisterRangeEntry defaults:
 containsAddress(x) is true only when enabled and offset <= x <= offset + size - 1 (inclusive). BModbusRegisterRangeTable.containsAddress() scans enabled entries. getValidAddressArray() expands enabled ranges into unique zero-based addresses: for each configured offset, it adds offset-1 through offset+size-2, removes duplicates and sorts ascending. This is an observable Niagara server mapping convention and must be preserved in the Rust server register image.
 
 The range entry also persists register data as a BBlob; criticalData changes the persisted byte layout from one byte per address to two bytes per address. The exact persisted-data layout and restore path are still under bytecode review; do not mark server persistence complete until that format is reproduced and round-trip tested.
+
+
+## Client Device / Config defaults and address-base selection
+
+BModbusConfig bytecode confirms these defaults:
+
+- overrideNetwork = false
+- floatByteOrder = order3210
+- longByteOrder = order3210
+
+Important distinction: BDataByteOrderEnum.DEFAULT itself is order1032; the BModbusConfig properties explicitly initialize to order3210. The Rust enum default and the Rust config default must therefore remain different.
+
+BModbusClientConfig adds useForceMultipleCoil=false and usePresetMultipleRegister=false.
+
+BModbusClientDevice initializes:
+- modbusConfig = new BModbusClientConfig
+- pingAddress = default FlexAddress (Hex, "0")
+- pingAddressDataType = integerType
+- pingAddressRegType = holding
+- pollFrequency = BPollFrequency.normal
+- inputRegisterBaseAddress, holdingRegisterBaseAddress, coilStatusBaseAddress and inputStatusBaseAddress = default FlexAddress (Hex, "0")
+- devicePollConfig = new BDevicePollConfigTable
+- points = new BModbusClientPointDeviceExt
+
+getRegisterBaseAddressFromType selects the matching per-device base address and returns its FlexAddress.getDataAddress(): holding/input/coil/discrete-input are separate. It does not collapse all point addresses into one base offset. These defaults and the per-register base-address selection are represented by ClientDeviceConfig in the Rust crate.
