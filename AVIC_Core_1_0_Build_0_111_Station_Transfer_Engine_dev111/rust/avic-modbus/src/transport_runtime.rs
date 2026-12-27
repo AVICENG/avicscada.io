@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::profiles::{DeviceDataMode, ModbusDataMode, TcpClientDeviceConfig, TcpSocketStatus, TcpSlaveNetworkConfig};
-use crate::protocol::{ReadRequest, WriteRequest, WireError};
+use crate::protocol::{decode_tcp_response, DecodedResponse, ReadRequest, WireError, WriteRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportPhase { Stopped, Connecting, Connected, Backoff, Faulted }
@@ -22,7 +22,55 @@ pub enum TransportError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpClientRequestError { Transport(TransportError), Wire(WireError) }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TcpClientResponseError { ShortFrame, Transport(TransportError) }
+pub enum TcpClientResponseError {
+    ShortFrame,
+    Transport(TransportError),
+    Wire(WireError),
+    InvalidMbapProtocolId(u16),
+    InvalidMbapLength { declared: usize },
+    BufferLimit { maximum: usize },
+}
+
+/// Incremental MBAP decoder for the Niagara TCP client. It retains incomplete
+/// headers/bodies and returns every complete ADU in wire order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpClientFrameDecoder {
+    buffer: Vec<u8>,
+    maximum_buffer_bytes: usize,
+}
+impl TcpClientFrameDecoder {
+    pub fn new(maximum_buffer_bytes: usize) -> Self {
+        Self { buffer: Vec::new(), maximum_buffer_bytes: maximum_buffer_bytes.max(6) }
+    }
+    pub fn buffered_bytes(&self) -> usize { self.buffer.len() }
+    pub fn reset(&mut self) { self.buffer.clear(); }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Vec<u8>>, TcpClientResponseError> {
+        if self.buffer.len().saturating_add(bytes.len()) > self.maximum_buffer_bytes {
+            self.buffer.clear();
+            return Err(TcpClientResponseError::BufferLimit { maximum: self.maximum_buffer_bytes });
+        }
+        self.buffer.extend_from_slice(bytes);
+        let mut frames = Vec::new();
+        loop {
+            if self.buffer.len() < 6 { break; }
+            let protocol_id = u16::from_be_bytes([self.buffer[2], self.buffer[3]]);
+            if protocol_id != 0 {
+                self.buffer.clear();
+                return Err(TcpClientResponseError::InvalidMbapProtocolId(protocol_id));
+            }
+            let declared = usize::from(u16::from_be_bytes([self.buffer[4], self.buffer[5]]));
+            if !(2..=254).contains(&declared) {
+                self.buffer.clear();
+                return Err(TcpClientResponseError::InvalidMbapLength { declared });
+            }
+            let total = 6 + declared;
+            if self.buffer.len() < total { break; }
+            frames.push(self.buffer.drain(..total).collect());
+        }
+        Ok(frames)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpClientRuntime {
@@ -93,6 +141,22 @@ impl TcpClientRuntime {
         let frame = request.encode_tcp(transaction_id).map_err(TcpClientRequestError::Wire)?;
         Ok((transaction_id, frame))
     }
+    /// Decode a complete TCP ADU against its original read request, then
+    /// retire the transaction only after MBAP and PDU validation succeed.
+    pub fn decode_read_response(
+        &mut self, expected: u16, request: &ReadRequest, frame: &[u8],
+    ) -> Result<DecodedResponse, TcpClientResponseError> {
+        if frame.len() < 6 { return Err(TcpClientResponseError::ShortFrame); }
+        let received = u16::from_be_bytes([frame[0], frame[1]]);
+        if !self.disable_transaction_id_check && expected != received {
+            return Err(TcpClientResponseError::Transport(TransportError::UnexpectedTransactionId { expected, received }));
+        }
+        let decoded = decode_tcp_response(request, expected, frame)
+            .map_err(TcpClientResponseError::Wire)?;
+        self.pending.remove(&expected);
+        Ok(decoded)
+    }
+
     /// Correlate a received MBAP response with its outstanding request.
     pub fn correlate_response(&mut self, expected: u16, frame: &[u8]) -> Result<(), TcpClientResponseError> {
         if frame.len() < 2 { return Err(TcpClientResponseError::ShortFrame); }
