@@ -3061,6 +3061,14 @@ async fn learn_bacnet_points(
                         "direction": point.direction,
                         "access": point.access,
                         "write_priority": proxy.write_priority,
+                        "enabled": proxy.enabled,
+                        "tuning_policy_name": proxy.tuning_policy_name,
+                        "asn_type": proxy.asn_type,
+                        "niagara_type": proxy.niagara_type,
+                        "facets": proxy.facets,
+                        "device_facets": proxy.device_facets,
+                        "conversion": proxy.conversion,
+                        "description": proxy.description,
                         "source_binding": source_binding,
                         "revision": point.revision
                     })
