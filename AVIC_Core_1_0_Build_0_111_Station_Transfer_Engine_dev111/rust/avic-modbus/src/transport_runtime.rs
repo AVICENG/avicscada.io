@@ -88,6 +88,26 @@ pub struct TcpClientRuntime {
 }
 
 impl TcpClientRuntime {
+    /// Shared gateway connection: unlike a direct TCP device, the
+    /// gateway has one endpoint and serves multiple Unit IDs over one socket.
+    pub fn from_gateway_config(
+        config: &crate::profiles::TcpGatewayConfig,
+        max_transaction_id: u16,
+    ) -> Self {
+        Self {
+            phase: TransportPhase::Stopped,
+            socket_status: config.socket_status,
+            endpoint: config.ip_address.clone(),
+            port: config.port,
+            transaction_id: 0,
+            disable_transaction_id_check: false,
+            max_transaction_id,
+            reconnect_attempt: 0,
+            last_error: None,
+            pending: BTreeSet::new(),
+        }
+    }
+
     pub fn from_config(config: &TcpClientDeviceConfig) -> Self {
         Self { phase: TransportPhase::Stopped, socket_status: config.socket_status,
             endpoint: config.ip_address.clone(), port: config.port, transaction_id: 0,
