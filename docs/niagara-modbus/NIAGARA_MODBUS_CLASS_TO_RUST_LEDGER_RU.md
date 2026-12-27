@@ -8,7 +8,7 @@
 | Niagara class | Target Rust/AVIC component | Completion |
 |---|---|---|
 | `com.tridium.modbusAsync.BModbusAsyncDevice` | async_serial.rs / Async Serial profile | Rust profile/session transferred; COM host adapter pending |
-| `com.tridium.modbusAsync.BModbusAsyncDeviceFolder` | async_serial.rs / Async Serial profile | Not yet method-complete |
+| `com.tridium.modbusAsync.BModbusAsyncDeviceFolder` | async_serial.rs / Async Serial profile | Rust tree.rs parent validation transferred; acceptance pending |
 | `com.tridium.modbusAsync.BModbusAsyncNetwork` | async_serial.rs / Async Serial profile | Rust serial profile/session transferred; COM host adapter pending |
 | `com.tridium.modbusAsync.comm.ModbusAsyncRxDriver` | async_serial.rs / Async Serial profile | Rust RX state machine transferred; acceptance pending |
 | `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | async_serial.rs / Async Serial profile | Rust async serial transaction session transferred; acceptance pending |
@@ -42,8 +42,8 @@
 | `com.tridium.modbusCore.client.point.BModbusClientEnumBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust enum-bits codec/runtime transferred; Station tree integration pending |
 | `com.tridium.modbusCore.client.point.BModbusClientNumericBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust numeric-bits codec/runtime transferred; Station tree integration pending |
 | `com.tridium.modbusCore.client.point.BModbusClientNumericProxyExt` | client_proxy.rs / Station Point Runtime | Rust numeric codec/runtime and byte-order conversion transferred; acceptance pending |
-| `com.tridium.modbusCore.client.point.BModbusClientPointDeviceExt` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.client.point.BModbusClientPointFolder` | client_proxy.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.client.point.BModbusClientPointDeviceExt` | client_proxy.rs / Station Point Runtime | Rust tree.rs enforces parent BModbusClientDevice semantics; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientPointFolder` | client_proxy.rs / Station Point Runtime | Rust tree.rs point-folder parent rules transferred; acceptance pending |
 | `com.tridium.modbusCore.client.point.BModbusClientPollGroup` | client_proxy.rs / Station Point Runtime | Rust poll-group scheduler/actions transferred; acceptance pending |
 | `com.tridium.modbusCore.client.point.BModbusClientProxyExt` | client_proxy.rs / Station Point Runtime | Rust proxy lifecycle/subscriptions/quality bridge transferred; acceptance pending |
 | `com.tridium.modbusCore.client.point.BModbusClientRegisterBitProxyExt` | client_proxy.rs / Station Point Runtime | Rust register-bit codec/runtime transferred; acceptance pending |
@@ -103,9 +103,9 @@
 | `com.tridium.modbusCore.server.messages.ModbusServerWriteRequest` | server.rs / server runtime | Rust FC05/06/15/16 Station-gated write dispatch transferred; acceptance pending |
 | `com.tridium.modbusCore.server.point.BModbusServerBooleanProxyExt` | server_points.rs / Station Point Runtime | Rust boolean server point binding/publication transferred; acceptance pending |
 | `com.tridium.modbusCore.server.point.BModbusServerNumericProxyExt` | server_points.rs / Station Point Runtime | Rust typed numeric server point and byte-order publication transferred; acceptance pending |
-| `com.tridium.modbusCore.server.point.BModbusServerPointDeviceExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.point.BModbusServerPointFolder` | server_points.rs / Station Point Runtime | Not yet method-complete |
-| `com.tridium.modbusCore.server.point.BModbusServerProxyExt` | server_points.rs / Station Point Runtime | Not yet method-complete |
+| `com.tridium.modbusCore.server.point.BModbusServerPointDeviceExt` | server_points.rs / Station Point Runtime | Rust tree parent rules and writable address collision validation transferred; Niagara invalid-address UI behavior pending |
+| `com.tridium.modbusCore.server.point.BModbusServerPointFolder` | server_points.rs / Station Point Runtime | Rust tree parent rules and writable address collision validation transferred; acceptance pending |
+| `com.tridium.modbusCore.server.point.BModbusServerProxyExt` | server_points.rs / Station Point Runtime | Rust server point binding/config validation and Station-gated write lifecycle transferred; acceptance pending |
 | `com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt` | server_points.rs / Station Point Runtime | Rust register-bit server binding/publication transferred; acceptance pending |
 | `com.tridium.modbusCore.server.util.TLinkedListElement` | server_queue.rs / owned queue values | Rust ownership replaces intrusive link/manager pointer; acceptance pending |
 | `com.tridium.modbusCore.server.util.TLinkedListManager` | server_queue.rs / NiagaraLinkedQueue | Head/tail insert, synchronized size/empty, signal and blocking/timed head removal transferred; acceptance pending |
@@ -130,7 +130,7 @@
 | `com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusCore.ui.BModbusPointManager$ModbusType` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusSlave.BModbusSlaveDevice` | serial_slave.rs / Serial Slave profile | Rust serial server Unit ID/device model transferred; COM host adapter pending |
-| `com.tridium.modbusSlave.BModbusSlaveDeviceFolder` | serial_slave.rs / Serial Slave profile | Not yet method-complete |
+| `com.tridium.modbusSlave.BModbusSlaveDeviceFolder` | serial_slave.rs / Serial Slave profile | Rust tree.rs parent validation transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.BModbusSlaveNetwork` | serial_slave.rs / Serial Slave profile | Rust serial server runtime/inter-message delay transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.comm.ModbusSlaveRxDriver` | serial_slave.rs / Serial Slave profile | Rust RTU/ASCII serial stream framing transferred; acceptance pending |
 | `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_slave.rs / Serial Slave profile | Rust serial server frame dispatcher/transmit response codec transferred; COM host adapter pending |
@@ -139,10 +139,10 @@
 | `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcp.BModbusTcpDevice` | tcp.rs / TCP client or gateway profile | Rust direct TCP client runtime/session transferred; socket host adapter pending |
-| `com.tridium.modbusTcp.BModbusTcpDeviceFolder` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpDeviceFolder` | tcp.rs / TCP client or gateway profile | Rust tree.rs TCP network/gateway folder parent rules transferred; acceptance pending |
 | `com.tridium.modbusTcp.BModbusTcpGateway` | tcp.rs / TCP client or gateway profile | Rust shared TCP gateway session/runtime transferred; socket host adapter pending |
 | `com.tridium.modbusTcp.BModbusTcpGatewayDevice` | tcp.rs / TCP client or gateway profile | Rust gateway child Unit ID routing/health transferred; acceptance pending |
-| `com.tridium.modbusTcp.BModbusTcpGatewayDeviceFolder` | tcp.rs / TCP client or gateway profile | Not yet method-complete |
+| `com.tridium.modbusTcp.BModbusTcpGatewayDeviceFolder` | tcp.rs / TCP client or gateway profile | Rust tree.rs gateway child-folder parent rules transferred; acceptance pending |
 | `com.tridium.modbusTcp.BModbusTcpNetwork` | tcp.rs / TCP client or gateway profile | Rust TCP client network config/socket timeout/byte order transferred; acceptance pending |
 | `com.tridium.modbusTcp.BSocketStatusEnum` | tcp.rs / TCP client or gateway profile | Rust TCP socket status enum transferred; acceptance pending |
 | `com.tridium.modbusTcp.comm.ModbusTcpComm` | tcp.rs / TCP client or gateway profile | Rust TCP session and MBAP stream framing transferred; socket host adapter pending |
@@ -154,7 +154,7 @@
 | `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel` | HTML5 Device/Point/Network Manager | Not yet method-complete |
 | `com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice` | tcp_server.rs / TCP Slave Station profile | Rust server Unit ID device/memory model transferred; acceptance pending |
-| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder` | tcp_server.rs / TCP Slave Station profile | Not yet method-complete |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder` | tcp_server.rs / TCP Slave Station profile | Rust tree.rs TCP slave folder parent rules transferred; acceptance pending |
 | `com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork` | tcp_server.rs / TCP Slave Station profile | Rust TCP server lifecycle/session configuration transferred; socket host adapter pending |
 | `com.tridium.modbusTcpSlave.comm.ModbusTcpServer` | tcp_server.rs / TCP Slave Station profile | Rust TCP server connection lifecycle/MBAP decoder transferred; listener host adapter pending |
 | `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession` | tcp_server.rs / TCP Slave Station profile | Rust per-socket TCP session manager transferred; acceptance pending |
