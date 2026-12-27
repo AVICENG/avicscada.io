@@ -1,0 +1,135 @@
+//! Niagara Modbus TCP client connection/session coordinator.
+//! The Station host owns the operating-system socket; this module owns the
+//! per-connection MBAP decoder, transaction table, request encoding and
+//! response correlation so partial/coalesced reads cannot leak across peers.
+
+use std::collections::BTreeMap;
+
+use crate::profiles::TcpClientDeviceConfig;
+use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
+use crate::transport_runtime::{
+    TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime,
+    TransportError, TransportPhase,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientSessionError {
+    Request(TcpClientRequestError),
+    Response(TcpClientResponseError),
+    NotConnected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PendingRequest {
+    Read(ReadRequest),
+    Write(WriteRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpClientSessionManager {
+    pub runtime: TcpClientRuntime,
+    decoder: TcpClientFrameDecoder,
+    pending: BTreeMap<u16, PendingRequest>,
+}
+
+impl TcpClientSessionManager {
+    pub fn from_config(config: &TcpClientDeviceConfig, maximum_buffer_bytes: usize) -> Self {
+        Self {
+            runtime: TcpClientRuntime::from_config(config),
+            decoder: TcpClientFrameDecoder::new(maximum_buffer_bytes),
+            pending: BTreeMap::new(),
+        }
+    }
+
+    pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
+        self.runtime.begin_connect(enabled)
+    }
+
+    /// Called by the Station host only after the TCP connect succeeds.
+    pub fn connected(&mut self) {
+        self.runtime.connected();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
+    pub fn queue_read(&mut self, request: ReadRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let (transaction_id, frame) = self.runtime.encode_read_request(request)
+            .map_err(|error| TcpClientSessionError::Response(TcpClientResponseError::Transport(error)))?;
+        self.pending.insert(transaction_id, PendingRequest::Read(request));
+        Ok((transaction_id, frame))
+    }
+
+    pub fn queue_write(&mut self, request: WriteRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let (transaction_id, frame) = self.runtime.encode_write_request(&request)
+            .map_err(TcpClientSessionError::Request)?;
+        self.pending.insert(transaction_id, PendingRequest::Write(request));
+        Ok((transaction_id, frame))
+    }
+
+    /// Feed an arbitrary socket read. All complete ADUs are decoded in order;
+    /// incomplete headers and bodies remain buffered for the next read.
+    pub fn receive(&mut self, bytes: &[u8]) -> Result<Vec<(u16, DecodedResponse)>, TcpClientSessionError> {
+        let frames = match self.decoder.push(bytes) {
+            Ok(frames) => frames,
+            Err(error) => {
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(error));
+            }
+        };
+        let mut decoded = Vec::with_capacity(frames.len());
+        for frame in frames {
+            if frame.len() < 2 {
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(TcpClientResponseError::ShortFrame));
+            }
+            let transaction_id = u16::from_be_bytes([frame[0], frame[1]]);
+            let Some(request) = self.pending.get(&transaction_id).cloned() else {
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
+                    TransportError::UnknownTransaction(transaction_id),
+                )));
+            };
+            let response = match request {
+                PendingRequest::Read(request) => self.runtime.decode_read_response(transaction_id, &request, &frame),
+                PendingRequest::Write(request) => self.runtime.decode_write_response(transaction_id, &request, &frame),
+            };
+            match response {
+                Ok(response) => {
+                    self.pending.remove(&transaction_id);
+                    decoded.push((transaction_id, response));
+                }
+                Err(error) => {
+                    self.fail_connection();
+                    return Err(TcpClientSessionError::Response(error));
+                }
+            }
+        }
+        Ok(decoded)
+    }
+
+    pub fn pending_transactions(&self) -> usize { self.pending.len() }
+
+    pub fn disconnected(&mut self) {
+        self.runtime.disconnected();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
+    pub fn stop(&mut self) {
+        self.runtime.stop();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
+    fn fail_connection(&mut self) {
+        self.runtime.disconnected();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+}
