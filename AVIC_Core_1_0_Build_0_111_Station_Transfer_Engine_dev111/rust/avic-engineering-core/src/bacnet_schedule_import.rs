@@ -782,6 +782,7 @@ impl BacnetScheduleDetailsAccumulator {
         {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
         }
+        let mut page_events = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
             if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
@@ -805,7 +806,7 @@ impl BacnetScheduleDetailsAccumulator {
                 item.value =
                     normalize_schedule_primitive_value(self.component_kind, item.value.clone())?;
             }
-            self.exception_events.push(event);
+            page_events.push(event);
         }
         let parsed_effective_period = match payload.get("effective_period") {
             Some(value) if value.is_null() => None,
@@ -833,6 +834,7 @@ impl BacnetScheduleDetailsAccumulator {
         {
             return Err(CalendarEntryError::InvalidScheduleValue);
         }
+        self.exception_events.extend(page_events);
         self.effective_period = parsed_effective_period;
         self.weekly_schedule = Some(parsed_weekly);
         self.exception_count = Some(count);
