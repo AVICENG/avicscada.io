@@ -255,7 +255,7 @@ impl WriteRequest {
 
     pub fn encode_tcp(&self, transaction_id: u16) -> Result<Vec<u8>, WireError> {
         let payload = self.encode_payload()?;
-        let length = u16::try_from(payload.len()).unwrap_or(u16::MAX);
+        let length = payload.len() as u16;
         let mut frame = Vec::with_capacity(6 + payload.len());
         frame.extend_from_slice(&transaction_id.to_be_bytes());
         frame.extend_from_slice(&[0, 0]);
