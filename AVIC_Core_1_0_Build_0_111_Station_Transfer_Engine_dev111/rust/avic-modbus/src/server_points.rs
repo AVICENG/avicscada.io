@@ -45,7 +45,7 @@ impl ServerPointBinding {
     pub fn register_kind(&self) -> RegisterKind {
         match self.kind {
             ServerPointKind::Numeric { register, .. }
-            | ServerPointKind::Boolean { register, .. }
+            | ServerPointKind::Boolean { register }
             | ServerPointKind::RegisterBit { register, .. } => register,
         }
     }
@@ -100,9 +100,9 @@ impl ServerPointBinding {
     pub fn station_write_boolean(&self, memory: &mut ServerDeviceMemory, value: bool) -> Result<(), ServerPointError> {
         self.validate()?;
         match self.kind {
-            ServerPointKind::Boolean { register: RegisterKind::DiscreteCoil, .. } =>
+            ServerPointKind::Boolean { register: RegisterKind::DiscreteCoil } =>
                 memory.write_single_coil(self.data_address, value)?,
-            ServerPointKind::Boolean { register: RegisterKind::DiscreteInput, .. } =>
+            ServerPointKind::Boolean { register: RegisterKind::DiscreteInput } =>
                 memory.write_discrete_input(self.data_address, value)?,
             _ => return Err(ServerPointError::InvalidRegisterKind),
         }
