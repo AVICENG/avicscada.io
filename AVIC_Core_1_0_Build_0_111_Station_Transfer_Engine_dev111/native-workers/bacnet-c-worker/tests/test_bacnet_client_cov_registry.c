@@ -150,6 +150,38 @@ static void test_object_subscription_accepts_present_value_and_status_flags_only
         &source, &notification) == 0);
 }
 
+static void test_registry_rejects_malformed_endpoints_without_consuming_capacity(void)
+{
+    const BACNET_ADDRESS valid = test_address(0x06u);
+    BACNET_ADDRESS malformed = valid;
+    BACNET_PROPERTY_VALUE value;
+    memset(&value, 0, sizeof(value));
+    value.propertyIdentifier = PROP_PRESENT_VALUE;
+    value.propertyArrayIndex = BACNET_ARRAY_ALL;
+    BACNET_COV_DATA notification = test_notification(&value, 909u);
+
+    malformed.mac_len = (uint8_t)(MAX_MAC_LEN + 1u);
+    assert(avic_bacnet_cov_client_apply(
+        &malformed, 1001u, 909u, OBJECT_ANALOG_INPUT, 4u,
+        0, 0u, BACNET_ARRAY_ALL, 0) == 0);
+    assert(avic_bacnet_cov_client_notification_matches(
+        &malformed, &notification) == 0);
+
+    malformed = valid;
+    malformed.len = (uint8_t)(MAX_MAC_LEN + 1u);
+    assert(avic_bacnet_cov_client_apply(
+        &malformed, 1001u, 909u, OBJECT_ANALOG_INPUT, 4u,
+        0, 0u, BACNET_ARRAY_ALL, 0) == 0);
+    assert(avic_bacnet_cov_client_notification_matches(
+        &malformed, &notification) == 0);
+
+    assert(avic_bacnet_cov_client_apply(
+        &valid, 1001u, 909u, OBJECT_ANALOG_INPUT, 4u,
+        0, 0u, BACNET_ARRAY_ALL, 0) == 1);
+    assert(avic_bacnet_cov_client_notification_matches(
+        &valid, &notification) == 1);
+}
+
 static void test_registry_capacity_and_worker_reset(void)
 {
     const BACNET_ADDRESS source = test_address(0x05u);
@@ -193,6 +225,8 @@ int main(void)
     avic_bacnet_cov_client_reset();
     (void)fprintf(stderr, "cov registry: capacity/reset\n");
     (void)fflush(stderr);
+    test_registry_rejects_malformed_endpoints_without_consuming_capacity();
+    avic_bacnet_cov_client_reset();
     test_registry_capacity_and_worker_reset();
     return 0;
 }
