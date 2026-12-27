@@ -212,7 +212,22 @@ pub struct ScheduleDate {
 }
 
 impl ScheduleDate {
+    /// BACnet Date all-255 sentinel used by Niagara for an open Effective_Period
+    /// boundary. It is not a calendar date and is only valid in a date range.
+    const UNSPECIFIED: Self = Self {
+        year: 2155,
+        month: u8::MAX,
+        day: u8::MAX,
+    };
+
+    fn is_unspecified(self) -> bool {
+        self == Self::UNSPECIFIED
+    }
+
     pub fn validate(self) -> Result<(), ScheduleError> {
+        if self.is_unspecified() {
+            return Ok(());
+        }
         if !(1900..=2154).contains(&self.year) || !(1..=12).contains(&self.month) {
             return Err(ScheduleError::InvalidDate);
         }
@@ -505,7 +520,7 @@ impl BacnetScheduleWireProgram {
         if !(1..=7).contains(&weekday) || hundredths_since_midnight >= 8_640_000 {
             return Err(ScheduleError::InvalidEvaluationTime);
         }
-        if date < self.effective_period.start || date > self.effective_period.end {
+        if !self.effective_period.includes(date) {
             return Ok(self.schedule_default.clone());
         }
 
@@ -644,10 +659,20 @@ impl ScheduleDateRange {
     fn validate(&self) -> Result<(), ScheduleError> {
         self.start.validate()?;
         self.end.validate()?;
-        if self.start > self.end {
+        // Niagara accepts a fully unspecified start, end, or both. Any
+        // partially-special date remains invalid (ScheduleSupport0 parity).
+        if !self.start.is_unspecified()
+            && !self.end.is_unspecified()
+            && self.start > self.end
+        {
             return Err(ScheduleError::InvalidDateRange);
         }
         Ok(())
+    }
+
+    fn includes(&self, date: ScheduleDate) -> bool {
+        (self.start.is_unspecified() || date >= self.start)
+            && (self.end.is_unspecified() || date <= self.end)
     }
 }
 
@@ -792,7 +817,7 @@ impl BacnetScheduleProgram {
         if !(1..=7).contains(&weekday) || minute_of_day > 1439 {
             return Err(ScheduleError::InvalidEvaluationTime);
         }
-        if date < self.effective_period.start || date > self.effective_period.end {
+        if !self.effective_period.includes(date) {
             return Ok(self.schedule_default.clone());
         }
         let calendar_date = BacnetCalendarDate {
@@ -1368,6 +1393,46 @@ mod tests {
             p.evaluate_at(date, 1, 60, &BacnetCalendarTable::default()),
             Ok(ScheduleValue::Boolean(true))
         );
+    }
+
+    #[test]
+    fn niagara_effective_period_accepts_open_ended_all_unspecified_dates() {
+        let start = ScheduleDate::UNSPECIFIED;
+        let concrete = ScheduleDate {
+            year: 2026,
+            month: 1,
+            day: 1,
+        };
+        let later = ScheduleDate {
+            year: 2154,
+            month: 12,
+            day: 31,
+        };
+        let open_start = ScheduleDateRange {
+            start,
+            end: concrete,
+        };
+        let open_end = ScheduleDateRange {
+            start: concrete,
+            end: start,
+        };
+        let unbounded = ScheduleDateRange {
+            start,
+            end: start,
+        };
+        assert!(open_start.validate().is_ok());
+        assert!(open_end.validate().is_ok());
+        assert!(unbounded.validate().is_ok());
+        assert!(open_start.includes(concrete));
+        assert!(open_end.includes(later));
+        assert!(unbounded.includes(later));
+
+        let partial_special = ScheduleDate {
+            year: 2155,
+            month: 1,
+            day: 1,
+        };
+        assert_eq!(partial_special.validate(), Err(ScheduleError::InvalidDate));
     }
 
     #[test]
