@@ -55,6 +55,10 @@ typedef struct avic_bacnet_network_route {
     uint16_t egress_network;
     BACNET_ADDRESS next_hop;
     unsigned enabled;
+    /* Configured routes and learned router advertisements have distinct
+     * Router-Busy handling; learned routes hold application NPDUs until
+     * Router-Available while explicitly configured next hops remain usable. */
+    unsigned learned;
     uint64_t last_update_ms;
     uint64_t busy_until_ms;
     avic_bacnet_router_status router_status;
