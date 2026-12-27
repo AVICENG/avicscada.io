@@ -2160,9 +2160,10 @@ async fn import_bacnet_points(
                     "object_instance": object_instance,
                     "timeout_ms": 10000
                 }),
-            ).ok()
-                .and_then(|record| record.get("result").cloned())
-                .and_then(|result| result.get("facets").cloned());
+            )
+            .ok()
+            .and_then(|record| record.get("result").cloned())
+            .and_then(|result| result.get("facets").cloned());
             device_facets_by_object.insert((*object_type, *object_instance), facets);
         }
 
@@ -2248,7 +2249,9 @@ async fn import_bacnet_points(
             let property = discovered_properties
                 .iter()
                 .find(|property| {
-                    property.get("property_id").and_then(serde_json::Value::as_u64)
+                    property
+                        .get("property_id")
+                        .and_then(serde_json::Value::as_u64)
                         == Some(candidate.property_id as u64)
                 })
                 .ok_or(ApiError::Conflict)?;
@@ -2277,23 +2280,31 @@ async fn import_bacnet_points(
                 .and_then(Option::as_ref)
                 .and_then(serde_json::Value::as_array)
                 .map(|facets| {
-                    let selected: Vec<_> = facets.iter().filter(|facet| {
-                        let property_id = facet.get("property_id")
-                            .and_then(serde_json::Value::as_u64);
-                        match facet_control {
-                            "no" => false,
-                            "units" => property_id == Some(117),
-                            _ => property_id != Some(87),
-                        }
-                    }).cloned().collect();
+                    let selected: Vec<_> = facets
+                        .iter()
+                        .filter(|facet| {
+                            let property_id =
+                                facet.get("property_id").and_then(serde_json::Value::as_u64);
+                            match facet_control {
+                                "no" => false,
+                                "units" => property_id == Some(117),
+                                _ => property_id != Some(87),
+                            }
+                        })
+                        .cloned()
+                        .collect();
                     serde_json::Value::Array(selected)
                 });
             let description = discovered_properties
                 .iter()
-                .find(|item| item.get("property_id").and_then(serde_json::Value::as_u64)
-                    == Some(28))
-                .and_then(|item| item.get("typed_value").and_then(|value| value.get("value"))
-                    .or_else(|| item.get("value")))
+                .find(|item| {
+                    item.get("property_id").and_then(serde_json::Value::as_u64) == Some(28)
+                })
+                .and_then(|item| {
+                    item.get("typed_value")
+                        .and_then(|value| value.get("value"))
+                        .or_else(|| item.get("value"))
+                })
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
             let control_point_facets = if candidate.niagara_type.starts_with("BBoolean") {
