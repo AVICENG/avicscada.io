@@ -137,6 +137,86 @@ pub fn decode_boolean(data: &[u8], bit_number: u8) -> Result<bool, PointDataErro
     Ok((value & (1u8 << bit_number)) != 0)
 }
 
+
+/// Serializes a Niagara BStatusNumeric value using BModbusClientNumericProxyExt
+/// setIntegerByteArray/setLongByteArray/setFloatByteArray bytecode.
+///
+/// Integer conversion is Java's round-half-away-from-zero followed by saturation.
+/// SignedInteger/Long are signed; Integer/UnsignedLong are unsigned.
+pub fn encode_numeric(
+    value: f64,
+    data_type: NiagaraDataType,
+    float_3210_order: bool,
+    long_3210_order: bool,
+) -> Result<Vec<u8>, PointDataError> {
+    fn rounded_saturated(value: f64, min: f64, max: f64) -> f64 {
+        // Java's dcmpl treats NaN as less than zero; the original branch then
+        // subtracts 0.5 and the lower-bound comparison clamps it to min.
+        if value.is_nan() {
+            return min;
+        }
+        let rounded = if value < 0.0 { value - 0.5 } else { value + 0.5 };
+        if rounded > max { max } else if rounded < min { min } else { rounded }
+    }
+
+    fn ordered_dword(value: u32, reverse_3210: bool) -> Vec<u8> {
+        let b = value.to_be_bytes();
+        if reverse_3210 {
+            vec![b[0], b[1], b[2], b[3]]
+        } else {
+            vec![b[2], b[3], b[0], b[1]]
+        }
+    }
+
+    match data_type {
+        NiagaraDataType::Integer | NiagaraDataType::SignedInteger => {
+            let (min, max) = if data_type == NiagaraDataType::SignedInteger {
+                (-32768.0, 32767.0)
+            } else {
+                (0.0, 65535.0)
+            };
+            let integer = rounded_saturated(value, min, max) as i32;
+            Ok((integer as u16).to_be_bytes().to_vec())
+        }
+        NiagaraDataType::Long | NiagaraDataType::UnsignedLong => {
+            let (min, max) = if data_type == NiagaraDataType::Long {
+                (-2_147_483_648.0, 2_147_483_647.0)
+            } else {
+                (0.0, 4_294_967_295.0)
+            };
+            let integer = rounded_saturated(value, min, max) as i64 as u32;
+            Ok(ordered_dword(integer, long_3210_order))
+        }
+        NiagaraDataType::Float => {
+            let float = value as f32;
+            // java.lang.Float.floatToIntBits canonicalizes every NaN payload.
+            let bits = if float.is_nan() { 0x7fc0_0000 } else { float.to_bits() };
+            Ok(ordered_dword(bits, float_3210_order))
+        }
+    }
+}
+
+/// Niagara RegisterBit writable behavior: read the containing register, change
+/// exactly one LSB-indexed bit, then write the full 16-bit register back.
+/// The caller performs the read before this pure transformation.
+pub fn update_register_bit(
+    current_register: u16,
+    bit_number: u8,
+    value: bool,
+) -> Result<u16, PointDataError> {
+    if bit_number > 15 {
+        return Err(PointDataError::InvalidBitNumber(bit_number));
+    }
+    let mask = 1u16 << bit_number;
+    Ok(if value { current_register | mask } else { current_register & !mask })
+}
+
+/// Niagara RegisterBit write selects FC06 by default, or FC16 when the device's
+/// preset-multiple option is enabled. It always writes exactly one register.
+pub const fn register_bit_write_function(preset_multiple: bool) -> u8 {
+    if preset_multiple { 16 } else { 6 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,3 +270,32 @@ mod tests {
             Err(PointDataError::InsufficientData { required: 4, actual: 1 }));
     }
 }
+    #[test]
+    fn numeric_write_rounding_clamping_and_signedness_match_niagara_bytecode() {
+        assert_eq!(encode_numeric(1.5, NiagaraDataType::Integer, false, false).unwrap(), [0, 2]);
+        assert_eq!(encode_numeric(-1.5, NiagaraDataType::SignedInteger, false, false).unwrap(), [0xff, 0xfe]);
+        assert_eq!(encode_numeric(70000.0, NiagaraDataType::Integer, false, false).unwrap(), [0xff, 0xff]);
+        assert_eq!(encode_numeric(-70000.0, NiagaraDataType::SignedInteger, false, false).unwrap(), [0x80, 0]);
+        assert_eq!(encode_numeric(f64::NAN, NiagaraDataType::Integer, false, false).unwrap(), [0, 0]);
+    }
+
+    #[test]
+    fn long_and_float_write_byte_orders_match_niagara_bytecode() {
+        assert_eq!(encode_numeric(0x12345678 as f64, NiagaraDataType::Long, false, false).unwrap(),
+            [0x56, 0x78, 0x12, 0x34]);
+        assert_eq!(encode_numeric(0x12345678 as f64, NiagaraDataType::Long, false, true).unwrap(),
+            [0x12, 0x34, 0x56, 0x78]);
+        assert_eq!(encode_numeric(1.0, NiagaraDataType::Float, false, false).unwrap(),
+            [0, 0, 0x3f, 0x80]);
+        assert_eq!(encode_numeric(1.0, NiagaraDataType::Float, true, false).unwrap(),
+            [0x3f, 0x80, 0, 0]);
+    }
+
+    #[test]
+    fn writable_register_bit_is_read_modify_write_not_single_bit_coil() {
+        assert_eq!(update_register_bit(0x8001, 1, true).unwrap(), 0x8003);
+        assert_eq!(update_register_bit(0x8003, 1, false).unwrap(), 0x8001);
+        assert_eq!(register_bit_write_function(false), 6);
+        assert_eq!(register_bit_write_function(true), 16);
+    }
+
