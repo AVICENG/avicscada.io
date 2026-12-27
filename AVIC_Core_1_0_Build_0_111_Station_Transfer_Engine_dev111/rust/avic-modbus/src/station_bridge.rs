@@ -56,6 +56,13 @@ impl From<ServerMemoryError> for BridgeError {
 /// accepted/rejected command before dispatching it to the owning driver.
 pub trait StationCommandAdmission {
     fn admit_and_execute(&mut self, station_point_id: u64, value: &[u8]) -> Result<(), String>;
+
+    /// File-record writes are a separate Station-owned command class. The
+    /// default is fail-closed until the Station file-object manager supplies
+    /// an audited implementation.
+    fn admit_file_record_write(&mut self, _file: u16, _record: u16, _data: &[u8]) -> Result<(), String> {
+        Err("Station file-record write admission is not configured".to_owned())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
