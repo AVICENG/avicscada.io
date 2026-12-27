@@ -2424,9 +2424,25 @@ impl BacnetServerRuntimeDispatcher {
             return;
         }
         if !self.point_publication_cursor_initialized {
-            // The Server projection is loaded from its durable engineering
-            // model. Start after the recovered Point WAL tail; do not replay
-            // historical values as thousands of fresh COV notifications.
+            // Reconcile one current, fresh value per exported Point before
+            // consuming live events. This repairs a dispatcher restart without
+            // replaying the entire historical WAL as a burst of COV changes.
+            let exported_objects: Vec<_> = self
+                .device
+                .export_table
+                .objects
+                .values()
+                .map(|exported| exported.id)
+                .collect();
+            for object in exported_objects {
+                if let Err(error) =
+                    self.publish_initial_cov_for_export(runtime, object, now_monotonic_ms)
+                {
+                    eprintln!("BACnet Server Point projection reconciliation failed: {error}");
+                    runtime.fault_owner();
+                    return;
+                }
+            }
             self.last_point_publication_event_id = runtime.point_publication_sequence();
             self.point_publication_cursor_initialized = true;
             return;
