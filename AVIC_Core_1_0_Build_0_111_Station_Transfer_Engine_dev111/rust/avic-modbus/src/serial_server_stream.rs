@@ -43,7 +43,9 @@ impl SerialServerStream {
     pub fn dropped_partial_frames(&self) -> u64 { self.dropped_partial_frames }
     pub fn queued_frames(&self) -> usize { self.ready.len() }
     pub fn can_transmit(&self, tick_ms: u64) -> bool {
-        if self.config.rx_priority && (self.last_byte_ms.is_some() || !self.ready.is_empty()) { return false; }
+        // Never transmit while a frame is still arriving or queued. rxPriority
+        // controls the receiver thread scheduling level, not this gate.
+        if self.last_byte_ms.is_some() || !self.ready.is_empty() { return false; }
         self.last_receive_ms.map_or(true, |last| tick_ms.saturating_sub(last) >= self.config.inter_message_delay_ms)
     }
     pub fn pop_ready(&mut self) -> Option<Vec<u8>> { self.ready.pop_front() }
