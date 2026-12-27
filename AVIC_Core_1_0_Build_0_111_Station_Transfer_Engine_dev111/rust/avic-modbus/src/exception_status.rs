@@ -29,6 +29,7 @@ pub struct ExceptionStatusRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExceptionStatusError {
     InvalidBytesReturned(u8),
+    Disabled,
     Wire(WireError),
 }
 
@@ -61,7 +62,7 @@ impl Default for ExceptionStatusRuntime {
 
 impl ExceptionStatusRuntime {
     pub fn request(&self, unit_id: u8) -> Result<ExceptionStatusRequest, ExceptionStatusError> {
-        if !self.enabled { return Err(ExceptionStatusError::InvalidBytesReturned(0)); }
+        if !self.enabled { return Err(ExceptionStatusError::Disabled); }
         ExceptionStatusRequest::new(unit_id, self.bytes_returned)
     }
 
