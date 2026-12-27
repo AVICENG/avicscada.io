@@ -1246,6 +1246,42 @@ impl HostControlProvisioningDeps {
         })
     }
 
+    /// Production BACnet composition: use one cloneable Station owner adapter
+    /// for both Host runtime operations and command LEASE/ARB/VALID admission.
+    /// This prevents the Host from accidentally using a provisioning-only
+    /// authority that can start a Worker but cannot authorize physical writes.
+    pub fn with_filesystem_manifest_trust_and_station_admission(
+        trust_store: crate::station_artifact_resolver::TrustStoreConfig,
+        operator_identity_store: Arc<IdentityStore>,
+        audit_chain: Arc<AuditChain>,
+        worker_admission_authority: Box<dyn DriverAdmissionAuthority>,
+        handshake_authority: Arc<dyn SessionHandshakeAuthority>,
+        endpoint_manager: Box<dyn DataPlaneEndpointManager>,
+        station_runtime: crate::station_control_service::HostStationRuntimeControlAdapter,
+        max_point_age_ns: u64,
+    ) -> Result<Self, crate::station_artifact_resolver::ArtifactResolveError> {
+        let station_for_admission: Arc<dyn StationRuntimeControlClient> =
+            Arc::new(station_runtime.clone());
+        let admission_authority = crate::driver_admission::StationBackedDriverAdmissionAuthority::new(
+            worker_admission_authority,
+            station_for_admission,
+            Arc::clone(&audit_chain),
+            max_point_age_ns,
+        )
+        .map_err(|_| {
+            crate::station_artifact_resolver::ArtifactResolveError::InvalidConfiguration
+        })?;
+        Self::with_filesystem_manifest_trust(
+            trust_store,
+            operator_identity_store,
+            audit_chain,
+            Box::new(admission_authority),
+            handshake_authority,
+            endpoint_manager,
+            Box::new(station_runtime),
+        )
+    }
+
     /// Bind the Station BACnet dispatcher to this Host's single owner queue.
     /// The same slot must already be installed in the Station-side dispatcher.
     pub fn with_bacnet_point_write_slot(
