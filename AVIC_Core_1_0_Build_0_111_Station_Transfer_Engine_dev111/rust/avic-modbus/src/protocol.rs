@@ -58,6 +58,11 @@ pub enum WireError {
     InvalidCrc,
     FrameTooShort,
     UnsupportedResponseFunction(u8),
+    WriteDataTooShort {
+        function_code: u8,
+        required: usize,
+        actual: usize,
+    },
 }
 
 impl fmt::Display for WireError {
@@ -71,6 +76,14 @@ impl fmt::Display for WireError {
             Self::UnsupportedResponseFunction(code) => {
                 write!(f, "unsupported Modbus response function {code}")
             }
+            Self::WriteDataTooShort {
+                function_code,
+                required,
+                actual,
+            } => write!(
+                f,
+                "function {function_code} requires {required} data bytes, got {actual}"
+            ),
         }
     }
 }
@@ -160,6 +173,106 @@ impl ReadRequest {
             TransportMode::Ascii => self.encode_ascii(),
             TransportMode::Rtu => self.encode_rtu(),
             TransportMode::Tcp => self.encode_tcp(transaction_id).to_vec(),
+        }
+    }
+}
+
+/// Niagara ModbusWriteRequest's function-specific write payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteRequest {
+    pub unit_id: u8,
+    pub function_code: u8,
+    pub start_address: u16,
+    pub quantity: u16,
+    pub data: Vec<u8>,
+}
+
+impl WriteRequest {
+    pub fn new(
+        unit_id: u8,
+        function_code: u8,
+        start_address: u16,
+        quantity: u16,
+        data: impl Into<Vec<u8>>,
+    ) -> Self {
+        Self {
+            unit_id,
+            function_code,
+            start_address,
+            quantity,
+            data: data.into(),
+        }
+    }
+
+    /// Builds the unit/function/address/data bytes used by RTU and ASCII.
+    pub fn encode_payload(&self) -> Result<Vec<u8>, WireError> {
+        let mut payload = Vec::with_capacity(7 + self.data.len());
+        payload.push(self.unit_id);
+        payload.push(self.function_code);
+        payload.extend_from_slice(&self.start_address.to_be_bytes());
+        match self.function_code {
+            constants::FORCE_SINGLE_COIL | constants::PRESET_SINGLE_REGISTER => {
+                if self.data.len() < 2 {
+                    return Err(WireError::WriteDataTooShort {
+                        function_code: self.function_code,
+                        required: 2,
+                        actual: self.data.len(),
+                    });
+                }
+                payload.extend_from_slice(&self.data[..2]);
+            }
+            constants::FORCE_MULTIPLE_COILS | constants::PRESET_MULTIPLE_REGISTER => {
+                payload.extend_from_slice(&self.quantity.to_be_bytes());
+                payload.push(self.data.len() as u8);
+                payload.extend_from_slice(&self.data);
+            }
+            _ => {}
+        }
+        Ok(payload)
+    }
+
+    pub fn encode_rtu(&self) -> Result<Vec<u8>, WireError> {
+        let mut frame = self.encode_payload()?;
+        let crc = niagara_crc_value(&frame);
+        frame.push((crc >> 8) as u8);
+        frame.push(crc as u8);
+        Ok(frame)
+    }
+
+    pub fn encode_ascii(&self) -> Result<Vec<u8>, WireError> {
+        let mut payload = self.encode_payload()?;
+        payload.push(calc_lrc(&payload));
+        let mut frame = Vec::with_capacity(1 + payload.len() * 2 + 2);
+        frame.push(b':');
+        for byte in payload {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            frame.push(HEX[(byte >> 4) as usize]);
+            frame.push(HEX[(byte & 0x0f) as usize]);
+        }
+        frame.extend_from_slice(b"\\r\\n");
+        Ok(frame)
+    }
+
+    pub fn encode_tcp(&self, transaction_id: u16) -> Result<Vec<u8>, WireError> {
+        let payload = self.encode_payload()?;
+        let length = u16::try_from(payload.len()).unwrap_or(u16::MAX);
+        let mut frame = Vec::with_capacity(6 + payload.len());
+        frame.extend_from_slice(&transaction_id.to_be_bytes());
+        frame.extend_from_slice(&[0, 0]);
+        frame.extend_from_slice(&length.to_be_bytes());
+        frame.extend_from_slice(&payload);
+        Ok(frame)
+    }
+
+    pub fn encode(
+        &self,
+        mode: TransportMode,
+        transaction_id: u16,
+    ) -> Result<Vec<u8>, WireError> {
+        match mode {
+            TransportMode::Ascii => self.encode_ascii(),
+            TransportMode::Rtu => self.encode_rtu(),
+            TransportMode::Tcp => self.encode_tcp(transaction_id),
         }
     }
 }
@@ -358,6 +471,48 @@ mod tests {
         assert_eq!(
             request().encode_tcp(0x1234),
             [0x12, 0x34, 0, 0, 0, 6, 1, 3, 0, 0, 0, 10]
+        );
+    }
+
+    #[test]
+    fn single_register_write_matches_niagara_fc06_payload() {
+        let request = WriteRequest::new(1, constants::PRESET_SINGLE_REGISTER, 0, 1, [0x12, 0x34]);
+        let frame = request.encode_rtu().unwrap();
+        assert_eq!(&frame[..6], &[1, 6, 0, 0, 0x12, 0x34]);
+        assert!(verify_crc(&frame));
+        assert_eq!(
+            request.encode_tcp(0x1234).unwrap(),
+            [0x12, 0x34, 0, 0, 0, 6, 1, 6, 0, 0, 0x12, 0x34]
+        );
+    }
+
+    #[test]
+    fn multiple_register_write_matches_niagara_fc16_payload() {
+        let request = WriteRequest::new(
+            1,
+            constants::PRESET_MULTIPLE_REGISTER,
+            0,
+            2,
+            [0, 10, 0, 11],
+        );
+        assert_eq!(
+            request.encode_payload().unwrap(),
+            [1, 16, 0, 0, 0, 2, 4, 0, 10, 0, 11]
+        );
+        let tcp = request.encode_tcp(0x1234).unwrap();
+        assert_eq!(&tcp[..7], &[0x12, 0x34, 0, 0, 0, 11, 1]);
+    }
+
+    #[test]
+    fn single_write_requires_two_data_bytes() {
+        let request = WriteRequest::new(1, constants::PRESET_SINGLE_REGISTER, 0, 1, [0x12]);
+        assert_eq!(
+            request.encode_payload(),
+            Err(WireError::WriteDataTooShort {
+                function_code: constants::PRESET_SINGLE_REGISTER,
+                required: 2,
+                actual: 1,
+            })
         );
     }
 
