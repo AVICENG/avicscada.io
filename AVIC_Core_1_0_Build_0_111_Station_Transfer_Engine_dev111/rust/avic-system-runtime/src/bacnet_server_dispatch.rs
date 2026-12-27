@@ -1981,6 +1981,12 @@ fn schedule_period_from_node(
                 instance: packed & 0x003f_ffff,
             })
         }
+        BacnetCreatorNode::Constructed {
+            tag_number: 0,
+            children,
+        } if children.len() == 1 => Some(ScheduleExceptionDate::CalendarEntry {
+            entry: decode_calendar_entry(&children[0])?,
+        }),
         _ => Some(ScheduleExceptionDate::CalendarEntry {
             entry: decode_calendar_entry(node)?,
         }),
