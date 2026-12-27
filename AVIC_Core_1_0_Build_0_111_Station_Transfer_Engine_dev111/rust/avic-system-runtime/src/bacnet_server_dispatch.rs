@@ -1992,6 +1992,8 @@ pub struct BacnetServerRuntimeDispatcher {
     last_point_publication_event_id: u64,
     /// Recovered history is a baseline, not a burst of new COV changes.
     point_publication_cursor_initialized: bool,
+    /// Monotonic time supplied by the Station owner for the active RPC.
+    current_monotonic_ms: Option<u64>,
     /// Set only around a dispatcher call whose Station command-authority
     /// preflight has succeeded. Direct dispatch remains fail-closed.
     command_authority_preflight_gate: Option<Arc<AtomicBool>>,
@@ -2153,6 +2155,7 @@ impl BacnetServerRuntimeDispatcher {
             pending_point_writes: BTreeMap::new(),
             last_point_publication_event_id: 0,
             point_publication_cursor_initialized: false,
+            current_monotonic_ms: None,
             command_authority_preflight_gate: None,
         }
     }
@@ -2339,6 +2342,76 @@ impl BacnetServerRuntimeDispatcher {
                 peer_authorizer(principal, request, binding, objects)
             }));
         self
+    }
+
+    fn publish_initial_cov_for_export(
+        &mut self,
+        runtime: &mut StationRuntime,
+        object: BacnetObjectId,
+        now_monotonic_ms: u64,
+    ) -> Result<(), &'static str> {
+        let exported = self
+            .device
+            .export_table
+            .get(object)
+            .map_err(|_| "bacnet_cov_export_missing")?
+            .clone();
+        if exported.point.station_id != runtime.station_id()
+            || exported.point.generation != runtime.generation()
+        {
+            return Err("bacnet_cov_export_point_binding_stale");
+        }
+        let Some(point) = runtime.point_snapshot(&exported.point.point_id) else {
+            return Ok(());
+        };
+        if point.generation != runtime.generation()
+            || point.quality != crate::station_runtime::PointQuality::Good
+            || runtime
+                .point_receive_monotonic_ns(&exported.point.point_id)
+                .is_none()
+        {
+            return Ok(());
+        }
+        let value = station_point_export_value(&point, exported.object_type)
+            .ok_or("bacnet_cov_export_point_value_type_mismatch")?;
+        if point.sequence == 0 {
+            return Err("bacnet_cov_export_point_sequence_invalid");
+        }
+        let next_value_revision = if value != exported.present_value {
+            Some(
+                exported
+                    .value_revision
+                    .checked_add(1)
+                    .ok_or("bacnet_cov_export_value_revision_exhausted")?,
+            )
+        } else {
+            None
+        };
+        let source = BacnetCovSourceSnapshot {
+            object,
+            property: BacnetCovPropertyReference::PRESENT_VALUE,
+            value: value.clone(),
+            source_revision: point.sequence,
+            station_generation: point.generation,
+        };
+        runtime
+            .publish_bacnet_cov_source(&source, now_monotonic_ms)
+            .map_err(|_| "bacnet_cov_initial_source_publish_failed")?;
+        if let Some(next_value_revision) = next_value_revision {
+            let current = self
+                .device
+                .export_table
+                .get_mut(object)
+                .map_err(|_| "bacnet_cov_export_disappeared")?;
+            if current.value_revision != exported.value_revision
+                || current.present_value != exported.present_value
+            {
+                return Err("bacnet_cov_export_changed_during_initial_publish");
+            }
+            current.present_value = value;
+            current.value_revision = next_value_revision;
+        }
+        Ok(())
     }
 
     fn publish_station_point_publications(
@@ -4166,7 +4239,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 port: request.source_port,
                 process_id: subscribe.subscriber_process_id,
             };
-            let now = cov_monotonic_now_ms();
+            let now = self
+                .current_monotonic_ms
+                .unwrap_or_else(cov_monotonic_now_ms);
             // Niagara cancellation is idempotent: acknowledge even if the
             // exported object has already disappeared or the subscription is
             // no longer present. Do not make cancellation depend on export lookup.
@@ -4185,8 +4260,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     error_code: 31,
                 });
             }
+            if property != BacnetCovPropertyReference::PRESENT_VALUE {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 32,
+                });
+            }
             let cov_request = BacnetCovSubscribeRequest {
-                subscriber,
+                subscriber: subscriber.clone(),
                 monitored_object,
                 monitored_property: property,
                 confirmed_notifications: subscribe.confirmed_notifications,
@@ -4194,12 +4275,26 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 cov_increment: subscribe.cov_increment,
             };
             return match runtime.subscribe_bacnet_cov(cov_request, now) {
-                Ok((key, revision)) => response(BacnetServerRpcOutcome::Ack {
-                    encoded_value: serde_json::json!({
-                        "subscription_key": key,
-                        "subscription_revision": revision,
-                    }),
-                }),
+                Ok((key, revision)) => {
+                    if let Err(error) =
+                        self.publish_initial_cov_for_export(runtime, monitored_object, now)
+                    {
+                        if runtime
+                            .cancel_bacnet_cov(subscriber, monitored_object, property, now)
+                            .is_err()
+                        {
+                            runtime.fault_owner();
+                        }
+                        eprintln!("BACnet Server initial COV publication failed: {error}");
+                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                    }
+                    response(BacnetServerRpcOutcome::Ack {
+                        encoded_value: serde_json::json!({
+                            "subscription_key": key,
+                            "subscription_revision": revision,
+                        }),
+                    })
+                }
                 Err(_) => response(BacnetServerRpcOutcome::Error {
                     error_class: 5,
                     error_code: 0,
@@ -5002,7 +5097,10 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         } else {
             None
         };
-        self.dispatch(runtime, request, binding)
+        let previous_now = self.current_monotonic_ms.replace(now_ns / 1_000_000);
+        let response = self.dispatch(runtime, request, binding);
+        self.current_monotonic_ms = previous_now;
+        response
     }
 }
 
