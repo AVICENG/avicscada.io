@@ -22,6 +22,20 @@ impl ServerUnitDevice {
         enabled: bool,
         persisted: Option<&crate::server::ServerPersistedImage>,
     ) -> Result<Self, crate::server::ServerMemoryError> {
+        Self::from_config_with_network(
+            config, bridge, enabled, persisted,
+            &crate::profiles::ModbusDataOrderConfig::default(),
+        )
+    }
+
+    pub fn from_config_with_network(
+        config: crate::profiles::ServerDeviceConfig,
+        mut bridge: StationModbusBridge,
+        enabled: bool,
+        persisted: Option<&crate::server::ServerPersistedImage>,
+        network_order: &crate::profiles::ModbusDataOrderConfig,
+    ) -> Result<Self, crate::server::ServerMemoryError> {
+        bridge.apply_server_network_data_order(network_order);
         let memory = match persisted {
             Some(image) => crate::server::ServerDeviceMemory::from_ranges_with_persisted(
                 config.holding_registers, config.input_registers,
