@@ -1,6 +1,94 @@
 //! Niagara client poll configuration contracts.
 
-use crate::{AddressFormat, DataType, FlexAddress, RegisterKind};
+use crate::{AddressFormat, DataByteOrder, DataType, FlexAddress, RegisterKind};
+
+/// Niagara BModbusConfig common settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModbusConfig {
+    pub override_network: bool,
+    pub float_byte_order: DataByteOrder,
+    pub long_byte_order: DataByteOrder,
+}
+
+impl Default for ModbusConfig {
+    fn default() -> Self {
+        Self {
+            override_network: false,
+            // The enum's own DEFAULT is order1032, but BModbusConfig properties
+            // explicitly default both numeric types to order3210.
+            float_byte_order: DataByteOrder::Order3210,
+            long_byte_order: DataByteOrder::Order3210,
+        }
+    }
+}
+
+/// Niagara BModbusClientConfig extends BModbusConfig.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ModbusClientConfig {
+    pub common: ModbusConfig,
+    pub use_force_multiple_coil: bool,
+    pub use_preset_multiple_register: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PingRegisterType {
+    #[default]
+    Holding,
+    Input,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PollFrequency {
+    Fast,
+    #[default]
+    Normal,
+    Slow,
+}
+
+/// Defaults recovered from BModbusClientDevice's property initializer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientDeviceConfig {
+    pub modbus: ModbusClientConfig,
+    pub ping_address: FlexAddress,
+    pub ping_address_data_type: DataType,
+    pub ping_address_register_type: PingRegisterType,
+    pub poll_frequency: PollFrequency,
+    pub input_register_base_address: FlexAddress,
+    pub holding_register_base_address: FlexAddress,
+    pub coil_status_base_address: FlexAddress,
+    pub input_status_base_address: FlexAddress,
+    pub poll_config: PollConfigTable,
+}
+
+impl Default for ClientDeviceConfig {
+    fn default() -> Self {
+        Self {
+            modbus: ModbusClientConfig::default(),
+            ping_address: FlexAddress::default(),
+            ping_address_data_type: DataType::Integer,
+            ping_address_register_type: PingRegisterType::Holding,
+            poll_frequency: PollFrequency::Normal,
+            input_register_base_address: FlexAddress::default(),
+            holding_register_base_address: FlexAddress::default(),
+            coil_status_base_address: FlexAddress::default(),
+            input_status_base_address: FlexAddress::default(),
+            poll_config: PollConfigTable::default(),
+        }
+    }
+}
+
+impl ClientDeviceConfig {
+    /// Mirrors getRegisterBaseAddressFromType().
+    pub fn register_base_address(&self, kind: RegisterKind) -> Result<i32, crate::AddressError> {
+        let address = match kind {
+            RegisterKind::HoldingRegister => &self.holding_register_base_address,
+            RegisterKind::InputRegister => &self.input_register_base_address,
+            RegisterKind::DiscreteCoil => &self.coil_status_base_address,
+            RegisterKind::DiscreteInput => &self.input_status_base_address,
+        };
+        address.data_address()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommStatusDescription {
@@ -366,6 +454,37 @@ impl PollConfigTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_device_config_defaults_match_niagara_initializers() {
+        let config = ClientDeviceConfig::default();
+        assert!(!config.modbus.common.override_network);
+        assert_eq!(config.modbus.common.float_byte_order, DataByteOrder::Order3210);
+        assert_eq!(config.modbus.common.long_byte_order, DataByteOrder::Order3210);
+        assert!(!config.modbus.use_force_multiple_coil);
+        assert!(!config.modbus.use_preset_multiple_register);
+        assert_eq!(config.ping_address, FlexAddress::new(AddressFormat::Hex, "0"));
+        assert_eq!(config.ping_address_data_type, DataType::Integer);
+        assert_eq!(config.ping_address_register_type, PingRegisterType::Holding);
+        assert_eq!(config.poll_frequency, PollFrequency::Normal);
+    }
+
+    #[test]
+    fn register_base_address_uses_the_matching_niagara_device_property() {
+        let mut config = ClientDeviceConfig::default();
+        config.holding_register_base_address =
+            FlexAddress::new(AddressFormat::Modbus, "40011");
+        config.input_register_base_address =
+            FlexAddress::new(AddressFormat::Modbus, "30021");
+        assert_eq!(
+            config.register_base_address(RegisterKind::HoldingRegister).unwrap(),
+            10
+        );
+        assert_eq!(
+            config.register_base_address(RegisterKind::InputRegister).unwrap(),
+            20
+        );
+    }
 
     #[test]
     fn niagara_poll_entry_defaults_are_preserved() {
