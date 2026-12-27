@@ -247,6 +247,7 @@ impl SerialRx {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profiles::AsyncSerialNetworkConfig;
 
     #[test]
     fn async_network_defaults_match_niagara_static_initializer() {
