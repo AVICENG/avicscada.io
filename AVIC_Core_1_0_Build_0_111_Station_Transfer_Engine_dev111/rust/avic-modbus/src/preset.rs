@@ -59,7 +59,7 @@ impl PresetAddressState {
             return;
         };
         self.absolute_starting_address = self.starting_address.clone();
-        self.absolute_starting_address.set_address_from_int(start.saturating_add(base));
+        self.absolute_starting_address.set_address_from_int(start.wrapping_add(base));
     }
 
     pub fn can_write(&self) -> bool {
