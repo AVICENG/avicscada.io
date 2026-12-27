@@ -1193,7 +1193,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     row.append(cell);body.append(row);
   }
   for(const point of points) {
-    const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
+    const sample=runtime?.points?.find(item=>item.point_id===point.point_id)||null;
     const pointIdentity=bacnetPointManagerObjectIdentity(point);
     const priorityRecord=pointIdentity
       ?state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(managerNode,pointIdentity))
@@ -2919,7 +2919,7 @@ function refreshBacnetPointManagerRuntimeTable(node,snapshot) {
   const points=learned?.result?.worker?.result?.existing_points||[];
   const pointsById=new Map(points.map(point=>[point.point_id,point]));
   const runtimePoints=Array.isArray(snapshot?.points)?snapshot.points:[];
-  const samples=new Map(runtimePoints.map(item=>[item.point_id,item.value]));
+  const samples=new Map(runtimePoints.map(item=>[item.point_id,item]));
   const table=$("detail-content").querySelector(".bacnet-point-manager-grid table");
   if(!table) return;
   for(const row of table.querySelectorAll("tr[data-runtime-point-id]")) {
@@ -2931,7 +2931,7 @@ function refreshBacnetPointManagerRuntimeTable(node,snapshot) {
           bacnetPointManagerObjectIdentity(point)))?.result?.worker?.result
         :null));
     const cells=bacnetPointManagerRow(projected,samples.get(point.point_id)??null);
-    for(const columnId of ["out","read_status","read_value"]) {
+    for(const columnId of ["out","read_status","read_value","write_value","fault_cause"]) {
       const cell=row.querySelector('[data-column="'+columnId+'"]');
       if(cell) cell.textContent=String(cells[columnId]??"—");
     }
