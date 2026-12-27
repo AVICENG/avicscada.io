@@ -3451,7 +3451,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_subscriptions = self.bacnet_cov_subscriptions.clone();
         let previous_publisher_state = self.bacnet_cov_publisher_state.clone();
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
@@ -3470,19 +3470,23 @@ impl StationRuntime {
                 state.subscription_revision = revision;
             }
             self.bacnet_cov_delivery_queue.remove_subscription(&key);
+            self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
             if let Err(error) = self.persist_bacnet_cov_delivery_state() {
                 self.bacnet_cov_subscriptions = previous_subscriptions;
                 self.bacnet_cov_publisher_state = previous_publisher_state;
                 self.bacnet_cov_delivery_queue = previous_queue;
+                self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
                 return Err(error);
             }
             return Ok((key, revision));
         }
         self.bacnet_cov_subscriptions.insert(proposed)?;
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if let Err(error) = self.persist_bacnet_cov_delivery_state() {
             self.bacnet_cov_subscriptions = previous_subscriptions;
             self.bacnet_cov_publisher_state = previous_publisher_state;
             self.bacnet_cov_delivery_queue = previous_queue;
+            self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
             return Err(error);
         }
         Ok((key, 1))
@@ -3500,7 +3504,6 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let probe = BacnetCovSubscription::new(
             BacnetCovSubscribeRequest {
                 subscriber,
@@ -3521,6 +3524,7 @@ impl StationRuntime {
         else {
             return Ok(false);
         };
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_subscriptions = self.bacnet_cov_subscriptions.clone();
         let previous_publisher_state = self.bacnet_cov_publisher_state.clone();
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
@@ -3528,10 +3532,12 @@ impl StationRuntime {
             .cancel(&key, expected_revision, self.generation)?;
         self.bacnet_cov_publisher_state.states.remove(&key);
         self.bacnet_cov_delivery_queue.remove_subscription(&key);
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if let Err(error) = self.persist_bacnet_cov_delivery_state() {
             self.bacnet_cov_subscriptions = previous_subscriptions;
             self.bacnet_cov_publisher_state = previous_publisher_state;
             self.bacnet_cov_delivery_queue = previous_queue;
+            self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
             return Err(error);
         }
         Ok(true)
@@ -3546,7 +3552,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_subscriptions = self.bacnet_cov_subscriptions.clone();
         let previous_publisher_state = self.bacnet_cov_publisher_state.clone();
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
@@ -3557,11 +3563,13 @@ impl StationRuntime {
             self.bacnet_cov_publisher_state.states.remove(&key);
             self.bacnet_cov_delivery_queue.remove_subscription(&key);
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if count > 0 {
             if let Err(error) = self.persist_bacnet_cov_delivery_state() {
                 self.bacnet_cov_subscriptions = previous_subscriptions;
                 self.bacnet_cov_publisher_state = previous_publisher_state;
                 self.bacnet_cov_delivery_queue = previous_queue;
+                self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
                 return Err(error);
             }
         }
@@ -3578,7 +3586,6 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if source.station_generation != self.generation {
             return Err(StationCovError::GenerationMismatch {
                 expected: self.generation,
@@ -3592,11 +3599,14 @@ impl StationRuntime {
             self.generation,
             now_monotonic_ms,
         )?;
+        let previous_monotonic_ms = self.bacnet_cov_last_monotonic_ms;
         let previous_queue = self.bacnet_cov_delivery_queue.clone();
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let mut queued = 0usize;
         for candidate in candidates {
             if let Err(error) = self.bacnet_cov_delivery_queue.enqueue(candidate) {
                 self.bacnet_cov_delivery_queue = previous_queue;
+                self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
                 return Err(StationCovError::Queue(error));
             }
             queued += 1;
@@ -3606,6 +3616,7 @@ impl StationRuntime {
                 // A failed WAL commit must not leave an in-memory delivery
                 // that can be claimed and sent without durable Station state.
                 self.bacnet_cov_delivery_queue = previous_queue;
+                self.bacnet_cov_last_monotonic_ms = previous_monotonic_ms;
                 return Err(error);
             }
         }
