@@ -28,6 +28,24 @@ static int encode_json(const char *json, uint8_t *buffer, size_t capacity)
     return length;
 }
 
+static int test_rust_encoded_property_passthrough(void)
+{
+    uint8_t buffer[MAX_APDU];
+    static const uint8_t expected[] = { 0x0e, 0xb4, 6, 30, 15, 25, 0x11, 0x0f };
+    int length = encode_json(
+        "{\\"kind\\":\\"bacnet_encoded_property\\",\\"value\\":\\"0eb4061e0f19110f\\"}",
+        buffer, sizeof(buffer));
+    CHECK(length == (int)sizeof(expected));
+    CHECK(memcmp(buffer, expected, sizeof(expected)) == 0);
+    CHECK(encode_json(
+        "{\\"kind\\":\\"bacnet_encoded_property\\",\\"value\\":\\"0xz1\\"}",
+        buffer, sizeof(buffer)) < 0);
+    CHECK(encode_json(
+        "{\\"kind\\":\\"bacnet_encoded_property\\",\\"value\\":\\"abc\\"}",
+        buffer, sizeof(buffer)) < 0);
+    return 1;
+}
+
 static int test_date_time_round_trip(void)
 {
     uint8_t buffer[MAX_APDU];
@@ -264,6 +282,7 @@ static int test_reject_invalid_typed_values(void)
 int main(void)
 {
     int failures = 0;
+    failures += !test_rust_encoded_property_passthrough();
     failures += !test_date_time_round_trip();
     failures += !test_calendar_entry_choices();
     failures += !test_schedule_date_range_and_time_value();
