@@ -96,6 +96,14 @@ static int json_schedule_primitive(
         if (integer < 0 || (uint64_t)integer > UINT32_MAX) return 0;
         primitive->tag = BACNET_APPLICATION_TAG_ENUMERATED;
         primitive->type.Enumerated = (uint32_t)integer;
+    } else if ((strcmp(kind, "character_string") == 0 ||
+            strcmp(kind, "string") == 0) && json_is_string(payload)) {
+        const char *text = json_string_value(payload);
+        size_t text_length = json_string_length(payload);
+        if (text_length > 4096u || memchr(text, '\0', text_length) != NULL ||
+            !characterstring_init(&primitive->type.Character_String,
+                CHARACTER_UTF8, text, text_length)) return 0;
+        primitive->tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
     } else {
         return 0;
     }
@@ -740,6 +748,9 @@ static int server_encode_read_value_inner(
                 break;
             case BACNET_APPLICATION_TAG_ENUMERATED:
                 app->type.Enumerated = primitive.type.Enumerated;
+                break;
+            case BACNET_APPLICATION_TAG_CHARACTER_STRING:
+                app->type.Character_String = primitive.type.Character_String;
                 break;
             default:
                 return -1;
