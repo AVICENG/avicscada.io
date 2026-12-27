@@ -888,22 +888,60 @@ impl TransactionalEngineeringStore {
                     let program = descriptor.program.as_ref();
                     let wire_program = descriptor.wire_program.as_ref();
                     if let Some(wire) = wire_program {
-                        if wire.exception_schedule.len() > 512 || wire.list_of_object_property_references.iter().any(|reference| {
-                            if reference.property_id != 85 || reference.array_index.is_some() { return true; }
-                            !candidate.export_table.objects.values().any(|exported| {
-                                if exported.id.object_type != reference.object_type || exported.id.instance != reference.object_instance { return false; }
-                                match descriptor.data_type {
-                                    ScheduleDataType::Boolean => matches!(exported.object_type, ExportObjectType::BinaryOutput | ExportObjectType::BinaryValue),
-                                    ScheduleDataType::Unsigned => matches!(exported.object_type, ExportObjectType::MultiStateOutput | ExportObjectType::MultiStateValue | ExportObjectType::PositiveIntegerValue),
-                                    ScheduleDataType::Enumerated => matches!(exported.object_type, ExportObjectType::MultiStateOutput | ExportObjectType::MultiStateValue),
-                                    ScheduleDataType::Signed => matches!(exported.object_type, ExportObjectType::IntegerValue),
-                                    ScheduleDataType::Real => matches!(exported.object_type, ExportObjectType::AnalogOutput | ExportObjectType::AnalogValue),
-                                    ScheduleDataType::String => matches!(exported.object_type, ExportObjectType::CharacterStringValue),
-                                    ScheduleDataType::Null => false,
-                                }
-                            })
-                        }) {
-                            return Err(EngineeringSnapshotStoreError::InvalidSnapshot("Schedule wire target reference does not resolve to a compatible exported Present_Value".into()));
+                        if wire.exception_schedule.len() > 512
+                            || wire
+                                .list_of_object_property_references
+                                .iter()
+                                .any(|reference| {
+                                    if reference.property_id != 85
+                                        || reference.array_index.is_some()
+                                    {
+                                        return true;
+                                    }
+                                    !candidate.export_table.objects.values().any(|exported| {
+                                        if exported.id.object_type != reference.object_type
+                                            || exported.id.instance != reference.object_instance
+                                        {
+                                            return false;
+                                        }
+                                        match descriptor.data_type {
+                                            ScheduleDataType::Boolean => matches!(
+                                                exported.object_type,
+                                                ExportObjectType::BinaryOutput
+                                                    | ExportObjectType::BinaryValue
+                                            ),
+                                            ScheduleDataType::Unsigned => matches!(
+                                                exported.object_type,
+                                                ExportObjectType::MultiStateOutput
+                                                    | ExportObjectType::MultiStateValue
+                                                    | ExportObjectType::PositiveIntegerValue
+                                            ),
+                                            ScheduleDataType::Enumerated => matches!(
+                                                exported.object_type,
+                                                ExportObjectType::MultiStateOutput
+                                                    | ExportObjectType::MultiStateValue
+                                            ),
+                                            ScheduleDataType::Signed => matches!(
+                                                exported.object_type,
+                                                ExportObjectType::IntegerValue
+                                            ),
+                                            ScheduleDataType::Real => matches!(
+                                                exported.object_type,
+                                                ExportObjectType::AnalogOutput
+                                                    | ExportObjectType::AnalogValue
+                                            ),
+                                            ScheduleDataType::String => matches!(
+                                                exported.object_type,
+                                                ExportObjectType::CharacterStringValue
+                                            ),
+                                            ScheduleDataType::Null => false,
+                                        }
+                                    })
+                                })
+                        {
+                            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "Schedule wire target reference does not resolve to a compatible exported Present_Value".into(),
+                            ));
                         }
                     }
                     if program.is_some_and(|program| {
