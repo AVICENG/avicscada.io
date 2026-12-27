@@ -39,3 +39,5 @@ pub use runtime::{build_register_read_plan, build_status_read_plan, slice_poll_r
 pub use runtime::{numeric_write_operations, boolean_write_operation, classify_write_response, next_numeric_write_operation, proxy_is_writable, WriteCompletion, WriteOperation};
 
 pub use point_data::{encode_string_record_bytes, decode_string_response, trim_string_record_display};
+
+pub use server::{ServerDeviceMemory, ServerFileRecord, ServerMemoryError};
