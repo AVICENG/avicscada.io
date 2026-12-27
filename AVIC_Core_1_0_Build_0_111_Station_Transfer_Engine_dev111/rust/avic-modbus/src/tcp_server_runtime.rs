@@ -1,7 +1,6 @@
 //! Incremental Modbus TCP server framing recovered from Niagara's MBAP
 //! message path. A decoder is owned per accepted socket; it preserves partial
 //! headers/bodies and emits every complete ADU without assuming read boundaries.
-use crate::protocol::WireError;
 use crate::server_dispatch::ServerDispatchResult;
 
 pub const MBAP_HEADER_BYTES: usize = 7;
@@ -87,6 +86,3 @@ pub fn encode_tcp_server_response(transaction_id: u16, unit_id: u8, result: &Ser
     frame.extend_from_slice(&payload);
     Ok(frame)
 }
-
-#[allow(dead_code)]
-fn _wire_contract(_: WireError) {}
