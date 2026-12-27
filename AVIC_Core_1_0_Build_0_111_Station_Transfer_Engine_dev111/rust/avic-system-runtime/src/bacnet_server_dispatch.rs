@@ -2190,7 +2190,6 @@ fn decode_niagara_schedule_creator(
     let present_node = scalar_node(85)?;
     let present_value =
         schedule_value_from_node(&present_node, value_type).ok_or_else(|| invalid(0))?;
-    let _ = present_value;
 
     let weekly_schedule = if property(123).is_some() {
         let nodes = root_nodes(123)?;
@@ -2323,6 +2322,7 @@ fn decode_niagara_schedule_creator(
 
     let wire_program = BacnetScheduleWireProgram {
         value_type,
+        present_value,
         effective_period,
         weekly_schedule,
         exception_schedule,

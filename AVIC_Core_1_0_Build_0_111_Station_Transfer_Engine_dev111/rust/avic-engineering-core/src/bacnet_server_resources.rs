@@ -556,6 +556,7 @@ mod tests {
         descriptor.data_type = BacnetScheduleDataType::Real;
         descriptor.wire_program = Some(BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Real,
+            present_value: ScheduleValue::Real(18.0),
             effective_period: ScheduleDateRange {
                 start: ScheduleDate {
                     year: 2026,

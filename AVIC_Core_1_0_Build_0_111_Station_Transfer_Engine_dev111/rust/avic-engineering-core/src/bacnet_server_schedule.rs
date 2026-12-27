@@ -153,10 +153,11 @@ pub fn infer_niagara_schedule_value_type(
     inferred
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ScheduleValue {
     /// BACnet NULL TimeValue accepted by Niagara's typed Schedule decoders.
+    #[default]
     Null,
     Boolean(bool),
     Unsigned(u32),
@@ -431,6 +432,10 @@ impl BacnetScheduleWireException {
 #[serde(deny_unknown_fields)]
 pub struct BacnetScheduleWireProgram {
     pub value_type: ScheduleValueType,
+    /// Present_Value supplied by Niagara's Schedule Creator. Station runtime
+    /// may subsequently replace it with the evaluated active value.
+    #[serde(default)]
+    pub present_value: ScheduleValue,
     pub effective_period: ScheduleDateRange,
     pub weekly_schedule: BacnetScheduleWireWeeklyProgram,
     pub exception_schedule: Vec<BacnetScheduleWireException>,
@@ -443,10 +448,12 @@ pub struct BacnetScheduleWireProgram {
 impl BacnetScheduleWireProgram {
     pub fn validate(&self) -> Result<(), ScheduleError> {
         self.effective_period.validate()?;
-        if !self.schedule_default.valid() {
+        if !self.present_value.valid() || !self.schedule_default.valid() {
             return Err(ScheduleError::NonFiniteReal);
         }
-        if !self.schedule_default.matches(self.value_type) {
+        if !self.present_value.matches(self.value_type)
+            || !self.schedule_default.matches(self.value_type)
+        {
             return Err(ScheduleError::ValueTypeMismatch);
         }
         self.weekly_schedule.validate(self.value_type)?;
@@ -1060,6 +1067,7 @@ mod tests {
         };
         let wire = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
+            present_value: ScheduleValue::Boolean(false),
             effective_period: ScheduleDateRange {
                 start: ScheduleDate {
                     year: 2026,
@@ -1129,6 +1137,7 @@ mod tests {
     fn wire_schedule_program_validates_exception_and_reference_as_one_descriptor() {
         let program = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
+            present_value: ScheduleValue::Boolean(false),
             effective_period: ScheduleDateRange {
                 start: ScheduleDate {
                     year: 2026,

@@ -1083,6 +1083,7 @@ impl TransactionalEngineeringStore {
                             serde_json::json!({
                                 "value_type": "weekly_schedule",
                                 "value": wire.weekly_schedule,
+                                "present_value": wire.present_value,
                                 "effective_period": wire.effective_period,
                                 "priority_for_writing": wire.priority_for_writing,
                                 "calendar_reference": wire.calendar_reference
