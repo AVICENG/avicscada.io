@@ -33,6 +33,7 @@ pub enum BridgeError {
     DuplicateProxy(u64),
     UnknownProxy(u64),
     UnknownPoint(u64),
+    UnknownServerDevice(u64),
     ProxyNotRunning,
     ProxyReadFailed(String),
     InvalidWriteFunction(u8),
@@ -176,9 +177,7 @@ impl StationModbusBridge {
         let binding = *self.server_points.get(&station_point_id)
             .ok_or(BridgeError::UnknownPoint(station_point_id))?;
         let memory = self.server_memory.get_mut(&device_id)
-            .ok_or(BridgeError::ServerMemory(ServerMemoryError::IllegalDataAddress {
-                function_code: 0, address: 0, quantity: 1,
-            }))?;
+            .ok_or(BridgeError::UnknownServerDevice(device_id))?;
         match binding.kind {
             ServerPointKind::Boolean { .. } => {
                 let bit = value.first().copied().unwrap_or(0) != 0;
