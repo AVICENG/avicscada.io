@@ -24,6 +24,7 @@ pub mod tcp_server_runtime;
 pub mod serial_server_runtime;
 pub mod serial_server_stream;
 pub mod tcp_server_sessions;
+pub mod tcp_client_sessions;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -58,6 +59,7 @@ pub use server_network::{release_removed_tree_addresses, ServerNetworkError, Ser
 
 pub use poll_group::{plan_poll_failure, plan_poll_group, plan_unsubscribed_proxy_reads, DevicePollWork, PollGroupAction, PollGroupError, PollGroupItem};
 
+pub use tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
 
 pub use station_bridge::{BridgeError, ClientProxyBinding, PointQuality, PointValueSource, StationCommandAdmission, StationModbusBridge, StationPointImage};
