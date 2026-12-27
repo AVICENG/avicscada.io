@@ -82,7 +82,10 @@ mod tests {
         assert_eq!(AddressFormat::Hex.tag(), "hex");
         assert_eq!(AddressFormat::Decimal.tag(), "decimal");
         assert_eq!(AddressFormat::Modbus.tag(), "modbus");
-        assert_eq!(AddressFormat::parse_tag("modbus"), Some(AddressFormat::Modbus));
+        assert_eq!(
+            AddressFormat::parse_tag("modbus"),
+            Some(AddressFormat::Modbus)
+        );
         assert_eq!(AddressFormat::parse_tag("HEX"), None);
     }
 
