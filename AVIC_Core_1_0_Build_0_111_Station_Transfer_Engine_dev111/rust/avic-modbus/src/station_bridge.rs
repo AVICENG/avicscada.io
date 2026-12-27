@@ -187,13 +187,21 @@ impl StationModbusBridge {
             ServerPointKind::Numeric { .. } => {
                 binding.station_write_numeric_bytes(memory, value)?;
             }
-            ServerPointKind::RegisterBit { bit_number, .. } => {
-                let current = memory.read_holding_registers(binding.data_address, 1)?;
+            ServerPointKind::RegisterBit { register, bit_number } => {
+                let current = match register {
+                    crate::enums::RegisterKind::HoldingRegister => memory.read_holding_registers(binding.data_address, 1)?,
+                    crate::enums::RegisterKind::InputRegister => memory.read_input_registers(binding.data_address, 1)?,
+                    _ => return Err(BridgeError::InvalidWritePayload),
+                };
                 if current.len() != 2 { return Err(BridgeError::InvalidWritePayload); }
                 let mut word = u16::from_be_bytes([current[0], current[1]]);
                 let mask = 1u16 << bit_number;
                 if value.first().copied().unwrap_or(0) != 0 { word |= mask; } else { word &= !mask; }
-                memory.write_holding_registers(binding.data_address, &word.to_be_bytes())?;
+                match register {
+                    crate::enums::RegisterKind::HoldingRegister => memory.write_holding_registers(binding.data_address, &word.to_be_bytes())?,
+                    crate::enums::RegisterKind::InputRegister => memory.write_input_registers(binding.data_address, &word.to_be_bytes())?,
+                    _ => return Err(BridgeError::InvalidWritePayload),
+                }
             }
         }
         self.revision = self.revision.saturating_add(1);
