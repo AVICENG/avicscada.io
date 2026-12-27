@@ -121,30 +121,42 @@ impl TcpGatewayRuntime {
     pub fn queue_read(
         &mut self, unit_id: u8, function_code: u8, start_address: u16, quantity: u16,
     ) -> Result<(u16, Vec<u8>), TcpGatewayError> {
+        self.queue_read_at(unit_id, function_code, start_address, quantity, 0)
+    }
+
+    pub fn queue_read_at(
+        &mut self, unit_id: u8, function_code: u8, start_address: u16,
+        quantity: u16, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpGatewayError> {
         if !self.device_addresses.contains(&unit_id) {
             return Err(TcpGatewayError::UnknownDeviceAddress(unit_id));
         }
-        let request = self.session.queue_read(ReadRequest::new(unit_id, function_code, start_address, quantity))
-            .map_err(TcpGatewayError::from)?;
         if let Some(health) = self.device_health.get_mut(&unit_id) {
             health.requests = health.requests.saturating_add(1);
         }
-        Ok(request)
+        self.session.queue_read_at(ReadRequest::new(unit_id, function_code, start_address, quantity), now_ms)
+            .map_err(TcpGatewayError::from)
     }
 
     pub fn queue_write(
         &mut self, unit_id: u8, function_code: u8, start_address: u16,
         quantity: u16, data: Vec<u8>,
     ) -> Result<(u16, Vec<u8>), TcpGatewayError> {
+        self.queue_write_at(unit_id, function_code, start_address, quantity, data, 0)
+    }
+
+    pub fn queue_write_at(
+        &mut self, unit_id: u8, function_code: u8, start_address: u16,
+        quantity: u16, data: Vec<u8>, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpGatewayError> {
         if !self.device_addresses.contains(&unit_id) {
             return Err(TcpGatewayError::UnknownDeviceAddress(unit_id));
         }
-        let request = self.session.queue_write(WriteRequest::new(unit_id, function_code, start_address, quantity, data))
-            .map_err(TcpGatewayError::from)?;
         if let Some(health) = self.device_health.get_mut(&unit_id) {
             health.requests = health.requests.saturating_add(1);
         }
-        Ok(request)
+        self.session.queue_write_at(WriteRequest::new(unit_id, function_code, start_address, quantity, data), now_ms)
+            .map_err(TcpGatewayError::from)
     }
 
     /// Returns (transaction ID, Unit ID, decoded response) so the Station can
@@ -159,6 +171,12 @@ impl TcpGatewayRuntime {
             self.record_response(*unit_id, response);
         }
         Ok(responses)
+    }
+
+    pub fn expire_timeouts(&mut self, now_ms: u64, timeout_ms: u64) -> Vec<(u16, u8)> {
+        let expired = self.session.expire_timeouts(now_ms, timeout_ms);
+        for (_, unit_id) in &expired { self.record_timeout(*unit_id); }
+        expired
     }
 
     pub fn record_timeout(&mut self, unit_id: u8) {
