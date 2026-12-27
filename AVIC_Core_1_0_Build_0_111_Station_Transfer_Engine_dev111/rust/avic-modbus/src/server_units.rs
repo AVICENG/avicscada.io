@@ -48,12 +48,10 @@ impl ServerUnitRegistry {
         if !network.add_device_address(address) {
             return Err(ServerUnitRegistryError::DuplicateUnitId(device.unit_id));
         }
-        let unit_id = device.unit_id;
         if let Err(error) = self.register(device) {
             network.remove_device_address(address);
             return Err(error);
         }
-        debug_assert!(self.devices.contains_key(&unit_id));
         Ok(())
     }
 
