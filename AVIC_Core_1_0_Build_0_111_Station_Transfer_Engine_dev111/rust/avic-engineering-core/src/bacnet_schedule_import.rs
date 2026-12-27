@@ -819,7 +819,9 @@ impl BacnetScheduleDetailsAccumulator {
             page_events.push(event);
         }
         let parsed_effective_period = match payload.get("effective_period") {
-            Some(value) if value.is_null() => None,
+            Some(value) if value.is_null() => {
+                return Err(CalendarEntryError::MissingValue);
+            }
             Some(value) => {
                 let decoded;
                 let value = if let Some(raw_hex) =
