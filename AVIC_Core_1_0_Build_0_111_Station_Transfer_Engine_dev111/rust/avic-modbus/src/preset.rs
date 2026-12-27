@@ -11,6 +11,62 @@ pub enum PresetPlanError {
     AddressOverflow,
 }
 
+/// Niagara BModbusClientPresetComponent address/status subscriber state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetAddressState {
+    pub starting_address: crate::address::FlexAddress,
+    pub absolute_starting_address: crate::address::FlexAddress,
+    pub status_fault: bool,
+    pub status_down: bool,
+    pub status_disabled: bool,
+}
+
+impl PresetAddressState {
+    pub fn new(starting_address: crate::address::FlexAddress) -> Self {
+        Self {
+            absolute_starting_address: starting_address.clone(),
+            starting_address,
+            status_fault: false,
+            status_down: false,
+            status_disabled: false,
+        }
+    }
+
+    /// Called for both startingAddress changes and the device baseAddress
+    /// subscriber event. Niagara validates the starting address first, then
+    /// adds the device's normalized base address.
+    pub fn update(
+        &mut self,
+        device_base_address: &crate::address::FlexAddress,
+        device_down: bool,
+        device_disabled: bool,
+        address_valid: bool,
+    ) {
+        self.status_down = device_down;
+        self.status_disabled = device_disabled;
+        self.status_fault = !address_valid;
+        if !address_valid { return; }
+
+        let base = device_base_address.data_address().unwrap_or(0);
+        let start = if self.starting_address.format() == crate::enums::AddressFormat::Modbus {
+            self.starting_address.address().parse::<i32>()
+        } else {
+            self.starting_address.data_address()
+        };
+        let Ok(start) = start else {
+            self.absolute_starting_address = self.starting_address.clone();
+            self.absolute_starting_address.set_address_from_int(base);
+            return;
+        };
+        self.absolute_starting_address = self.starting_address.clone();
+        self.absolute_starting_address.set_address_from_int(start.saturating_add(base));
+    }
+
+    pub fn can_write(&self) -> bool {
+        !self.status_fault && !self.status_down && !self.status_disabled
+    }
+}
+
 pub fn build_coil_preset_requests(
     unit_id: u8,
     start_address: u16,
