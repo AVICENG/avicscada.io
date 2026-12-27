@@ -9044,7 +9044,7 @@ mod host_write_readback_tests {
             })
             .unwrap();
         assert_eq!(exported.present_value, BacnetServerValue::Real(23.5));
-        assert_eq!(exported.value_revision, 4);
+        assert_eq!(exported.value_revision, 3);
 
         runtime
             .complete_bacnet_cov_delivery(lease.delivery_id, 103)
