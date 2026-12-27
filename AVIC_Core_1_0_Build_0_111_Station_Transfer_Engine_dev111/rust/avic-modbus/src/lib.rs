@@ -71,6 +71,6 @@ pub use tcp_server_runtime::{dispatch_tcp_server_chunk, dispatch_tcp_server_chun
 
 pub use serial_server_runtime::{dispatch_serial_server_frame, dispatch_serial_server_frame_for_units, SerialServerError, SerialServerResponse};
 
-pub use serial_server_stream::{dispatch_next_serial_frame, SerialServerStream, SerialServerStreamConfig, SerialStreamError};
+pub use serial_server_stream::{dispatch_next_serial_frame, dispatch_next_serial_frame_for_units, SerialServerStream, SerialServerStreamConfig, SerialStreamError};
 
 pub use tcp_server_sessions::{TcpServerSessionConfig, TcpServerSessionManager, TcpSessionError};
