@@ -291,7 +291,10 @@ impl LinuxStationRuntimeOwner {
     /// the dispatcher then submits physical point writes through that exact
     /// Host owner instead of a disconnected or test-only callback.
     #[allow(clippy::too_many_arguments)]
-    pub fn start_with_bacnet_server_command_authority_journals_and_host_slot<Authorize, VerifyPassword>(
+    pub fn start_with_bacnet_server_command_authority_journals_and_host_slot<
+        Authorize,
+        VerifyPassword,
+    >(
         runtime: StationRuntime,
         clock: StationMonotonicClock,
         config: StationControlUdsConfig,
