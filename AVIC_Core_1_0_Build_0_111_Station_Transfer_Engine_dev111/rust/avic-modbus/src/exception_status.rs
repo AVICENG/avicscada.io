@@ -4,6 +4,23 @@
 use crate::protocol::{calc_lrc, constants, decode_ascii_frame, niagara_crc_value, verify_crc, DecodedResponse, WireError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExceptionStatusValue {
+    pub data: u16,
+    pub bytes_returned: u8,
+}
+
+impl ExceptionStatusValue {
+    pub fn status_bit(self, bit: u8) -> Option<bool> {
+        if bit > 15 { return None; }
+        Some((self.data & (1u16 << bit)) != 0)
+    }
+
+    pub fn status_bits(self) -> [bool; 16] {
+        std::array::from_fn(|bit| (self.data & (1u16 << bit)) != 0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExceptionStatusRequest {
     pub unit_id: u8,
     pub bytes_returned: u8,
