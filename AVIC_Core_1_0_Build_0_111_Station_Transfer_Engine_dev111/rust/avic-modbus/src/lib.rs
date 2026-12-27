@@ -22,7 +22,8 @@ pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
 pub use protocol::{ReadRequest, TransportMode, WireError, WriteRequest};
 pub use profiles::{
     AsyncSerialDeviceConfig, AsyncSerialNetworkConfig, DeviceDataMode, ModbusDataMode,
-    SerialPortConfig, SerialSlaveNetworkConfig, ServerDeviceConfig, TcpClientDeviceConfig,
+    SerialPortConfig, SerialSlaveDeviceConfig, SerialSlaveNetworkConfig, ServerDeviceConfig,
+    TcpClientDeviceConfig,
     TcpClientNetworkConfig, TcpGatewayConfig, TcpSlaveDeviceConfig, TcpSlaveNetworkConfig,
     TcpSocketStatus,
 };
