@@ -1,0 +1,61 @@
+# План точного поведенческого переноса Niagara Modbus в Rust
+
+## Источник и метод
+
+Исходник — пользовательский `niagara.zip`, Niagara 4.7.110.32. В Modbus JAR находятся скомпилированные `.class`, а не исходные `.java`. Поэтому исходное поведение восстанавливается из трёх уровней доказательств:
+
+1. `META-INF/module.xml`: зарегистрированные Baja types, зависимости и разделение RT/WB.
+2. Сигнатуры и bytecode `.class` (`javap -p -s -c`): свойства, методы, ветвления, границы, коды ошибок и преобразования.
+3. Эквивалентные Rust tests: граничные значения и поведенческие сценарии; при наличии Niagara Workbench/станции — дифференциальная проверка.
+
+Это не механическая замена синтаксиса Java на Rust. Baja-компоненты и Workbench API не имеют прямого Rust-аналога; их поведение переносится в AVIC Station model, Rust services, commands, validation и HTML5 managers. Java/JVM/Baja runtime в AVIC не добавляются.
+
+## Границы модулей из архива
+
+- `modbusCore-rt`: общий адресный контракт, enum/data types, Modbus message codecs, client/server point extensions, polling configuration, register ranges, file/FC23 messages.
+- `modbusCore-wb`: Device Manager, Point Manager, Client Point Manager, Server Point Manager и FlexAddress editor.
+- `modbusTcp-rt` + `modbusTcp-wb`: TCP client Network/Device/Gateway и их manager UI.
+- `modbusSlave-rt` + `modbusSlave-wb`: serial slave network/device, unsolicited receive path и manager UI.
+- `modbusAsync-rt` + `modbusAsync-wb`: отдельный asynchronous serial network/device/transport и manager UI; не смешивать с обычным TCP или синхронным RTU.
+- `modbusTcpSlave-rt` + `modbusTcpSlave-wb`: отдельный TCP server/slave runtime и manager UI.
+- `modbusTcpSlaveMigrator-wb`: отдельная миграция старой модели в TCP Slave; не часть runtime data path.
+
+Полный поимённый список всех зарегистрированных типов и class-файлов находится в `NIAGARA_MODBUS_CLASS_CATALOG_RU.md`.
+
+## Порядок переноса
+
+1. **Core domain**: FlexAddress, enum tables, register/data types, validation and serialization.
+2. **Message layer**: Modbus ADU/PDU codecs, exception mapping, transaction correlation, limits, FC01–FC06, FC08, FC15/16, FC22/23, file records, exception status — каждую функцию подтвердить наличием в Niagara class behavior и тестами.
+3. **Client runtime**: Network/Device, Unit ID, poll groups, poll config table, coalescing/limits, communication status, proxy extensions, bit/numeric/string/enum points, presets and write/readback.
+4. **TCP transport**: session lifecycle, MBAP transaction IDs, partial reads, timeout/retry and gateway model.
+5. **Serial transports**: RTU framing/CRC/timing and separate Async transport semantics; one protocol per physical RS-485 bus.
+6. **Server runtime**: register image/range table, point bindings, FC routing, concurrent clients, writes/readback and file operations where Niagara exposes them.
+7. **Engineering managers/UI**: Niagara Device Manager and Point Manager behavior, Learn/discovery, import, columns, actions, validation and station-tree bindings.
+8. **Migration parity**: reproduce migrator's data conversion only if required for AVIC migration; never ship Java migrator.
+9. **E2E acceptance**: HTML tree → Rust Station/Point Runtime → Rust Modbus driver → controller/simulator → readback → quality/timestamp → tree; write path with independent readback.
+
+## Architecture constraints
+
+- Modbus implementation is Rust-only; no Modbus C worker and no Java runtime.
+- BACnet remains on its own branch and retains its separate C protocol worker. No BACnet changes in this branch.
+- Rust Station owns the canonical network/device/point model, scheduler, polling, command admission, persistence, quality and lifecycle.
+- TCP, serial RTU, Async serial, TCP Slave and serial Slave are distinct network/transport profiles, not one generic transport with hidden mode switches.
+- Physical RS-485 bus has exactly one assigned protocol.
+- No branch proliferation: all Modbus work is committed only to `work/modbus-rust-niagara-single-line-2026-12-27`.
+
+## First recovered contract: BFlexAddress
+
+Bytecode for `com.tridium.modbusCore.datatypes.BFlexAddress` establishes:
+
+- formats are `hex`, `decimal`, `modbus`; default enum is `hex`.
+- `isValid()` parses a signed Java integer; Modbus format returns true for values `0 <= n < 50000`. Hex/Decimal return true for non-negative parseable values.
+- `setAddressFromString()` is stricter than `isValid()`: Modbus input accepts only `1..9999`, `10001..19999`, `30001..39999`, `40001..49999`; rejects zero, range boundaries, all `2xxxx`, and `50000+`. It pads to 5 decimal digits; Hex pads/truncates to 4 digits.
+- `getDataAddress()` leaves Hex/Decimal numeric values unchanged. Modbus maps 0x via `n-1`, 1x via `n-10001`, 3x via `n-30001`, 4x via `n-40001` (the 2x branch is unreachable through the strict setter).
+- `getDataAddressNoModbusAltering()` returns the parsed numeric value unchanged.
+- Important Niagara quirk preserved in tests: `isValid()` accepts `25000`, while `setAddressFromString("25000")` rejects it. Do not silently unify these two contracts.
+
+The first Rust slice in `src/address.rs` and `src/enums.rs` implements these domain rules. It is not yet a complete Modbus driver or acceptance claim.
+
+## Completion ledger
+
+A class is not considered translated merely because it appears in the inventory. Each class/type must be assigned to one of: Rust domain type, Station service/manager, transport/codec, HTML5 engineering surface, migration-only behavior, or explicitly non-portable Baja framework adapter. For each assignment record source class, source methods/fields, Rust target, edge cases, and tests. No feature is marked complete without implementation plus tests.
