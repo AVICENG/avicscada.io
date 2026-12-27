@@ -2223,7 +2223,15 @@ mod tests {
                             property_id: 85,
                             array_index: None,
                             write_priority: 16,
-                        }),
+                        enabled: true,
+                    tuning_policy_name: None,
+                    asn_type: None,
+                    facets: None,
+                    device_facets: None,
+                    conversion: None,
+                    description: None,
+                    niagara_type: None,
+                }),
                     },
                     Point {
                         id: "point-virtual".into(),
@@ -2873,7 +2881,15 @@ mod tests {
             property_id: 85,
             array_index: None,
             write_priority: 16,
-        });
+        enabled: true,
+                    tuning_policy_name: None,
+                    asn_type: None,
+                    facets: None,
+                    device_facets: None,
+                    conversion: None,
+                    description: None,
+                    niagara_type: None,
+                });
         assert_eq!(
             validate_station_document(&virtual_document),
             Err(StationModelError::InvalidBacnetProxyExt(
