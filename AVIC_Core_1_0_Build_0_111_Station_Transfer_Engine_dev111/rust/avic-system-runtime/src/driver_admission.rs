@@ -438,6 +438,13 @@ impl crate::host_control::DriverAdmissionAuthority for SignedDriverAdmissionAuth
             &prepared.spec.expected_executable_sha256,
         )
     }
+
+    fn point_command_admission(
+        &self,
+        _request: &crate::host_control::PointCommandAdmissionRequest,
+    ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
+        Err("point_command_authority_requires_station_runtime")
+    }
 }
 
 fn parse_protocol(value: &str) -> Option<DriverProtocol> {
@@ -970,6 +977,13 @@ mod station_backed_admission_tests {
             )
             .map_err(|_| "test_worker_admission_failed")
         }
+
+        fn point_command_admission(
+            &self,
+            _request: &PointCommandAdmissionRequest,
+        ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
+            Err("point_command_authority_requires_station_runtime")
+        }
     }
 
     struct UnconfiguredStation;
@@ -1192,6 +1206,13 @@ mod station_backed_admission_success_tests {
                 test_complete_evidence(),
             )
             .map_err(|_| "test_worker_admission_failed")
+        }
+
+        fn point_command_admission(
+            &self,
+            _request: &crate::host_control::PointCommandAdmissionRequest,
+        ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
+            Err("point_command_authority_requires_station_runtime")
         }
     }
 
