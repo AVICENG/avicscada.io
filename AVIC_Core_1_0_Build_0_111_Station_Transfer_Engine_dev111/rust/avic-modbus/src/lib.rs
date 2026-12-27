@@ -35,7 +35,7 @@ pub mod server_queue;
 pub mod tree;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
-pub use config::{MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
+pub use config::{effective_client_data_order, MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
     build_optimum_poll_config, ClientDeviceConfig, CommStatus, CommStatusDescription,
     ModbusClientConfig, ModbusConfig, OptimumPollPoint, PingRegisterType, PollConfigEntry,
     PollConfigError, PollConfigTable, PollFrequency,
