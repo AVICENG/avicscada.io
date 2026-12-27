@@ -1,0 +1,328 @@
+//! Modbus wire contracts recovered from Niagara Modbus message classes.
+
+use core::fmt;
+
+/// Niagara Modbus message constants.
+pub mod constants {
+    pub const READ_COIL_STATUS: u8 = 1;
+    pub const READ_INPUT_STATUS: u8 = 2;
+    pub const READ_HOLDING_REGISTER: u8 = 3;
+    pub const READ_INPUT_REGISTER: u8 = 4;
+    pub const FORCE_SINGLE_COIL: u8 = 5;
+    pub const PRESET_SINGLE_REGISTER: u8 = 6;
+    pub const FORCE_MULTIPLE_COILS: u8 = 15;
+    pub const PRESET_MULTIPLE_REGISTER: u8 = 16;
+    pub const READ_FILE_RECORD: u8 = 20;
+    pub const WRITE_FILE_RECORD: u8 = 21;
+    pub const WRITE_READ_REGISTER: u8 = 23;
+    pub const ERROR_FUNCTION: u8 = 128;
+
+    pub const MAX_WRITE_DATA_SIZE: usize = 16;
+    pub const MAX_READ_DATA_SIZE: usize = 255;
+    pub const MESSAGE_TIMEOUT_MS: u64 = 15_000;
+    pub const PACKET_LENGTH: usize = 1024;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportMode {
+    Ascii,
+    Rtu,
+    Tcp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WireError {
+    InvalidAsciiFrame,
+    InvalidHexDigit(u8),
+    InvalidLrc,
+    InvalidCrc,
+    FrameTooShort,
+    UnsupportedResponseFunction(u8),
+}
+
+impl fmt::Display for WireError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidAsciiFrame => write!(f, "invalid Modbus ASCII frame"),
+            Self::InvalidHexDigit(byte) => write!(f, "invalid ASCII hex digit 0x{byte:02x}"),
+            Self::InvalidLrc => write!(f, "Modbus ASCII LRC mismatch"),
+            Self::InvalidCrc => write!(f, "Modbus RTU CRC mismatch"),
+            Self::FrameTooShort => write!(f, "Modbus frame is too short"),
+            Self::UnsupportedResponseFunction(code) => {
+                write!(f, "unsupported Modbus response function {code}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for WireError {}
+
+/// Niagara ModbusReadRequest's common six-byte PDU body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadRequest {
+    pub unit_id: u8,
+    pub function_code: u8,
+    pub start_address: u16,
+    pub quantity: u16,
+}
+
+impl ReadRequest {
+    pub const fn new(unit_id: u8, function_code: u8, start_address: u16, quantity: u16) -> Self {
+        Self {
+            unit_id,
+            function_code,
+            start_address,
+            quantity,
+        }
+    }
+
+    fn rtu_ascii_payload(self) -> [u8; 6] {
+        let start = self.start_address.to_be_bytes();
+        let quantity = self.quantity.to_be_bytes();
+        [
+            self.unit_id,
+            self.function_code,
+            start[0],
+            start[1],
+            quantity[0],
+            quantity[1],
+        ]
+    }
+
+    /// Emits the same RTU request layout as Niagara ModbusReadRequest.writeRtu().
+    pub fn encode_rtu(self) -> Vec<u8> {
+        let mut frame = self.rtu_ascii_payload().to_vec();
+        let crc = niagara_crc_value(&frame);
+        frame.push((crc >> 8) as u8);
+        frame.push(crc as u8);
+        frame
+    }
+
+    /// Emits colon + uppercase hexadecimal + LRC + CRLF, as Niagara's
+    /// ModbusOutputStream.toAsciiHexByteArray().
+    pub fn encode_ascii(self) -> Vec<u8> {
+        let mut payload = self.rtu_ascii_payload().to_vec();
+        payload.push(calc_lrc(&payload));
+        let mut frame = Vec::with_capacity(1 + payload.len() * 2 + 2);
+        frame.push(b':');
+        for byte in payload {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            frame.push(HEX[(byte >> 4) as usize]);
+            frame.push(HEX[(byte & 0x0f) as usize]);
+        }
+        frame.extend_from_slice(b"\r\n");
+        frame
+    }
+
+    /// Emits the 12-byte MBAP + PDU request used by Niagara's TCP writer.
+    pub fn encode_tcp(self, transaction_id: u16) -> [u8; 12] {
+        let transaction = transaction_id.to_be_bytes();
+        let start = self.start_address.to_be_bytes();
+        let quantity = self.quantity.to_be_bytes();
+        [
+            transaction[0],
+            transaction[1],
+            0,
+            0,
+            0,
+            6,
+            self.unit_id,
+            self.function_code,
+            start[0],
+            start[1],
+            quantity[0],
+            quantity[1],
+        ]
+    }
+
+    pub fn encode(self, mode: TransportMode, transaction_id: u16) -> Vec<u8> {
+        match mode {
+            TransportMode::Ascii => self.encode_ascii(),
+            TransportMode::Rtu => self.encode_rtu(),
+            TransportMode::Tcp => self.encode_tcp(transaction_id).to_vec(),
+        }
+    }
+}
+
+/// Niagara ModbusOutputStream.writeInt(): least-significant byte first.
+pub fn write_int_le(value: u16) -> [u8; 2] {
+    value.to_le_bytes()
+}
+
+/// Niagara ModbusOutputStream.writeWord(): most-significant byte first.
+pub fn write_word_be(value: u16) -> [u8; 2] {
+    value.to_be_bytes()
+}
+
+/// Niagara ModbusMessage.calcLRC().
+pub fn calc_lrc(bytes: &[u8]) -> u8 {
+    let sum = bytes.iter().fold(0u8, |acc, byte| acc.wrapping_add(*byte));
+    (!sum).wrapping_add(1)
+}
+
+/// Verifies an LRC appended to the payload.
+pub fn verify_lrc(frame: &[u8]) -> bool {
+    frame.len() >= 2 && calc_lrc(&frame[..frame.len() - 1]) == frame[frame.len() - 1]
+}
+
+/// Returns the integer representation used by Niagara calcCRC(): the standard
+/// Modbus CRC16 bytes are swapped in the integer so writeCRC() emits wire order.
+pub fn niagara_crc_value(bytes: &[u8]) -> u16 {
+    let mut crc = 0xffffu16;
+    for byte in bytes {
+        crc ^= u16::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xa001
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc.swap_bytes()
+}
+
+/// Verifies the two trailing RTU CRC bytes in wire order.
+pub fn verify_crc(frame: &[u8]) -> bool {
+    if frame.len() < 3 {
+        return false;
+    }
+    let crc = niagara_crc_value(&frame[..frame.len() - 2]);
+    frame[frame.len() - 2] == (crc >> 8) as u8 && frame[frame.len() - 1] == crc as u8
+}
+
+/// Converts a complete Modbus ASCII frame to its binary payload, checking LRC.
+/// The returned bytes exclude the leading colon, LRC, and CRLF.
+pub fn decode_ascii_frame(frame: &[u8]) -> Result<Vec<u8>, WireError> {
+    if frame.len() < 7 || frame[0] != b':' || !frame.ends_with(b"\r\n") {
+        return Err(WireError::InvalidAsciiFrame);
+    }
+    let encoded = &frame[1..frame.len() - 2];
+    if encoded.is_empty() || encoded.len() % 2 != 0 {
+        return Err(WireError::InvalidAsciiFrame);
+    }
+    let mut decoded = Vec::with_capacity(encoded.len() / 2);
+    for pair in encoded.chunks_exact(2) {
+        let high = hex_digit(pair[0])?;
+        let low = hex_digit(pair[1])?;
+        decoded.push((high << 4) | low);
+    }
+    if !verify_lrc(&decoded) {
+        return Err(WireError::InvalidLrc);
+    }
+    decoded.pop();
+    Ok(decoded)
+}
+
+fn hex_digit(byte: u8) -> Result<u8, WireError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => Err(WireError::InvalidHexDigit(byte)),
+    }
+}
+
+/// Mirrors ModbusMessage.getResponseMsgSize().
+pub fn response_message_size(function_code: u8, quantity: u16) -> Result<usize, WireError> {
+    use constants::*;
+    match function_code {
+        READ_COIL_STATUS | READ_INPUT_STATUS => {
+            Ok(5 + usize::from(quantity).div_ceil(8))
+        }
+        READ_HOLDING_REGISTER | READ_INPUT_REGISTER => {
+            Ok(5 + usize::from(quantity) * 2)
+        }
+        FORCE_SINGLE_COIL
+        | PRESET_SINGLE_REGISTER
+        | FORCE_MULTIPLE_COILS
+        | PRESET_MULTIPLE_REGISTER => Ok(8),
+        7..=14 => Ok(5),
+        _ => Ok(5),
+    }
+}
+
+/// Niagara's bounded transaction ID sequence: starts at 1 and wraps after max.
+#[derive(Debug, Default)]
+pub struct TransactionIdSequence {
+    next: std::sync::atomic::AtomicU32,
+}
+
+impl TransactionIdSequence {
+    pub fn next(&self, max_transaction_id: u16) -> u16 {
+        use std::sync::atomic::Ordering;
+        let max = u32::from(max_transaction_id);
+        loop {
+            let current = self.next.load(Ordering::Relaxed);
+            let base = if current >= max { 0 } else { current };
+            let next = base + 1;
+            if self
+                .next
+                .compare_exchange(current, next, Ordering::SeqCst, Ordering::Relaxed)
+                .is_ok()
+            {
+                return next as u16;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> ReadRequest {
+        ReadRequest::new(1, constants::READ_HOLDING_REGISTER, 0, 10)
+    }
+
+    #[test]
+    fn rtu_frame_matches_niagara_crc_byte_order() {
+        assert_eq!(
+            request().encode_rtu(),
+            [0x01, 0x03, 0x00, 0x00, 0x00, 0x0a, 0xc5, 0xcd]
+        );
+        assert!(verify_crc(&request().encode_rtu()));
+    }
+
+    #[test]
+    fn ascii_frame_matches_niagara_hex_envelope_and_lrc() {
+        let frame = request().encode_ascii();
+        assert_eq!(frame, b":01030000000AF2\r\n");
+        assert_eq!(decode_ascii_frame(&frame).unwrap(), [1, 3, 0, 0, 0, 10]);
+    }
+
+    #[test]
+    fn tcp_frame_matches_niagara_mbap_layout() {
+        assert_eq!(
+            request().encode_tcp(0x1234),
+            [0x12, 0x34, 0, 0, 0, 6, 1, 3, 0, 0, 0, 10]
+        );
+    }
+
+    #[test]
+    fn response_size_matches_niagara_switch() {
+        assert_eq!(response_message_size(1, 8).unwrap(), 6);
+        assert_eq!(response_message_size(1, 9).unwrap(), 7);
+        assert_eq!(response_message_size(3, 10).unwrap(), 25);
+        assert_eq!(response_message_size(6, 1).unwrap(), 8);
+    }
+
+    #[test]
+    fn transaction_ids_start_at_one_and_wrap() {
+        let ids = TransactionIdSequence::default();
+        assert_eq!(ids.next(2), 1);
+        assert_eq!(ids.next(2), 2);
+        assert_eq!(ids.next(2), 1);
+    }
+
+    #[test]
+    fn lrc_and_crc_reject_corrupted_frames() {
+        let mut ascii = request().encode_ascii();
+        ascii[ascii.len() - 4] ^= 1;
+        assert!(decode_ascii_frame(&ascii).is_err());
+
+        let mut rtu = request().encode_rtu();
+        rtu[2] ^= 1;
+        assert!(!verify_crc(&rtu));
+    }
+}
