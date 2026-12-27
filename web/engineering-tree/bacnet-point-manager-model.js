@@ -98,6 +98,11 @@ export function bacnetPointManagerRow(point, sample) {
   // the entire sample object and render "[object Object]" in the table.
   const value = bacnetPointManagerSampleValue(sample);
   const quality = sample?.quality || (sample ? "unknown" : "no-runtime-sample");
+  const statusFlags = Number(sample?.status_flags ?? 0);
+  const faultCause = Number.isSafeInteger(statusFlags) && (statusFlags & 0x02) !== 0
+    ? "BACnet Status_Flags.FAULT"
+    : quality === "bad" ? "Bad quality; specific cause not supplied"
+      : quality === "comm_lost" ? "Communication lost" : "—";
   const writablePresentValue = point?.access === "read_write"
     && Number(propertyIdValue) === 85
     && (arrayIndexValue === null || arrayIndexValue === undefined);
@@ -146,6 +151,6 @@ export function bacnetPointManagerRow(point, sample) {
       ? "None" : displayValue(JSON.stringify(proxy.conversion)),
     read_value: displayValue(value),
     write_value: "Not modeled",
-    fault_cause: point?.fault_cause || "Not modeled",
+    fault_cause: point?.fault_cause || faultCause,
   };
 }
