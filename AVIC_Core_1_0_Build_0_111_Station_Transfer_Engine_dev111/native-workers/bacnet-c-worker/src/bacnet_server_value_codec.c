@@ -350,9 +350,14 @@ static int json_schedule_wire_exception_encode(
             length = encode_opening_tag(buffer + used, 0u);
             if (length <= 0 || (size_t)length > capacity - used) return -1;
             used += (size_t)length;
-            length = bacnet_calendar_entry_encode(buffer + used, &entry);
-            if (length <= 0 || (size_t)length > capacity - used) return -1;
-            used += (size_t)length;
+            {
+                uint8_t encoded_entry[MAX_APDU];
+                length = bacnet_calendar_entry_encode(encoded_entry, &entry);
+                if (length <= 0 || (size_t)length > capacity - used ||
+                    (size_t)length > sizeof(encoded_entry)) return -1;
+                memcpy(buffer + used, encoded_entry, (size_t)length);
+                used += (size_t)length;
+            }
             length = encode_closing_tag(buffer + used, 0u);
             if (length <= 0 || (size_t)length > capacity - used) return -1;
             used += (size_t)length;
@@ -360,10 +365,15 @@ static int json_schedule_wire_exception_encode(
             json_t *instance = json_object_get(date, "instance");
             if (!json_is_integer(instance) || json_integer_value(instance) < 0 ||
                 json_integer_value(instance) > 4194303) return -1;
-            length = encode_context_object_id(buffer + used, 1u,
-                OBJECT_CALENDAR, (uint32_t)json_integer_value(instance));
-            if (length <= 0 || (size_t)length > capacity - used) return -1;
-            used += (size_t)length;
+            {
+                uint8_t encoded_reference[8];
+                length = encode_context_object_id(encoded_reference, 1u,
+                    OBJECT_CALENDAR, (uint32_t)json_integer_value(instance));
+                if (length <= 0 || (size_t)length > capacity - used ||
+                    (size_t)length > sizeof(encoded_reference)) return -1;
+                memcpy(buffer + used, encoded_reference, (size_t)length);
+                used += (size_t)length;
+            }
         } else {
             return -1;
         }
@@ -380,9 +390,15 @@ static int json_schedule_wire_exception_encode(
         length = encode_closing_tag(buffer + used, 1u);
         if (length <= 0 || (size_t)length > capacity - used) return -1;
         used += (size_t)length;
-        length = encode_context_unsigned(buffer + used, 2u, (uint32_t)priority);
-        if (length <= 0 || (size_t)length > capacity - used) return -1;
-        used += (size_t)length;
+        {
+            uint8_t encoded_priority[8];
+            length = encode_context_unsigned(
+                encoded_priority, 2u, (uint32_t)priority);
+            if (length <= 0 || (size_t)length > capacity - used ||
+                (size_t)length > sizeof(encoded_priority)) return -1;
+            memcpy(buffer + used, encoded_priority, (size_t)length);
+            used += (size_t)length;
+        }
     }
     return used <= (size_t)INT_MAX ? (int)used : -1;
 }
