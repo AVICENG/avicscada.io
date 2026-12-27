@@ -197,3 +197,18 @@ BModbusClientDevice initializes:
 - points = new BModbusClientPointDeviceExt
 
 getRegisterBaseAddressFromType selects the matching per-device base address and returns its FlexAddress.getDataAddress(): holding/input/coil/discrete-input are separate. It does not collapse all point addresses into one base offset. These defaults and the per-register base-address selection are represented by ClientDeviceConfig in the Rust crate.
+
+
+## Write Request classes and client polling optimizer
+
+ModbusWriteRequest.formatMessage() bytecode establishes the supported write layouts:
+
+- FC05 and FC06 write exactly two data bytes after unit/function/start address.
+- FC15 and FC16 write quantity (two bytes), one-byte data length, then the full data array.
+- TCP wraps the resulting payload in MBAP: transaction ID big-endian, protocol ID zero, payload length big-endian, then payload.
+- ASCII appends LRC and applies the same colon/uppercase-hex/CRLF envelope; RTU appends Niagara's CRC bytes.
+- The source writes the byte-count as a Java byte (low 8 bits); the Rust port preserves that narrowing behavior. Short FC05/FC06 data is surfaced as an explicit Rust error instead of allowing an array-bounds exception.
+
+The Rust WriteRequest codec now covers FC05, FC06, FC15 and FC16 for ASCII/RTU/TCP. FC20/FC21 file records and FC23 read/write remain separate message types.
+
+The client optimizer is now represented by OptimumPollPoint + build_optimum_poll_config(). It expands Long/Float to two addresses, String to numberRegisters addresses, sorts and groups addresses separately by register kind, and emits only contiguous runs of at least two addresses. The start reference is restored by register family (40001/30001/1/10001 plus the zero-based data address); entries are enabled and readGroupSize=1. The source does not deduplicate overlapping point spans before grouping, so the Rust algorithm retains duplicate-address behavior.
