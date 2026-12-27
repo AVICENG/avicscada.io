@@ -7700,7 +7700,9 @@ mod bacnet_cov_poll_transition_tests {
                 source_binding: "analog-input:1/present-value".into(),
             },
             quality_semantics: QualitySemantics::ReportedBySource,
-            bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(1001, 0, 1, 85, None, 16)),
+            bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(
+                1001, 0, 1, 85, None, 16,
+            )),
         };
         station.points.push(point.clone());
         if duplicate_point {
