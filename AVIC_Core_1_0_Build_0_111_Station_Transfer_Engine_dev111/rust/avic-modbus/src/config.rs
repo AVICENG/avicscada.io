@@ -363,10 +363,16 @@ pub fn build_optimum_poll_config(
             let start = addresses[index];
             let mut run_length = 1usize;
             let mut cursor = index + 1;
-            while cursor < addresses.len()
-                && addresses[cursor].wrapping_sub(addresses[cursor - 1]) == 1
-            {
-                run_length += 1;
+            while cursor < addresses.len() {
+                let delta = addresses[cursor].wrapping_sub(addresses[cursor - 1]);
+                if delta > 1 {
+                    break;
+                }
+                // Niagara advances over duplicate addresses without counting
+                // them as another register in the contiguous run.
+                if delta == 1 {
+                    run_length += 1;
+                }
                 cursor += 1;
             }
 
@@ -586,6 +592,21 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].start_address.address(), "40011");
         assert_eq!(entries[0].consecutive_points_to_poll, 5);
+    }
+
+    #[test]
+    fn optimum_poll_planner_skips_duplicate_addresses_like_niagara() {
+        let points = [
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 0),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 0),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 1),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 2),
+            OptimumPollPoint::single(RegisterKind::HoldingRegister, 2),
+        ];
+        let entries = build_optimum_poll_config(&points).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].start_address.address(), "40001");
+        assert_eq!(entries[0].consecutive_points_to_poll, 3);
     }
 
     #[test]
