@@ -134,6 +134,12 @@ impl TcpClientSessionManager {
 
     pub fn pending_transactions(&self) -> usize { self.pending.len() }
 
+    pub fn connect_failed(&mut self, error: impl Into<String>) {
+        self.runtime.connect_failed(error);
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
     pub fn disconnected(&mut self) {
         self.runtime.disconnected();
         self.decoder.reset();
