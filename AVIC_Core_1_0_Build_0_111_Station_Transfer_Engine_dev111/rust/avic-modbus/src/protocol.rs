@@ -130,7 +130,7 @@ impl ReadRequest {
     pub fn rtu_response_size(self) -> usize {
         match self.function_code {
             constants::READ_COIL_STATUS | constants::READ_INPUT_STATUS =>
-                5 + usize::from(self.quantity).div_ceil(8),
+                5 + (usize::from(self.quantity) + 7) / 8,
             constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER =>
                 5 + usize::from(self.quantity) * 2,
             _ => 5,
