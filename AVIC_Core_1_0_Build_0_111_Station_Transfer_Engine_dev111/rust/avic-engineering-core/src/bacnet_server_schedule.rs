@@ -21,8 +21,9 @@ pub const NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES: [u32; 10] =
 
 /// Exact BScheduleCreator.getSupportedProperty() property sequence.
 /// This is intentionally distinct from the initial-value allowlist.
-pub const NIAGARA_SCHEDULE_CREATOR_SUPPORTED_PROPERTIES: [u32; 15] =
-    [75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174];
+pub const NIAGARA_SCHEDULE_CREATOR_SUPPORTED_PROPERTIES: [u32; 15] = [
+    75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174,
+];
 
 /// BBacnetScheduleDescriptor.REQUIRED_PROPS from bacnet-rt.jar.
 /// These are descriptor completeness requirements, not CreateObject's
@@ -72,7 +73,10 @@ pub fn niagara_schedule_value_type_from_application_tag(tag: u32) -> Option<Sche
 /// Niagara's BacObjCreatorDeletorUtil.scheduleTypeFromRef and is intentionally
 /// not guessed here.
 pub fn infer_niagara_schedule_value_type(
-    properties: &[(u32, Vec<crate::bacnet_application_value::BacnetApplicationValue>)],
+    properties: &[(
+        u32,
+        Vec<crate::bacnet_application_value::BacnetApplicationValue>,
+    )],
 ) -> Option<ScheduleValueType> {
     use crate::bacnet_application_value::BacnetApplicationValue as Value;
 
@@ -92,9 +96,7 @@ pub fn infer_niagara_schedule_value_type(
             Value::Time(_) => Some(11),
             Value::ObjectIdentifier { .. } => Some(12),
             Value::UnsupportedApplication { tag_number, .. } => Some(*tag_number),
-            Value::ContextPrimitive { .. }
-            | Value::OpeningTag(_)
-            | Value::ClosingTag(_) => None,
+            Value::ContextPrimitive { .. } | Value::OpeningTag(_) | Value::ClosingTag(_) => None,
         }
     }
 
@@ -1015,20 +1017,26 @@ mod tests {
 
     #[test]
     fn wire_schedule_evaluator_switches_at_exact_hundredth_second() {
-        let mut days = std::array::from_fn(|_| BacnetScheduleWireDailyProgram {
-            entries: vec![],
-        });
+        let mut days = std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] });
         days[0] = BacnetScheduleWireDailyProgram {
             entries: vec![
                 BacnetScheduleWireTimeValue {
                     time: BacnetScheduleTime {
-                        hour: 6, minute: 0, second: 0, hundredths: 0, unspecified: false,
+                        hour: 6,
+                        minute: 0,
+                        second: 0,
+                        hundredths: 0,
+                        unspecified: false,
                     },
                     value: ScheduleValue::Boolean(true),
                 },
                 BacnetScheduleWireTimeValue {
                     time: BacnetScheduleTime {
-                        hour: 6, minute: 0, second: 0, hundredths: 1, unspecified: false,
+                        hour: 6,
+                        minute: 0,
+                        second: 0,
+                        hundredths: 1,
+                        unspecified: false,
                     },
                     value: ScheduleValue::Boolean(false),
                 },
@@ -1037,19 +1045,34 @@ mod tests {
         let wire = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
             effective_period: ScheduleDateRange {
-                start: ScheduleDate { year: 2026, month: 1, day: 1 },
-                end: ScheduleDate { year: 2026, month: 12, day: 31 },
+                start: ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: ScheduleDate {
+                    year: 2026,
+                    month: 12,
+                    day: 31,
+                },
             },
             weekly_schedule: BacnetScheduleWireWeeklyProgram { days },
             exception_schedule: vec![],
             schedule_default: ScheduleValue::Boolean(false),
             list_of_object_property_references: vec![ScheduleObjectPropertyReference {
-                object_type: 2, object_instance: 10, property_id: 85, array_index: None,
+                object_type: 2,
+                object_instance: 10,
+                property_id: 85,
+                array_index: None,
             }],
             priority_for_writing: 16,
             calendar_reference: None,
         };
-        let date = ScheduleDate { year: 2026, month: 1, day: 5 };
+        let date = ScheduleDate {
+            year: 2026,
+            month: 1,
+            day: 5,
+        };
         let calendars = BacnetCalendarTable::default();
         assert_eq!(
             wire.evaluate_at_hundredths(date, 1, 2_159_999, &calendars),
@@ -1342,14 +1365,10 @@ mod tests {
             NIAGARA_SCHEDULE_DESCRIPTOR_OPTIONAL_PROPERTIES,
             [28, 123, 38]
         );
-        assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES
-            .contains(&123));
-        assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES
-            .contains(&38));
-        assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES
-            .contains(&123));
-        assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES
-            .contains(&38));
+        assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES.contains(&123));
+        assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES.contains(&38));
+        assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES.contains(&123));
+        assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES.contains(&38));
     }
 
     #[test]
