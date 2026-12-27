@@ -61,7 +61,7 @@ impl RegisterRangeTable {
         self.entries.iter().filter(|entry| entry.enabled)
     }
 
-    pub fn contains_address(&self, address: u32) -> bool {
+    pub fn contains_address(&self, address: i32) -> bool {
         self.enabled_entries()
             .any(|entry| entry.contains_address(address))
     }
