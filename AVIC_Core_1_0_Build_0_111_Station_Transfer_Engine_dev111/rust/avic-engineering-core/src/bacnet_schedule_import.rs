@@ -1627,6 +1627,40 @@ mod tests {
     }
 
     #[test]
+    fn schedule_details_accumulator_imports_raw_worker_schedule_wire() {
+        let mut accumulator = BacnetScheduleDetailsAccumulator::new(
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 17,
+                object_instance: 22,
+            },
+            "learn-22".into(),
+            BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(),
+            None,
+        )
+        .unwrap();
+        let page = json!({
+            "device_instance":10,"object_instance":22,
+            "weekly_schedule":{"property_id":123,"status":"success",
+                "typed_value":{"wire_hex":"0e0f0e0f0e0f0e0f0e0f0e0f0e0f"}},
+            "effective_period":{"wire_hex":"a47e0c1905a47e0c1f05"},
+            "exception_count":1,"exception_offset":0,"exception_next_offset":1,
+            "exception_complete":true,
+            "exception_events":[{
+                "array_index":1,"status":"success",
+                "typed_value":{"wire_hex":"0ea47e0c19050f2eb40700000000112f3901"}
+            }]
+        });
+        assert!(accumulator.push_worker_page(&page).unwrap());
+        let record = accumulator.finish().unwrap();
+        assert_eq!(record.weekly_schedule.unwrap().days.len(), 7);
+        assert_eq!(record.effective_period.unwrap().start.day, 25);
+        assert_eq!(record.exception_events.len(), 1);
+        assert_eq!(record.exception_events[0].priority, 1);
+    }
+
+    #[test]
     fn schedule_details_accumulator_rejects_partial_and_malformed_events() {
         let binding = BacnetScheduleImportBinding {
             device_instance: 10,
