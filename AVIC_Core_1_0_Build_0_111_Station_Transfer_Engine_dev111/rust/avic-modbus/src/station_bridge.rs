@@ -246,6 +246,27 @@ impl StationModbusBridge {
         Ok(())
     }
 
+    pub fn publish_server_point_value(
+        &mut self, device_id: u64, station_point_id: u64, value: ServerPointValue,
+    ) -> Result<(), BridgeError> {
+        let binding = *self.server_points.get(&station_point_id)
+            .ok_or(BridgeError::UnknownPoint(station_point_id))?;
+        let memory = self.server_memory.get_mut(&device_id)
+            .ok_or(BridgeError::UnknownServerDevice(device_id))?;
+        let encoded = binding.station_write_value(memory, &value)?;
+        self.revision = self.revision.saturating_add(1);
+        let image = self.point_images.entry(station_point_id).or_insert(StationPointImage {
+            point_id: station_point_id, value: None, quality: PointQuality::Stale,
+            revision: 0, source: PointValueSource::StationServer, error: None,
+        });
+        image.value = Some(encoded);
+        image.quality = PointQuality::Good;
+        image.revision = self.revision;
+        image.source = PointValueSource::StationServer;
+        image.error = None;
+        Ok(())
+    }
+
     pub fn point_image(&self, station_point_id: u64) -> Option<&StationPointImage> {
         self.point_images.get(&station_point_id)
     }
