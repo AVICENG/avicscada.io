@@ -18,6 +18,8 @@ pub fn build_coil_preset_requests(
     config: &TcpClientNetworkConfig,
 ) -> Result<Vec<WriteRequest>, PresetPlanError> {
     if values.is_empty() { return Err(PresetPlanError::Empty); }
+    let last_offset = u16::try_from(values.len() - 1).map_err(|_| PresetPlanError::AddressOverflow)?;
+    start_address.checked_add(last_offset).ok_or(PresetPlanError::AddressOverflow)?;
     let mut requests = Vec::new();
     if !config.use_force_multiple_coil {
         for (offset, value) in values.iter().enumerate() {
