@@ -751,6 +751,30 @@ impl TransactionalEngineeringStore {
                             serde_json::json!({"value_type":"calendar_entry","value":value})
                         })
                         .collect();
+                    let schedule_default = if let Some(wire) = wire_program {
+                        let (value_type, value) = match &wire.schedule_default {
+                            crate::bacnet_server_schedule::ScheduleValue::Boolean(v) => ("boolean", serde_json::json!(v)),
+                            crate::bacnet_server_schedule::ScheduleValue::Unsigned(v) => ("unsigned", serde_json::json!(v)),
+                            crate::bacnet_server_schedule::ScheduleValue::Signed(v) => ("signed", serde_json::json!(v)),
+                            crate::bacnet_server_schedule::ScheduleValue::Real(v) => ("real", serde_json::json!(v)),
+                            crate::bacnet_server_schedule::ScheduleValue::Enumerated(v) => ("enumerated", serde_json::json!(v)),
+                            crate::bacnet_server_schedule::ScheduleValue::String(v) => ("string", serde_json::json!(v)),
+                        };
+                        Some(serde_json::json!({"value_type": value_type, "value": value}))
+                    } else { schedule_default };
+                    let weekly_schedule = if let Some(wire) = wire_program {
+                        Some(serde_json::json!({"value_type":"weekly_schedule","value":wire.weekly_schedule,"effective_period":wire.effective_period,"priority_for_writing":wire.priority_for_writing,"calendar_reference":wire.calendar_reference}))
+                    } else { weekly_schedule };
+                    let exception_events = if let Some(wire) = wire_program {
+                        wire.exception_schedule.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()
+                            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?
+                    } else { exception_events };
+                    let reference_list = if let Some(wire) = wire_program {
+                        let mut refs = wire.list_of_object_property_references.iter().map(|reference| serde_json::json!({"object_type":reference.object_type,"instance":reference.object_instance,"property_id":reference.property_id,"array_index":reference.array_index})).collect::<Vec<_>>();
+                        if let Some(instance) = wire.calendar_reference { refs.push(serde_json::json!({"object_type":6,"instance":instance})); }
+                        for exception in &wire.exception_schedule { for date in &exception.dates { if let crate::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference { instance } = date { refs.push(serde_json::json!({"object_type":6,"instance":instance})); } } }
+                        Some(serde_json::Value::Array(refs))
+                    } else { reference_list };
                     let station = snapshot
                         .stations
                         .iter_mut()
@@ -886,6 +910,25 @@ impl TransactionalEngineeringStore {
                         ));
                     }
                     let program = descriptor.program.as_ref();
+                    let wire_program = descriptor.wire_program.as_ref();
+                    if let Some(wire) = wire_program {
+                        if wire.exception_schedule.len() > 512 || wire.list_of_object_property_references.iter().any(|reference| {
+                            if reference.property_id != 85 || reference.array_index.is_some() { return true; }
+                            !candidate.export_table.objects.values().any(|exported| {
+                                if exported.id.object_type != reference.object_type || exported.id.instance != reference.object_instance { return false; }
+                                match descriptor.data_type {
+                                    ScheduleDataType::Boolean => matches!(exported.object_type, ExportObjectType::BinaryOutput | ExportObjectType::BinaryValue),
+                                    ScheduleDataType::Unsigned | ScheduleDataType::Enumerated => matches!(exported.object_type, ExportObjectType::MultiStateOutput | ExportObjectType::MultiStateValue | ExportObjectType::PositiveIntegerValue),
+                                    ScheduleDataType::Signed => matches!(exported.object_type, ExportObjectType::IntegerValue),
+                                    ScheduleDataType::Real => matches!(exported.object_type, ExportObjectType::AnalogOutput | ExportObjectType::AnalogValue),
+                                    ScheduleDataType::String => matches!(exported.object_type, ExportObjectType::CharacterStringValue),
+                                    ScheduleDataType::Null => false,
+                                }
+                            })
+                        }) {
+                            return Err(EngineeringSnapshotStoreError::InvalidSnapshot("Schedule wire target reference does not resolve to a compatible exported Present_Value".into()));
+                        }
+                    }
                     if program.is_some_and(|program| {
                         program
                             .list_of_object_property_references
@@ -1106,6 +1149,7 @@ impl TransactionalEngineeringStore {
                             .map_or(0, |program| program.exception_schedule.len() as u16),
                         exception_events,
                         reference_list,
+                        wire_program: wire_program.cloned(),
                     });
                 }
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
@@ -4677,6 +4721,7 @@ mod tests {
                 exception_count: 0,
                 exception_events: vec![],
                 reference_list: None,
+                wire_program: None,
             },
         };
         let committed = store
@@ -4760,6 +4805,7 @@ mod tests {
             reference_list: Some(serde_json::json!([
                 {"object_type": 6, "instance": 4}
             ])),
+            wire_program: None,
         };
         let batch = BacnetScheduleCalendarAcceptanceBatch {
             project_id: "p".into(),
@@ -6202,6 +6248,7 @@ mod tests {
                     },
                     folder_id: None,
                     property_revision: 1,
+                    wire_program: None,
                     program: Some(crate::bacnet_server_schedule::BacnetScheduleProgram {
                         value_type: crate::bacnet_server_schedule::ScheduleValueType::Real,
                         effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
@@ -6498,6 +6545,7 @@ mod tests {
                 reference_list: Some(serde_json::json!([
                     {"object_type": 6, "instance": 4}
                 ])),
+                wire_program: None,
             });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
