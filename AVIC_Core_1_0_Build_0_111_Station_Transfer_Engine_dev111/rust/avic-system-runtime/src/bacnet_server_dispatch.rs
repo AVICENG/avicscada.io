@@ -9189,6 +9189,76 @@ mod host_write_readback_tests {
     }
 
     #[test]
+    fn dispatcher_restart_reconciles_one_fresh_point_without_replaying_wal_history() {
+        let mut runtime = StationRuntime::new("station-1", 9).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.11".to_owned(),
+            port: 47_808,
+            process_id: 56,
+        };
+        let point = crate::station_runtime::PointValue {
+            value: serde_json::json!(24.0),
+            quality: crate::station_runtime::PointQuality::Good,
+            source_timestamp_ns: Some(20_000_000),
+            receive_timestamp_ns: 20_000_001,
+            server_timestamp_ns: 20_000_002,
+            source_id: "worker-bacnet".to_owned(),
+            generation: 9,
+            sequence: 7,
+            status_flags: 0,
+            schema_version: crate::station_runtime::POINT_VALUE_SCHEMA_VERSION,
+        };
+        runtime
+            .publish_point("ahu.supply.temp", point)
+            .unwrap();
+        runtime.set_test_point_receive_monotonic_ns("ahu.supply.temp", 200);
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: BacnetObjectId {
+                        object_type: 1,
+                        instance: 17,
+                    },
+                    monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                200,
+            )
+            .unwrap();
+
+        let mut dispatcher = BacnetServerRuntimeDispatcher::new(
+            test_device(),
+            |_request, _binding| Err("unused".to_owned()),
+            |_principal, _request| Ok(()),
+            |_request| Ok(()),
+            |_device, _events| Ok(()),
+        );
+        dispatcher.tick_with_clock(&mut runtime, 201);
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 202, 50)
+            .unwrap()
+            .expect("fresh current Station Point must seed the COV publisher");
+        assert_eq!(lease.candidate.value, BacnetServerValue::Real(24.0));
+        assert_eq!(lease.candidate.source_revision, 7);
+        assert_eq!(
+            dispatcher
+                .device()
+                .export_table
+                .get(BacnetObjectId {
+                    object_type: 1,
+                    instance: 17,
+                })
+                .unwrap()
+                .present_value,
+            BacnetServerValue::Real(24.0)
+        );
+    }
+
+    #[test]
     fn host_readback_rejects_priority_slot_mismatch_without_mutating_candidate() {
         let mut candidate = test_device();
         let before = candidate.clone();
