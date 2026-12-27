@@ -1268,8 +1268,8 @@ impl HostControlProvisioningDeps {
             Arc::clone(&audit_chain),
             max_point_age_ns,
         )
-        .map_err(|_| {
-            crate::station_artifact_resolver::ArtifactResolveError::InvalidConfiguration
+        .map_err(|reason| {
+            crate::station_artifact_resolver::ArtifactResolveError::InvalidTrustConfig(reason)
         })?;
         Self::with_filesystem_manifest_trust(
             trust_store,
