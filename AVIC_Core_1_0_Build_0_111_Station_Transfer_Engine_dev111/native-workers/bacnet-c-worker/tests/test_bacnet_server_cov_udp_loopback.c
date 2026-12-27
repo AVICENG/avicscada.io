@@ -307,6 +307,9 @@ static void test_network_layer_callback_receives_apdu_only(void)
     BACNET_ADDRESS destination = make_destination(47808u);
     avic_bacnet_cov_transport_event_t event;
 
+    /* The callback exercises the resolved BACnet/IP address identity. */
+    destination.net = 3001u;
+
     memset(captured_apdu, 0, sizeof(captured_apdu));
     captured_apdu_length = 0u;
     captured_send_count = 0;
