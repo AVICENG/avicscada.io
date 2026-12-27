@@ -299,3 +299,24 @@ Added a typed response decoder API in `avic-modbus::protocol`:
 - Raw register/bit bytes are retained in wire order. Point data type, byte/word order, string conversion and quality mapping remain a separate proxy-extension layer and are not falsely marked complete.
 
 Regression tests added for RTU register reads, TCP response/transaction mismatch, ASCII bit reads, exception response and invalid byte count. These tests are committed but CI has not yet completed on the latest head.
+
+
+## Client point conversion port — bytecode verified
+
+Reopened `modbusCore-rt.jar` and disassembled the actual client proxy and response classes with `javap -p -c -constants`. The new `point_data.rs` is based on those instruction sequences, not on generic Modbus assumptions.
+
+Verified Niagara enum ordinals:
+- `BDataTypeEnum`: integerType=0, longType=1, floatType=2, signedInteger=3, unsignedLong=4; default integerType.
+- `BRegisterTypeEnum`: holding=0, input=1; default holding.
+- Numeric proxy register count: integer/signed integer = 1; long/float/unsigned long = 2.
+
+Verified `ModbusResponse.getRegister/getFloat` byte ordering:
+- 16-bit integer uses normal byte order or byte reversal selected by device `isLong3210Order()`.
+- 32-bit integer in the legacy non-3210 mode swaps the two register words while preserving bytes inside each word; 3210 mode reverses all four bytes.
+- Float uses the corresponding float-order flag and the same 32-bit word arrangement.
+- SignedInteger sign-extends 16 bits; Long is signed 32-bit; UnsignedLong remains unsigned 32-bit.
+- RegisterBit extracts an LSB-indexed bit from a 16-bit register.
+
+Implemented public Rust helpers for Niagara ordinal mapping, register span, 16/32-bit conversion, float conversion, signed/unsigned numeric interpretation, register-bit and status-bit extraction. Unit tests cover byte-order permutations, signedness, ordinals, spans, bit indexing, and short payload errors.
+
+Still open at the proxy layer: string encoding/termination/padding, enum-bits and numeric-bits behavior, writable-point duplicate-address rules, write value serialization, quality/stale transitions, poll subscription lifecycle and Station runtime integration. Those require their own bytecode-class passes and must not be treated as done by the numeric helper.
