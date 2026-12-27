@@ -93,7 +93,15 @@ impl TcpClientSessionManager {
             let expected_id = if self.pending.contains_key(&received_id) {
                 received_id
             } else if self.runtime.disable_transaction_id_check && self.pending.len() == 1 {
-                *self.pending.keys().next().expect("one pending transaction")
+                match self.pending.keys().next().copied() {
+                    Some(id) => id,
+                    None => {
+                        self.fail_connection();
+                        return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
+                            TransportError::UnknownTransaction(received_id),
+                        )));
+                    }
+                }
             } else {
                 self.fail_connection();
                 return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
