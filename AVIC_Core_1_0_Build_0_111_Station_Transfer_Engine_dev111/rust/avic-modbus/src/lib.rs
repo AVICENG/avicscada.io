@@ -67,7 +67,7 @@ pub use poll_group::{plan_poll_failure, plan_poll_group, plan_unsubscribed_proxy
 
 pub use tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
 pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime};
-pub use preset::{build_coil_preset_requests, build_register_preset_requests, PresetPlanError};
+pub use preset::{build_coil_preset_requests, build_register_preset_requests, PresetAddressState, PresetPlanError};
 pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
 pub use serial_client_sessions::{AsyncSerialClientSession, SerialClientResponse, SerialClientSessionError};
