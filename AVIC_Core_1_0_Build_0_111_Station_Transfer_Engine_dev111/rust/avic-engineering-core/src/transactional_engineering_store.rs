@@ -918,7 +918,8 @@ impl TransactionalEngineeringStore {
                                 if exported.id.object_type != reference.object_type || exported.id.instance != reference.object_instance { return false; }
                                 match descriptor.data_type {
                                     ScheduleDataType::Boolean => matches!(exported.object_type, ExportObjectType::BinaryOutput | ExportObjectType::BinaryValue),
-                                    ScheduleDataType::Unsigned | ScheduleDataType::Enumerated => matches!(exported.object_type, ExportObjectType::MultiStateOutput | ExportObjectType::MultiStateValue | ExportObjectType::PositiveIntegerValue),
+                                    ScheduleDataType::Unsigned => matches!(exported.object_type, ExportObjectType::MultiStateOutput | ExportObjectType::MultiStateValue | ExportObjectType::PositiveIntegerValue),
+                                    ScheduleDataType::Enumerated => matches!(exported.object_type, ExportObjectType::MultiStateOutput | ExportObjectType::MultiStateValue),
                                     ScheduleDataType::Signed => matches!(exported.object_type, ExportObjectType::IntegerValue),
                                     ScheduleDataType::Real => matches!(exported.object_type, ExportObjectType::AnalogOutput | ExportObjectType::AnalogValue),
                                     ScheduleDataType::String => matches!(exported.object_type, ExportObjectType::CharacterStringValue),
@@ -1145,8 +1146,10 @@ impl TransactionalEngineeringStore {
                         schedule_default,
                         present_value: None,
                         weekly_schedule,
-                        exception_count: program
-                            .map_or(0, |program| program.exception_schedule.len() as u16),
+                        exception_count: program.map_or_else(
+                            || wire_program.map_or(0, |wire| wire.exception_schedule.len() as u16),
+                            |program| program.exception_schedule.len() as u16,
+                        ),
                         exception_events,
                         reference_list,
                         wire_program: wire_program.cloned(),
