@@ -84,6 +84,20 @@ pub fn dispatch_server_request(
     }
 }
 
+/// Route a request to the Niagara server device selected by Unit ID.
+/// Unknown or disabled devices are silent, matching BModbusTcpSlaveNetwork's
+/// findModbusDevice/disabled-device behavior.
+pub fn dispatch_server_request_for_unit(
+    request: &[u8],
+    device: &mut crate::server_units::ServerUnitDevice,
+    admission: &mut impl StationCommandAdmission,
+) -> Option<ServerDispatchResult> {
+    if request.len() < 2 || request[0] != device.unit_id || !device.enabled {
+        return None;
+    }
+    Some(dispatch_server_request(request, &mut device.memory, &device.bridge, admission))
+}
+
 fn dispatch_inner(
     request: &[u8],
     memory: &mut ServerDeviceMemory,
