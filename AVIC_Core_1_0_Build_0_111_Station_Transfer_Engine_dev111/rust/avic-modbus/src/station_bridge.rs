@@ -57,6 +57,14 @@ impl From<ServerMemoryError> for BridgeError {
 pub trait StationCommandAdmission {
     fn admit_and_execute(&mut self, station_point_id: u64, value: &[u8]) -> Result<(), String>;
 
+    /// A multi-point Modbus write is one Station transaction. The default
+    /// supports a single point only; adapters must override this method to
+    /// provide atomic validation, arbitration, execution and audit for batches.
+    fn admit_and_execute_batch(&mut self, commands: &[(u64, Vec<u8>)]) -> Result<(), String> {
+        if commands.len() != 1 { return Err("atomic Station point batch admission is not configured".to_owned()); }
+        self.admit_and_execute(commands[0].0, &commands[0].1)
+    }
+
     /// File-record writes are one compound Station command. Implementations
     /// must validate and commit the full batch atomically with audit; default
     /// behavior is fail-closed until the Station file-object manager is wired.
@@ -276,10 +284,10 @@ impl StationModbusBridge {
         // No admission occurs until the entire address range and all values
         // have been decoded and checked. Station remains the only executor.
         let first_id = plan[0].1;
-        for (_, station_point_id, value) in plan {
-            admission.admit_and_execute(station_point_id, &value)
-                .map_err(BridgeError::StationAdmission)?;
-        }
+        let commands: Vec<(u64, Vec<u8>)> = plan.into_iter()
+            .map(|(_, station_point_id, value)| (station_point_id, value)).collect();
+        admission.admit_and_execute_batch(&commands)
+            .map_err(BridgeError::StationAdmission)?;
         Ok(first_id)
     }
 }
