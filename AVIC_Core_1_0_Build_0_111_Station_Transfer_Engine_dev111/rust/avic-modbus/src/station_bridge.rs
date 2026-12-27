@@ -185,8 +185,16 @@ impl StationModbusBridge {
                 let preserved = ServerPointBinding { kind: ServerPointKind::Boolean { register, bit_number }, ..binding };
                 preserved.station_write_boolean(memory, bit)?;
             }
-            ServerPointKind::Numeric { .. } | ServerPointKind::RegisterBit { .. } => {
+            ServerPointKind::Numeric { .. } => {
                 binding.station_write_numeric_bytes(memory, value)?;
+            }
+            ServerPointKind::RegisterBit { bit_number, .. } => {
+                let current = memory.read_holding_registers(binding.data_address, 1)?;
+                if current.len() != 2 { return Err(BridgeError::InvalidWritePayload); }
+                let mut word = u16::from_be_bytes([current[0], current[1]]);
+                let mask = 1u16 << bit_number;
+                if value.first().copied().unwrap_or(0) != 0 { word |= mask; } else { word &= !mask; }
+                memory.write_holding_registers(binding.data_address, &word.to_be_bytes())?;
             }
         }
         self.revision = self.revision.saturating_add(1);
@@ -251,31 +259,52 @@ impl StationModbusBridge {
                 }
             }
             6 | 16 => {
-                // Every requested register must be covered exactly once by
-                // complete Station point bindings. Multi-register Niagara
-                // numeric points are admitted as one atomic point command.
                 let mut cursor = address;
                 while cursor < end {
-                    let matches: Vec<_> = self.server_points.values().filter(|point| {
-                        if !point.enabled || point.data_address != cursor { return false; }
-                        match point.kind {
-                            ServerPointKind::Numeric { register: crate::enums::RegisterKind::HoldingRegister, .. }
-                            | ServerPointKind::RegisterBit { register: crate::enums::RegisterKind::HoldingRegister, .. } => true,
-                            _ => false,
-                        }
+                    let numeric: Vec<_> = self.server_points.values().filter(|point| {
+                        point.enabled && point.data_address == cursor
+                            && matches!(point.kind, ServerPointKind::Numeric {
+                                register: crate::enums::RegisterKind::HoldingRegister, ..
+                            })
                     }).collect();
-                    let point = match matches.as_slice() {
-                        [] => return Err(BridgeError::NoWritableStationBinding { function_code, address: cursor }),
-                        [point] => *point,
-                        _ => return Err(BridgeError::AmbiguousStationBinding { function_code, address: cursor }),
-                    };
-                    let width = u32::from(point.register_quantity());
-                    let point_end = cursor.checked_add(width).ok_or(BridgeError::InvalidWritePayload)?;
-                    if point_end > end { return Err(BridgeError::InvalidWritePayload); }
-                    let first = ((cursor - address) as usize) * 2;
-                    let last = first + (width as usize) * 2;
-                    plan.push((cursor, point.station_point_id, data[first..last].to_vec()));
-                    cursor = point_end;
+                    let register_bits: Vec<_> = self.server_points.values().filter(|point| {
+                        point.enabled && point.data_address == cursor
+                            && matches!(point.kind, ServerPointKind::RegisterBit {
+                                register: crate::enums::RegisterKind::HoldingRegister, ..
+                            })
+                    }).collect();
+                    if !numeric.is_empty() && !register_bits.is_empty() {
+                        return Err(BridgeError::AmbiguousStationBinding { function_code, address: cursor });
+                    }
+                    if numeric.len() > 1 {
+                        return Err(BridgeError::AmbiguousStationBinding { function_code, address: cursor });
+                    }
+                    if let Some(point) = numeric.first() {
+                        let width = u32::from(point.register_quantity());
+                        let point_end = cursor.checked_add(width).ok_or(BridgeError::InvalidWritePayload)?;
+                        if point_end > end { return Err(BridgeError::InvalidWritePayload); }
+                        let first = ((cursor - address) as usize) * 2;
+                        let last = first + (width as usize) * 2;
+                        plan.push((cursor, point.station_point_id, data[first..last].to_vec()));
+                        cursor = point_end;
+                        continue;
+                    }
+                    if !register_bits.is_empty() {
+                        let offset = ((cursor - address) as usize) * 2;
+                        let word = u16::from_be_bytes([data[offset], data[offset + 1]]);
+                        let mut used_bits = std::collections::BTreeSet::new();
+                        for point in register_bits {
+                            let ServerPointKind::RegisterBit { bit_number, .. } = point.kind else { continue };
+                            if !used_bits.insert(bit_number) {
+                                return Err(BridgeError::AmbiguousStationBinding { function_code, address: cursor });
+                            }
+                            let bit_value = u8::from((word & (1u16 << bit_number)) != 0);
+                            plan.push((cursor, point.station_point_id, vec![bit_value]));
+                        }
+                        cursor += 1;
+                        continue;
+                    }
+                    return Err(BridgeError::NoWritableStationBinding { function_code, address: cursor });
                 }
             }
             _ => unreachable!(),
