@@ -6,11 +6,10 @@
 //! duplicate Point IDs. Inputs MUST originate from TrustedManifestResolver;
 //! this module does not perform signature verification itself.
 
+use crate::driver_admission::DriverProtocol;
 use crate::host_control::{
     BacnetPointPortBinding, ResolvedPointManifest, VerifiedStationArtifactIdentity,
 };
-use crate::driver_admission::DriverProtocol;
-use avic_engineering_core::bacnet_port_contract::BacnetPortDispatch;
 use crate::station_control_service::{
     StationDataPlaneError, StationPointSnapshotBatch, StationRuntimeControlClient,
     MAX_POINT_SNAPSHOT_PAGE,
@@ -18,6 +17,7 @@ use crate::station_control_service::{
 use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{PointValue, StationRuntimeState};
+use avic_engineering_core::bacnet_port_contract::BacnetPortDispatch;
 use ed25519_dalek::VerifyingKey;
 use std::collections::BTreeMap;
 use std::time::Duration;
