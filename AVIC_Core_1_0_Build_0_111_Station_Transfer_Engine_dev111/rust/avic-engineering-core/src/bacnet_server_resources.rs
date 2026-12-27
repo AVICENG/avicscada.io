@@ -557,6 +557,7 @@ mod tests {
         descriptor.wire_program = Some(BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Real,
             present_value: ScheduleValue::Real(18.0),
+            out_of_service: false,
             effective_period: ScheduleDateRange {
                 start: ScheduleDate {
                     year: 2026,

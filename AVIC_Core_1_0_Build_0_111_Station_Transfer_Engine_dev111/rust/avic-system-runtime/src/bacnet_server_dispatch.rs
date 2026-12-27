@@ -2313,16 +2313,20 @@ fn decode_niagara_schedule_creator(
         }
         _ => return Err(invalid(0)),
     };
-    if property(81).is_some() {
+    let out_of_service = if property(81).is_some() {
         let nodes = root_nodes(81)?;
-        if !matches!(nodes.as_slice(), [BacnetCreatorNode::Value(Value::Boolean(false))]) {
-            return Err(invalid(0));
+        match nodes.as_slice() {
+            [BacnetCreatorNode::Value(Value::Boolean(value))] => *value,
+            _ => return Err(invalid(0)),
         }
-    }
+    } else {
+        false
+    };
 
     let wire_program = BacnetScheduleWireProgram {
         value_type,
         present_value,
+        out_of_service,
         effective_period,
         weekly_schedule,
         exception_schedule,

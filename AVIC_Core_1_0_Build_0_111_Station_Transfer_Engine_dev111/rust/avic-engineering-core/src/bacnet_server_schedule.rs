@@ -436,6 +436,9 @@ pub struct BacnetScheduleWireProgram {
     /// may subsequently replace it with the evaluated active value.
     #[serde(default)]
     pub present_value: ScheduleValue,
+    /// BACnet Out_Of_Service as supplied by CreateObject.
+    #[serde(default)]
+    pub out_of_service: bool,
     pub effective_period: ScheduleDateRange,
     pub weekly_schedule: BacnetScheduleWireWeeklyProgram,
     pub exception_schedule: Vec<BacnetScheduleWireException>,
@@ -1068,6 +1071,7 @@ mod tests {
         let wire = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
             present_value: ScheduleValue::Boolean(false),
+            out_of_service: false,
             effective_period: ScheduleDateRange {
                 start: ScheduleDate {
                     year: 2026,

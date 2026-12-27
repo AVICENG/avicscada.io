@@ -477,7 +477,7 @@ fn read_schedule_property(
             )),
             PROP_STATUS_FLAGS => Ok(BacnetReadPropertyValue::BitString([false; 4])),
             PROP_RELIABILITY => Ok(BacnetReadPropertyValue::Enumerated(0)),
-            PROP_OUT_OF_SERVICE => Ok(BacnetReadPropertyValue::Boolean(false)),
+            PROP_OUT_OF_SERVICE => Ok(BacnetReadPropertyValue::Boolean(program.out_of_service)),
             PROP_EFFECTIVE_PERIOD => Ok(BacnetReadPropertyValue::ScheduleDateRange(
                 program.effective_period.clone(),
             )),
@@ -1945,6 +1945,7 @@ mod tests {
         let wire_program = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
             present_value: ScheduleValue::Boolean(true),
+            out_of_service: true,
             effective_period: ScheduleDateRange {
                 start: ScheduleDate {
                     year: 2026,
@@ -2013,6 +2014,10 @@ mod tests {
         assert_eq!(
             read(PROP_PRESENT_VALUE, None),
             BacnetReadPropertyValue::ScheduleValue(ScheduleValue::Boolean(true))
+        );
+        assert_eq!(
+            read(PROP_OUT_OF_SERVICE, None),
+            BacnetReadPropertyValue::Boolean(true)
         );
         assert!(matches!(
             read(PROP_WEEKLY_SCHEDULE, None),
