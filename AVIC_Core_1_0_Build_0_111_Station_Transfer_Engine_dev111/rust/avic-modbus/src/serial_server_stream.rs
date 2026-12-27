@@ -92,6 +92,9 @@ impl SerialServerStream {
     /// Call from the Station serial scheduler after each timer/receive wakeup.
     /// A complete RTU frame is emitted only after the silence threshold.
     pub fn on_idle(&mut self, tick_ms: u64) -> Result<Option<Vec<u8>>, SerialStreamError> {
+        // ASCII framing is delimiter-based and must never be completed by an
+        // RTU silence timer; only LF terminates an ASCII frame.
+        if self.config.mode != TransportMode::Rtu { return Ok(None); }
         if let Some(previous) = self.last_byte_ms {
             if tick_ms < previous { return Err(SerialStreamError::ClockWentBackwards { previous, current: tick_ms }); }
             if !self.frame.is_empty() && tick_ms.saturating_sub(previous) > self.config.max_inter_character_delay_ms {
