@@ -81,7 +81,15 @@ impl Default for ModbusDataOrderConfig {
 }
 
 impl ModbusDataOrderConfig {
-    pub const fn for_data_type(self, data_type: DataType) -> DataByteOrder {
+    pub const fn for_data_type(self, data_type: crate::point_data::NiagaraDataType) -> DataByteOrder {
+        match data_type {
+            crate::point_data::NiagaraDataType::Long | crate::point_data::NiagaraDataType::UnsignedLong => self.long_byte_order,
+            crate::point_data::NiagaraDataType::Float => self.float_byte_order,
+            crate::point_data::NiagaraDataType::Integer | crate::point_data::NiagaraDataType::SignedInteger => DataByteOrder::Order1032,
+        }
+    }
+
+    pub const fn for_config_data_type(self, data_type: DataType) -> DataByteOrder {
         match data_type {
             DataType::Long | DataType::UnsignedLong => self.long_byte_order,
             DataType::Float => self.float_byte_order,
