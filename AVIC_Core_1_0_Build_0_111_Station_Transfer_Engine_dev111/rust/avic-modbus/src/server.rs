@@ -272,6 +272,21 @@ pub struct ServerFileRecord {
 }
 
 impl ServerFileRecord {
+    /// Build the fixed-size data blob used by Niagara BModbusServerStringRecord.
+    /// The record length is measured in 16-bit records; short source data is
+    /// padded with zero bytes and long data is truncated to recordLength*2.
+    pub fn from_string_record(
+        file_number: u16, start_record: u16, record_length: u16, source: &[u8],
+    ) -> Result<Self, ServerMemoryError> {
+        if record_length == 0 {
+            return Err(ServerMemoryError::FileRecordUnavailable {
+                file_number, start_record, record_count: record_length,
+            });
+        }
+        let bytes = crate::point_data::pad_string_bytes(source, usize::from(record_length), None);
+        Ok(Self { file_number, start_record, bytes })
+    }
+
     pub fn record_count(&self) -> usize { self.bytes.len() / 2 }
     pub fn contains(&self, start: u16, count: u16) -> bool {
         let begin = usize::from(start);
