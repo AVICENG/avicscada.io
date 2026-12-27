@@ -29,7 +29,7 @@ impl ServerDispatchError {
             Self::MalformedRequest => 3,
             Self::UnsupportedFunction(_) => 1,
             Self::Memory(error) => error.modbus_exception_code(),
-            Self::Station(_) => 2,
+            Self::Station(error) => error.modbus_exception_code(),
         }
     }
 }
