@@ -1422,6 +1422,54 @@ mod tests {
     }
 
     #[test]
+    fn schedule_creator_retains_full_precision_wire_program_in_export_descriptor() {
+        use crate::bacnet_server_schedule::{
+            BacnetScheduleWireDailyProgram, BacnetScheduleWireProgram,
+            BacnetScheduleWireWeeklyProgram, ScheduleDate, ScheduleDateRange,
+            ScheduleObjectPropertyReference, ScheduleValue, ScheduleValueType,
+        };
+
+        let mut model = device();
+        let program = BacnetScheduleWireProgram {
+            value_type: ScheduleValueType::Boolean,
+            effective_period: ScheduleDateRange {
+                start: ScheduleDate { year: 2026, month: 1, day: 1 },
+                end: ScheduleDate { year: 2154, month: 12, day: 31 },
+            },
+            weekly_schedule: BacnetScheduleWireWeeklyProgram {
+                days: std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] }),
+            },
+            exception_schedule: vec![],
+            schedule_default: ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![ScheduleObjectPropertyReference {
+                object_type: 0, object_instance: 1, property_id: 85, array_index: None,
+            }],
+            priority_for_writing: 16,
+            calendar_reference: None,
+        };
+        let id = create_schedule_object(
+            &mut model,
+            enabled(),
+            BacnetScheduleCreateSpec {
+                object_name: "WireSchedule".into(),
+                description: "Full precision wire schedule".into(),
+                data_type: BacnetScheduleDataType::Boolean,
+                binding: BacnetScheduleBinding {
+                    station_id: "station-1".into(),
+                    schedule_id: "wire-schedule".into(),
+                    generation: 1,
+                },
+                folder_id: None,
+                program: None,
+                wire_program: Some(program.clone()),
+            },
+        ).unwrap();
+        assert_eq!(id.object_type, 17);
+        assert_eq!(model.schedule_exports.descriptors[&id.instance].wire_program, Some(program));
+        model.validate().unwrap();
+    }
+
+    #[test]
     fn schedule_creator_rejects_invalid_typed_input_without_partial_export() {
         let mut model = device();
         let before = model.clone();
