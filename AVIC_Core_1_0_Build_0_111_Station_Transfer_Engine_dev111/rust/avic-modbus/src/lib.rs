@@ -15,6 +15,7 @@ pub mod serial_rx;
 pub mod profiles;
 pub mod server;
 pub mod server_points;
+pub mod server_network;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{
@@ -44,3 +45,5 @@ pub use point_data::{encode_string_record_bytes, decode_string_response, trim_st
 pub use server::{ServerDeviceMemory, ServerFileRecord, ServerMemoryError};
 
 pub use server_points::{index_server_points, ServerPointBinding, ServerPointError, ServerPointKind, ServerPointValue};
+
+pub use server_network::{release_removed_tree_addresses, ServerNetworkError, ServerNetworkPhase, ServerNetworkRuntime, ServerTreeNode};
