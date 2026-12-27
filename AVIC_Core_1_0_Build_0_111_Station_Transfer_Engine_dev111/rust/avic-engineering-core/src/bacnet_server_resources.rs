@@ -140,15 +140,31 @@ impl BacnetScheduleExportDescriptor {
             return Err(BacnetResourceError::InvalidScheduleProgram);
         }
         if let Some(program) = &self.wire_program {
-            program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+            program
+                .validate()
+                .map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
             let expected = match self.data_type {
-                BacnetScheduleDataType::Boolean => crate::bacnet_server_schedule::ScheduleValueType::Boolean,
-                BacnetScheduleDataType::Unsigned => crate::bacnet_server_schedule::ScheduleValueType::Unsigned,
-                BacnetScheduleDataType::Signed => crate::bacnet_server_schedule::ScheduleValueType::Signed,
-                BacnetScheduleDataType::Real => crate::bacnet_server_schedule::ScheduleValueType::Real,
-                BacnetScheduleDataType::Enumerated => crate::bacnet_server_schedule::ScheduleValueType::Enumerated,
-                BacnetScheduleDataType::String => crate::bacnet_server_schedule::ScheduleValueType::String,
-                BacnetScheduleDataType::Null => return Err(BacnetResourceError::InvalidScheduleDataType),
+                BacnetScheduleDataType::Boolean => {
+                    crate::bacnet_server_schedule::ScheduleValueType::Boolean
+                }
+                BacnetScheduleDataType::Unsigned => {
+                    crate::bacnet_server_schedule::ScheduleValueType::Unsigned
+                }
+                BacnetScheduleDataType::Signed => {
+                    crate::bacnet_server_schedule::ScheduleValueType::Signed
+                }
+                BacnetScheduleDataType::Real => {
+                    crate::bacnet_server_schedule::ScheduleValueType::Real
+                }
+                BacnetScheduleDataType::Enumerated => {
+                    crate::bacnet_server_schedule::ScheduleValueType::Enumerated
+                }
+                BacnetScheduleDataType::String => {
+                    crate::bacnet_server_schedule::ScheduleValueType::String
+                }
+                BacnetScheduleDataType::Null => {
+                    return Err(BacnetResourceError::InvalidScheduleDataType)
+                }
             };
             if program.value_type != expected {
                 return Err(BacnetResourceError::InvalidScheduleDataType);
@@ -541,14 +557,26 @@ mod tests {
         descriptor.wire_program = Some(BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Real,
             effective_period: ScheduleDateRange {
-                start: ScheduleDate { year: 2026, month: 1, day: 1 },
-                end: ScheduleDate { year: 2154, month: 12, day: 31 },
+                start: ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: ScheduleDate {
+                    year: 2154,
+                    month: 12,
+                    day: 31,
+                },
             },
             weekly_schedule: BacnetScheduleWireWeeklyProgram {
                 days: std::array::from_fn(|_| BacnetScheduleWireDailyProgram {
                     entries: vec![BacnetScheduleWireTimeValue {
                         time: BacnetScheduleTime {
-                            hour: 6, minute: 0, second: 0, hundredths: 1, unspecified: false,
+                            hour: 6,
+                            minute: 0,
+                            second: 0,
+                            hundredths: 1,
+                            unspecified: false,
                         },
                         value: ScheduleValue::Real(21.5),
                     }],
@@ -557,7 +585,10 @@ mod tests {
             exception_schedule: vec![],
             schedule_default: ScheduleValue::Real(18.0),
             list_of_object_property_references: vec![ScheduleObjectPropertyReference {
-                object_type: 2, object_instance: 2, property_id: 85, array_index: None,
+                object_type: 2,
+                object_instance: 2,
+                property_id: 85,
+                array_index: None,
             }],
             priority_for_writing: 16,
             calendar_reference: None,
@@ -569,7 +600,9 @@ mod tests {
         assert_eq!(decoded, descriptor);
         assert_eq!(
             decoded.wire_program.as_ref().unwrap().weekly_schedule.days[0].entries[0]
-                .time.hundredths_since_midnight().unwrap(),
+                .time
+                .hundredths_since_midnight()
+                .unwrap(),
             Some(2_160_001)
         );
     }
