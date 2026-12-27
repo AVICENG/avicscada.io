@@ -1680,10 +1680,7 @@ impl StationRuntime {
         self.bacnet_priority.last_write_level(point_id)
     }
 
-    pub fn bacnet_last_write_value(
-        &self,
-        point_id: &str,
-    ) -> Option<BacnetPriorityWriteValue> {
+    pub fn bacnet_last_write_value(&self, point_id: &str) -> Option<BacnetPriorityWriteValue> {
         self.bacnet_priority.last_write_value(point_id)
     }
 
