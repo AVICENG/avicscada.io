@@ -3313,36 +3313,6 @@ static int schedule_kind_from_typed_value(
     return 1;
 }
 
-static json_t *calendar_entry_worker_value(const json_t *decoded)
-{
-    const json_t *entries = json_object_get(decoded, "entries");
-    const json_t *entry = json_is_array(entries) && json_array_size(entries) == 1u
-        ? json_array_get(entries, 0u) : NULL;
-    const char *kind = json_string_value(json_object_get(entry, "kind"));
-    if (!kind) return NULL;
-    json_t *value = NULL;
-    if (strcmp(kind, "date") == 0) {
-        value = json_deep_copy(json_object_get(entry, "date"));
-    } else if (strcmp(kind, "date_range") == 0) {
-        value = json_pack("{s:o,s:o}",
-            "start", json_deep_copy(json_object_get(entry, "start")),
-            "end", json_deep_copy(json_object_get(entry, "end")));
-    } else if (strcmp(kind, "week_n_day") == 0) {
-        value = json_pack("{s:i,s:i,s:i}",
-            "month", (int)json_integer_value(json_object_get(entry, "month")),
-            "week_of_month", (int)json_integer_value(json_object_get(entry, "week_of_month")),
-            "day_of_week", (int)json_integer_value(json_object_get(entry, "day_of_week")));
-    }
-    if (!value) return NULL;
-    json_t *choice = json_pack("{s:s,s:o}", "kind", kind, "value", value);
-    json_decref(value);
-    if (!choice) return NULL;
-    json_t *result = json_pack("{s:s,s:o}",
-        "value_type", "calendar_entry", "value", choice);
-    json_decref(choice);
-    return result;
-}
-
 static int schedule_reference_list_is_present(const json_t *value)
 {
     if (json_is_array(value)) return 1;
@@ -3413,10 +3383,7 @@ static json_t *read_schedule_wire_property(
         return schedule_attach_wire_hex(json_object(), raw, raw_length);
     }
     if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
-        json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, raw_length);
-        json_t *worker_value = decoded ? calendar_entry_worker_value(decoded) : NULL;
-        if (decoded) json_decref(decoded);
-        return schedule_attach_wire_hex(worker_value, raw, raw_length);
+        return schedule_attach_wire_hex(json_object(), raw, raw_length);
     }
     return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
 }
