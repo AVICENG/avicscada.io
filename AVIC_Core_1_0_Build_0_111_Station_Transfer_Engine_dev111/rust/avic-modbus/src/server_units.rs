@@ -16,6 +16,18 @@ pub struct ServerUnitDevice {
 }
 
 impl ServerUnitDevice {
+    pub fn publish_station_value(
+        &mut self, station_point_id: u64, value: crate::server_points::ServerPointValue,
+    ) -> Result<(), crate::station_bridge::BridgeError> {
+        self.bridge.publish_server_point_value_to_memory(&mut self.memory, station_point_id, value)
+    }
+
+    pub fn publish_station_bytes(
+        &mut self, station_point_id: u64, value: &[u8],
+    ) -> Result<(), crate::station_bridge::BridgeError> {
+        self.bridge.publish_server_point_bytes_to_memory(&mut self.memory, station_point_id, value)
+    }
+
     pub fn from_config(
         config: crate::profiles::ServerDeviceConfig,
         bridge: StationModbusBridge,
