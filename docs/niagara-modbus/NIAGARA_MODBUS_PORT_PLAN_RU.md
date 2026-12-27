@@ -331,3 +331,16 @@ Still open at the proxy layer: string encoding/termination/padding, enum-bits an
 - Float использует Java `Float.floatToIntBits` семантику, включая канонизацию NaN.
 - RegisterBit writable — не Modbus coil: сначала читает весь holding/input register (FC03/FC04), меняет один LSB-indexed bit, затем пишет полный 16-bit register через FC06 или FC16 (по настройке устройства). При ошибке чтения запись не выполняется; исключение write code 5 трактуется как pending/accepted в Niagara.
 - Rust добавил чистые функции `encode_numeric`, `update_register_bit`, `register_bit_write_function` и регрессионные тесты. Это ещё не Station command path и не end-to-end запись на устройство.
+
+### Дополнительный крупный перенос: String / Numeric Bits / Enum Bits
+
+Байткод `BModbusClientStringProxyExt`, `BModbusStringRecord`, `ModbusResponse.getString`, `BModbusClientNumericBitsProxyExt` и `BModbusClientEnumBitsProxyExt` разобран отдельно.
+
+- String proxy — read-only, читает holding registers FC03, число регистров задаёт `numberRegisters`; при нулевом ответе Niagara создаёт ошибку exception 9. Ошибка разбора строки переводится в readFail.
+- `ModbusResponse.getString(n)` требует фактический byteCount не меньше n, иначе бросает IllegalArgumentException; строка строится из ровно byteCount байтов, без автоматического trim.
+- String write record — фиксированный буфер `2 * numberRegisters`, входные байты копируются с начала, лишнее отсекается, остаток заполняется заданным pad byte; null pad означает NUL.
+- NumericBits извлекает поле как `(register & mask) >> beginningBit`; при выходе за границу 16 бит Niagara логирует ошибку и меняет numberOfBits на `16 - beginningBit`.
+- EnumBits ограничивает ordinal маской поля до начала IO; merge сохраняет биты вне маски.
+- Rust добавил сериализацию/паддинг строковых байтов, bitfield extract/merge, clamp ширины и guard ordinal. Кодировка Java `String.getBytes()` зависит от default charset JVM; Rust API принимает уже закодированные байты намеренно, чтобы не подменять charset молча.
+
+Ограничение текущего среза: полный String Record action/write lifecycle и реальный Station poll/command orchestration ещё не подключены.
