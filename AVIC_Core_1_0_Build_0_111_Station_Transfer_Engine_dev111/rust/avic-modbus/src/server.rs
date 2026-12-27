@@ -53,7 +53,7 @@ impl RegisterRangeEntry {
         );
         for index in 0..self.size.max(0) {
             let register_index = start.wrapping_add(index);
-            if critical_data {
+            if register_data {
                 let key = register_index.wrapping_mul(2);
                 let high = values
                     .get(&key)
