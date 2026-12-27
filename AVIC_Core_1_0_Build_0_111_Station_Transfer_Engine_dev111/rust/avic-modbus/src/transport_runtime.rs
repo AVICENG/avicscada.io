@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::profiles::{DeviceDataMode, ModbusDataMode, TcpClientDeviceConfig, TcpSocketStatus, TcpSlaveNetworkConfig};
+use crate::protocol::{ReadRequest, WriteRequest, WireError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportPhase { Stopped, Connecting, Connected, Backoff, Faulted }
@@ -17,6 +18,11 @@ pub enum TransportError {
     TransactionIdExhausted,
     UnexpectedTransactionId { expected: u16, received: u16 },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientRequestError { Transport(TransportError), Wire(WireError) }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientResponseError { ShortFrame, Transport(TransportError) }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpClientRuntime {
@@ -75,6 +81,23 @@ impl TcpClientRuntime {
             if self.pending.insert(self.transaction_id) { return Ok(self.transaction_id); }
         }
         Err(TransportError::TransactionIdExhausted)
+    }
+    /// Allocate a Niagara MBAP transaction ID and encode one read request.
+    pub fn encode_read_request(&mut self, request: ReadRequest) -> Result<(u16, Vec<u8>), TransportError> {
+        let transaction_id = self.allocate_transaction_id()?;
+        Ok((transaction_id, request.encode_tcp(transaction_id).to_vec()))
+    }
+    /// Allocate a transaction ID and encode a function-specific write ADU.
+    pub fn encode_write_request(&mut self, request: &WriteRequest) -> Result<(u16, Vec<u8>), TcpClientRequestError> {
+        let transaction_id = self.allocate_transaction_id().map_err(TcpClientRequestError::Transport)?;
+        let frame = request.encode_tcp(transaction_id).map_err(TcpClientRequestError::Wire)?;
+        Ok((transaction_id, frame))
+    }
+    /// Correlate a received MBAP response with its outstanding request.
+    pub fn correlate_response(&mut self, expected: u16, frame: &[u8]) -> Result<(), TcpClientResponseError> {
+        if frame.len() < 2 { return Err(TcpClientResponseError::ShortFrame); }
+        let received = u16::from_be_bytes([frame[0], frame[1]]);
+        self.complete_transaction(expected, received).map_err(TcpClientResponseError::Transport)
     }
     pub fn complete_transaction(&mut self, expected: u16, received: u16) -> Result<(), TransportError> {
         if !self.disable_transaction_id_check && expected != received {
