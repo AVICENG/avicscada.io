@@ -1770,7 +1770,7 @@ mod tests {
             folder_id: None,
             property_revision: 1,
             program: Some(program.clone()),
-                    wire_program: None,
+            wire_program: None,
         };
         device.schedule_exports.insert(descriptor).unwrap();
         let id = BacnetObjectId {
@@ -1922,20 +1922,18 @@ mod tests {
 
     #[test]
     fn reads_lossless_wire_schedule_values_without_rounding_time_precision() {
-        use crate::bacnet_server_schedule::{
-            BacnetScheduleTime, BacnetScheduleWireDailyProgram, BacnetScheduleWireProgram,
-            BacnetScheduleWireTimeValue, BacnetScheduleWireWeeklyProgram, ScheduleDate,
-            ScheduleDateRange, ScheduleObjectPropertyReference, ScheduleValue,
-            ScheduleValueType,
-        };
         use crate::bacnet_server_resources::{
             BacnetScheduleBinding, BacnetScheduleDataType, BacnetScheduleExportDescriptor,
             BacnetScheduleSourceMode,
         };
+        use crate::bacnet_server_schedule::{
+            BacnetScheduleTime, BacnetScheduleWireDailyProgram, BacnetScheduleWireProgram,
+            BacnetScheduleWireTimeValue, BacnetScheduleWireWeeklyProgram, ScheduleDate,
+            ScheduleDateRange, ScheduleObjectPropertyReference, ScheduleValue, ScheduleValueType,
+        };
 
         let mut device = device();
-        let mut days =
-            std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] });
+        let mut days = std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] });
         let time_value = BacnetScheduleWireTimeValue {
             time: BacnetScheduleTime {
                 hour: 6,
@@ -2038,9 +2036,9 @@ mod tests {
         ));
         assert_eq!(
             read(PROP_WEEKLY_SCHEDULE, Some(1)),
-            BacnetReadPropertyValue::Array(vec![
-                BacnetReadPropertyValue::ScheduleWireTimeValue(time_value)
-            ])
+            BacnetReadPropertyValue::Array(vec![BacnetReadPropertyValue::ScheduleWireTimeValue(
+                time_value
+            )])
         );
     }
 
