@@ -81,7 +81,8 @@ impl ExceptionStatusRequest {
     }
 
     pub fn decode_rtu_response(self, frame: &[u8]) -> Result<DecodedResponse, WireError> {
-        if frame.len() < 5 || !verify_crc(frame) { return Err(WireError::InvalidCrc); }
+        if frame.len() < 5 { return Err(WireError::FrameTooShort); }
+        if !verify_crc(frame) { return Err(WireError::InvalidCrc); }
         self.decode_payload(&frame[..frame.len()-2])
     }
 
