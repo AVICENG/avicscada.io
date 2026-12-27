@@ -650,7 +650,9 @@ impl BacnetProxyExt {
             && self.niagara_type.as_ref().is_none_or(|name| {
                 !name.trim().is_empty()
                     && name.len() <= 64
-                    && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":._".contains(&byte))
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || b":._".contains(&byte)
+                    })
             })
             && self.description.as_ref().is_none_or(|value| value.len() <= 1024)
             && self.property_name.as_ref().is_none_or(|value| {
@@ -658,9 +660,18 @@ impl BacnetProxyExt {
                     && value.len() <= 128
                     && !value.bytes().any(|byte| byte.is_ascii_control())
             })
-            && self.facets.as_ref().is_none_or(|value| value.to_string().len() <= 16 * 1024)
-            && self.device_facets.as_ref().is_none_or(|value| value.to_string().len() <= 32 * 1024)
-            && self.conversion.as_ref().is_none_or(|value| value.to_string().len() <= 16 * 1024)
+            && self
+                .facets
+                .as_ref()
+                .is_none_or(|value| value.to_string().len() <= 16 * 1024)
+            && self
+                .device_facets
+                .as_ref()
+                .is_none_or(|value| value.to_string().len() <= 32 * 1024)
+            && self
+                .conversion
+                .as_ref()
+                .is_none_or(|value| value.to_string().len() <= 16 * 1024)
     }
 
     /// Build the signed Worker Data Plane address for this ProxyExt.
@@ -2231,15 +2242,15 @@ mod tests {
                             property_id: 85,
                             array_index: None,
                             write_priority: 16,
-                        enabled: true,
-                    tuning_policy_name: None,
-                    asn_type: None,
-                    facets: None,
-                    device_facets: None,
-                    conversion: None,
-                    description: None,
-                    niagara_type: None,
-                property_name: None,
+                            enabled: true,
+                            tuning_policy_name: None,
+                            asn_type: None,
+                            facets: None,
+                            device_facets: None,
+                            conversion: None,
+                            description: None,
+                            niagara_type: None,
+                            property_name: None,
                 }),
                     },
                     Point {
@@ -2890,15 +2901,15 @@ mod tests {
             property_id: 85,
             array_index: None,
             write_priority: 16,
-        enabled: true,
-                    tuning_policy_name: None,
-                    asn_type: None,
-                    facets: None,
-                    device_facets: None,
-                    conversion: None,
-                    description: None,
-                    niagara_type: None,
-                property_name: None,
+            enabled: true,
+            tuning_policy_name: None,
+            asn_type: None,
+            facets: None,
+            device_facets: None,
+            conversion: None,
+            description: None,
+            niagara_type: None,
+            property_name: None,
                 });
         assert_eq!(
             validate_station_document(&virtual_document),
