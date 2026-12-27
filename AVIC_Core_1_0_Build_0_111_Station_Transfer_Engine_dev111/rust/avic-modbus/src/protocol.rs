@@ -324,6 +324,7 @@ pub enum DecodedResponse {
     WriteReadRegisters { data: Vec<u8> },
     FileRecord { function_code: u8, data: Vec<u8> },
     Exception { function_code: u8, exception_code: u8 },
+    ExceptionStatus { data: u16, bytes_returned: u8 },
 }
 
 /// Decode the unit/function/data payload after transport framing has been
