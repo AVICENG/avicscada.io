@@ -271,8 +271,8 @@ static void test_direct_peer_ack_matches_network_address_and_link_mac(void)
 
 static void test_failure_requires_exact_source_and_preserves_reason(void)
 {
-    BACNET_ADDRESS destination = make_address(0xc6u, 0x33u, 0u);
-    BACNET_ADDRESS other = make_address(0xc6u, 0x34u, 0u);
+    BACNET_ADDRESS destination = make_address(0xc6u, 0x33u, 3001u);
+    BACNET_ADDRESS other = make_address(0xc6u, 0x34u, 3001u);
     avic_bacnet_cov_transport_event_t event;
 
     avic_bacnet_cov_transport_reset();
@@ -293,7 +293,7 @@ static void test_failure_requires_exact_source_and_preserves_reason(void)
 static void test_error_reject_abort_and_timeout_reasons_are_preserved(void)
 {
     const uint8_t reasons[] = { 0x02u, 0x05u, 0x09u, 0xffu };
-    BACNET_ADDRESS destination = make_address(0xc0u, 0x02u, 0u);
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x02u, 3001u);
     avic_bacnet_cov_transport_event_t event;
 
     for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
@@ -313,7 +313,7 @@ static void test_error_reject_abort_and_timeout_reasons_are_preserved(void)
 
 static void test_terminal_ack_releases_owned_tsm_invoke_id(void)
 {
-    BACNET_ADDRESS destination = make_address(0xc0u, 0x03u, 0u);
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x03u, 3001u);
     avic_bacnet_cov_transport_event_t event;
     uint8_t invoke_id = 0u;
 
@@ -334,7 +334,7 @@ static void test_terminal_ack_releases_owned_tsm_invoke_id(void)
 
 static void test_terminal_failure_releases_owned_tsm_invoke_id(void)
 {
-    BACNET_ADDRESS destination = make_address(0xc0u, 0x04u, 0u);
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x04u, 3001u);
     avic_bacnet_cov_transport_event_t event;
     uint8_t invoke_id = 0u;
 
@@ -353,7 +353,7 @@ static void test_terminal_failure_releases_owned_tsm_invoke_id(void)
 
 static void test_owned_invoke_id_released_when_event_queue_is_full(void)
 {
-    BACNET_ADDRESS destination = make_address(0xacU, 0x11U, 0u);
+    BACNET_ADDRESS destination = make_address(0xacU, 0x11U, 3001u);
     avic_bacnet_cov_transport_event_t event;
     uint8_t invoke_id = 0u;
 
@@ -413,7 +413,7 @@ static void test_unconfirmed_send_completion_is_retained_under_backpressure(void
 
 static void test_full_event_queue_does_not_drop_pending_completion(void)
 {
-    BACNET_ADDRESS destination = make_address(0xacU, 0x10u, 0u);
+    BACNET_ADDRESS destination = make_address(0xacU, 0x10u, 3001u);
     avic_bacnet_cov_transport_event_t event;
 
     avic_bacnet_cov_transport_reset();
