@@ -130,7 +130,27 @@ impl BacnetCalendarEntry {
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Date(date) => date.is_valid(),
-            Self::DateRange { start, end } => start.is_valid() && end.is_valid(),
+            Self::DateRange { start, end } => {
+                let boundary_valid = |date: &BacnetDate| {
+                    let fully_unspecified = date.year == BACNET_WILDCARD
+                        && date.month == BACNET_WILDCARD
+                        && date.day == BACNET_WILDCARD;
+                    fully_unspecified
+                        || (date.is_valid()
+                            && date.year != BACNET_WILDCARD
+                            && date.month != BACNET_WILDCARD
+                            && date.day != BACNET_WILDCARD)
+                };
+                if !boundary_valid(start) || !boundary_valid(end) {
+                    return false;
+                }
+                let start_open = start.year == BACNET_WILDCARD;
+                let end_open = end.year == BACNET_WILDCARD;
+                if start_open || end_open {
+                    return true;
+                }
+                (start.year, start.month, start.day) <= (end.year, end.month, end.day)
+            },
             Self::WeekNDay {
                 month,
                 week_of_month,
@@ -1074,6 +1094,33 @@ mod tests {
             ),
             Ok(BacnetSchedulePrimitiveValue::Enumerated(1))
         );
+    }
+
+    #[test]
+    fn niagara_date_range_rejects_partial_wildcards_and_reversed_bounds() {
+        let date_range = |start, end| {
+            BacnetCalendarEntry::DateRange { start, end }.is_valid()
+        };
+        assert!(date_range(
+            date(255, 255, 255, 255),
+            date(126, 12, 25, 5)
+        ));
+        assert!(date_range(
+            date(126, 12, 25, 5),
+            date(255, 255, 255, 255)
+        ));
+        assert!(!date_range(
+            date(126, 255, 25, 255),
+            date(126, 12, 25, 5)
+        ));
+        assert!(!date_range(
+            date(127, 1, 1, 1),
+            date(126, 12, 31, 7)
+        ));
+        assert!(date_range(
+            date(126, 1, 1, 1),
+            date(126, 12, 31, 7)
+        ));
     }
 
     #[test]
