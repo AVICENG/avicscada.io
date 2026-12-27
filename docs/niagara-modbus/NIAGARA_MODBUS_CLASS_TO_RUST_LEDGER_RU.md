@@ -251,3 +251,11 @@
 - корреляция ответа с outstanding transaction ID.
 
 Ограничение: это транспортная session-модель и формирование/корреляция ADU. Фактический bind/listen/accept/read/write/connect/reconnect сокетов остаётся обязанностью Station host adapter; в `avic-modbus` нет сетевых runtime dependencies. Проверки намеренно отложены до окончания переноса.
+
+
+## Уточнение Station bridge и Modbus exception mapping (2026-12-27)
+
+- `station_bridge.rs`: добавлена отдельная ошибка `UnknownServerDevice` вместо маскировки отсутствующего server device как `IllegalDataAddress` памяти.
+- `BridgeError::modbus_exception_code`: ошибки разбиты по классам Modbus — unsupported function (1), illegal data address (2), illegal data value (3), server device failure (4).
+- `server_dispatch.rs`: исключение Station admission теперь сохраняет этот код, а не сводит все ошибки Station к коду 2. Отказ LEASE/ARB/VALID или ошибка выполнения не подтверждается как ошибка адреса.
+- Проверки сборки/тестов намеренно отложены до завершения крупного переноса, согласно требованию вести их после переноса.
