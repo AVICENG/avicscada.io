@@ -5297,11 +5297,7 @@ mod tests {
         let retry = loop {
             if let Some(retry) = service
                 .client()
-                .claim_next_bacnet_cov_delivery(
-                    current_binding.clone(),
-                    25,
-                    Duration::from_secs(2),
-                )
+                .claim_next_bacnet_cov_delivery(current_binding.clone(), 25, Duration::from_secs(2))
                 .unwrap()
             {
                 break retry;

@@ -227,8 +227,8 @@ mod tests {
     #[test]
     fn signed_artifact_payload_preserves_bacnet_writable_point_contract() {
         use crate::station_model::{
-            Point, PointAccess, PointDirection, PointOwner, PointValueType,
-            QualitySemantics, ScalarType, UnitDimension,
+            Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+            ScalarType, UnitDimension,
         };
 
         let mut source = compiled();
