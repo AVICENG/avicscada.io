@@ -481,6 +481,10 @@ impl BacnetFdt {
         &mut self,
         now_unix_seconds: u64,
     ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        if now_unix_seconds == 0 {
+            return Err(BacnetBbmdError::InvalidFdt);
+        }
+        self.validate()?;
         let expired: Vec<_> = self
             .entries
             .iter()
@@ -1451,6 +1455,23 @@ mod tests {
         assert_eq!(restored_bdt.entries, bdt.entries);
         assert!(restored_fdt.entries.contains_key(&endpoint(21)));
         assert!(!restored_fdt.entries.contains_key(&endpoint(20)));
+    }
+
+    #[test]
+    fn fdt_purge_rejects_zero_clock_and_invalid_snapshot_without_mutation() {
+        let mut fdt = BacnetFdt::default();
+        fdt.register(endpoint(20), 30, 100).unwrap();
+        let before = fdt.clone();
+        assert_eq!(fdt.purge_expired(0), Err(BacnetBbmdError::InvalidFdt));
+        assert_eq!(fdt, before);
+
+        fdt.entries.get_mut(&endpoint(20)).unwrap().endpoint = endpoint(21);
+        let invalid = fdt.clone();
+        assert_eq!(
+            fdt.purge_expired(200),
+            Err(BacnetBbmdError::FdtKeyMismatch)
+        );
+        assert_eq!(fdt, invalid);
     }
 
     #[test]
