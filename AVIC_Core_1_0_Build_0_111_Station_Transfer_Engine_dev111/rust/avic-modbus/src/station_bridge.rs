@@ -276,6 +276,23 @@ impl StationModbusBridge {
         Ok(delivered)
     }
 
+    /// Transport-neutral completion path for both TCP batches and
+    /// sequential RTU/ASCII requests. Ordered decoded responses are reassembled
+    /// into Niagara's original device poll buffer before proxy fan-out.
+    pub fn complete_client_device_poll_responses(
+        &mut self,
+        device: &mut crate::runtime::ClientDeviceRuntime,
+        span_index: usize,
+        chunks: &[crate::runtime::ReadChunk],
+        responses: &[crate::protocol::DecodedResponse],
+        response_buffer_bytes: usize,
+    ) -> Result<usize, BridgeError> {
+        let buffer = crate::runtime::assemble_poll_read_responses(
+            chunks, responses, response_buffer_bytes,
+        ).map_err(|error| BridgeError::ProxyReadFailed(error.to_string()))?;
+        self.complete_client_device_poll(device, span_index, Ok(buffer))
+    }
+
     /// Station value -> server memory. The binding comes from the Station model,
     /// not from the Modbus request or an incoming client-supplied address.
     pub fn publish_server_point(
