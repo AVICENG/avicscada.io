@@ -848,3 +848,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Поля добавлены в draft; `load()` переносит их из live config, `save()` сохраняет обратно без подмены значений.
 - Добавлен round-trip test `serial_slave_editor_roundtrip_persists_rx_timing_and_priority`, проверяющий inter-message delay, inter-character timeout, priority и сохранение остальных сетевых параметров.
 - Коммит: `5865283a`. Тест добавлен, но Cargo test/rustfmt/Clippy не исполнены.
+
+
+### BModbusSerialSlaveNetwork — обнаружение изменения физических UART properties (28.12.2026)
+
+- Проверка после сквозного переноса выявила ещё один разрыв: `apply_network_config()` принимал новый `serial_port_config`, но возвращал `Unchanged`, не сообщая Host, что физический COM/TTY handle необходимо закрыть и открыть с новыми параметрами.
+- Добавлен `SerialServerNetworkChange::PortReopenRequired` с предыдущей и запрошенной конфигурациями порта, признаком сброса receiver и числом отброшенных частичных байтов.
+- Изменение только UART properties теперь явно требует Host reopen; изменение framing одновременно отражается в `receiver_reset`. Остальные изменения сохраняют прежние результаты `Unchanged` / `ReceiverReset`.
+- Добавлен regression test `niagara_serial_server_port_property_change_requests_host_reopen`, который проверяет требование reopen и то, что изменение UART properties само по себе не теряет частичный кадр.
+- Коммит: `d2c61157`. Тест добавлен и проверен чтением исходника; Cargo tests, Clippy и rustfmt не запускались.
