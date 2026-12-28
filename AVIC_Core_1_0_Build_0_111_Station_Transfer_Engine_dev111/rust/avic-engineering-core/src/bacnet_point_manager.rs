@@ -553,10 +553,7 @@ impl BacnetLearnPropertyDescriptor {
     /// The caller passes the value returned by the remote index-zero read.
     /// Expansion is bounded so a malformed peer cannot cause unbounded Learn
     /// allocation.
-    pub fn array_elements(
-        &self,
-        array_length: u32,
-    ) -> Result<Vec<Self>, BacnetPointManagerError> {
+    pub fn array_elements(&self, array_length: u32) -> Result<Vec<Self>, BacnetPointManagerError> {
         const MAX_LEARN_ARRAY_ELEMENTS: u32 = 4096;
         if self.asn_type != -2
             || self.array_index.is_some()
