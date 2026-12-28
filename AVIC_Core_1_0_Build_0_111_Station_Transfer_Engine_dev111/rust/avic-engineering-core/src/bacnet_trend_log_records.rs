@@ -26,6 +26,7 @@ pub const PROP_LOG_INTERVAL: u32 = 134;
 #[serde(rename_all = "snake_case")]
 pub enum TrendLogTypedValue {
     Null,
+    LogStatus(u8),
     Boolean(bool),
     Numeric(f64),
     Enumerated(u32),
@@ -37,6 +38,9 @@ pub enum TrendLogTypedValue {
     Date([u8; 4]),
     Time([u8; 4]),
     ObjectIdentifier { object_type: u16, instance: u32 },
+    Failure { error_class: u16, error_code: u16 },
+    TimeChange(f64),
+    Any(serde_json::Value),
     Unsupported { tag_number: u32, bytes: Vec<u8> },
 }
 
@@ -72,9 +76,52 @@ impl TrendLogTypedValue {
         }
     }
 
+    /// Convert the typed JSON emitted by C bacnet_log_record_decode().
+    /// The LogDatum CHOICE tag remains explicit; numeric-looking values are
+    /// never used to infer a different BACnet choice.
+    pub fn from_worker_datum(tag: u8, value: &serde_json::Value) -> Result<Self, TrendLogRecordError> {
+        let result = match tag {
+            0 => Self::LogStatus(value.as_u64().and_then(|v| u8::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidValue)?),
+            1 => Self::Boolean(value.as_bool().ok_or(TrendLogRecordError::InvalidValue)?),
+            2 => Self::Numeric(value.as_f64().filter(|v| v.is_finite()).ok_or(TrendLogRecordError::InvalidValue)?),
+            3 => Self::Enumerated(value.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidValue)?),
+            4 => Self::Unsigned(value.as_u64().ok_or(TrendLogRecordError::InvalidValue)?),
+            5 => Self::Signed(value.as_i64().ok_or(TrendLogRecordError::InvalidValue)?),
+            6 => {
+                let values = value.as_array().ok_or(TrendLogRecordError::InvalidValue)?;
+                if values.len() > BACNET_TREND_LOG_MAX_RECORD_BYTES * 8
+                    || values.iter().any(|v| !v.is_boolean()) {
+                    return Err(TrendLogRecordError::InvalidValue);
+                }
+                let mut bytes = vec![0u8; values.len().div_ceil(8)];
+                for (index, bit) in values.iter().enumerate() {
+                    if bit.as_bool() == Some(true) {
+                        bytes[index / 8] |= 0x80u8 >> (index % 8);
+                    }
+                }
+                let unused_bits = if values.is_empty() { 0 } else { ((8 - (values.len() % 8)) % 8) as u8 };
+                Self::BitString { unused_bits, bytes }
+            }
+            7 if value.is_null() => Self::Null,
+            8 => {
+                let class = value.get("error_class").and_then(serde_json::Value::as_u64)
+                    .and_then(|v| u16::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidValue)?;
+                let code = value.get("error_code").and_then(serde_json::Value::as_u64)
+                    .and_then(|v| u16::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidValue)?;
+                Self::Failure { error_class: class, error_code: code }
+            }
+            9 => Self::TimeChange(value.as_f64().filter(|v| v.is_finite()).ok_or(TrendLogRecordError::InvalidValue)?),
+            10 => Self::Any(value.clone()),
+            _ => return Err(TrendLogRecordError::InvalidValue),
+        };
+        result.validate()?;
+        Ok(result)
+    }
+
     pub fn value_kind(&self) -> TrendLogValueKind {
         match self {
             Self::Null => TrendLogValueKind::Null,
+            Self::LogStatus(_) => TrendLogValueKind::LogStatus,
             Self::Boolean(_) => TrendLogValueKind::Boolean,
             Self::Numeric(_) => TrendLogValueKind::Numeric,
             Self::Enumerated(_) => TrendLogValueKind::Enumerated,
@@ -86,13 +133,16 @@ impl TrendLogTypedValue {
             Self::Date(_) => TrendLogValueKind::Date,
             Self::Time(_) => TrendLogValueKind::Time,
             Self::ObjectIdentifier { .. } => TrendLogValueKind::ObjectIdentifier,
+            Self::Failure { .. } => TrendLogValueKind::Failure,
+            Self::TimeChange(_) => TrendLogValueKind::TimeChange,
+            Self::Any(_) => TrendLogValueKind::Any,
             Self::Unsupported { .. } => TrendLogValueKind::Unknown,
         }
     }
 
     pub fn validate(&self) -> Result<(), TrendLogRecordError> {
         match self {
-            Self::Numeric(value) if !value.is_finite() => Err(TrendLogRecordError::InvalidValue),
+            Self::Numeric(value) | Self::TimeChange(value) if !value.is_finite() => Err(TrendLogRecordError::InvalidValue),
             Self::String { bytes, .. } | Self::OctetString(bytes) | Self::BitString { bytes, .. }
                 if bytes.len() > BACNET_TREND_LOG_MAX_RECORD_BYTES => Err(TrendLogRecordError::InvalidValue),
             Self::BitString { unused_bits, bytes } if *unused_bits > 7 || (bytes.is_empty() && *unused_bits != 0) =>
@@ -121,6 +171,10 @@ pub enum TrendLogValueKind {
     Time,
     ObjectIdentifier,
     Null,
+    LogStatus,
+    Failure,
+    TimeChange,
+    Any,
     Unknown,
 }
 
