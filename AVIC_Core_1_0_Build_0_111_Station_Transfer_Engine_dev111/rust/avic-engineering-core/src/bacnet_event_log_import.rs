@@ -315,15 +315,29 @@ impl EventLogReadRangeRequest {
     /// ReadRange-by-sequence-number service.
     pub fn worker_payload(&self) -> serde_json::Value {
         if self.property_id == BACNET_EVENT_LOG_BUFFER_PROPERTY {
-            serde_json::json!({
-                "device_instance": self.object.device_instance,
-                "object_type": BACNET_EVENT_LOG_OBJECT_TYPE,
-                "object_instance": self.object.object_instance,
-                "first_sequence": self.range_by_sequence,
-                "count": self.count,
-                "range_mode": "sequence",
-                "timeout_ms": self.timeout_ms
-            })
+            {
+                let mut payload = serde_json::json!({
+                    "device_instance": self.object.device_instance,
+                    "object_type": BACNET_EVENT_LOG_OBJECT_TYPE,
+                    "object_instance": self.object.object_instance,
+                    "first_sequence": self.range_by_sequence,
+                    "count": self.count,
+                    "range_mode": if self.reference_time.is_some() { "time" } else { "sequence" },
+                    "timeout_ms": self.timeout_ms
+                });
+                if let Some(reference_time) = &self.reference_time {
+                    payload["reference_time"] = serde_json::json!({
+                        "year": reference_time.year,
+                        "month": reference_time.month,
+                        "day": reference_time.day,
+                        "hour": reference_time.hour,
+                        "minute": reference_time.minute,
+                        "second": reference_time.second,
+                        "hundredths": reference_time.hundredth
+                    });
+                }
+                payload
+            }
         } else {
             serde_json::json!({
                 "device_instance": self.object.device_instance,
