@@ -136,8 +136,12 @@ mod tests {
 
     #[test]
     fn save_rejects_register_family_mismatch_before_station_commit() {
-        let mut draft = PointPropertyDraft::load(&numeric_request(), PointManagerKind::Client);
-        draft.register_kind = RegisterKind::DiscreteCoil;
+        let mut request = numeric_request();
+        // Keep the address family valid so the test reaches the point-kind
+        // validation branch instead of failing earlier on address mismatch.
+        request.address = FlexAddress::new(AddressFormat::Modbus, "00001");
+        request.register_kind = RegisterKind::DiscreteCoil;
+        let draft = PointPropertyDraft::load(&request, PointManagerKind::Client);
         assert!(matches!(
             draft.save_request(),
             Err(PointPropertyError::Point(PointManagerError::PointRegisterMismatch(ManagedPointKind::Numeric)))
