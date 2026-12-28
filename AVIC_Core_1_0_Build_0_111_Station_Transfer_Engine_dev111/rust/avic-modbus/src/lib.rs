@@ -54,7 +54,7 @@ pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
 pub use serial_rx::{SerialDataMode, SerialRx, SerialRxConfig, SerialRxError};
 
 pub use runtime::{ClientDeviceRuntime, ClientProxyConfig, PollDispatch, PollRegisterKind, PollSpan, ProxyDataSource, ProxyRunState, ProxyRuntime, poll_dispatch, rebuild_proxy_subscription, writable_address_collisions};
-pub use runtime::{build_register_read_plan, register_read_buffer_bytes, build_status_read_plan, slice_poll_register_values, slice_poll_status_values, ClientReadError, ClientWireMode, ReadChunk};
+pub use runtime::{build_register_read_plan, build_register_read_plan_with_buffer, register_read_buffer_bytes, build_status_read_plan, slice_poll_register_values, slice_poll_status_values, ClientReadError, ClientWireMode, ReadChunk, RegisterReadPlan};
 pub use runtime::{numeric_write_operations, boolean_write_operation, classify_write_response, next_numeric_write_operation, proxy_is_writable, WriteCompletion, WriteOperation};
 
 pub use point_data::{encode_string_record_bytes, decode_string_response, trim_string_record_display};
