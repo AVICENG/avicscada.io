@@ -696,7 +696,7 @@ mod client_device_ping_integration_tests {
         device.record_timeout();
         assert_eq!(
             device.diagnostics(),
-            crate::diagnostics::DeviceCommunicationCounters { requests: 3, timeouts: 1 }
+            crate::diagnostics::DeviceCommunicationCounters { requests: 3, timeouts: 1, ..Default::default() }
         );
         device.record_request_count(usize::MAX);
         assert_eq!(device.diagnostics().requests, u64::MAX);
