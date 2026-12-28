@@ -353,6 +353,40 @@ impl TcpGatewayStationRuntime {
     pub fn gateway(&self) -> &TcpGatewayRuntime { &self.gateway }
     pub fn gateway_mut(&mut self) -> &mut TcpGatewayRuntime { &mut self.gateway }
 
+    pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
+        let result = self.gateway.begin_connect(enabled);
+        if result.is_err() { self.fail_all_pending("TCP gateway connect failed"); }
+        result
+    }
+    pub fn connected(&mut self) {
+        self.fail_all_pending("TCP gateway connection renewed");
+        self.gateway.connected();
+    }
+    pub fn connect_failed(&mut self, error: impl Into<String>) {
+        self.fail_all_pending("TCP gateway connect failed");
+        self.gateway.connect_failed(error);
+    }
+    pub fn disconnected(&mut self) {
+        self.fail_all_pending("TCP gateway disconnected");
+        self.gateway.disconnected();
+    }
+    pub fn stop(&mut self) {
+        self.fail_all_pending("TCP gateway stopped");
+        self.gateway.stop();
+    }
+    pub fn update_endpoint(&mut self, ip_address: impl Into<String>, port: u16) -> bool {
+        let changed = self.gateway.update_endpoint(ip_address, port);
+        if changed { self.fail_all_pending("TCP gateway endpoint changed"); }
+        changed
+    }
+
+    fn fail_all_pending(&mut self, reason: &str) {
+        let poll_ids: Vec<u64> = self.pending_polls.keys().copied().collect();
+        for poll_id in poll_ids { self.retire_poll(poll_id, reason); }
+        self.transaction_to_poll.clear();
+        self.span_to_poll.clear();
+    }
+
     pub fn register_device(
         &mut self,
         unit_id: u8,
