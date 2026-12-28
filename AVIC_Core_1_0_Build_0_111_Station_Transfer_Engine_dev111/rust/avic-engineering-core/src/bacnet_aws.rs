@@ -619,6 +619,9 @@ pub enum BacnetAwsError {
     InvalidTransferPath,
     InvalidTransferTransition,
     InvalidTransferProgress,
+    TransferChunkOutOfOrder,
+    ConflictingTransferChunk,
+    TransferChecksumMismatch,
     InvalidSpecializedObject,
 }
 
@@ -696,4 +699,201 @@ mod specialized_object_tests {
         };
         assert!(view.validate().is_ok());
     }
+}
+
+
+/// Durable Station-side ledger for Niagara AWS backup/restore byte streams.
+/// The C Worker transports chunks only; Station verifies the complete digest
+/// and owns the final filesystem transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetAwsDurableTransferPhase {
+    Prepared,
+    Transferring,
+    Verifying,
+    ReadyToCommit,
+    Committed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsTransferChunk {
+    pub offset: u64,
+    pub byte_length: u32,
+    /// SHA-256 of this exact chunk, computed by the trusted Station host.
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsTransferLedger {
+    pub transfer_id: String,
+    pub generation: u64,
+    pub phase: BacnetAwsDurableTransferPhase,
+    pub expected_total_bytes: u64,
+    pub expected_sha256: String,
+    pub next_offset: u64,
+    pub chunks: std::collections::BTreeMap<u64, BacnetAwsTransferChunk>,
+    pub failure: Option<String>,
+}
+
+impl BacnetAwsTransferLedger {
+    pub fn new(
+        transfer_id: impl Into<String>,
+        generation: u64,
+        expected_total_bytes: u64,
+        expected_sha256: impl Into<String>,
+    ) -> Result<Self, BacnetAwsError> {
+        let transfer_id = transfer_id.into();
+        let expected_sha256 = expected_sha256.into();
+        if transfer_id.is_empty() || transfer_id.len() > 128 || generation == 0
+            || expected_total_bytes == 0 || expected_total_bytes > 1_099_511_627_776
+            || !valid_sha256(&expected_sha256)
+        {
+            return Err(BacnetAwsError::InvalidTransferPlan);
+        }
+        Ok(Self {
+            transfer_id, generation, phase: BacnetAwsDurableTransferPhase::Prepared,
+            expected_total_bytes, expected_sha256: expected_sha256.to_ascii_lowercase(),
+            next_offset: 0, chunks: std::collections::BTreeMap::new(), failure: None,
+        })
+    }
+
+    pub fn begin(&mut self, active_generation: u64) -> Result<(), BacnetAwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetAwsDurableTransferPhase::Prepared {
+            return Err(BacnetAwsError::InvalidTransferTransition);
+        }
+        self.phase = BacnetAwsDurableTransferPhase::Transferring;
+        Ok(())
+    }
+
+    /// Accept strictly sequential chunks. A byte-identical replay is
+    /// idempotent; overlapping, skipped or conflicting chunks are rejected.
+    pub fn record_chunk(
+        &mut self,
+        active_generation: u64,
+        chunk: BacnetAwsTransferChunk,
+    ) -> Result<bool, BacnetAwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetAwsDurableTransferPhase::Transferring
+            || chunk.byte_length == 0 || chunk.byte_length > 65_536
+            || !valid_sha256(&chunk.sha256)
+        {
+            return Err(BacnetAwsError::InvalidTransferProgress);
+        }
+        if chunk.offset < self.next_offset {
+            return match self.chunks.get(&chunk.offset) {
+                Some(existing) if existing == &chunk => Ok(false),
+                _ => Err(BacnetAwsError::ConflictingTransferChunk),
+            };
+        }
+        if chunk.offset != self.next_offset {
+            return Err(BacnetAwsError::TransferChunkOutOfOrder);
+        }
+        let next = self.next_offset.checked_add(u64::from(chunk.byte_length))
+            .filter(|value| *value <= self.expected_total_bytes)
+            .ok_or(BacnetAwsError::InvalidTransferProgress)?;
+        self.chunks.insert(chunk.offset, chunk);
+        self.next_offset = next;
+        Ok(true)
+    }
+
+    pub fn begin_verification(&mut self, active_generation: u64) -> Result<(), BacnetAwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetAwsDurableTransferPhase::Transferring
+            || self.next_offset != self.expected_total_bytes
+        {
+            return Err(BacnetAwsError::InvalidTransferProgress);
+        }
+        self.phase = BacnetAwsDurableTransferPhase::Verifying;
+        Ok(())
+    }
+
+    /// The trusted Station host computes the digest over the assembled file.
+    /// A mismatch is terminal and never reaches the commit phase.
+    pub fn confirm_checksum(
+        &mut self,
+        active_generation: u64,
+        actual_sha256: &str,
+    ) -> Result<(), BacnetAwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetAwsDurableTransferPhase::Verifying || !valid_sha256(actual_sha256) {
+            return Err(BacnetAwsError::InvalidTransferTransition);
+        }
+        if !self.expected_sha256.eq_ignore_ascii_case(actual_sha256) {
+            self.phase = BacnetAwsDurableTransferPhase::Failed;
+            self.failure = Some("sha256_mismatch".into());
+            return Err(BacnetAwsError::TransferChecksumMismatch);
+        }
+        self.phase = BacnetAwsDurableTransferPhase::ReadyToCommit;
+        Ok(())
+    }
+
+    /// Call only after the Station's atomic file replacement/commit succeeds.
+    pub fn confirm_commit(&mut self, active_generation: u64) -> Result<(), BacnetAwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetAwsDurableTransferPhase::ReadyToCommit {
+            return Err(BacnetAwsError::InvalidTransferTransition);
+        }
+        self.phase = BacnetAwsDurableTransferPhase::Committed;
+        Ok(())
+    }
+
+    pub fn fail(&mut self, active_generation: u64, reason: &str) -> Result<(), BacnetAwsError> {
+        self.check_generation(active_generation)?;
+        if matches!(self.phase, BacnetAwsDurableTransferPhase::Committed | BacnetAwsDurableTransferPhase::Failed | BacnetAwsDurableTransferPhase::Cancelled)
+            || reason.trim().is_empty() || reason.len() > 512
+        {
+            return Err(BacnetAwsError::InvalidTransferTransition);
+        }
+        self.failure = Some(reason.to_owned());
+        self.phase = BacnetAwsDurableTransferPhase::Failed;
+        Ok(())
+    }
+
+    pub fn cancel(&mut self, active_generation: u64) -> Result<(), BacnetAwsError> {
+        self.check_generation(active_generation)?;
+        if matches!(self.phase, BacnetAwsDurableTransferPhase::Committed | BacnetAwsDurableTransferPhase::Failed | BacnetAwsDurableTransferPhase::Cancelled) {
+            return Err(BacnetAwsError::InvalidTransferTransition);
+        }
+        self.phase = BacnetAwsDurableTransferPhase::Cancelled;
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        if self.transfer_id.is_empty() || self.transfer_id.len() > 128
+            || self.generation == 0 || !valid_sha256(&self.expected_sha256)
+            || self.expected_total_bytes == 0 || self.next_offset > self.expected_total_bytes
+            || self.chunks.len() > 16_384
+        {
+            return Err(BacnetAwsError::InvalidTransferProgress);
+        }
+        let mut offset = 0_u64;
+        for (key, chunk) in &self.chunks {
+            if *key != offset || chunk.offset != offset || chunk.byte_length == 0
+                || chunk.byte_length > 65_536 || !valid_sha256(&chunk.sha256)
+            {
+                return Err(BacnetAwsError::InvalidTransferProgress);
+            }
+            offset = offset.checked_add(u64::from(chunk.byte_length))
+                .ok_or(BacnetAwsError::InvalidTransferProgress)?;
+        }
+        if offset != self.next_offset
+            || (self.phase == BacnetAwsDurableTransferPhase::Committed && offset != self.expected_total_bytes)
+        {
+            return Err(BacnetAwsError::InvalidTransferProgress);
+        }
+        Ok(())
+    }
+
+    fn check_generation(&self, active_generation: u64) -> Result<(), BacnetAwsError> {
+        if self.generation != active_generation { Err(BacnetAwsError::StaleGeneration) } else { Ok(()) }
+    }
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
