@@ -220,6 +220,42 @@ impl BacnetBdt {
         }
     }
 
+    /// Remove several BDT peers as one optimistic Station edit. This mirrors
+    /// Niagara's table-level delete action: stale editors and duplicate rows
+    /// are rejected before the live table changes, and one batch increments
+    /// the table revision exactly once.
+    pub fn remove_many(
+        &mut self,
+        expected_revision: u64,
+        endpoints: &[BacnetIpEndpoint],
+    ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        if expected_revision != self.revision {
+            return Err(BacnetBbmdError::RevisionConflict);
+        }
+        let mut requested = BTreeSet::new();
+        for endpoint in endpoints {
+            endpoint.validate()?;
+            if !requested.insert(*endpoint) {
+                return Err(BacnetBbmdError::DuplicateBdtPeer);
+            }
+        }
+        let removed: Vec<_> = requested
+            .into_iter()
+            .filter(|endpoint| self.entries.iter().any(|entry| entry.endpoint == *endpoint))
+            .collect();
+        if removed.is_empty() {
+            return Ok(removed);
+        }
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        self.entries
+            .retain(|entry| !removed.contains(&entry.endpoint));
+        self.revision = next_revision;
+        Ok(removed)
+    }
+
     fn bump_revision(&mut self) -> Result<(), BacnetBbmdError> {
         self.revision = self
             .revision
@@ -1335,6 +1371,38 @@ mod tests {
             plan_forwarded_npdu_to_foreign_devices(&fdt, endpoint(10), 250).unwrap(),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn bdt_remove_many_is_revision_fenced_atomic_and_single_bump() {
+        let mut bdt = BacnetBdt::default();
+        let first = endpoint(10);
+        let second = endpoint(11);
+        let entry = |endpoint| BacnetBdtEntry {
+            endpoint,
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        bdt.upsert(entry(first)).unwrap();
+        bdt.upsert(entry(second)).unwrap();
+        let before = bdt.clone();
+
+        assert_eq!(
+            bdt.remove_many(1, &[first]),
+            Err(BacnetBbmdError::RevisionConflict)
+        );
+        assert_eq!(bdt, before);
+        assert_eq!(
+            bdt.remove_many(3, &[first, first]),
+            Err(BacnetBbmdError::DuplicateBdtPeer)
+        );
+        assert_eq!(bdt, before);
+        assert_eq!(bdt.remove_many(3, &[first, endpoint(99)]).unwrap(), vec![first]);
+        assert_eq!(bdt.revision, 4);
+        assert_eq!(bdt.entries.len(), 1);
+        assert_eq!(bdt.entries[0].endpoint, second);
+        assert_eq!(bdt.remove_many(4, &[endpoint(98)]).unwrap(), Vec::new());
+        assert_eq!(bdt.revision, 4);
+        assert!(bdt.validate().is_ok());
     }
 
     #[test]
