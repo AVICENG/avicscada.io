@@ -100,7 +100,7 @@ pub use poll_group::{plan_poll_failure, plan_poll_group, plan_poll_group_transpo
 pub use tcp_client_sessions::{TcpClientConfigChange, TcpClientSessionError, TcpClientSessionManager, TcpClientStationError, TcpClientStationRuntime};
 pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime, TcpGatewayStationError, TcpGatewayStationRuntime};
 pub use preset::{build_coil_preset_requests, build_coil_preset_requests_for_device, build_float_preset_requests_for_device, build_register_preset_requests, build_register_preset_requests_for_device, PresetAddressState, PresetPlanError, PresetWriteMode};
-pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
+pub use exception_status::{ExceptionStatusChildFlags, ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
 pub use diagnostics::{DeviceCommunicationCounters, DeviceSpySnapshot, ModbusCommunicationDiagnostics, NetworkCommunicationCounters, NetworkSpySnapshot};
 pub use serial_client_sessions::{AsyncSerialClientSession, AsyncSerialClientStationRuntime, AsyncSerialNetworkChange, SerialClientResponse, SerialClientSessionError, SerialClientStationError};
