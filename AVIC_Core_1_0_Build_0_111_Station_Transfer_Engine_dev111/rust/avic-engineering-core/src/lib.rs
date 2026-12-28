@@ -35,6 +35,8 @@ pub mod bacnet_diagnostics;
 pub mod bacnet_event_log_import;
 /// Niagara BACnet EventProcessor alarm correlation and AcknowledgeAlarm workflow.
 pub mod bacnet_event_processor;
+/// Niagara OWS GetEventInformation and GetAlarmSummary Station query lifecycle.
+pub mod bacnet_ows_event_queries;
 /// Niagara BACnet TrendLog/TrendLogMultiple ReadRange history import workflow.
 pub mod bacnet_history_import;
 /// Niagara BBacnetTrendLogRemoteExt lifecycle, COV renewal and polling fallback.
