@@ -60,6 +60,7 @@ pub enum DeviceManagerError {
     WrongDeviceKind { device_id: u64, expected: ModbusTreeKind, actual: ModbusTreeKind },
     DeviceHasChildren(u64),
     DuplicateDeviceRemoval(u64),
+    WrongDeviceParent { device_id: u64, parent_id: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,13 +215,19 @@ pub fn commit_device_creation_batch(
 pub fn commit_device_removal_batch(
     root: &mut crate::tree::ModbusTreeNode,
     manager: DeviceManagerKind,
+    parent_id: u64,
     device_ids: &[u64],
 ) -> Result<Vec<u64>, DeviceManagerError> {
     let expected = manager.device_kind();
     let mut unique = std::collections::BTreeSet::new();
     let mut candidate = root.clone();
+    let parent = candidate.find(parent_id)
+        .ok_or(DeviceManagerError::UnknownParent(parent_id))?;
 
     for &device_id in device_ids {
+        if !parent.children.iter().any(|child| child.id == device_id) {
+            return Err(DeviceManagerError::WrongDeviceParent { device_id, parent_id });
+        }
         if !unique.insert(device_id) {
             return Err(DeviceManagerError::DuplicateDeviceRemoval(device_id));
         }
@@ -321,22 +328,39 @@ mod tests {
 
         let before = root.clone();
         assert_eq!(
-            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[20, 30]),
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, 10, &[20, 30]),
             Err(DeviceManagerError::DeviceHasChildren(20))
         );
         assert_eq!(root, before, "failed deletion must not partially remove another device");
 
         assert_eq!(
-            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpGateway, &[30]),
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpGateway, 10, &[30]),
             Err(DeviceManagerError::WrongDeviceKind {
                 device_id: 30,
                 expected: ModbusTreeKind::TcpGatewayDevice,
                 actual: ModbusTreeKind::TcpDevice,
             })
         );
-        assert_eq!(commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[30]), Ok(vec![30]));
+        assert_eq!(commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, 10, &[30]), Ok(vec![30]));
         assert!(root.find(30).is_none());
         assert!(root.find(20).is_some());
+    }
+
+    #[test]
+    fn device_manager_cannot_remove_same_kind_device_from_another_network() {
+        let mut root = crate::tree::ModbusTreeNode::new(1, ModbusTreeKind::TcpClientNetwork);
+        let mut first_network = crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork);
+        first_network.add_child(crate::tree::ModbusTreeNode::new(20, ModbusTreeKind::TcpDevice)).unwrap();
+        let second_network = crate::tree::ModbusTreeNode::new(11, ModbusTreeKind::TcpClientNetwork);
+        root.add_child(first_network).unwrap();
+        root.add_child(second_network).unwrap();
+        let before = root.clone();
+
+        assert_eq!(
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, 11, &[20]),
+            Err(DeviceManagerError::WrongDeviceParent { device_id: 20, parent_id: 11 })
+        );
+        assert_eq!(root, before, "Device Manager removal must stay inside its selected network");
     }
 
     #[test]
@@ -344,11 +368,11 @@ mod tests {
         let mut root = crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork);
         root.add_child(crate::tree::ModbusTreeNode::new(20, ModbusTreeKind::TcpDevice)).unwrap();
         assert_eq!(
-            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[20, 20]),
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, 10, &[20, 20]),
             Err(DeviceManagerError::DuplicateDeviceRemoval(20))
         );
         assert_eq!(
-            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[99]),
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, 10, &[99]),
             Err(DeviceManagerError::UnknownDevice(99))
         );
     }
