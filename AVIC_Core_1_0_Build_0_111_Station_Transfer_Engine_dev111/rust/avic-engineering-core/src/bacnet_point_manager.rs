@@ -1078,7 +1078,6 @@ impl BacnetLearnImportBatch {
     }
 }
 
-
 #[cfg(test)]
 mod niagara_point_learn_tests {
     use super::*;
@@ -1095,7 +1094,10 @@ mod niagara_point_learn_tests {
             let candidates = descriptor.candidates();
             assert_eq!(candidates.len(), 2, "ASN type {asn_type}");
             assert_eq!(candidates[0].point_type, BacnetLearnPointType::StringPoint);
-            assert_eq!(candidates[1].point_type, BacnetLearnPointType::StringWritable);
+            assert_eq!(
+                candidates[1].point_type,
+                BacnetLearnPointType::StringWritable
+            );
             assert!(!candidates[0].writable_first);
             assert!(!candidates[1].writable_first);
         }
