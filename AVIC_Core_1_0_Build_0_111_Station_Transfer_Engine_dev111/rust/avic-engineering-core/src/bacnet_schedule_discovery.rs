@@ -16,6 +16,8 @@ pub const BACNET_DEVICE_OBJECT_TYPE: u16 = 8;
 pub const BACNET_PROPERTY_OBJECT_LIST: u32 = 76;
 pub const BACNET_PROPERTY_OBJECT_NAME: u32 = 77;
 pub const BACNET_PROPERTY_PROTOCOL_REVISION: u32 = 139;
+pub const BACNET_WORKER_READ_PROPERTY_WIRE_COMMAND: &str = "read_property_wire";
+pub const BACNET_WORKER_READ_OBJECT_LIST_PAGE_COMMAND: &str = "read_object_list_page";
 
 /// Niagara BBacnetDiscoverSchedulesJob reads only the schedule discovery
 /// columns; the full Weekly/Exception payload is fetched by Schedule Import.
@@ -50,6 +52,26 @@ pub struct ScheduleDiscoveryReadRequest {
     pub array_index: Option<u32>,
     pub timeout_ms: u32,
 }
+impl ScheduleDiscoveryReadRequest {
+    /// Build the exact generic C Worker command body. BACnet meaning stays in Rust.
+    pub fn worker_payload(&self, device_instance: u32) -> serde_json::Value {
+        let mut payload = serde_json::json!({
+            "device_instance": device_instance,
+            "object_type": self.object.object_type,
+            "object_instance": self.object.instance,
+            "property_id": self.property_id,
+            "timeout_ms": self.timeout_ms,
+        });
+        if let Some(array_index) = self.array_index {
+            payload["array_index"] = serde_json::json!(array_index);
+        }
+        payload
+    }
+
+    pub const fn worker_command(&self) -> &'static str {
+        BACNET_WORKER_READ_PROPERTY_WIRE_COMMAND
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +80,20 @@ pub struct ObjectListPageRequest {
     pub offset: u32,
     pub limit: u32,
     pub timeout_ms: u32,
+}
+impl ObjectListPageRequest {
+    pub fn worker_payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "device_instance": self.device_instance,
+            "offset": self.offset,
+            "limit": self.limit,
+            "timeout_ms": self.timeout_ms,
+        })
+    }
+
+    pub const fn worker_command(&self) -> &'static str {
+        BACNET_WORKER_READ_OBJECT_LIST_PAGE_COMMAND
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
