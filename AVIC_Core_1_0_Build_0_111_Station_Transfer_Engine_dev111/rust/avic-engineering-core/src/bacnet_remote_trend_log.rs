@@ -295,11 +295,8 @@ impl TrendLogRemoteRuntime {
         record.validate()?;
         self.check_generation(record.generation)?;
         if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
-        if self.accepted_record_digests.contains(&record.digest) || self.pending_record_digests.contains(&record.digest) {
+        if self.accepted_record_digests.contains(&record.digest) || self.pending_record_digests.contains_key(&record.digest) {
             return Err(TrendLogError::DuplicateRecord);
-        }
-        if self.accepted_record_digests.len() >= MAX_TREND_LOG_RECORD_DIGESTS {
-            return Err(TrendLogError::DigestCapacity);
         }
         if let (Some(last), Some(next)) = (self.last_committed_sequence, record.sequence_number) {
             if next != next_sequence(last) { return Err(TrendLogError::InvalidRecord); }
@@ -362,7 +359,7 @@ impl TrendLogRemoteRuntime {
         self.subscription = None;
         self.last_poll_due_at_ms = None;
         let reason = reason.into();
-        self.failure = Some(if reason.len() > 256 { reason[..256].to_owned() } else { reason });
+        self.failure = Some(reason.chars().take(256).collect());
         Ok(())
     }
 
