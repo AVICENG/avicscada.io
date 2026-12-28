@@ -638,6 +638,22 @@ pub struct BacnetEventDeviceObjectPropertyReference {
     pub device_instance: Option<u32>,
 }
 
+impl BacnetEventDeviceObjectPropertyReference {
+    /// Stable key used to correlate a referenced BACnet property with the
+    /// Station Point Runtime snapshot. It includes optional Device and array
+    /// selectors so references cannot alias one another.
+    pub fn station_snapshot_key(&self) -> String {
+        format!(
+            "device={};object={}:{};property={};array={}",
+            self.device_instance.map_or_else(|| "-".to_owned(), |value| value.to_string()),
+            self.object.object_type,
+            self.object.instance,
+            self.property_identifier,
+            self.array_index.map_or_else(|| "-".to_owned(), |value| value.to_string()),
+        )
+    }
+}
+
 /// BACnet Property_Reference for the monitored source object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1242,6 +1258,16 @@ pub struct BacnetEventObservation {
     /// BACnet Status_Flags bitstring in order in_alarm, fault, overridden,
     /// out_of_service (least-significant bit is in_alarm).
     pub status_flags: u8,
+    /// Values of secondary BACnet references resolved by Station Point
+    /// Runtime. Keys are produced by station_snapshot_key().
+    #[serde(default)]
+    pub referenced_values: BTreeMap<String, BacnetEventObservedValue>,
+    /// Effective command target for CommandFailure evaluation.
+    #[serde(default)]
+    pub commanded_value: Option<BacnetEventObservedValue>,
+    /// Current Log_Buffer record count for BufferReady evaluation.
+    #[serde(default)]
+    pub buffer_record_count: Option<u32>,
 }
 
 impl BacnetEventEnrollmentDescriptor {
@@ -1259,6 +1285,55 @@ impl BacnetEventEnrollmentDescriptor {
             return Ok(BacnetEventState::Fault);
         }
         let offnormal = match &self.event_parameters {
+            BacnetEventParameters::CommandFailure { feedback_property_reference, .. } => {
+                let feedback = observation.referenced_values
+                    .get(&feedback_property_reference.station_snapshot_key())
+                    .ok_or(BacnetEventError::InvalidObservation)?;
+                let commanded = observation.commanded_value.as_ref()
+                    .ok_or(BacnetEventError::InvalidObservation)?;
+                feedback != commanded
+            }
+            BacnetEventParameters::ChangeOfLifeSafety {
+                list_of_life_safety_alarm_values,
+                list_of_alarm_values,
+                mode_property_reference,
+                ..
+            } => {
+                let state = observed_unsigned(&observation.value)?;
+                let mode = observation.referenced_values
+                    .get(&mode_property_reference.station_snapshot_key())
+                    .ok_or(BacnetEventError::InvalidObservation)?;
+                let mode = observed_unsigned(mode)?;
+                list_of_life_safety_alarm_values.contains(&(state as u32))
+                    && list_of_alarm_values.contains(&(mode as u32))
+            }
+            BacnetEventParameters::BufferReady {
+                notification_threshold,
+                previous_notification_count,
+            } => {
+                let count = observation.buffer_record_count
+                    .ok_or(BacnetEventError::InvalidObservation)?;
+                count.wrapping_sub(*previous_notification_count) >= *notification_threshold
+            }
+            BacnetEventParameters::FloatingLimitSetpoint {
+                setpoint_reference,
+                low_diff_limit,
+                high_diff_limit,
+                deadband,
+                ..
+            } => {
+                let current = observed_numeric(&observation.value)?;
+                let setpoint = observation.referenced_values
+                    .get(&setpoint_reference.station_snapshot_key())
+                    .ok_or(BacnetEventError::InvalidObservation)?;
+                let delta = current - observed_numeric(setpoint)?;
+                if current_state == BacnetEventState::Offnormal {
+                    delta < -*low_diff_limit + *deadband
+                        || delta > *high_diff_limit - *deadband
+                } else {
+                    delta < -*low_diff_limit || delta > *high_diff_limit
+                }
+            }
             BacnetEventParameters::UnsignedRange { low_limit, high_limit, .. } => {
                 let value = observed_unsigned(&observation.value)?;
                 value < u64::from(*low_limit) || value > u64::from(*high_limit)
