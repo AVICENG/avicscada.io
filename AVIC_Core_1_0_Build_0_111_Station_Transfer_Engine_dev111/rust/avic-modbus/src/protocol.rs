@@ -573,7 +573,7 @@ fn encode_modbus_ascii(payload: &[u8]) -> Result<Vec<u8>, WireError> {
         frame.push(HEX[(byte >> 4) as usize]);
         frame.push(HEX[(byte & 0x0f) as usize]);
     }
-    frame.extend_from_slice(b"\\r\\n");
+    frame.extend_from_slice(b"\r\n");
     Ok(frame)
 }
 fn encode_modbus_tcp(payload: &[u8], transaction_id: u16) -> Result<Vec<u8>, WireError> {
