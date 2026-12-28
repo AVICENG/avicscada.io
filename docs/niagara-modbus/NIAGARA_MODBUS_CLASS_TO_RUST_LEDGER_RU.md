@@ -520,3 +520,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Тесты проходят через Host pump → TcpServerStationRuntime, проверяя currentConnections и activeSessions после accept/expiry. Это закрывает важную границу Niagara BModbusTcpSlaveNetwork socket timeout / maximum connections между Host socket layer и Station session manager.
 - Коммит: c0acf00c4d3589209d5e86100b03e09da666472a.
 - Тесты добавлены, но не исполнены: Rust toolchain локально отсутствует; workflow для HEAD требуется проверить. Физическая проверка с внешним Modbus TCP master остаётся отдельной acceptance-задачей.
+
+
+## Дополнение: Server File Manager / String Record lifecycle (28.12.2026)
+
+- Добавлен `file_manager.rs` — Station-owned Rust lifecycle для Niagara `BModbusServerStringRecord`: список записей, создание и удаление компонента вместе с FC20/FC21 backing image.
+- Создание проверяет ненулевую длину, границы адресного диапазона, пересечения диапазонов внутри одного File Number и не публикует частичный результат.
+- Изменение Input возвращает фиксированный write intent; фактическое состояние Output/`writeSuccessful` меняется только после подтверждения завершения записи вызывающей стороной после Station admission.
+- Intent содержит revision; изменение Input повышает revision, поэтому поздний ACK старого значения отклоняется.
+- Удалённая FC21 запись проходит через staging-копию `ServerDeviceMemory`, обновляя raw file image и связанный String Record одной транзакцией.
+- Добавлены unit tests для create/remove, overlap rejection, input→admission intent→ACK, stale ACK fencing и FC21→String Record sync.
+- Ограничение: модуль предоставляет Station API, но ещё не подключён к HTML5 File Manager view и реальному persistence transaction store. Тесты добавлены, но не заявляются как выполненные: локальный cargo/rustc отсутствует; CI нужно проверить по новому HEAD.
