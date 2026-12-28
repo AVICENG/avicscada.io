@@ -152,6 +152,7 @@ impl SerialServerStationRuntime {
     pub fn can_transmit(&self, now_ms: u64) -> bool { self.stream.can_transmit(now_ms) }
     pub fn receiver_thread_priority(&self) -> u8 { self.stream.receiver_thread_priority() }
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
+    pub fn spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.diagnostics.spy_snapshot() }
 
     pub fn feed_byte(
         &mut self,
