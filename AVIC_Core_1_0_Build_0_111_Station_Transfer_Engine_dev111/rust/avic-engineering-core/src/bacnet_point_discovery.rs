@@ -5,7 +5,7 @@
 //! Niagara objectTypes.xml, tracks partial reads and promotes only complete rows.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const BACNET_POINT_DISCOVERY_MAX_OBJECTS: usize = 4096;
 pub const BACNET_POINT_OBJECT_LIST_PAGE_LIMIT: u32 = 40;
@@ -205,6 +205,7 @@ pub enum PointDiscoverError {
     InvalidResponse,
     UnsupportedProperty,
     WireDecodeFailed,
+    StationModel(crate::station_model::StationModelError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1072,6 +1073,97 @@ impl BacnetLearnJob {
             points.push(point);
         }
         Ok(points)
+    }
+
+    /// Build a complete proposed Station document for a confirmed Learn
+    /// batch. Revisions and all canonical model links are validated before the
+    /// caller hands the document to the Project Store's atomic CAS commit.
+    /// No persistence, authorization or audit side effect occurs here.
+    pub fn build_station_import_document(
+        &self,
+        current: &crate::station_model::StationDomainDocument,
+        station_id: &str,
+        selections: &[BacnetLearnPointSelection],
+        precondition: &crate::station_model::StationWritePrecondition,
+    ) -> Result<crate::station_model::StationDomainDocument, PointDiscoverError> {
+        use crate::station_model::{
+            validate_station_document, validate_station_write, PointOwner,
+        };
+
+        if precondition.station_id != station_id {
+            return Err(PointDiscoverError::InvalidIdentity);
+        }
+        let points = self.materialize_station_points(selections)?;
+        let mut proposed = current.clone();
+        let station = proposed.stations.iter_mut()
+            .find(|station| station.id == station_id)
+            .ok_or(PointDiscoverError::InvalidIdentity)?;
+
+        let mut proxy_keys = BTreeSet::new();
+        for existing in &station.points {
+            if let Some(proxy) = &existing.bacnet_proxy {
+                let network_id = match &existing.owner {
+                    PointOwner::Physical { network_id, .. } => network_id.as_str(),
+                    _ => return Err(PointDiscoverError::InvalidIdentity),
+                };
+                proxy_keys.insert((
+                    network_id.to_owned(),
+                    proxy.device_instance,
+                    proxy.object_type,
+                    proxy.object_instance,
+                    proxy.property_id,
+                    proxy.array_index,
+                ));
+            }
+        }
+
+        let mut point_ids: BTreeSet<String> =
+            station.points.iter().map(|point| point.id.clone()).collect();
+        for point in points {
+            let PointOwner::Physical {
+                network_id,
+                driver_id,
+                device_id,
+                ..
+            } = &point.owner
+            else {
+                return Err(PointDiscoverError::InvalidIdentity);
+            };
+            let proxy = point.bacnet_proxy.as_ref()
+                .ok_or(PointDiscoverError::InvalidIdentity)?;
+            if !point_ids.insert(point.id.clone())
+                || !proxy_keys.insert((
+                    network_id.clone(),
+                    proxy.device_instance,
+                    proxy.object_type,
+                    proxy.object_instance,
+                    proxy.property_id,
+                    proxy.array_index,
+                ))
+                || !station.networks.iter().any(|network| {
+                    network.id == *network_id
+                        && network.kind == crate::station_model::NetworkKind::Bacnet
+                        && network.drivers.iter().any(|driver| {
+                            driver.id == *driver_id
+                                && driver.devices.iter().any(|device| device.id == *device_id)
+                        })
+                })
+            {
+                return Err(PointDiscoverError::InvalidIdentity);
+            }
+            station.points.push(point);
+        }
+
+        proposed.revision = current.revision.checked_add(1)
+            .ok_or(PointDiscoverError::InvalidIdentity)?;
+        station.revision = station.revision.checked_add(1)
+            .ok_or(PointDiscoverError::InvalidIdentity)?;
+
+        validate_station_document(&proposed)
+            .map_err(PointDiscoverError::StationModel)?;
+        validate_station_write(current, &proposed, station_id, precondition)
+            .map_err(PointDiscoverError::StationModel)?;
+        Ok(proposed)
     }
 
     pub fn failed_points(&self) -> &[BacnetLearnObjectId] {
