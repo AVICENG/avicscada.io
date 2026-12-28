@@ -37,7 +37,7 @@ impl BacnetAwsTransferHttpRoute {
     /// Match Niagara servlet route shapes without accepting extra path
     /// segments, encoded separators, query fragments or ambiguous filenames.
     pub fn parse(method: BacnetAwsHttpMethod, path: &str) -> Result<Self, BacnetAwsTransferHttpError> {
-        if path.is_empty() || path.contains(['?', '#', '\\', '%']) {
+        if path.is_empty() || path.chars().any(|ch| matches!(ch, '?' | '#' | '\\' | '%')) {
             return Err(BacnetAwsTransferHttpError::InvalidRoute);
         }
         match (method, path) {
@@ -67,13 +67,14 @@ pub struct BacnetAwsTransferHttpContext {
 }
 
 impl BacnetAwsTransferHttpContext {
-    fn validate_authorization(&self, authorization: &BacnetAwsAuthorization, secret_ref: Option<&str>) -> Result<(), BacnetAwsTransferHttpError> {
+    fn validate_authorization(&self, authorization: &BacnetAwsAuthorization, required_permission: &str, secret_ref: Option<&str>) -> Result<(), BacnetAwsTransferHttpError> {
         if self.principal_id.is_empty() || self.principal_id.len() > 256
             || self.audit_correlation_id.is_empty() || self.audit_correlation_id.len() > 128
             || self.active_generation == 0 {
             return Err(BacnetAwsTransferHttpError::InvalidContext);
         }
-        if !authorization.authorized || authorization.principal_id != self.principal_id
+        if !authorization.authorized || authorization.permission != required_permission
+            || authorization.principal_id != self.principal_id
             || authorization.audit_correlation_id != self.audit_correlation_id
             || authorization.generation != self.active_generation {
             return Err(BacnetAwsTransferHttpError::Unauthorized);
@@ -190,7 +191,7 @@ pub fn prepare_backup(
     if !valid_file_name(download_file_name) || !valid_file_name(device_directory_name) {
         return Err(BacnetAwsTransferHttpError::InvalidDownloadName);
     }
-    context.validate_authorization(&plan.authorization, plan.secret_ref.as_deref())?;
+    context.validate_authorization(&plan.authorization, "bacnet.device.backup", plan.secret_ref.as_deref())?;
     if plan.generation != context.active_generation { return Err(BacnetAwsTransferHttpError::StaleGeneration); }
     plan.validate().map_err(BacnetAwsTransferHttpError::PlanRejected)?;
     Ok(BacnetAwsTransferHttpOperation::SubmitBackup {
@@ -209,7 +210,7 @@ pub fn prepare_restore(
     upload: BacnetAwsRestoreUpload,
 ) -> Result<BacnetAwsTransferHttpOperation, BacnetAwsTransferHttpError> {
     validate_transfer_id(transfer_id)?;
-    context.validate_authorization(&plan.authorization, plan.secret_ref.as_deref())?;
+    context.validate_authorization(&plan.authorization, "bacnet.device.restore", plan.secret_ref.as_deref())?;
     if plan.generation != context.active_generation { return Err(BacnetAwsTransferHttpError::StaleGeneration); }
     plan.validate().map_err(BacnetAwsTransferHttpError::PlanRejected)?;
     upload.validate()?;
@@ -221,12 +222,11 @@ pub fn prepare_restore(
 /// transfer and the generation still matches the active Station.
 pub fn prepare_download(
     context: &BacnetAwsTransferHttpContext,
+    authorization: &BacnetAwsAuthorization,
     transfer: &BacnetAwsTransferState,
     file_name: &str,
 ) -> Result<BacnetAwsTransferHttpOperation, BacnetAwsTransferHttpError> {
-    if context.principal_id.is_empty() || context.audit_correlation_id.is_empty() || context.active_generation == 0 {
-        return Err(BacnetAwsTransferHttpError::InvalidContext);
-    }
+    context.validate_authorization(authorization, "bacnet.device.backup", None)?;
     transfer.validate().map_err(BacnetAwsTransferHttpError::PlanRejected)?;
     if transfer.expected_generation != context.active_generation { return Err(BacnetAwsTransferHttpError::StaleGeneration); }
     if transfer.phase != BacnetAwsTransferPhase::Completed { return Err(BacnetAwsTransferHttpError::TransferNotCommitted); }
@@ -248,7 +248,7 @@ fn valid_transfer_id(value: &str) -> bool {
 
 fn valid_file_name(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128 && value != "." && value != ".."
-        && !value.starts_with('.') && !value.ends_with(['.', ' '])
+        && !value.starts_with('.') && !value.ends_with('.') && !value.ends_with(' ')
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_. ".contains(&byte))
 }
 
