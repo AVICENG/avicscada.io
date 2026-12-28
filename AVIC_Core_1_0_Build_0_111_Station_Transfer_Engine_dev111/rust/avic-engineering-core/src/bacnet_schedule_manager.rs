@@ -474,6 +474,10 @@ pub enum ScheduleManagerError {
     NoTypeChange,
     StaleGeneration,
     CounterOverflow,
+    StaleManagerRevision,
+    UnknownExtension,
+    JobNotTerminal,
+    InvalidManagerState,
 }
 
 fn valid_id(value: &str) -> Result<(), ScheduleManagerError> {
@@ -564,5 +568,128 @@ mod tests {
         let mut events = vec![0u8; 3];
         assign_special_event_priorities(&mut events, |event, priority| *event = priority).unwrap();
         assert_eq!(events, vec![1, 2, 3]);
+    }
+}
+
+
+/// Niagara Schedule Manager slot lifecycle. All edits use a manager-level
+/// compare-and-swap revision so Workbench edits cannot silently overwrite a
+/// concurrent import/export configuration change.
+impl NiagaraScheduleManagerState {
+    pub fn validate(&self) -> Result<(), ScheduleManagerError> {
+        if self.schema_version != 1 || self.revision == 0 {
+            return Err(ScheduleManagerError::InvalidManagerState);
+        }
+        for (id, extension) in &self.imports {
+            extension.validate()?;
+            if id != &extension.station_schedule_id {
+                return Err(ScheduleManagerError::InvalidManagerState);
+            }
+        }
+        for (id, extension) in &self.exports {
+            extension.validate()?;
+            if id != &extension.station_schedule_id {
+                return Err(ScheduleManagerError::InvalidManagerState);
+            }
+        }
+        for (id, job) in &self.jobs {
+            valid_id(id)?;
+            valid_id(&job.job_id)?;
+            valid_id(&job.station_id)?;
+            validate_object(job.object_type, job.object_instance)?;
+            if id != &job.job_id || job.generation == 0 || job.revision == 0 {
+                return Err(ScheduleManagerError::InvalidManagerState);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn update_import(
+        &mut self,
+        expected_manager_revision: u64,
+        extension: NiagaraScheduleImportExtension,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        extension.validate()?;
+        let id = extension.station_schedule_id.clone();
+        if !self.imports.contains_key(&id) {
+            return Err(ScheduleManagerError::UnknownExtension);
+        }
+        self.imports.insert(id, extension);
+        self.bump()
+    }
+
+    pub fn update_export(
+        &mut self,
+        expected_manager_revision: u64,
+        extension: NiagaraScheduleExportExtension,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        extension.validate()?;
+        let id = extension.station_schedule_id.clone();
+        if !self.exports.contains_key(&id) {
+            return Err(ScheduleManagerError::UnknownExtension);
+        }
+        self.exports.insert(id, extension);
+        self.bump()
+    }
+
+    pub fn remove_import(
+        &mut self,
+        expected_manager_revision: u64,
+        station_schedule_id: &str,
+    ) -> Result<NiagaraScheduleImportExtension, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        let removed = self.imports.remove(station_schedule_id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
+        self.bump()?;
+        Ok(removed)
+    }
+
+    pub fn remove_export(
+        &mut self,
+        expected_manager_revision: u64,
+        station_schedule_id: &str,
+    ) -> Result<NiagaraScheduleExportExtension, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        let removed = self.exports.remove(station_schedule_id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
+        self.bump()?;
+        Ok(removed)
+    }
+
+    /// A running schedule job cannot be deleted from the Station model.
+    /// Terminal jobs are retained until an explicit, revision-fenced cleanup.
+    pub fn remove_terminal_job(
+        &mut self,
+        expected_manager_revision: u64,
+        job_id: &str,
+    ) -> Result<NiagaraScheduleJob, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        let job = self.jobs.get(job_id).ok_or(ScheduleManagerError::UnknownExtension)?;
+        if !matches!(job.phase, ScheduleJobPhase::Committed | ScheduleJobPhase::Failed) {
+            return Err(ScheduleManagerError::JobNotTerminal);
+        }
+        let removed = self.jobs.remove(job_id).ok_or(ScheduleManagerError::UnknownExtension)?;
+        self.bump()?;
+        Ok(removed)
+    }
+
+    pub fn set_skip_write_on_error(
+        &mut self,
+        expected_manager_revision: u64,
+        enabled: bool,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        self.skip_write_on_error = enabled;
+        self.bump()
+    }
+
+    fn check_revision(&self, expected: u64) -> Result<(), ScheduleManagerError> {
+        if self.revision != expected {
+            Err(ScheduleManagerError::StaleManagerRevision)
+        } else {
+            Ok(())
+        }
     }
 }
