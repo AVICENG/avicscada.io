@@ -402,7 +402,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointRead => Some("read"),
         BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
-        BacnetDiscoveryJob::Schedules => Some("discover_schedules"),
+        BacnetDiscoveryJob::Schedules => Some("read_object_list_page"),
         BacnetDiscoveryJob::Configuration => None,
     }
 }
