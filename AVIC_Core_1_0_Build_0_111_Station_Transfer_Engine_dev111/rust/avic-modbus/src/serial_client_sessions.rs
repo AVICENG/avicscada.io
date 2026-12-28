@@ -1382,7 +1382,19 @@ impl AsyncSerialClientStationRuntime {
         manager: &mut crate::client_string_record::ClientStringRecordManager,
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
-        let next_frame = self.receive_byte(byte, now_ms)?;
+        let next_frame = match self.receive_byte(byte, now_ms) {
+            Ok(next_frame) => next_frame,
+            Err(error) => {
+                if let Some(operation_id) = self.managed_client_string_record_operation.take() {
+                    manager.fail(
+                        operation_id,
+                        crate::comm_status::NiagaraCommStatus::from_error_code(9),
+                        now_ms,
+                    ).map_err(SerialClientStationError::ClientStringRecord)?;
+                }
+                return Err(error);
+            }
+        };
         self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
         Ok(next_frame)
     }
