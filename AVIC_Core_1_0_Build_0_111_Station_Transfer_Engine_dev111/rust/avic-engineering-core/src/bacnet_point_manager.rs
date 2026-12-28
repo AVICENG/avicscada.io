@@ -722,6 +722,77 @@ pub struct BacnetLearnPointProposal {
 }
 
 impl BacnetLearnProposalInput {
+    /// Port Niagara BacnetPointUxManager.setPointFacetsFromDiscovery().
+    /// default_point_facets comes from newInstance(); property_facets is the
+    /// remote discovery result; enum_range is resolved from the Station
+    /// EnumerationList for extensible BACnet enum types.
+    pub fn propose_with_niagara_facets(
+        &self,
+        default_point_facets: Option<Value>,
+        property_info: Option<&crate::bacnet_manager_contract::BacnetPropertyInfo>,
+        enum_range: Option<Value>,
+    ) -> Result<BacnetLearnPointProposal, BacnetPointManagerError> {
+        let mut proposal = self.propose()?;
+        let mut selected = default_point_facets
+            .unwrap_or_else(|| Value::Object(Default::default()));
+        let mut discovered = self.property_facets.clone();
+
+        if property_info.is_some_and(|info| {
+            info.value_type() == crate::bacnet_manager_contract::BacnetPropertyValueType::Enumerated
+        }) {
+            if let Some(range) = enum_range {
+                let mut facets = discovered
+                    .take()
+                    .and_then(|value| value.as_object().cloned())
+                    .unwrap_or_default();
+                facets.insert("range".to_owned(), range);
+                discovered = Some(Value::Object(facets));
+            }
+        }
+
+        if let Some(info) = property_info {
+            match info.facet_control.as_str() {
+                "all" => {
+                    selected = discovered.clone()
+                        .unwrap_or_else(|| Value::Object(Default::default()));
+                }
+                "units" => {
+                    let mut units = serde_json::Map::new();
+                    if let Some(value) = discovered
+                        .as_ref()
+                        .and_then(Value::as_object)
+                        .and_then(|facets| facets.get("units"))
+                    {
+                        units.insert("units".to_owned(), value.clone());
+                    }
+                    selected = Value::Object(units);
+                }
+                "no" => {}
+                _ if discovered.as_ref().is_some_and(|facets| {
+                    facets.as_object().is_some_and(|object| !object.is_empty())
+                }) => {
+                    selected = discovered.clone().unwrap_or(Value::Null);
+                }
+                _ => {}
+            }
+        }
+
+        let mut point_facets = selected.clone();
+        if let Some(object) = point_facets.as_object_mut() {
+            if object.get("priPV").is_some_and(|value| {
+                !value.is_null()
+                    && value != &Value::Bool(false)
+                    && value != &Value::Number(0.into())
+                    && value != &Value::String(String::new())
+            }) {
+                object.remove("priPV");
+            }
+        }
+        proposal.device_facets = Some(selected);
+        proposal.facets = Some(point_facets);
+        Ok(proposal)
+    }
+
     pub fn propose(&self) -> Result<BacnetLearnPointProposal, BacnetPointManagerError> {
         if self.device_instance > 4_194_302 {
             return Err(BacnetPointManagerError::InvalidObjectIdentity);
@@ -1110,5 +1181,104 @@ mod niagara_point_learn_tests {
             };
             assert!(descriptor.candidates().is_empty());
         }
+    }
+}
+
+
+#[cfg(test)]
+mod niagara_facet_projection_tests {
+    use super::*;
+    use crate::bacnet_manager_contract::BacnetPropertyInfo;
+
+    fn input(property_facets: Option<Value>) -> BacnetLearnProposalInput {
+        BacnetLearnProposalInput {
+            device_instance: 10,
+            object_type: 0,
+            object_instance: 1,
+            object_name: Some("AI/1".into()),
+            property_id: 85,
+            array_index: None,
+            asn_type: Some(4),
+            selected_type: BacnetLearnPointType::NumericPoint,
+            device_facets: None,
+            property_facets,
+            priority_array_state: BacnetPriorityArrayState::Unknown,
+        }
+    }
+
+    fn info(facet_control: &str, asn_type: i32) -> BacnetPropertyInfo {
+        BacnetPropertyInfo {
+            property_id: 85,
+            name: "Present_Value".into(),
+            asn_type,
+            required: false,
+            extensible: false,
+            facet: true,
+            declared_type: None,
+            bit_string_name: None,
+            fixed_array_size: None,
+            facet_control: facet_control.into(),
+            priority: 8,
+        }
+    }
+
+    #[test]
+    fn niagara_facet_control_all_preserves_device_facets_and_removes_pripv_from_point() {
+        let discovered = serde_json::json!({
+            "units": "degrees_celsius",
+            "precision": 2,
+            "priPV": true
+        });
+        let proposal = input(Some(discovered.clone()))
+            .propose_with_niagara_facets(
+                Some(serde_json::json!({"precision": 1})),
+                Some(&info("all", 4)),
+                None,
+            ).unwrap();
+        assert_eq!(proposal.device_facets, Some(discovered));
+        assert_eq!(
+            proposal.facets,
+            Some(serde_json::json!({"units":"degrees_celsius","precision":2}))
+        );
+    }
+
+    #[test]
+    fn niagara_facet_control_units_keeps_only_units_and_no_keeps_point_defaults() {
+        let discovered = serde_json::json!({
+            "units": "kilowatts",
+            "precision": 3,
+            "priPV": true
+        });
+        let units = input(Some(discovered.clone()))
+            .propose_with_niagara_facets(
+                Some(serde_json::json!({"precision": 1})),
+                Some(&info("units", 4)),
+                None,
+            ).unwrap();
+        assert_eq!(units.device_facets, Some(serde_json::json!({"units":"kilowatts"})));
+        let defaults = input(Some(discovered))
+            .propose_with_niagara_facets(
+                Some(serde_json::json!({"precision": 1, "priPV": true})),
+                Some(&info("no", 4)),
+                None,
+            ).unwrap();
+        assert_eq!(defaults.device_facets, Some(serde_json::json!({"precision":1,"priPV":true})));
+        assert_eq!(defaults.facets, Some(serde_json::json!({"precision":1})));
+    }
+
+    #[test]
+    fn niagara_enum_range_is_added_to_discovered_facets_before_control_selection() {
+        let property_info = info("all", 9);
+        let range = serde_json::json!({"ordinals":[0,1],"tags":["off","on"]});
+        let proposal = input(Some(serde_json::json!({"units":"none"})))
+            .propose_with_niagara_facets(
+                Some(serde_json::json!({})),
+                Some(&property_info),
+                Some(range.clone()),
+            ).unwrap();
+        assert_eq!(
+            proposal.device_facets,
+            Some(serde_json::json!({"units":"none","range":range}))
+        );
     }
 }
