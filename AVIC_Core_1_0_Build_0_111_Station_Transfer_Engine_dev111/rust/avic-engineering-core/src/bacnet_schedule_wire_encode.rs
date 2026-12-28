@@ -162,14 +162,18 @@ fn application_date_range(
         else if (1900..=2154).contains(&year) { Ok((year - 1900) as u8) }
         else { Err(ScheduleEncodeError::InvalidProgram) }
     }
-    // BACnet extended application tag 26 (DateRange), payload is two
-    // four-octet BACnet Dates.
-    out.extend_from_slice(&[0xf5, 26, 8]);
+    // Niagara ScheduleSupport0.encodeDateRange(..., AsnOutput) writes
+    // two application Date values directly (it does not emit the extended
+    // application DateRange tag). CalendarEntry.DateRange uses context tag 1.
+    out.push(0xa4);
     out.extend_from_slice(&[
         year_octet(start.year)?,
         start.month,
         start.day,
         255,
+    ]);
+    out.push(0xa4);
+    out.extend_from_slice(&[
         year_octet(end.year)?,
         end.month,
         end.day,
@@ -486,7 +490,7 @@ mod tests {
             year: 2155, month: 255, day: 255,
         };
         let encoded = encode_effective_period(&program).unwrap();
-        assert_eq!(encoded, vec![0xf5, 26, 8, 255, 255, 255, 255, 126, 12, 31, 255]);
+        assert_eq!(encoded, vec![0xa4, 255, 255, 255, 255, 0xa4, 126, 12, 31, 255]);
     }
 
     #[test]
