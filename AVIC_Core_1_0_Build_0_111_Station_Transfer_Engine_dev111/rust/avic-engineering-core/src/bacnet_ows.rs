@@ -546,6 +546,30 @@ impl BacnetOwsEventQuery {
         }).collect()
     }
 
+    /// Niagara falls back to GetAlarmSummary only when the peer explicitly
+    /// rejects GetEventInformation as unsupported; timeouts and malformed ACKs
+    /// remain failures and are not disguised as a successful fallback.
+    pub fn fallback_to_alarm_summary(
+        &mut self,
+        active_generation: u64,
+        service_unsupported: bool,
+    ) -> Result<(), BacnetOwsError> {
+        self.check_generation(active_generation)?;
+        if !service_unsupported
+            || self.plan.mode != BacnetOwsEventInformationMode::GetEventInformation
+            || self.phase != BacnetOwsEventQueryPhase::Reading
+        {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        self.plan.mode = BacnetOwsEventInformationMode::GetAlarmSummaryFallback;
+        self.phase = BacnetOwsEventQueryPhase::Ready;
+        self.last_received_object_identifier = None;
+        self.summaries.clear();
+        self.more_events = true;
+        self.page_count = 0;
+        Ok(())
+    }
+
     pub fn cancel(&mut self, active_generation: u64) -> Result<(), BacnetOwsError> {
         self.check_generation(active_generation)?;
         if matches!(self.phase, BacnetOwsEventQueryPhase::Complete | BacnetOwsEventQueryPhase::Unsupported | BacnetOwsEventQueryPhase::Cancelled) {
