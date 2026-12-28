@@ -58,6 +58,8 @@ pub mod bacnet_server_schedule;
 pub mod bacnet_server_service;
 /// Rust-owned BACnet WriteProperty and WritePropertyMultiple authorization gate.
 pub mod bacnet_server_write;
+/// Niagara BBacnetVirtualGateway/Object/Property Station-owned contracts.
+pub mod bacnet_virtual_gateway;
 pub mod driver_protocol_config;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
