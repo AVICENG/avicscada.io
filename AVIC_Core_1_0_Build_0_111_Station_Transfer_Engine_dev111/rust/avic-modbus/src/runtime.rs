@@ -149,6 +149,46 @@ impl ProxyRuntime {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Niagara BModbusClientDevice.doPing() reachability state.
+/// Unlike the ordinary poll failure threshold, Niagara marks a device down
+/// only when pingsFailed is strictly greater than maxFailsUntilDeviceDown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PingHealth {
+    pub consecutive_failures: u32,
+    pub down: bool,
+}
+
+impl PingHealth {
+    /// A valid response (including Modbus exceptions other than gateway
+    /// path/target failures 10 and 11) proves that the device is reachable.
+    /// A timeout/no response or exception 10/11 increments the ping streak.
+    pub fn record_response(
+        &mut self,
+        response: Option<&crate::protocol::DecodedResponse>,
+        max_fails_until_device_down: u32,
+    ) -> bool {
+        let reachable = match response {
+            Some(crate::protocol::DecodedResponse::Exception { exception_code, .. }) =>
+                !matches!(*exception_code, 10 | 11),
+            Some(_) => true,
+            None => false,
+        };
+        if reachable {
+            self.consecutive_failures = 0;
+            self.down = false;
+        } else {
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+            self.down = self.consecutive_failures > max_fails_until_device_down;
+        }
+        self.down
+    }
+
+    pub fn reset(&mut self) {
+        self.consecutive_failures = 0;
+        self.down = false;
+    }
+}
+
 pub struct ClientDeviceRuntime {
     pub max_fails_until_down: u32,
     pub consecutive_failures: u32,
