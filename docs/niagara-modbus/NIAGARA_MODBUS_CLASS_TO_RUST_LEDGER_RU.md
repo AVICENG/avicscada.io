@@ -20,7 +20,7 @@
 | `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Log refresh callback only; Station logger integration pending |
 | `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Rust communication status/error mapping transferred; full Java error catalog pending |
 | `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Rust wire/exception response model transferred; acceptance pending |
-| `com.tridium.modbusCore.client.BModbusClientDevice` | runtime.rs / TCP+serial client read planner | Rust readRegisters bytecode now exposes request chunks plus exact Java response-buffer capacity, preserves 125-(125%group) request cap, ASCII half-cap, final group remainder over-read and spare-group allocation; readStatusRegisters uses 2,000-bit cap (1,000 ASCII); host I/O and Station delivery acceptance pending |
+| `com.tridium.modbusCore.client.BModbusClientDevice` | config.rs + runtime.rs / TCP+serial client device runtime | Rust readRegisters bytecode exposes request chunks plus exact Java response-buffer capacity, preserves 125-(125%group) request cap, ASCII half-cap, final group remainder over-read and spare-group allocation; readStatusRegisters uses 2,000-bit cap (1,000 ASCII); doPing/getPingRequest build FC03/FC04 monitor reads with Long/Float two-register width and device Unit ID, and PingHealth preserves Niagara strict pingsFailed > maxFailsUntilDeviceDown threshold and treats only gateway exception 10/11 as ping failures; host I/O and Station delivery acceptance pending |
 | `com.tridium.modbusCore.client.BModbusClientNetwork` | config.rs + client_runtime.rs | Rust network config, polling groups and batching flags transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BCommStatus` | config.rs / Poll Config | Rust BCommStatus code/enum mapping transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BDevicePollConfigEntry` | config.rs / Poll Config | Rust poll-group entries/planning transferred; acceptance pending |
@@ -317,3 +317,14 @@
 ### Дополнение: per-device override (BModbusClientDevice)
 
 Java `isPresetMultiple()` и `isForceMultiple()` сначала проверяют `BModbusConfig.overrideNetwork`: при включённом override берут write flags из `BModbusClientConfig`, иначе — из `BModbusClientNetwork`. Тот же override применяется к long/float byte order. Это перенесено в `ModbusClientConfig.effective_write_flags/effective_data_order` и `PresetWriteMode.resolve`; добавлены preset builders с учётом device + network config.
+
+
+### Дополнение: BModbusClientDevice status monitor ping
+
+Bytecode BModbusClientDevice.doPing/getPingRequest сверено непосредственно с modbusCore-rt.jar:
+- pingAddressRegType selects FC03 for Holding and FC04 for Input.
+- Long and Float monitor values read two registers; Integer, SignedInteger and UnsignedLong read one.
+- The configured device address is the request Unit ID; the configured FlexAddress is converted to the zero-based wire address and rejected if it cannot fit u16.
+- A non-null response is considered reachable except Modbus gateway exceptions 10 and 11. No response and these two gateway exceptions increment pingsFailed; Niagara declares the device down only when the count is strictly greater than maxFailsUntilDeviceDown, then resets the count on a reachable response.
+
+Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression cases were added but intentionally not run before completion of the bulk port.
