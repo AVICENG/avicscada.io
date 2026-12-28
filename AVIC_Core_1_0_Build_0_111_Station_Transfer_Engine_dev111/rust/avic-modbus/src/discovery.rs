@@ -364,6 +364,10 @@ mod tests {
 
         let mut complete = job();
         complete.start().unwrap();
+        for unit_id in 1..=10 {
+            assert_eq!(complete.next_probe_unit_id().unwrap(), Some(unit_id));
+            complete.record_no_response(unit_id).unwrap();
+        }
         complete.complete().unwrap();
         assert_eq!(complete.cancel(), Err(DiscoveryError::InvalidPhase(DiscoveryPhase::Completed)));
     }
