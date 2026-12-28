@@ -290,6 +290,7 @@ struct PendingSerialStationPoll {
     response_buffer_bytes: usize,
     responses: Vec<DecodedResponse>,
     next_chunk: usize,
+    retired: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -433,6 +434,20 @@ impl AsyncSerialClientStationRuntime {
     ) -> Result<(), SerialClientStationError> {
         let was_in_flight = self.poll_scheduler.in_flight() == Some(scheduler_id);
         let was_detached_fallback = self.detached_fallback_proxy_ids.remove(&scheduler_id).is_some();
+        if let Some(group) = self.scheduled_device_groups.get(&scheduler_id) {
+            if let Some(pending) = self.pending_poll.as_mut() {
+                if pending.span_index == group.span_index {
+                    // RS-485 is half-duplex: don't discard bytes from a request
+                    // already on the wire. Retire the logical batch and drain
+                    // only its current frame; no later chunk or Station update.
+                    pending.retired = true;
+                    let _ = self.bridge.complete_client_device_poll(
+                        &mut self.device, pending.span_index,
+                        Err("Device PollGroup unregistered; serial response retired".to_owned()),
+                    );
+                }
+            }
+        }
         self.poll_scheduler.unsubscribe(scheduler_id)
             .map_err(SerialClientStationError::Scheduler)?;
         self.scheduled_device_groups.remove(&scheduler_id);
@@ -717,6 +732,7 @@ impl AsyncSerialClientStationRuntime {
             response_buffer_bytes,
             responses: Vec::with_capacity(plan.wire_requests.len()),
             next_chunk: 1,
+            retired: false,
         });
         Ok(Some(first))
     }
@@ -860,6 +876,13 @@ impl AsyncSerialClientStationRuntime {
             return Err(SerialClientStationError::IncompleteResponseBatch);
         };
         pending.responses.push(response.response);
+        if pending.retired {
+            // The request which was already on the wire has drained. Do not
+            // issue another chunk and never publish this retired batch.
+            self.pending_poll = None;
+            self.poll_chunk_waiting = false;
+            return Ok(None);
+        }
         let plan_count = pending.chunks.len();
         if pending.next_chunk < plan_count {
             self.poll_chunk_waiting = true;
@@ -999,9 +1022,11 @@ impl AsyncSerialClientStationRuntime {
                     let _ = self.poll_scheduler.retry_poll(scheduler_id);
                 }
             }
-            let _ = self.bridge.complete_client_device_poll(
-                &mut self.device, pending.span_index, Err(reason.to_owned()),
-            );
+            if !pending.retired {
+                let _ = self.bridge.complete_client_device_poll(
+                    &mut self.device, pending.span_index, Err(reason.to_owned()),
+                );
+            }
         }
         if let Some(pending) = self.pending_point_poll.take() {
             if self.poll_scheduler.in_flight() == Some(pending.proxy_id) {
