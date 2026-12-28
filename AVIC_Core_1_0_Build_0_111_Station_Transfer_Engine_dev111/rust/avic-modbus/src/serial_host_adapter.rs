@@ -235,6 +235,7 @@ impl<P: Read + Write> SerialHostAdapter<P> {
     pub fn apply_client_network_config<F>(
         &mut self,
         station: &mut crate::serial_client_sessions::AsyncSerialClientStationRuntime,
+        string_records: &mut crate::client_string_record::ClientStringRecordManager,
         next: crate::profiles::AsyncSerialNetworkConfig,
         open_port: F,
     ) -> Result<crate::serial_client_sessions::AsyncSerialNetworkChange, SerialHostAdapterError>
@@ -249,7 +250,7 @@ impl<P: Read + Write> SerialHostAdapter<P> {
             None
         };
 
-        let change = station.apply_network_config(next);
+        let change = station.apply_network_config_with_managed_client_string_records(next, string_records);
         if let Some(port) = replacement {
             if !change.port_reopen_required {
                 return Err(SerialHostAdapterError::Io(
@@ -409,12 +410,14 @@ mod tests {
         let mut station = empty_async_serial_client_station();
         let mut host = SerialHostAdapter::new(FakeSerialPort::default());
         host.enqueue_frame(&[1, 2, 3]).unwrap();
+        let mut string_records = crate::client_string_record::ClientStringRecordManager::default();
         let mut next = crate::profiles::AsyncSerialNetworkConfig::default();
         next.serial_port_config.properties.insert("port".to_owned(), "COM9".to_owned());
         let mut opened_with = None;
 
         let change = host.apply_client_network_config(
             &mut station,
+            &mut string_records,
             next.clone(),
             |config| {
                 opened_with = Some(config.clone());
@@ -436,11 +439,13 @@ mod tests {
         let original = station.session().config.serial_port_config.clone();
         let mut host = SerialHostAdapter::new(FakeSerialPort::default());
         host.enqueue_frame(&[9, 8, 7]).unwrap();
+        let mut string_records = crate::client_string_record::ClientStringRecordManager::default();
         let mut next = crate::profiles::AsyncSerialNetworkConfig::default();
         next.serial_port_config.properties.insert("port".to_owned(), "COM10".to_owned());
 
         let result = host.apply_client_network_config(
             &mut station,
+            &mut string_records,
             next,
             |_config| Err(io::Error::new(io::ErrorKind::NotFound, "COM port unavailable")),
         );
