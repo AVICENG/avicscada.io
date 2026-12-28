@@ -448,7 +448,6 @@ impl BacnetAwsEventLogConfig {
         self.object.validate()?;
         if self.object.object_type != 25 || self.buffer_size == 0
             || self.record_count > self.buffer_size
-            || self.total_record_count > u32::MAX
             || self.log_buffer_property != 131
         {
             return Err(BacnetAwsError::InvalidSpecializedObject);
@@ -601,4 +600,80 @@ pub enum BacnetAwsError {
     InvalidTransferTransition,
     InvalidTransferProgress,
     InvalidSpecializedObject,
+}
+
+
+#[cfg(test)]
+mod specialized_object_tests {
+    use super::*;
+
+    #[test]
+    fn specialized_object_ids_match_niagara_aws_family() {
+        let accumulator = BacnetAwsAccumulatorConfig {
+            object: BacnetAwsObjectReference { object_type: 23, instance: 1 },
+            present_value: 10, scale_choice: 0, scale: 1.0, units: 95,
+            max_present_value: Some(100), out_of_service: false, logging_record: None,
+        };
+        assert!(accumulator.validate().is_ok());
+
+        let pulse = BacnetAwsPulseConverterConfig {
+            object: BacnetAwsObjectReference { object_type: 24, instance: 2 },
+            scale_factor: 1.0, adjust_value: 0.0, count: 42,
+            update_time: None, count_change_time: None, count_before_change: None,
+        };
+        assert!(pulse.validate().is_ok());
+
+        let event_log = BacnetAwsEventLogConfig {
+            object: BacnetAwsObjectReference { object_type: 25, instance: 3 },
+            enable: true, stop_when_full: false, buffer_size: 100,
+            record_count: 4, total_record_count: 10, log_buffer_property: 131,
+        };
+        assert!(event_log.validate().is_ok());
+    }
+
+    #[test]
+    fn shed_level_choice_validation_is_fail_closed() {
+        assert!(BacnetAwsShedLevel::Percent(100).validate().is_ok());
+        assert!(BacnetAwsShedLevel::Percent(101).validate().is_err());
+        assert!(BacnetAwsShedLevel::Amount(f64::NAN).validate().is_err());
+    }
+
+    #[test]
+    fn access_door_requires_exact_priority_array_shape() {
+        let door = BacnetAwsAccessDoorConfig {
+            object: BacnetAwsObjectReference { object_type: 30, instance: 4 },
+            present_value: 0, status_flags: 0, event_state: 0, reliability: 0,
+            out_of_service: false, priority_array: vec![None; 16],
+            relinquish_default: 0, door_pulse_time: 1,
+            door_extended_pulse_time: 2, door_open_too_long_time: 3,
+        };
+        assert!(door.validate().is_ok());
+        let mut invalid = door;
+        invalid.priority_array.pop();
+        assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn command_actions_and_structured_view_validate_references() {
+        let action = BacnetAwsCommandAction {
+            device_identifier: None,
+            object: BacnetAwsObjectReference { object_type: 2, instance: 8 },
+            property_id: 85, array_index: None, priority: Some(8),
+            post_delay_seconds: 0, quit_on_failure: true,
+            write_value: serde_json::json!({"kind":"real","value":21.5}),
+        };
+        let command = BacnetAwsCommandConfig {
+            object: BacnetAwsObjectReference { object_type: 0, instance: 9 },
+            present_value: 1, in_process: false, all_writes_successful: true,
+            action: vec![action],
+        };
+        assert!(command.validate().is_ok());
+
+        let view = BacnetAwsStructuredViewConfig {
+            object: BacnetAwsObjectReference { object_type: 29, instance: 10 },
+            node_type: 0,
+            subordinate_list: vec![BacnetAwsObjectReference { object_type: 2, instance: 8 }],
+        };
+        assert!(view.validate().is_ok());
+    }
 }
