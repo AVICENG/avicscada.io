@@ -474,8 +474,8 @@ pub struct TcpClientStationRuntime {
     next_poll_id: u64,
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
     expired_write_transactions: Vec<(u16, u8)>,
-    pending_discovery_transactions: BTreeMap<u16, u8>,
-    completed_discovery_responses: Vec<(u8, DecodedResponse)>,
+    pending_discovery_transactions: BTreeMap<u16, (u8, crate::discovery::DiscoveryProbeStrategy)>,
+    completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, DecodedResponse)>,
     expired_discovery_unit_ids: Vec<u8>,
     pending_ping_transactions: BTreeSet<u16>,
     poll_scheduler: crate::poll_scheduler::StationPollScheduler,
@@ -823,7 +823,7 @@ impl TcpClientStationRuntime {
         let unit_id = request.unit_id;
         match self.session.queue_read_at(request, now_ms) {
             Ok((transaction_id, frame)) => {
-                self.pending_discovery_transactions.insert(transaction_id, unit_id);
+                self.pending_discovery_transactions.insert(transaction_id, (unit_id, strategy.clone()));
                 self.device.record_request_count(1);
                 Ok(Some((transaction_id, frame)))
             }
@@ -834,7 +834,27 @@ impl TcpClientStationRuntime {
         }
     }
 
-    pub fn take_discovery_responses(&mut self) -> Vec<(u8, DecodedResponse)> {
+    /// Apply completed MBAP replies and timeouts directly to the active Station
+    /// Discover job. A valid Modbus exception is retained as positive evidence.
+    pub fn apply_discovery_completions(
+        &mut self,
+        job: &mut crate::discovery::DiscoveryJob,
+    ) -> Result<usize, crate::discovery::DiscoveryError> {
+        let responses = std::mem::take(&mut self.completed_discovery_responses);
+        let expired = std::mem::take(&mut self.expired_discovery_unit_ids);
+        let mut applied = 0usize;
+        for (unit_id, strategy, response) in responses {
+            job.record_probe_response(unit_id, &strategy, &response)?;
+            applied += 1;
+        }
+        for unit_id in expired {
+            job.record_no_response(unit_id)?;
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
+    pub fn take_discovery_responses(&mut self) -> Vec<(u8, crate::discovery::DiscoveryProbeStrategy, DecodedResponse)> {
         std::mem::take(&mut self.completed_discovery_responses)
     }
 
@@ -1029,8 +1049,8 @@ impl TcpClientStationRuntime {
                 self.device.record_ping_response(Some(&response));
                 continue;
             }
-            if let Some(unit_id) = self.pending_discovery_transactions.remove(&transaction_id) {
-                self.completed_discovery_responses.push((unit_id, response));
+            if let Some((unit_id, strategy)) = self.pending_discovery_transactions.remove(&transaction_id) {
+                self.completed_discovery_responses.push((unit_id, strategy, response));
                 continue;
             }
             let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
@@ -1094,7 +1114,7 @@ impl TcpClientStationRuntime {
                 self.device.record_ping_response(None);
                 continue;
             }
-            if let Some(discovery_unit_id) = self.pending_discovery_transactions.remove(&transaction_id) {
+            if let Some((discovery_unit_id, _strategy)) = self.pending_discovery_transactions.remove(&transaction_id) {
                 self.expired_discovery_unit_ids.push(discovery_unit_id);
                 continue;
             }
@@ -1173,7 +1193,7 @@ impl TcpClientStationRuntime {
         }
         self.pending_ping_transactions.clear();
         self.expired_discovery_unit_ids.extend(
-            self.pending_discovery_transactions.values().copied(),
+            self.pending_discovery_transactions.values().map(|(unit_id, _)| *unit_id),
         );
         self.pending_discovery_transactions.clear();
         let batches = std::mem::take(&mut self.pending_polls);
