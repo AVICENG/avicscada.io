@@ -503,33 +503,35 @@ fn notification_bitmask(
 fn notification_recipient(
     node: &BacnetCreatorNode,
 ) -> Result<BacnetNotificationRecipient, BacnetCreatorInitialValueError> {
-    let recipient = find_context(node, 0).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    // BACnetDestination sequence: validDays[0], fromTime[1], toTime[2],
+    // recipient[3], processIdentifier[4], confirmed[5], transitions[6].
+    let recipient = find_context(node, 3).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
     let (object_type, device_instance) = schedule_find_object_identifier(recipient)
         .ok_or(BacnetCreatorInitialValueError::InvalidObjectIdentifier)?;
     if object_type != 8 || device_instance > 4_194_302 {
         return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
     }
-    let process_identifier = find_context(node, 1).and_then(node_unsigned)
+    let process_identifier = find_context(node, 4).and_then(node_unsigned)
         .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-    let issue_confirmed_notifications = find_context(node, 2).and_then(node_bool)
+    let issue_confirmed_notifications = find_context(node, 5).and_then(node_bool)
         .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
     let transitions_mask = notification_bitmask(
-        find_context(node, 3).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        find_context(node, 6).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
         5,
     )?;
     let valid_days_mask = notification_bitmask(
-        find_context(node, 4).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        find_context(node, 0).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
         1,
     )?;
     let from_time = schedule_node_time(
-        find_context(node, 5).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        find_context(node, 1).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
     )?;
     let to_time = schedule_node_time(
-        find_context(node, 6).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        find_context(node, 2).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
     )?;
     if from_time.unspecified || to_time.unspecified
-        || from_time.second != 0 || from_time.hundredths != 0
-        || to_time.second != 0 || to_time.hundredths != 0
+        || from_time.second > 59 || to_time.second > 59
+        || from_time.hundredths > 99 || to_time.hundredths > 99
     {
         return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
     }
@@ -545,7 +547,6 @@ fn notification_recipient(
     value.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
     Ok(value)
 }
-
 fn collect_notification_recipients(
     node: &BacnetCreatorNode,
     output: &mut Vec<BacnetNotificationRecipient>,
