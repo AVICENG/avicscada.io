@@ -218,6 +218,7 @@ This is a structural inventory, not a claim that every method has already been p
 
 ## `modbusCore-rt.jar` — `com.tridium.modbusCore.messages.ModbusReadFileRequest`
 - `public com.tridium.modbusCore.messages.ModbusReadFileRequest(int, com.tridium.modbusCore.BModbusDevice, int, int, int, int);`
+- Bytecode: constructor assigns deviceAddress, FC20, fileNumber, startAddress and numberPoints. RTU/ASCII write one subrequest with byte-count 7, reference type 6, file number, start record and record length; TCP writes the equivalent MBAP ADU. `getResponseMsgSize()` returns `7 + 2 * numberPoints`.
 - `public final void writeRtu(java.io.OutputStream) throws java.io.IOException;`
 - `public final void writeAscii(java.io.OutputStream) throws java.io.IOException;`
 - `public final void writeTcp(java.io.OutputStream) throws java.io.IOException;`
@@ -262,6 +263,7 @@ This is a structural inventory, not a claim that every method has already been p
 
 ## `modbusCore-rt.jar` — `com.tridium.modbusCore.messages.ModbusWriteFileRequest`
 - `public com.tridium.modbusCore.messages.ModbusWriteFileRequest(int, com.tridium.modbusCore.BModbusDevice, int, int, int, int, byte[], int, int);`
+- Bytecode: constructor stores FC21, fileNumber, startAddress, numberPoints, inputData and inclusive startIdx/endIdx. The RTU/ASCII/TCP writers emit byte-count `7 + (endIdx - startIdx + 1)`, reference type 6, file/range header and exactly the selected inputData slice. `getResponseMsgSize()` returns `12 + 2 * numberPoints`.
 - `public final void writeRtu(java.io.OutputStream) throws java.io.IOException;`
 - `public final void writeAscii(java.io.OutputStream) throws java.io.IOException;`
 - `public final void writeTcp(java.io.OutputStream) throws java.io.IOException;`
