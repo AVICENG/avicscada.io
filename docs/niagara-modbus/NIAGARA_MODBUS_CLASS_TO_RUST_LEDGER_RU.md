@@ -633,3 +633,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Padding использует общий Niagara byte-pattern encoder; Output bytes сохраняются без потери, текстовое представление отдельно (концевые NUL удаляются только в display string). Длина ограничена 1..122 регистрами, чтобы каждый сформированный FC21 write укладывался в wire limit.
 - Добавлены 7 unit tests: read/output/timestamp, auto-write и repeating padding, точный FC21 echo, revision fencing, explicit write, граница FC21 122 регистра и независимые read/write failure status.
 - Это перенос Station lifecycle и request contracts; физический Host I/O, подключение UI и acceptance на реальном Modbus устройстве остаются отдельными этапами. Тесты в этой среде не запускались (локальный Rust toolchain недоступен; GitHub Actions для нового HEAD ещё не подтверждены).
+
+
+### Дополнение: Niagara Client String Record — привязка FC20/FC21 к TCP и Async Serial Station (28.12.2026)
+
+- В `TcpClientStationRuntime` добавлены `queue_client_string_record_read/write`: методы принимают Station-owned `ClientStringRecordRuntime` или revision-fenced `ClientStringRecordWriteIntent` и передают сформированный запрос в существующий MBAP session manager.
+- В `AsyncSerialClientStationRuntime` добавлены аналогичные методы; FC20/FC21 идут по единственной RTU/ASCII half-duplex очереди без параллельного обходного транспорта.
+- FC21 intent клонируется только как immutable request payload; revision остаётся у Station model и используется при `complete_write`. Подтверждение по-прежнему требует полного FC21 echo и актуальной revision.
+- Коммиты: `a3b057c36fe0810393c86c3c36eedd5878a0036b` (TCP), `aab42b3e2f63083846c917db711d1d4b7a3bc6ae` (Async Serial).
+- Ограничение проверки: новые методы закоммичены, но тесты/сборка/rustfmt/Clippy не запускались; локальный Rust toolchain недоступен. Не заявляется E2E приёмка на физическом контроллере.
+- Следующий незакрытый участок: привязать FC20/FC21 decoded completion и timeout retirement к конкретному экземпляру String Record в каноническом Station manager, включая остановку/перезапуск и отмену устаревших pending операций.
