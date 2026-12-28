@@ -37,6 +37,11 @@
 #include "bacnet/basic/service/h_ccov.h"
 #include "bacnet/basic/service/h_ucov.h"
 #include "bacnet/dcc.h"
+#include "bacnet/create_object.h"
+#include "bacnet/basic/service/s_dcc.h"
+#include "bacnet/basic/service/s_rd.h"
+#include "bacnet/basic/service/s_create_object.h"
+#include "bacnet/basic/service/s_delete_object.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
 #include "bacnet/ihave.h"
@@ -409,6 +414,13 @@ static BACNET_ADDRESS write_target;
 static uint8_t write_invoke_id;
 static int write_state;
 static unsigned write_error_class, write_error_code, write_abort_reason, write_reject_reason;
+static BACNET_ADDRESS aws_action_target;
+static uint8_t aws_action_invoke_id;
+static int aws_action_state;
+static uint8_t aws_action_service;
+static uint32_t aws_action_expected_object_type, aws_action_expected_object_instance;
+static unsigned aws_action_error_class, aws_action_error_code;
+static unsigned aws_action_abort_reason, aws_action_reject_reason;
 #define MAX_HISTORY_BYTES 65536u
 static BACNET_ADDRESS history_target;
 static uint8_t history_invoke_id;
@@ -1169,6 +1181,12 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         write_error_code = (unsigned)e;
         write_state = -2;
     }
+    if (src && address_match(&aws_action_target, src) &&
+        invoke == aws_action_invoke_id && aws_action_state == 0) {
+        aws_action_error_class = (unsigned)c;
+        aws_action_error_code = (unsigned)e;
+        aws_action_state = -2;
+    }
     cov_client_transaction_t *cov_error =
         cov_client_find_invoke(src, invoke);
     if (cov_error) {
@@ -1205,6 +1223,11 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         write_abort_reason = reason;
         write_state = -3;
     }
+    if (src && address_match(&aws_action_target, src) &&
+        invoke == aws_action_invoke_id && aws_action_state == 0) {
+        aws_action_abort_reason = reason;
+        aws_action_state = -3;
+    }
     cov_client_transaction_t *cov_abort =
         cov_client_find_invoke(src, invoke);
     if (cov_abort) {
@@ -1237,6 +1260,11 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
         write_state == 0) {
         write_reject_reason = reason;
         write_state = -4;
+    }
+    if (src && address_match(&aws_action_target, src) &&
+        invoke == aws_action_invoke_id && aws_action_state == 0) {
+        aws_action_reject_reason = reason;
+        aws_action_state = -4;
     }
     cov_client_transaction_t *cov_reject =
         cov_client_find_invoke(src, invoke);
@@ -1278,6 +1306,32 @@ static void write_property_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
         invoke_id == write_invoke_id && write_state == 0) {
         write_state = 1;
     }
+}
+
+static void aws_device_action_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (source && address_match(&aws_action_target, source) &&
+        invoke_id == aws_action_invoke_id && aws_action_state == 0) {
+        aws_action_state = 1;
+    }
+}
+
+static void aws_create_object_ack(
+    uint8_t *bytes, uint16_t length, BACNET_ADDRESS *source,
+    BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
+{
+    BACNET_CREATE_OBJECT_DATA decoded = { 0 };
+    if (!meta || !source || !address_match(&aws_action_target, source) ||
+        meta->invoke_id != aws_action_invoke_id || aws_action_state != 0 ||
+        aws_action_service != SERVICE_CONFIRMED_CREATE_OBJECT) return;
+    if (meta->segmented_message || meta->more_follows ||
+        create_object_ack_service_decode(bytes, length, &decoded) <= 0 ||
+        (uint32_t)decoded.object_type != aws_action_expected_object_type ||
+        decoded.object_instance != aws_action_expected_object_instance) {
+        aws_action_state = -6;
+        return;
+    }
+    aws_action_state = 1;
 }
 
 static void cov_notification_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
@@ -1592,6 +1646,14 @@ static int start_stack(worker_t *w) {
     apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, write_property_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_DEVICE_COMMUNICATION_CONTROL, aws_device_action_simple_ack);
+    apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_REINITIALIZE_DEVICE, aws_device_action_simple_ack);
+    apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_DELETE_OBJECT, aws_device_action_simple_ack);
+    apdu_set_confirmed_ack_handler(
+        SERVICE_CONFIRMED_CREATE_OBJECT, aws_create_object_ack);
+    apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_SUBSCRIBE_COV, cov_client_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_COV_NOTIFICATION, cov_notification_simple_ack);
@@ -1607,6 +1669,10 @@ static int start_stack(worker_t *w) {
     apdu_set_error_handler(SERVICE_CONFIRMED_GET_EVENT_INFORMATION, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_GET_ALARM_SUMMARY, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_WRITE_PROPERTY, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_DEVICE_COMMUNICATION_CONTROL, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_REINITIALIZE_DEVICE, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_CREATE_OBJECT, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_DELETE_OBJECT, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_SUBSCRIBE_COV, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_COV_NOTIFICATION, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
@@ -1801,6 +1867,8 @@ static void stop_stack(worker_t *w) {
     memset(&w->network_layer, 0, sizeof(w->network_layer));
     memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
     worker_cleanup_ip_datalink(w); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
+    aws_action_invoke_id = 0u; aws_action_state = 0; aws_action_service = 0u;
+    memset(&aws_action_target, 0, sizeof(aws_action_target));
 }
 static void worker_release(worker_t *w)
 {
@@ -5251,6 +5319,219 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         "all_readbacks_verified", 1);
 }
 
+/* Niagara bacnetAws device-manager operations. Password bytes are never
+ * accepted over the ordinary Worker command channel; an unresolved SecretStore
+ * reference fails closed until the Supervisor's one-shot secret broker is used. */
+static json_t *do_aws_device_action(
+    worker_t *worker, json_t *payload, const char **kind)
+{
+    const char *action = strval(payload, "action");
+    const char *command = strval(payload, "command");
+    const char *command_id = strval(payload, "command_id");
+    json_int_t device_value = 0, timeout_value = 0;
+    json_int_t duration_value = 0, type_value = 0, instance_value = 0;
+    const discovery_entry_t *entry = NULL;
+    uint8_t invoke_id = 0u;
+
+    if (!json_is_object(payload) || !action || !command_id ||
+        command_id[0] == '\0' || strlen(command_id) > 128u ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != worker->timeout_ms ||
+        !object_has_only_keys(payload,
+            (const char *const[]){"action","command_id","device_instance","timeout_ms",
+                "command","duration_minutes","object_type","object_instance"},
+            8u)) {
+        *kind = "aws_device_action_error";
+        return error_payload("INVALID_DEVICE_ACTION",
+            "Expected a bounded command_id, discovered device_instance, timeout_ms and an exact BACnet AWS action payload");
+    }
+    if (json_object_get(payload, "secret_ref") != NULL ||
+        json_object_get(payload, "password") != NULL) {
+        *kind = "aws_device_action_error";
+        return error_payload("SECRET_BROKER_UNAVAILABLE",
+            "BACnet device passwords must be resolved by the Supervisor secret broker, never supplied in ordinary Worker IPC");
+    }
+
+    if (strcmp(action, "device_communication_control") == 0) {
+        if (json_object_size(payload) != 6u || !command ||
+            !intval(payload, "duration_minutes", &duration_value) ||
+            duration_value < 0 || duration_value > UINT16_MAX) {
+            *kind = "aws_device_action_error";
+            return error_payload("INVALID_COMMUNICATION_CONTROL",
+                "DeviceCommunicationControl requires command=enable|disable|disable_initiation and duration_minutes");
+        }
+    } else if (strcmp(action, "reinitialize_device") == 0) {
+        if (json_object_size(payload) != 5u || !command) {
+            *kind = "aws_device_action_error";
+            return error_payload("INVALID_REINITIALIZE_DEVICE",
+                "ReinitializeDevice requires command=cold_start|warm_start");
+        }
+    } else if (strcmp(action, "create_object") == 0 ||
+               strcmp(action, "delete_object") == 0) {
+        if (json_object_size(payload) != 6u ||
+            !intval(payload, "object_type", &type_value) ||
+            type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+            !intval(payload, "object_instance", &instance_value) ||
+            instance_value < 0 || instance_value >= BACNET_MAX_INSTANCE) {
+            *kind = "aws_device_action_error";
+            return error_payload("INVALID_OBJECT_ACTION",
+                "CreateObject/DeleteObject require a valid object_type and object_instance");
+        }
+    } else {
+        *kind = "aws_device_action_error";
+        return error_payload("UNSUPPORTED_DEVICE_ACTION",
+            "Supported actions are DeviceCommunicationControl, ReinitializeDevice, CreateObject and DeleteObject");
+    }
+
+    for (unsigned i = 0u; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry != NULL) {
+                *kind = "aws_device_action_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Device Manager action requires one unique discovered BACnet address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict ||
+        !avic_bacnet_source_address_is_unicast(&entry->source)) {
+        *kind = "aws_device_action_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Device Manager action requires a previously discovered, unambiguous BACnet device");
+    }
+
+    aws_action_target = entry->source;
+    aws_action_state = 0;
+    aws_action_invoke_id = 0u;
+    aws_action_service = 0u;
+    aws_action_expected_object_type = (uint32_t)type_value;
+    aws_action_expected_object_instance = (uint32_t)instance_value;
+    aws_action_error_class = aws_action_error_code = 0u;
+    aws_action_abort_reason = aws_action_reject_reason = 0u;
+    address_add((uint32_t)device_value,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL((uint32_t)device_value, 0u, true);
+
+    if (strcmp(action, "device_communication_control") == 0) {
+        BACNET_COMMUNICATION_ENABLE_DISABLE state;
+        if (strcmp(command, "enable") == 0) state = COMMUNICATION_ENABLE;
+        else if (strcmp(command, "disable") == 0) state = COMMUNICATION_DISABLE;
+        else if (strcmp(command, "disable_initiation") == 0)
+            state = COMMUNICATION_DISABLE_INITIATION;
+        else {
+            *kind = "aws_device_action_error";
+            return error_payload("INVALID_COMMUNICATION_CONTROL",
+                "Unknown DeviceCommunicationControl command");
+        }
+        aws_action_service = SERVICE_CONFIRMED_DEVICE_COMMUNICATION_CONTROL;
+        invoke_id = Send_Device_Communication_Control_Request(
+            (uint32_t)device_value, (uint16_t)duration_value, state, NULL);
+    } else if (strcmp(action, "reinitialize_device") == 0) {
+        BACNET_REINITIALIZED_STATE state;
+        if (strcmp(command, "cold_start") == 0) state = BACNET_REINIT_COLDSTART;
+        else if (strcmp(command, "warm_start") == 0) state = BACNET_REINIT_WARMSTART;
+        else {
+            *kind = "aws_device_action_error";
+            return error_payload("INVALID_REINITIALIZE_DEVICE",
+                "Unknown ReinitializeDevice command");
+        }
+        aws_action_service = SERVICE_CONFIRMED_REINITIALIZE_DEVICE;
+        invoke_id = Send_Reinitialize_Device_Request((uint32_t)device_value, state, NULL);
+    } else if (strcmp(action, "create_object") == 0) {
+        aws_action_service = SERVICE_CONFIRMED_CREATE_OBJECT;
+        invoke_id = Send_Create_Object_Request(
+            (uint32_t)device_value, (BACNET_OBJECT_TYPE)type_value,
+            (uint32_t)instance_value);
+    } else {
+        aws_action_service = SERVICE_CONFIRMED_DELETE_OBJECT;
+        invoke_id = Send_Delete_Object_Request(
+            (uint32_t)device_value, (BACNET_OBJECT_TYPE)type_value,
+            (uint32_t)instance_value);
+    }
+
+    if (!invoke_id) {
+        *kind = "aws_device_action_error";
+        return error_payload("BACNET_SERVICE_SEND_FAILED",
+            "BACnet stack could not allocate or send the confirmed Device Manager request");
+    }
+    aws_action_invoke_id = invoke_id;
+
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+    if (!monotonic_milliseconds(&start_ms)) aws_action_state = -6;
+    else {
+        previous_ms = start_ms;
+        while (aws_action_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                aws_action_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_value) break;
+            uint64_t remaining = (uint64_t)timeout_value - elapsed;
+            uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received = worker_datalink_receive(
+                &source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                aws_action_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                worker_datalink_maintenance_timer();
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(aws_action_invoke_id) && aws_action_state == 0)
+                aws_action_state = -5;
+        }
+    }
+
+    int result_state = aws_action_state;
+    if (aws_action_invoke_id && !tsm_invoke_id_free(aws_action_invoke_id))
+        tsm_free_invoke_id(aws_action_invoke_id);
+    aws_action_invoke_id = 0u;
+    if (result_state != 1) {
+        *kind = "aws_device_action_error";
+        if (result_state == -2)
+            return json_pack("{s:s,s:i,s:i}", "code", "BACNET_ERROR",
+                "error_class", (int)aws_action_error_class,
+                "error_code", (int)aws_action_error_code);
+        if (result_state == -3)
+            return json_pack("{s:s,s:i}", "code", "BACNET_ABORT",
+                "reason", (int)aws_action_abort_reason);
+        if (result_state == -4)
+            return json_pack("{s:s,s:i}", "code", "BACNET_REJECT",
+                "reason", (int)aws_action_reject_reason);
+        if (result_state == -6)
+            return error_payload("BACNET_RESPONSE_INVALID",
+                "BACnet confirmed response was malformed or the monotonic clock failed");
+        return error_payload("BACNET_SERVICE_TIMEOUT",
+            "Confirmed BACnet Device Manager action did not receive a matching response");
+    }
+
+    *kind = "aws_device_action_result";
+    if (strcmp(action, "create_object") == 0 || strcmp(action, "delete_object") == 0)
+        return json_pack("{s:s,s:s,s:i,s:i,s:b,s:s}",
+            "action", action, "command_id", command_id,
+            "device_instance", (int)device_value,
+            "object_type", (int)type_value, "acknowledged", 1,
+            "object_instance", (int)instance_value);
+    return json_pack("{s:s,s:s,s:i,s:b}",
+        "action", action, "command_id", command_id,
+        "device_instance", (int)device_value, "acknowledged", 1);
+}
+
 static json_t *do_time_synchronize(
     worker_t *worker, json_t *payload, const char **kind)
 {
@@ -5595,7 +5876,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","bacnet.object_list.read_page","bacnet.property.read_wire","diagnostics.read","cov.client.subscription"));}
+                "capabilities",json_pack("[s,s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","bacnet.object_list.read_page","bacnet.property.read_wire","diagnostics.read","cov.client.subscription","bacnet.device_manager.actions"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -5757,6 +6038,11 @@ static int process(worker_t *w,json_t *r) {
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_who_has(w,p,&out_kind);
+    } else if(!strcmp(kind,"aws_device_action")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_aws_device_action(w,p,&out_kind);
     } else if(!strcmp(kind,"time_synchronize")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
