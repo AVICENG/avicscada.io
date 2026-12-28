@@ -135,6 +135,106 @@ fn date_octets(date: BacnetCalendarDate) -> [u8; 4] {
     [date.year, date.month, date.day, date.weekday]
 }
 
+fn application_date_range(
+    start: crate::bacnet_server_schedule::ScheduleDate,
+    end: crate::bacnet_server_schedule::ScheduleDate,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
+    fn year_octet(year: u16) -> Result<u8, ScheduleEncodeError> {
+        if year == 2155 { Ok(255) }
+        else if (1900..=2154).contains(&year) { Ok((year - 1900) as u8) }
+        else { Err(ScheduleEncodeError::InvalidProgram) }
+    }
+    // BACnet extended application tag 26 (DateRange), payload is two
+    // four-octet BACnet Dates.
+    out.extend_from_slice(&[0xf5, 26, 8]);
+    out.extend_from_slice(&[
+        year_octet(start.year)?,
+        start.month,
+        start.day,
+        255,
+        year_octet(end.year)?,
+        end.month,
+        end.day,
+        255,
+    ]);
+    if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    Ok(())
+}
+
+/// Encode Schedule.Effective_Period using the BACnet application DateRange tag.
+pub fn encode_effective_period(
+    program: &BacnetScheduleWireProgram,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    let mut out = Vec::with_capacity(11);
+    application_date_range(program.effective_period.start, program.effective_period.end, &mut out)?;
+    Ok(out)
+}
+
+/// Encode Calendar.Date_List as the ordered CalendarEntry CHOICE sequence.
+pub fn encode_calendar_date_list(
+    entries: &[BacnetCalendarEntry],
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    if entries.len() > 4096 { return Err(ScheduleEncodeError::CapacityExceeded); }
+    let mut out = Vec::new();
+    for entry in entries {
+        calendar_entry(*entry, &mut out)?;
+        if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    }
+    Ok(out)
+}
+
+fn encode_unsigned_application(value: u32, tag: u8, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
+    let bytes = unsigned_bytes(value);
+    push_len(out, tag, bytes.len())?;
+    out.extend_from_slice(&bytes);
+    if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    Ok(())
+}
+
+/// Encode Schedule.List_Of_Object_Property_References using BACnet context
+/// fields: object identifier [0], property identifier [1], optional array [2].
+pub fn encode_object_property_references(
+    references: &[crate::bacnet_server_schedule::ScheduleObjectPropertyReference],
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    if references.is_empty() || references.len() > 4096 {
+        return Err(ScheduleEncodeError::InvalidProgram);
+    }
+    let mut out = Vec::new();
+    for reference in references {
+        if reference.object_instance > 4_194_303 || reference.object_type > 1023 {
+            return Err(ScheduleEncodeError::InvalidProgram);
+        }
+        let object_id = (u32::from(reference.object_type) << 22) | reference.object_instance;
+        context_primitive(&mut out, 0, &object_id.to_be_bytes())?;
+        let property = unsigned_bytes(reference.property_id);
+        context_primitive(&mut out, 1, &property)?;
+        if let Some(index) = reference.array_index {
+            let bytes = unsigned_bytes(index);
+            context_primitive(&mut out, 2, &bytes)?;
+        }
+        if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    }
+    Ok(out)
+}
+
+/// Encode the scalar Schedule properties owned by the Rust Schedule model.
+pub fn encode_schedule_scalar_property(
+    program: &BacnetScheduleWireProgram,
+    property_id: u32,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    let mut out = Vec::new();
+    match property_id {
+        85 => application_value(&program.present_value, program.value_type, &mut out)?,
+        174 => application_value(&program.schedule_default, program.value_type, &mut out)?,
+        88 => encode_unsigned_application(u32::from(program.priority_for_writing), 2, &mut out)?,
+        _ => return Err(ScheduleEncodeError::InvalidProgram),
+    }
+    Ok(out)
+}
+
 fn calendar_entry(entry: BacnetCalendarEntry, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
     entry.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     match entry {
