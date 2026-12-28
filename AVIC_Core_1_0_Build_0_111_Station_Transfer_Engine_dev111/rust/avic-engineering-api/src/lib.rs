@@ -4044,8 +4044,16 @@ async fn read_bacnet_event_log_page(
         if worker_result.get("object_type").and_then(serde_json::Value::as_u64) != Some(25)
             || worker_result.get("object_instance").and_then(serde_json::Value::as_u64)
                 != Some(request.object_instance as u64)
-            || worker_result.get("first_sequence").and_then(serde_json::Value::as_u64)
-                != Some(request.first_sequence as u64)
+        {
+            return Err(ApiError::Unavailable);
+        }
+        let response_first = worker_result.get("first_sequence")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value != 0)
+            .ok_or(ApiError::Unavailable)?;
+        if request.range_mode.as_deref() != Some("time")
+            && response_first != request.first_sequence
         {
             return Err(ApiError::Unavailable);
         }
@@ -4057,7 +4065,7 @@ async fn read_bacnet_event_log_page(
         {
             return Err(ApiError::Unavailable);
         }
-        let mut expected = request.first_sequence;
+        let mut expected = response_first;
         let mut typed_records = Vec::with_capacity(records.len());
         for record in records {
             if record.get("sequence").and_then(serde_json::Value::as_u64) != Some(expected as u64)
@@ -4094,7 +4102,7 @@ async fn read_bacnet_event_log_page(
             "object_type": 25,
             "object_instance": request.object_instance,
             "runtime_generation": runtime_generation,
-            "first_sequence_number": request.first_sequence,
+            "first_sequence_number": response_first,
             "more_items": worker_result.get("more_items"),
             "includes_last_item": worker_result.get("includes_last_item"),
             "records": typed_records,
