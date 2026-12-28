@@ -338,3 +338,15 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `stop` освобождает handle и отменяет запланированный retry. Состояния Stopped/Open/Backoff/Faulted доступны Station Host.
 - Граница остаётся явной: OS-specific COM/tty open, baud/parity/data bits/stop bits и RS-485 DE/RTS должны быть реализованы Host opener из проверенной Host-конфигурации. Этот модуль не подменяет эти платформенные операции и не объявляет физический порт открытым без успешного opener.
 - Добавлены unit tests для open/stop, I/O failure, backoff, retry deadline и Generation fencing. CI запускается после этого переноса.
+
+## TCP Client Host socket pump (2026-12-28)
+
+Добавлен `tcp_client_host_adapter.rs` как Host-side транспортная половина Niagara `ModbusTcpComm` / `ModbusTcpRxDriver` / `ModbusTcpTxDriver`:
+- оборачивает уже подключённый nonblocking `TcpStream`, открытый Host;
+- ограничивает размер одного чтения и суммарную очередь TX;
+- сохраняет остаток частичной записи и повторяет её на следующих Host pump;
+- передаёт принятые MBAP bytes в `TcpClientStationRuntime::receive`, где остаются decoder, transaction correlation, poll response assembly и Station point fan-out;
+- вызывает Station timeout processing, а EOF/I/O failure закрывает логическую сессию и очищает старые queued ADU;
+- connect/reconnect, DNS, endpoint retry и OS socket creation остаются Host lifecycle responsibility; модуль не изображает подключение успешным до фактического connected stream.
+
+Добавлены тесты на порядок partial writes, bounded TX queue, bounded RX chunk и EOF detection. Экспортировано из `avic-modbus::lib`. Полный CI запускается после завершения этого переноса.
