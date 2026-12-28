@@ -600,6 +600,7 @@ mod tests {
             enable: true,
             folder_id: None,
             property_revision: 1,
+            creator_initial_properties: BTreeMap::new(),
         }
     }
 
