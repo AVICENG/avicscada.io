@@ -120,6 +120,142 @@ pub struct BacnetFileExportCandidate {
     pub default_object_name: String,
 }
 
+/// Hierarchical Niagara File Export Manager Learn result. Directory nodes are
+/// expandable groups; leaf rows retain the exact Station Ord binding and the
+/// four Learn columns represented by the candidate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BacnetFileExportLearnNode {
+    Directory {
+        ord: String,
+        name: String,
+        children: Vec<BacnetFileExportLearnNode>,
+    },
+    File {
+        candidate: BacnetFileExportCandidate,
+    },
+}
+
+#[derive(Default)]
+struct FileLearnNodeBuilder {
+    ord: String,
+    name: String,
+    children: std::collections::BTreeMap<String, FileLearnNodeBuilder>,
+    candidate: Option<BacnetFileExportCandidate>,
+}
+
+fn file_ord_segments(file_ord: &str) -> Result<(String, bool, Vec<String>), BacnetFileManagerError> {
+    let (scheme, raw_path) = file_ord
+        .split_once(':')
+        .ok_or(BacnetFileManagerError::InvalidFileOrd)?;
+    if scheme.is_empty()
+        || !scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        || raw_path.contains('\\')
+    {
+        return Err(BacnetFileManagerError::InvalidFileOrd);
+    }
+    let rooted = raw_path.starts_with("^/");
+    let path = if rooted {
+        &raw_path[2..]
+    } else {
+        raw_path.trim_start_matches('/')
+    };
+    let segments = path
+        .split('/')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if segments.is_empty()
+        || segments.iter().any(|segment| {
+            segment.is_empty()
+                || segment == "."
+                || segment == ".."
+                || segment.len() > 255
+                || segment.chars().any(char::is_control)
+        })
+    {
+        return Err(BacnetFileManagerError::InvalidFileOrd);
+    }
+    Ok((scheme.to_owned(), rooted, segments))
+}
+
+fn compose_file_ord(scheme: &str, rooted: bool, segments: &[String]) -> String {
+    if rooted {
+        format!("{scheme}:^/{}", segments.join("/"))
+    } else {
+        format!("{scheme}:{}", segments.join("/"))
+    }
+}
+
+fn finish_file_learn_node(
+    builder: FileLearnNodeBuilder,
+) -> Result<BacnetFileExportLearnNode, BacnetFileManagerError> {
+    if let Some(candidate) = builder.candidate {
+        if !builder.children.is_empty() {
+            return Err(BacnetFileManagerError::FileOrdCollision);
+        }
+        return Ok(BacnetFileExportLearnNode::File { candidate });
+    }
+    let children = builder
+        .children
+        .into_values()
+        .map(finish_file_learn_node)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(BacnetFileExportLearnNode::Directory {
+        ord: builder.ord,
+        name: builder.name,
+        children,
+    })
+}
+
+/// Recreate Niagara's recursively expandable BIDirectory Learn tree from
+/// Station Ord values. A path cannot be both a file and a directory; malformed
+/// or traversal-like Ord segments fail closed rather than becoming UI paths.
+pub fn build_file_export_learn_tree(
+    candidates: &[BacnetFileExportCandidate],
+) -> Result<Vec<BacnetFileExportLearnNode>, BacnetFileManagerError> {
+    let mut roots = std::collections::BTreeMap::<String, FileLearnNodeBuilder>::new();
+    let mut seen_bindings = BTreeSet::new();
+    for candidate in candidates {
+        candidate.binding.validate()
+            .map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
+        candidate.validate_learn_row()?;
+        let binding = (
+            candidate.binding.station_id.as_str(),
+            candidate.binding.file_id.as_str(),
+        );
+        if !seen_bindings.insert(binding) {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+        let (scheme, rooted, segments) = file_ord_segments(&candidate.file_ord)?;
+        let mut current = &mut roots;
+        let mut prefix = Vec::new();
+        for (index, segment) in segments.iter().enumerate() {
+            prefix.push(segment.clone());
+            let node = current.entry(segment.clone()).or_insert_with(|| FileLearnNodeBuilder {
+                ord: compose_file_ord(&scheme, rooted, &prefix),
+                name: segment.clone(),
+                ..FileLearnNodeBuilder::default()
+            });
+            if index + 1 == segments.len() {
+                if node.candidate.is_some() || !node.children.is_empty() {
+                    return Err(BacnetFileManagerError::FileOrdCollision);
+                }
+                node.candidate = Some(candidate.clone());
+            } else {
+                if node.candidate.is_some() {
+                    return Err(BacnetFileManagerError::FileOrdCollision);
+                }
+                current = &mut node.children;
+            }
+        }
+    }
+    roots
+        .into_values()
+        .map(finish_file_learn_node)
+        .collect()
+}
+
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetFileManagerError {
     InvalidMetadata,
@@ -129,6 +265,25 @@ pub enum BacnetFileManagerError {
     InvalidDescriptor,
     InstanceSpaceExhausted,
     UnknownExport,
+    InvalidFileOrd,
+    FileOrdCollision,
+}
+
+impl BacnetFileExportCandidate {
+    fn validate_learn_row(&self) -> Result<(), BacnetFileManagerError> {
+        if self.file_name.trim().is_empty()
+            || self.file_name.len() > 255
+            || self.file_type.trim().is_empty()
+            || self.file_type.len() > 128
+            || self.suggested_object.object_type != BACNET_FILE_OBJECT_TYPE
+            || self.suggested_object.validate().is_err()
+            || self.default_object_name.trim().is_empty()
+            || self.default_object_name.len() > 255
+        {
+            return Err(BacnetFileManagerError::InvalidMetadata);
+        }
+        Ok(())
+    }
 }
 
 /// A user-confirmed Niagara File Export Manager Learn selection. The binding
@@ -840,6 +995,68 @@ mod tests {
         );
         assert_eq!(candidates[2].suggested_object.instance, 0);
         assert_eq!(candidates[2].default_object_name, "file,0");
+    }
+
+    fn learn_candidate(file_id: &str, file_ord: &str, file_name: &str) -> BacnetFileExportCandidate {
+        BacnetFileExportCandidate {
+            binding: BacnetServerFileBinding {
+                station_id: "station-1".into(),
+                file_id: file_id.into(),
+                generation: 7,
+            },
+            file_ord: file_ord.into(),
+            file_name: file_name.into(),
+            file_type: "application/octet-stream".into(),
+            file_size: 12,
+            last_modified_unix_ms: None,
+            read_only: true,
+            exported_object: None,
+            suggested_object: BacnetObjectId { object_type: 10, instance: 0 },
+            default_object_name: "file,0".into(),
+        }
+    }
+
+    #[test]
+    fn file_export_learn_tree_groups_nested_station_directories() {
+        let tree = build_file_export_learn_tree(&[
+            learn_candidate("a", "station:files/backups/controller-a.bin", "controller-a.bin"),
+            learn_candidate("b", "station:files/backups/nested/controller-b.bin", "controller-b.bin"),
+            learn_candidate("c", "station:files/logs/today.log", "today.log"),
+        ]).unwrap();
+        assert_eq!(tree.len(), 1);
+        match &tree[0] {
+            BacnetFileExportLearnNode::Directory { name, children, .. } => {
+                assert_eq!(name, "files");
+                assert_eq!(children.len(), 2);
+                match &children[0] {
+                    BacnetFileExportLearnNode::Directory { name, children, .. } => {
+                        assert_eq!(name, "backups");
+                        assert_eq!(children.len(), 2);
+                        assert!(matches!(children[0], BacnetFileExportLearnNode::File { .. }));
+                        assert!(matches!(children[1], BacnetFileExportLearnNode::Directory { .. }));
+                    }
+                    other => panic!("expected backups directory, got {other:?}"),
+                }
+            }
+            other => panic!("expected Station root directory, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn file_export_learn_tree_rejects_traversal_and_file_directory_collisions() {
+        assert_eq!(
+            build_file_export_learn_tree(&[
+                learn_candidate("bad", "station:files/../secret", "secret")
+            ]),
+            Err(BacnetFileManagerError::InvalidFileOrd)
+        );
+        assert_eq!(
+            build_file_export_learn_tree(&[
+                learn_candidate("file", "station:files/backups", "backups"),
+                learn_candidate("child", "station:files/backups/child.bin", "child.bin"),
+            ]),
+            Err(BacnetFileManagerError::FileOrdCollision)
+        );
     }
 
     #[test]
