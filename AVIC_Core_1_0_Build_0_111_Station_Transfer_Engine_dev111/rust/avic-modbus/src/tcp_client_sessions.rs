@@ -599,6 +599,10 @@ impl TcpClientStationRuntime {
     }
 
     fn clear_pending(&mut self, reason: &str) {
+        if !self.pending_ping_transactions.is_empty() {
+            self.device.record_ping_response(None);
+        }
+        self.pending_ping_transactions.clear();
         let batches = std::mem::take(&mut self.pending_polls);
         self.transaction_to_poll.clear();
         self.span_to_poll.clear();
