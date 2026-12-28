@@ -105,10 +105,33 @@ fn property_string(
     let Some(values) = property_values(encoded, property_id)? else { return Ok(None); };
     if values.len() != 1 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
     match &values[0] {
-        Value::CharacterString { encoding: 0, bytes } =>
-            String::from_utf8(bytes.clone()).map(Some).map_err(|_| BacnetCreatorInitialValueError::InvalidCharacterEncoding),
-        Value::CharacterString { .. } => Err(BacnetCreatorInitialValueError::InvalidCharacterEncoding),
+        Value::CharacterString { encoding, bytes } =>
+            decode_bacnet_character_string(*encoding, bytes).map(Some),
         _ => Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
+    }
+}
+
+fn decode_bacnet_character_string(
+    encoding: u8,
+    bytes: &[u8],
+) -> Result<String, BacnetCreatorInitialValueError> {
+    match encoding {
+        0 if bytes.iter().all(|byte| *byte < 0x80) =>
+            String::from_utf8(bytes.to_vec()).map_err(|_| BacnetCreatorInitialValueError::InvalidCharacterEncoding),
+        5 => Ok(bytes.iter().map(|byte| char::from(*byte)).collect()),
+        4 if bytes.len() % 2 == 0 => {
+            let units = bytes.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect::<Vec<_>>();
+            String::from_utf16(&units).map_err(|_| BacnetCreatorInitialValueError::InvalidCharacterEncoding)
+        }
+        3 if bytes.len() % 4 == 0 => {
+            let mut output = String::new();
+            for chunk in bytes.chunks_exact(4) {
+                let codepoint = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                output.push(char::from_u32(codepoint).ok_or(BacnetCreatorInitialValueError::InvalidCharacterEncoding)?);
+            }
+            Ok(output)
+        }
+        _ => Err(BacnetCreatorInitialValueError::InvalidCharacterEncoding),
     }
 }
 
