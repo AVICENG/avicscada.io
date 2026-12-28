@@ -341,7 +341,7 @@ pub enum BacnetLearnPointType {
     StringWritable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetLearnPropertyDescriptor {
     pub object_type: u16,
