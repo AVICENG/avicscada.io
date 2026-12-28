@@ -660,6 +660,7 @@ pub struct BacnetTrendLogDiscoveryJob {
     pub more_follows: bool,
     pub objects: Vec<TrendLogObjectId>,
     pub completed: BTreeMap<TrendLogObjectId, BTreeMap<u32, Vec<u8>>>,
+    pub in_flight_reads: std::collections::BTreeSet<(TrendLogObjectId, u32)>,
     pub failed: Vec<TrendLogObjectId>,
 }
 
@@ -672,7 +673,7 @@ impl BacnetTrendLogDiscoveryJob {
         Ok(Self {
             job_id, device_instance, station_generation, phase: TrendLogDiscoveryPhase::Enumerating,
             next_object_offset: 0, more_follows: true, objects: Vec::new(),
-            completed: BTreeMap::new(), failed: Vec::new(),
+            completed: BTreeMap::new(), in_flight_reads: std::collections::BTreeSet::new(), failed: Vec::new(),
         })
     }
 
@@ -739,10 +740,24 @@ impl BacnetTrendLogDiscoveryJob {
             if self.failed.contains(object) { continue; }
             let properties = self.completed.get(object);
             for property_id in [77, PROP_LOG_DEVICE_OBJECT_PROPERTY, 28] {
-                if !properties.is_some_and(|map| map.contains_key(&property_id)) {
+                if !properties.is_some_and(|map| map.contains_key(&property_id))
+                    && !self.in_flight_reads.contains(&(*object, property_id)) {
                     requests.push(TrendLogDiscoveryReadRequest { object: *object, property_id, timeout_ms });
                 }
             }
+        }
+        Ok(requests)
+    }
+
+    pub fn schedule_pending_reads(
+        &mut self,
+        active_generation: u64,
+        timeout_ms: u32,
+    ) -> Result<Vec<TrendLogDiscoveryReadRequest>, TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        let requests = self.pending_reads(active_generation, timeout_ms)?;
+        for request in &requests {
+            self.in_flight_reads.insert((request.object, request.property_id));
         }
         Ok(requests)
     }
@@ -759,6 +774,9 @@ impl BacnetTrendLogDiscoveryJob {
             .and_then(|v| u32::try_from(v).ok()).ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
         let wire_hex = payload.get("wire_hex").and_then(serde_json::Value::as_str)
             .ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        if wire_hex.len() > BACNET_TREND_LOG_DISCOVERY_MAX_PROPERTY_BYTES * 2 {
+            return Err(TrendLogDiscoveryError::PropertyTooLarge);
+        }
         let bytes = decode_hex(wire_hex)?;
         self.record_property(active_generation, object, property_id, bytes)
     }
@@ -775,6 +793,7 @@ impl BacnetTrendLogDiscoveryJob {
         let properties = self.completed.entry(object).or_default();
         if properties.contains_key(&property_id) { return Err(TrendLogDiscoveryError::DuplicateProperty); }
         properties.insert(property_id, bytes);
+        self.in_flight_reads.remove(&(object, property_id));
         self.refresh_phase();
         Ok(matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial))
     }
@@ -784,6 +803,7 @@ impl BacnetTrendLogDiscoveryJob {
         if self.phase != TrendLogDiscoveryPhase::ReadingProperties { return Err(TrendLogDiscoveryError::WrongPhase); }
         if !self.objects.contains(&object) { return Err(TrendLogDiscoveryError::UnknownObject); }
         self.completed.remove(&object);
+        self.in_flight_reads.retain(|(candidate, _)| *candidate != object);
         if !self.failed.contains(&object) { self.failed.push(object); }
         self.refresh_phase();
         Ok(matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial))
