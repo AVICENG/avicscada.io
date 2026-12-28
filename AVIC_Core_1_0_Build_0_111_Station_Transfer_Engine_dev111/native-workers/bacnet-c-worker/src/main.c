@@ -3516,7 +3516,6 @@ static json_t *do_ows_event_query(
     BACNET_ADDRESS local_address = {0};
     int request_length = 0;
     int npdu_length = 0;
-    int response_state = 0;
     uint8_t invoke_id = 0u;
 
     if (!valid_ows_query_keys(payload, service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION)
