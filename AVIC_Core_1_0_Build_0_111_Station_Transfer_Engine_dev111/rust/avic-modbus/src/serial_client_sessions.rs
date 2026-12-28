@@ -1421,6 +1421,24 @@ impl AsyncSerialClientStationRuntime {
         discarded
     }
 
+    /// Niagara BModbusClientProxyExt.started(): register writable ownership in Station.
+    pub fn start_client_proxy(&mut self, proxy_id: u64) -> Result<(), SerialClientStationError> {
+        self.bridge.start_client_proxy(proxy_id, &mut self.device)
+            .map_err(SerialClientStationError::Bridge)
+    }
+
+    /// Niagara BModbusClientProxyExt.subscribed(): assign the current Device PollGroup.
+    pub fn subscribe_client_proxy(&mut self, proxy_id: u64) -> Result<(), SerialClientStationError> {
+        self.bridge.subscribe_client_proxy(proxy_id, &self.device)
+            .map_err(SerialClientStationError::Bridge)
+    }
+
+    /// Niagara BModbusClientProxyExt.stopped()/unsubscribed(): release writable ownership.
+    pub fn stop_client_proxy(&mut self, proxy_id: u64) -> Result<(), SerialClientStationError> {
+        self.bridge.stop_client_proxy(proxy_id, &mut self.device)
+            .map_err(SerialClientStationError::Bridge)
+    }
+
     /// Niagara ProxyExt changed(dataAddress) update through the canonical Station bridge.
     pub fn update_client_proxy_config(
         &mut self,
