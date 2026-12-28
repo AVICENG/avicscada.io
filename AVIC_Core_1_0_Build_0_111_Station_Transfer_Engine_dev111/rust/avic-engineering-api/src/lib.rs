@@ -3771,7 +3771,6 @@ async fn query_bacnet_device_events(
     validate_id(&driver_id)?;
     request.validate()?;
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    let session_token = principal.session_token.clone().ok_or(ApiError::Unauthorized)?;
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
         application_id: application_id.clone(),
@@ -3793,7 +3792,6 @@ async fn query_bacnet_device_events(
             return Err(ApiError::BadRequest("Event queries are available only for BACnet drivers"));
         }
         let worker_payload = serde_json::json!({
-            "session_token": session_token,
             "probe": request.worker_payload(),
         });
         let result = request_supervisor_bacnet_point_command_with_timeout(
