@@ -301,6 +301,19 @@ fn calendar_entry(entry: BacnetCalendarEntry, out: &mut Vec<u8>) -> Result<(), S
     Ok(())
 }
 
+fn schedule_date_octets(
+    date: crate::bacnet_server_schedule::ScheduleDate,
+) -> Result<[u8; 4], ScheduleEncodeError> {
+    let year = if date.year == 2155 {
+        255
+    } else if (1900..=2154).contains(&date.year) {
+        (date.year - 1900) as u8
+    } else {
+        return Err(ScheduleEncodeError::InvalidProgram);
+    };
+    Ok([year, date.month, date.day, 255])
+}
+
 fn special_event(event: &BacnetScheduleWireException, expected: ScheduleValueType, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
     if event.dates.is_empty() || event.dates.len() > 256 || !(1..=16).contains(&event.event_priority) {
         return Err(ScheduleEncodeError::InvalidProgram);
@@ -317,6 +330,12 @@ fn special_event(event: &BacnetScheduleWireException, expected: ScheduleValueTyp
             ScheduleExceptionDate::CalendarReference { instance } => {
                 let encoded = (6u32 << 22) | *instance;
                 context_primitive(out, 1, &encoded.to_be_bytes())?;
+            }
+            ScheduleExceptionDate::DateRange { range } => {
+                context_open(out, 2);
+                context_primitive(out, 0, &schedule_date_octets(range.start)?)?;
+                context_primitive(out, 1, &schedule_date_octets(range.end)?)?;
+                context_close(out, 2);
             }
         }
     }
