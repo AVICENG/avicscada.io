@@ -478,3 +478,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Для detached fallback отменяются все ожидающие ProxyExt transaction IDs, удаляются transaction correlation и закрывается fallback membership. Поздние MBAP frames не имеют активной привязки к удалённой группе/ProxyExt и не должны менять Station Point.
 - Добавлен тест: detached PollGroup unregister во время активного MBAP ProxyExt read удаляет transaction correlation, очищает pending point batch, освобождает scheduler in-flight и переводит Station Point в Fault.
 - Проверка теста требует запуска Rust toolchain/CI; результат исполнения пока не подтверждён.
+
+
+## Дополнение: вывод активного Serial Device PollGroup без публикации позднего ответа (28.12.2026)
+
+В AsyncSerialClientStationRuntime::unregister_scheduled_device_poll_group теперь обрабатывается и обычная привязанная Device PollGroup, а не только detached ProxyExt fallback. Если RTU/ASCII-запрос уже находится на физической полудуплексной линии, pending batch помечается retired, Station получает Fault, а текущий кадр дочитывается для сохранения границ протокола. После ответа следующий chunk не ставится в очередь, данные не публикуются в Station Point. При timeout/decode failure повторное завершение уже выведенной группы не выполняется.
+
+Добавлен тест unregister_serial_device_poll_group_drains_current_frame_without_station_update: проверяет снятие scheduler in-flight, сохранение текущего serial request до ответа, отсутствие позднего значения в Point и сохранение Fault quality.
+
+Проверки: исходники и тест добавлены в ветку; локальные cargo test/cargo check не запускались, так как в доступной среде отсутствует Rust toolchain. GitHub Actions для нового HEAD проверяются отдельно.
