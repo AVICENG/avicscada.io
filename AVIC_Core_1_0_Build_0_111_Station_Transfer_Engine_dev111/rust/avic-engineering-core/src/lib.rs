@@ -28,6 +28,8 @@ pub mod bacnet_device_discovery;
 pub mod bacnet_device_overrides;
 /// Niagara BACnet transport counters, latency recorder and bounded wiretap.
 pub mod bacnet_diagnostics;
+/// Separate Niagara BACnet OWS device manager and event-query job contracts.
+pub mod bacnet_ows;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 pub mod bacnet_management_jobs;
