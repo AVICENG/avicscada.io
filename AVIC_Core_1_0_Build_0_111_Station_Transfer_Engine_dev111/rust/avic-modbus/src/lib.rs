@@ -32,7 +32,6 @@ pub mod preset;
 pub mod exception_status;
 pub mod comm_status;
 pub mod serial_client_sessions;
-pub use serial_client_sessions::{AsyncSerialClientSession, AsyncSerialClientStationRuntime, SerialClientSessionError, SerialClientStationError};
 pub mod server_queue;
 pub mod tree;
 
@@ -74,7 +73,7 @@ pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime
 pub use preset::{build_coil_preset_requests, build_coil_preset_requests_for_device, build_register_preset_requests, build_register_preset_requests_for_device, PresetAddressState, PresetPlanError, PresetWriteMode};
 pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
-pub use serial_client_sessions::{AsyncSerialClientSession, SerialClientResponse, SerialClientSessionError};
+pub use serial_client_sessions::{AsyncSerialClientSession, AsyncSerialClientStationRuntime, SerialClientResponse, SerialClientSessionError, SerialClientStationError};
 pub use server_queue::{LinkedQueueError, NiagaraLinkedQueue};
 pub use tree::{is_legal_parent, ModbusTreeError, ModbusTreeKind, ModbusTreeNode};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
