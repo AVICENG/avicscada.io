@@ -102,6 +102,7 @@ pub enum ServerUnitRegistryError {
 #[derive(Default)]
 pub struct ServerUnitRegistry {
     devices: BTreeMap<u8, ServerUnitDevice>,
+    diagnostics: BTreeMap<u8, crate::diagnostics::DeviceCommunicationCounters>,
 }
 
 impl ServerUnitRegistry {
@@ -109,7 +110,9 @@ impl ServerUnitRegistry {
         if self.devices.contains_key(&device.unit_id) {
             return Err(ServerUnitRegistryError::DuplicateUnitId(device.unit_id));
         }
-        self.devices.insert(device.unit_id, device);
+        let unit_id = device.unit_id;
+        self.devices.insert(unit_id, device);
+        self.diagnostics.entry(unit_id).or_default();
         Ok(())
     }
 
@@ -138,7 +141,9 @@ impl ServerUnitRegistry {
     }
 
     pub fn remove(&mut self, unit_id: u8) -> Option<ServerUnitDevice> {
-        self.devices.remove(&unit_id)
+        let removed = self.devices.remove(&unit_id);
+        if removed.is_some() { self.diagnostics.remove(&unit_id); }
+        removed
     }
 
     /// Remove the routing entry and release the address only when Niagara
@@ -162,6 +167,29 @@ impl ServerUnitRegistry {
 
     pub fn get_mut(&mut self, unit_id: u8) -> Option<&mut ServerUnitDevice> {
         self.devices.get_mut(&unit_id)
+    }
+
+    /// Count requests only for configured, enabled Unit IDs reaching Station dispatch.
+    pub fn record_request(&mut self, unit_id: u8) {
+        if self.devices.get(&unit_id).is_some_and(|device| device.enabled) {
+            self.diagnostics.entry(unit_id).or_default().record_request();
+        }
+    }
+
+    pub fn record_timeout(&mut self, unit_id: u8) {
+        if let Some(counters) = self.diagnostics.get_mut(&unit_id) { counters.record_timeout(); }
+    }
+
+    pub fn device_diagnostics(&self, unit_id: u8) -> Option<crate::diagnostics::DeviceCommunicationCounters> {
+        self.diagnostics.get(&unit_id).copied()
+    }
+
+    pub fn device_spy_snapshot(&self, unit_id: u8) -> Option<crate::diagnostics::DeviceSpySnapshot> {
+        self.device_diagnostics(unit_id).map(|counters| counters.spy_snapshot())
+    }
+
+    pub fn all_device_spy_snapshots(&self) -> Vec<(u8, crate::diagnostics::DeviceSpySnapshot)> {
+        self.diagnostics.iter().map(|(unit_id, counters)| (*unit_id, counters.spy_snapshot())).collect()
     }
 
     pub fn unit_ids(&self) -> impl Iterator<Item = u8> + '_ {
