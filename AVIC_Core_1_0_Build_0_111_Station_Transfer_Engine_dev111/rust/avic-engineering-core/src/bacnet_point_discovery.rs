@@ -34,6 +34,7 @@ pub struct BacnetLearnReadRequest {
     pub device_instance: u32,
     pub object: BacnetLearnObjectId,
     pub property_id: u32,
+    pub array_index: Option<u32>,
     pub timeout_ms: u32,
 }
 
@@ -45,7 +46,11 @@ impl BacnetLearnReadRequest {
             "object_instance": self.object.instance,
             "property_id": self.property_id,
             "timeout_ms": self.timeout_ms,
-        })
+        });
+        if let Some(array_index) = self.array_index {
+            payload["array_index"] = serde_json::json!(array_index);
+        }
+        payload
     }
 
     pub const fn worker_command(&self) -> &'static str {
@@ -193,6 +198,7 @@ impl BacnetPointDiscoverPlan {
             device_instance: self.device_instance,
             object: self.object,
             property_id: *property_id,
+            array_index: None,
             timeout_ms,
         }).collect())
     }
@@ -342,18 +348,16 @@ impl BacnetPointFacetPlan {
         if !(100..=30_000).contains(&timeout_ms) {
             return Err(PointDiscoverError::InvalidTimeout);
         }
-        let mut properties = crate::bacnet_manager_contract::point_facet_probe_property_ids(
+        let properties = crate::bacnet_manager_contract::point_facet_probe_property_ids(
             u32::from(self.object.object_type),
-        ).to_vec();
-        if matches!(self.object.object_type, 2 | 5 | 19) {
-            properties.push(87);
-        }
-        Ok(properties.into_iter().filter(|property_id| {
+        );
+        Ok(properties.iter().copied().filter(|property_id| {
             !self.values.contains_key(property_id)
         }).map(|property_id| BacnetLearnReadRequest {
             device_instance: self.device_instance,
             object: self.object,
             property_id,
+            array_index: None,
             timeout_ms,
         }).collect())
     }
@@ -378,7 +382,7 @@ impl BacnetPointFacetPlan {
         let allowed = crate::bacnet_manager_contract::point_facet_probe_property_ids(
             u32::from(self.object.object_type),
         );
-        if !allowed.contains(&property_id) && property_id != 87 {
+        if !allowed.contains(&property_id) {
             return Err(PointDiscoverError::UnsupportedProperty);
         }
         let wire_hex = payload.get("wire_hex")
@@ -410,6 +414,25 @@ impl BacnetPointFacetPlan {
 
     /// Niagara considers Priority_Array absent only on the explicit
     /// PROPERTY/UNKNOWN_PROPERTY BACnet error. Every other failure is unknown.
+    pub fn priority_array_probe_request(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Option<BacnetLearnReadRequest>, PointDiscoverError> {
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(PointDiscoverError::InvalidTimeout);
+        }
+        if !matches!(self.object.object_type, 2 | 5 | 19) {
+            return Ok(None);
+        }
+        Ok(Some(BacnetLearnReadRequest {
+            device_instance: self.device_instance,
+            object: self.object,
+            property_id: 87,
+            array_index: Some(0),
+            timeout_ms,
+        }))
+    }
+
     pub fn record_priority_array_probe(
         &mut self,
         payload: &serde_json::Value,
@@ -461,6 +484,7 @@ pub struct BacnetArrayExpansionPlan {
     pub fixed_array_size: Option<u32>,
     pub element_count: Option<u32>,
     pub next_offset: u32,
+    pub elements: BTreeMap<u32, Vec<u8>>,
     pub complete: bool,
 }
 
@@ -490,6 +514,7 @@ impl BacnetArrayExpansionPlan {
             fixed_array_size: metadata.fixed_array_size,
             element_count: None,
             next_offset: 0,
+            elements: BTreeMap::new(),
             complete: false,
         })
     }
@@ -505,6 +530,7 @@ impl BacnetArrayExpansionPlan {
             device_instance: self.device_instance,
             object: self.object,
             property_id: self.property_id,
+            array_index: Some(0),
             timeout_ms,
         })
     }
@@ -546,22 +572,31 @@ impl BacnetArrayExpansionPlan {
             device_instance: self.device_instance,
             object: self.object,
             property_id: self.property_id,
+            array_index: Some(index),
             timeout_ms,
         }).collect())
     }
 
-    pub fn accept_element_page(
+    pub fn accept_element_wire_page(
         &mut self,
         offset: u32,
-        item_count: u32,
+        wire_values: &[String],
     ) -> Result<bool, PointDiscoverError> {
         let count = self.element_count.ok_or(PointDiscoverError::InvalidResponse)?;
-        if self.complete || offset != self.next_offset || item_count == 0
-            || item_count > 32 || offset.saturating_add(item_count) > count
+        if self.complete || offset != self.next_offset || wire_values.is_empty()
+            || wire_values.len() > 32
+            || offset.saturating_add(wire_values.len() as u32) > count
         {
             return Err(PointDiscoverError::InvalidResponse);
         }
-        self.next_offset += item_count;
+        for (index, wire_hex) in wire_values.iter().enumerate() {
+            let array_index = offset + index as u32 + 1;
+            let value = decode_wire_hex(wire_hex).map_err(|_| PointDiscoverError::WireDecodeFailed)?;
+            if value.is_empty() || self.elements.insert(array_index, value).is_some() {
+                return Err(PointDiscoverError::InvalidResponse);
+            }
+        }
+        self.next_offset += wire_values.len() as u32;
         self.complete = self.next_offset == count;
         Ok(self.complete)
     }
@@ -728,6 +763,7 @@ impl BacnetLearnJob {
                     device_instance: self.device_instance,
                     object: *point,
                     property_id: *property_id,
+                    array_index: None,
                     timeout_ms,
                 });
             }
