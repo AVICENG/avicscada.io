@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::profiles::TcpClientDeviceConfig;
-use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
+use crate::protocol::{DecodedResponse, FileRecordReadRequest, FileRecordWriteRequest, ReadRequest, WriteRequest};
 use crate::exception_status::ExceptionStatusRequest;
 use crate::transport_runtime::{
     TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime,
@@ -40,6 +40,8 @@ enum PendingRequest {
     Read { request: ReadRequest, sent_at_ms: u64 },
     Write { request: WriteRequest, sent_at_ms: u64 },
     ExceptionStatus { request: ExceptionStatusRequest, sent_at_ms: u64 },
+    FileRecordRead { request: FileRecordReadRequest, sent_at_ms: u64 },
+    FileRecordWrite { request: FileRecordWriteRequest, sent_at_ms: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,6 +220,54 @@ impl TcpClientSessionManager {
         Ok((transaction_id, frame))
     }
 
+    /// Queue a Niagara FC20 File Record read on the shared MBAP transaction lane.
+    pub fn queue_file_record_read_at(
+        &mut self, request: FileRecordReadRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let transaction_id = self.runtime.allocate_transaction_id()
+            .map_err(TcpClientSessionError::Transport)?;
+        let frame = match request.encode_tcp(transaction_id) {
+            Ok(frame) => frame,
+            Err(error) => {
+                self.runtime.cancel_transaction(transaction_id);
+                return Err(TcpClientSessionError::Request(TcpClientRequestError::Wire(error)));
+            }
+        };
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
+        self.pending.insert(transaction_id, PendingRequest::FileRecordRead { request, sent_at_ms: now_ms });
+        Ok((transaction_id, frame))
+    }
+
+    /// Queue a Niagara FC21 File Record write; its response must echo the complete request.
+    pub fn queue_file_record_write_at(
+        &mut self, request: FileRecordWriteRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let transaction_id = self.runtime.allocate_transaction_id()
+            .map_err(TcpClientSessionError::Transport)?;
+        let frame = match request.encode_tcp(transaction_id) {
+            Ok(frame) => frame,
+            Err(error) => {
+                self.runtime.cancel_transaction(transaction_id);
+                return Err(TcpClientSessionError::Request(TcpClientRequestError::Wire(error)));
+            }
+        };
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
+        self.pending.insert(transaction_id, PendingRequest::FileRecordWrite { request, sent_at_ms: now_ms });
+        Ok((transaction_id, frame))
+    }
+
     pub fn queue_write(&mut self, request: WriteRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
         self.queue_write_at(request, 0)
     }
@@ -318,11 +368,19 @@ impl TcpClientSessionManager {
                 PendingRequest::Read { request, .. } => request.unit_id,
                 PendingRequest::Write { request, .. } => request.unit_id,
                 PendingRequest::ExceptionStatus { request, .. } => request.unit_id,
+                PendingRequest::FileRecordRead { request, .. } => request.unit_id,
+                PendingRequest::FileRecordWrite { request, .. } => request.unit_id,
             };
             let response = match request {
                 PendingRequest::Read { request, .. } => self.runtime.decode_read_response(expected_id, &request, &frame),
                 PendingRequest::Write { request, .. } => self.runtime.decode_write_response(expected_id, &request, &frame),
                 PendingRequest::ExceptionStatus { request, .. } => self.runtime.decode_exception_status_response(expected_id, request, &frame),
+                PendingRequest::FileRecordRead { request, .. } => {
+                    decode_file_record_tcp_response(expected_id, &frame, |payload| request.decode_response_payload(payload))
+                }
+                PendingRequest::FileRecordWrite { request, .. } => {
+                    decode_file_record_tcp_response(expected_id, &frame, |payload| request.decode_response_payload(payload))
+                }
             };
             match response {
                 Ok(response) => {
@@ -349,6 +407,8 @@ impl TcpClientSessionManager {
                 PendingRequest::Read { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
                 PendingRequest::Write { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
                 PendingRequest::ExceptionStatus { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+                PendingRequest::FileRecordRead { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+                PendingRequest::FileRecordWrite { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
             };
             (now_ms.saturating_sub(sent_at_ms) >= timeout_ms).then_some((*transaction_id, unit_id))
         }).collect();
@@ -394,6 +454,30 @@ impl TcpClientSessionManager {
     }
 }
 
+
+
+/// Validate MBAP framing and transaction correlation before delegating FC20/FC21
+/// PDU validation to the exact original Niagara request.
+fn decode_file_record_tcp_response(
+    expected_transaction_id: u16,
+    frame: &[u8],
+    decode_payload: impl FnOnce(&[u8]) -> Result<DecodedResponse, crate::protocol::WireError>,
+) -> Result<DecodedResponse, TcpClientResponseError> {
+    if frame.len() < 9 { return Err(TcpClientResponseError::ShortFrame); }
+    let received = u16::from_be_bytes([frame[0], frame[1]]);
+    if received != expected_transaction_id {
+        return Err(TcpClientResponseError::Transport(TransportError::UnexpectedTransactionId {
+            expected: expected_transaction_id, received,
+        }));
+    }
+    let protocol_id = u16::from_be_bytes([frame[2], frame[3]]);
+    if protocol_id != 0 { return Err(TcpClientResponseError::InvalidMbapProtocolId(protocol_id)); }
+    let declared = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+    if declared != frame.len() - 6 {
+        return Err(TcpClientResponseError::InvalidMbapLength { declared });
+    }
+    decode_payload(&frame[6..]).map_err(TcpClientResponseError::Wire)
+}
 
 /// Errors crossing the Niagara TCP Client → PollGroup → Station point path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1857,3 +1941,71 @@ mod niagara_individual_proxy_poll_station_tests {
     }
 
 }
+
+
+#[cfg(test)]
+mod niagara_tcp_file_record_session_tests {
+    use super::*;
+    use crate::profiles::TcpClientDeviceConfig;
+
+    fn connected_session() -> TcpClientSessionManager {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let mut session = TcpClientSessionManager::from_config(&config, 4096);
+        session.begin_connect(true).unwrap();
+        session.connected();
+        session
+    }
+
+    #[test]
+    fn fc20_file_read_uses_mbap_lane_and_correlates_exact_response() {
+        let mut session = connected_session();
+        let request = FileRecordReadRequest {
+            unit_id: 1, file_number: 4, start_record: 12, record_length: 2,
+        };
+        let (transaction_id, frame) = session.queue_file_record_read_at(request.clone(), 50).unwrap();
+        assert_eq!(u16::from_be_bytes([frame[0], frame[1]]), transaction_id);
+        assert_eq!(session.pending_transactions(), 1);
+        let mut response = vec![1, 20, 6, 6, 4, 0x12, 0x34, 0x56, 0x78];
+        let mut adu = vec![];
+        adu.extend_from_slice(&transaction_id.to_be_bytes());
+        adu.extend_from_slice(&[0, 0, 0, response.len() as u8]);
+        adu.append(&mut response);
+        assert_eq!(session.receive(&adu).unwrap(), vec![(
+            transaction_id,
+            DecodedResponse::FileRecord { function_code: 20, data: vec![0x12, 0x34, 0x56, 0x78] },
+        )]);
+        assert_eq!(session.pending_transactions(), 0);
+    }
+
+    #[test]
+    fn fc21_file_write_requires_full_echo_before_retiring_transaction() {
+        let mut session = connected_session();
+        let request = FileRecordWriteRequest {
+            unit_id: 1, file_number: 4, start_record: 12, record_length: 2,
+            data: vec![0x11, 0x22, 0x33, 0x44],
+        };
+        let (transaction_id, frame) = session.queue_file_record_write_at(request.clone(), 60).unwrap();
+        let mut response = frame[6..].to_vec();
+        let mut adu = vec![];
+        adu.extend_from_slice(&transaction_id.to_be_bytes());
+        adu.extend_from_slice(&[0, 0]);
+        adu.extend_from_slice(&(response.len() as u16).to_be_bytes());
+        adu.append(&mut response);
+        assert_eq!(session.receive(&adu).unwrap()[0].1,
+            DecodedResponse::FileRecord { function_code: 21, data: request.encode_payload().unwrap()[3..].to_vec() });
+        assert_eq!(session.pending_transactions(), 0);
+    }
+
+    #[test]
+    fn invalid_file_record_request_does_not_leak_mbap_transaction() {
+        let mut session = connected_session();
+        let request = FileRecordReadRequest {
+            unit_id: 1, file_number: 1, start_record: 0, record_length: 0,
+        };
+        assert!(session.queue_file_record_read_at(request, 0).is_err());
+        assert_eq!(session.pending_transactions(), 0);
+        assert_eq!(session.runtime.pending_transactions(), 0);
+    }
+}
+
