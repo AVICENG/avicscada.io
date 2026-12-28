@@ -289,6 +289,16 @@ struct PendingSerialStationPoll {
     next_chunk: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingSerialPointPoll {
+    proxy_id: u64,
+    unit_id: u8,
+    chunks: Vec<crate::runtime::ReadChunk>,
+    response_buffer_bytes: usize,
+    responses: Vec<DecodedResponse>,
+    next_chunk: usize,
+}
+
 /// Station-owned Niagara asynchronous serial client. It deliberately keeps
 /// exactly one RTU/ASCII request in flight per physical bus and advances the
 /// PollGroup only after the matching response has been decoded.
@@ -297,6 +307,7 @@ pub struct AsyncSerialClientStationRuntime {
     device: crate::runtime::ClientDeviceRuntime,
     bridge: crate::station_bridge::StationModbusBridge,
     pending_poll: Option<PendingSerialStationPoll>,
+    pending_point_poll: Option<PendingSerialPointPoll>,
     expired_write_units: Vec<u8>,
     completed_write_responses: Vec<SerialClientResponse>,
     pending_ping: bool,
@@ -316,6 +327,7 @@ impl AsyncSerialClientStationRuntime {
             device: crate::runtime::ClientDeviceRuntime::new(max_fails_until_down),
             bridge,
             pending_poll: None,
+            pending_point_poll: None,
             expired_write_units: Vec::new(),
             completed_write_responses: Vec::new(),
             pending_ping: false,
@@ -336,7 +348,7 @@ impl AsyncSerialClientStationRuntime {
             if self.pending_ping {
                 self.pending_ping = false;
                 self.device.record_ping_response(None);
-            } else if self.pending_poll.is_some() {
+            } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
                 self.fail_pending("serial network receiver configuration changed");
             } else if let Some(unit_id) = change.cancelled_unit_id {
                 self.expired_write_units.push(unit_id);
@@ -430,6 +442,49 @@ impl AsyncSerialClientStationRuntime {
         Ok(Some(first))
     }
 
+    /// Niagara BModbusProxyExt.poll()/readUnsubscribed() over the single
+    /// RTU/ASCII half-duplex lane. The next chunk is emitted only after the
+    /// preceding response and the configured bus quiet window.
+    pub fn queue_proxy_poll(
+        &mut self,
+        proxy_id: u64,
+        config: &crate::runtime::ClientProxyConfig,
+        wire_mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        if self.pending_poll.is_some() || self.pending_point_poll.is_some() || self.pending_ping {
+            return Err(SerialClientStationError::PollAlreadyPending(
+                self.pending_poll.as_ref().map(|p| p.span_index).unwrap_or(usize::MAX),
+            ));
+        }
+        let mode_matches = matches!(
+            (self.session.config.data_mode, wire_mode),
+            (ModbusDataMode::Rtu, crate::runtime::ClientWireMode::TcpOrRtu)
+                | (ModbusDataMode::Ascii, crate::runtime::ClientWireMode::Ascii)
+        );
+        if !mode_matches { return Err(SerialClientStationError::WireModeMismatch); }
+        let plan = crate::poll_group::plan_unsubscribed_proxy_read(
+            proxy_id, config, wire_mode, unit_id,
+        )?;
+        let Some(first_request) = plan.wire_requests.first().copied() else {
+            return Ok(None);
+        };
+        let response_buffer_bytes = plan.register_response_buffer_bytes.unwrap_or_else(|| {
+            plan.requests.iter().map(|chunk| {
+                chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
+            }).max().unwrap_or(0)
+        });
+        let frame = self.session.queue_read(first_request, now_ms)?;
+        self.device.record_request_count(1);
+        self.poll_chunk_waiting = false;
+        self.pending_point_poll = Some(PendingSerialPointPoll {
+            proxy_id, unit_id, chunks: plan.requests,
+            response_buffer_bytes, responses: Vec::new(), next_chunk: 1,
+        });
+        Ok(Some(frame))
+    }
+
     /// Feed one byte from the Host COM pump. On each completed response this
     /// either returns the next request frame or completes the Station poll.
     pub fn receive_byte(
@@ -465,12 +520,34 @@ impl AsyncSerialClientStationRuntime {
             self.device.record_ping_response(Some(&response.response));
             return Ok(None);
         }
-        let Some(pending) = self.pending_poll.as_mut() else {
+        if self.pending_poll.is_none() {
+            if let Some(pending) = self.pending_point_poll.as_mut() {
+                pending.responses.push(response.response);
+                if pending.next_chunk < pending.chunks.len() {
+                    self.poll_chunk_waiting = true;
+                    return self.schedule_next_poll_chunk(now_ms);
+                }
+                let completed = self.pending_point_poll.take().ok_or(
+                    SerialClientStationError::IncompleteResponseBatch,
+                )?;
+                if completed.responses.len() != completed.chunks.len() {
+                    return Err(SerialClientStationError::IncompleteResponseBatch);
+                }
+                self.poll_chunk_waiting = false;
+                let result = crate::runtime::assemble_poll_read_responses(
+                    &completed.chunks, &completed.responses, completed.response_buffer_bytes,
+                ).map_err(|error| error.to_string());
+                self.bridge.complete_client_point_poll(completed.proxy_id, result)?;
+                return Ok(None);
+            }
             self.completed_write_responses.push(SerialClientResponse {
                 unit_id: response.unit_id,
                 response: response.response,
             });
             return Ok(None);
+        }
+        let Some(pending) = self.pending_poll.as_mut() else {
+            return Err(SerialClientStationError::IncompleteResponseBatch);
         };
         pending.responses.push(response.response);
         let plan_count = pending.chunks.len();
@@ -528,14 +605,18 @@ impl AsyncSerialClientStationRuntime {
         if !self.poll_chunk_waiting {
             return Ok(None);
         }
-        let (unit_id, chunk) = {
-            let pending = self.pending_poll.as_ref().ok_or(
-                SerialClientStationError::IncompleteResponseBatch,
-            )?;
+        let (unit_id, chunk) = if let Some(pending) = self.pending_poll.as_ref() {
             let chunk = *pending.chunks.get(pending.next_chunk).ok_or(
                 SerialClientStationError::IncompleteResponseBatch,
             )?;
             (pending.unit_id, chunk)
+        } else if let Some(pending) = self.pending_point_poll.as_ref() {
+            let chunk = *pending.chunks.get(pending.next_chunk).ok_or(
+                SerialClientStationError::IncompleteResponseBatch,
+            )?;
+            (pending.unit_id, chunk)
+        } else {
+            return Err(SerialClientStationError::IncompleteResponseBatch);
         };
         let start_address = u16::try_from(chunk.start_address).map_err(|_| {
             SerialClientStationError::Poll(
@@ -552,10 +633,13 @@ impl AsyncSerialClientStationRuntime {
             Err(SerialClientSessionError::WaitForQuietPeriod { .. }) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        let pending = self.pending_poll.as_mut().ok_or(
-            SerialClientStationError::IncompleteResponseBatch,
-        )?;
-        pending.next_chunk += 1;
+        if let Some(pending) = self.pending_poll.as_mut() {
+            pending.next_chunk += 1;
+        } else if let Some(pending) = self.pending_point_poll.as_mut() {
+            pending.next_chunk += 1;
+        } else {
+            return Err(SerialClientStationError::IncompleteResponseBatch);
+        }
         self.device.record_request_count(1);
         self.poll_chunk_waiting = false;
         Ok(Some(frame))
@@ -574,7 +658,7 @@ impl AsyncSerialClientStationRuntime {
         if self.pending_ping {
             self.pending_ping = false;
             self.device.record_ping_response(None);
-        } else if self.pending_poll.is_some() {
+        } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
             self.fail_pending("serial poll request timeout");
         } else {
             self.expired_write_units.push(unit_id);
@@ -587,6 +671,11 @@ impl AsyncSerialClientStationRuntime {
         if let Some(pending) = self.pending_poll.take() {
             let _ = self.bridge.complete_client_device_poll(
                 &mut self.device, pending.span_index, Err(reason.to_owned()),
+            );
+        }
+        if let Some(pending) = self.pending_point_poll.take() {
+            let _ = self.bridge.complete_client_point_poll(
+                pending.proxy_id, Err(reason.to_owned()),
             );
         }
     }
