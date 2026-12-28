@@ -1423,6 +1423,26 @@ impl TcpClientStationRuntime {
         Ok(queued)
     }
 
+    /// Niagara BModbusClientStringRecord read action: bind the Station-owned
+    /// record model directly to the existing MBAP transaction lane.
+    pub fn queue_client_string_record_read(
+        &mut self,
+        record: &crate::client_string_record::ClientStringRecordRuntime,
+        now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        self.queue_file_record_read(record.prepare_read(), now_ms)
+    }
+
+    /// Queue the exact revision-fenced FC21 intent produced by the Station
+    /// String Record model. The response still settles through complete_write.
+    pub fn queue_client_string_record_write(
+        &mut self,
+        intent: &crate::client_string_record::ClientStringRecordWriteIntent,
+        now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        self.queue_file_record_write(intent.request.clone(), now_ms)
+    }
+
     /// Station File Manager FC20 read; completion is routed to the
     /// existing command/read completion queue after request-bound validation.
     pub fn queue_file_record_read(
