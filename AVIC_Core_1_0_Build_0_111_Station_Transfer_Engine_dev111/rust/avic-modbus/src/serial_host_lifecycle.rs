@@ -21,6 +21,7 @@ pub enum SerialPortLifecycleError<E> {
     NotRunning,
     RetryNotDue { retry_at_ms: u64 },
     StaleGeneration { expected: u64, actual: u64 },
+    StaleConfigRevision { expected: u64, actual: u64 },
     Open(E),
 }
 
@@ -164,10 +165,16 @@ impl<P: Read + Write> SerialPortLifecycle<P> {
         generation: u64,
         config_revision: u64,
     ) -> Result<(), SerialPortLifecycleError<E>> {
-        if generation != self.generation || config_revision != self.config_revision {
+        if generation != self.generation {
             return Err(SerialPortLifecycleError::StaleGeneration {
                 expected: self.generation,
                 actual: generation,
+            });
+        }
+        if config_revision != self.config_revision {
+            return Err(SerialPortLifecycleError::StaleConfigRevision {
+                expected: self.config_revision,
+                actual: config_revision,
             });
         }
         Ok(())
