@@ -135,6 +135,9 @@ impl StationHistoryManager {
         expected_revision: u64,
         enabled: bool,
     ) -> Result<u64, StationHistoryError> {
+        if !enabled && self.trend_log_bindings.values().any(|ids| ids.contains(history_id)) {
+            return Err(StationHistoryError::HistoryInUse);
+        }
         let history = self
             .histories
             .get_mut(history_id)
@@ -213,21 +216,23 @@ impl StationHistoryManager {
     /// while an exported log still refers to it.
     fn trend_log_key(
         device_instance: u32,
+        object_type: u16,
         object_instance: u32,
     ) -> Result<u64, StationHistoryError> {
-        if device_instance > 4_194_303 || object_instance > 4_194_302 {
+        if device_instance > 4_194_303 || object_type > 1_023 || object_instance > 4_194_302 {
             return Err(StationHistoryError::InvalidIdentity);
         }
-        Ok((u64::from(device_instance) << 22) | u64::from(object_instance))
+        Ok((u64::from(device_instance) << 32) | (u64::from(object_type) << 22) | u64::from(object_instance))
     }
 
     pub fn attach_trend_log(
         &mut self,
         device_instance: u32,
+        object_type: u16,
         object_instance: u32,
         history_ids: &[String],
     ) -> Result<Vec<BacnetHistoryBinding>, StationHistoryError> {
-        let key = Self::trend_log_key(device_instance, object_instance)?;
+        let key = Self::trend_log_key(device_instance, object_type, object_instance)?;
         if self.trend_log_bindings.contains_key(&key) {
             return Err(StationHistoryError::DuplicateTrendLog);
         }
@@ -240,9 +245,10 @@ impl StationHistoryManager {
     pub fn detach_trend_log(
         &mut self,
         device_instance: u32,
+        object_type: u16,
         object_instance: u32,
     ) -> Result<(), StationHistoryError> {
-        let key = Self::trend_log_key(device_instance, object_instance)?;
+        let key = Self::trend_log_key(device_instance, object_type, object_instance)?;
         self.trend_log_bindings
             .remove(&key)
             .map(|_| ())
@@ -255,11 +261,11 @@ impl StationHistoryManager {
     /// missing, disabled, or foreign-generation History.
     pub fn synchronize_trend_logs(
         &mut self,
-        trend_logs: &[(u32, u32, Vec<String>)],
+        trend_logs: &[(u32, u16, u32, Vec<String>)],
     ) -> Result<(), StationHistoryError> {
         let mut next = BTreeMap::new();
-        for (device_instance, object_instance, history_ids) in trend_logs {
-            let key = Self::trend_log_key(*device_instance, *object_instance)?;
+        for (device_instance, object_type, object_instance, history_ids) in trend_logs {
+            let key = Self::trend_log_key(*device_instance, *object_type, *object_instance)?;
             if next.contains_key(&key) {
                 return Err(StationHistoryError::DuplicateTrendLog);
             }
