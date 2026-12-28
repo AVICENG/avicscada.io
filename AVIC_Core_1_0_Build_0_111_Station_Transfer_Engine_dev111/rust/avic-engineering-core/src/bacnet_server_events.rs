@@ -923,6 +923,7 @@ pub enum BacnetEventError {
     DeliveryLeaseExhausted,
     UnknownDelivery,
     DeliveryLeaseExpired,
+    DeliveryAlreadyCompleted,
     StaleDeliveryLease,
     UnsupportedSchemaVersion,
     InvalidObservation,
