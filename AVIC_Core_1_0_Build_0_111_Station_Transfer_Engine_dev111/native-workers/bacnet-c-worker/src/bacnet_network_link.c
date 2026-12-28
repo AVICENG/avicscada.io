@@ -81,6 +81,34 @@ int avic_bacnet_network_link_send(
     return 0;
 }
 
+int avic_bacnet_network_link_register_foreign_device(
+    avic_bacnet_network_link *link,
+    const BACNET_IP_ADDRESS *bbmd,
+    uint16_t lifetime_seconds)
+{
+    uint8_t bvlc[6];
+    int header_length;
+
+    /* Foreign-device registration is BACnet/IP only. A zero TTL is not
+     * accepted here: Station must use an explicit, protocol-defined
+     * unregister operation rather than accidentally renewing with TTL=0. */
+    if (link == NULL || link->transport != AVIC_BACNET_LINK_IP ||
+        bbmd == NULL || bbmd->port == 0u || lifetime_seconds == 0u) {
+        return 0;
+    }
+
+    header_length = bvlc_encode_header(
+        bvlc, (uint16_t)sizeof(bvlc), BVLC_REGISTER_FOREIGN_DEVICE, 6u);
+    if (header_length != 4) {
+        return 0;
+    }
+
+    /* BVLC TTL is an unsigned 16-bit network-byte-order value. */
+    bvlc[4] = (uint8_t)(lifetime_seconds >> 8);
+    bvlc[5] = (uint8_t)(lifetime_seconds & 0xffu);
+    return bip_send_mpdu(bbmd, bvlc, (uint16_t)sizeof(bvlc)) > 0;
+}
+
 uint16_t avic_bacnet_network_link_receive(
     avic_bacnet_network_link *link,
     BACNET_ADDRESS *source,
