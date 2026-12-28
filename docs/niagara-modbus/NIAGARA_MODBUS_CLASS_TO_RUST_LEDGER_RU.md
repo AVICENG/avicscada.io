@@ -791,3 +791,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - TCP и Async Serial Station получили явные `start_client_proxy`, `subscribe_client_proxy`, `stop_client_proxy`, `update_client_proxy_config`; wrappers используют именно Station-owned `ClientDeviceRuntime.writable_addresses`, а не отдельный временный runtime.
 - Исправлен `ProxyRuntime.start`: при повторном старте пересчитываются `config_fault` и `writable_collision`, поэтому исправление адреса снимает старую ошибку, а новая коллизия обнаруживается заново.
 - TCP и Serial regression tests проверяют старый writable address release, конфликт с соседним proxy, сохранение last-good point value в Fault и восстановление на новом свободном адресе.
+
+
+### Дополнение: Niagara BModbusTcpSlaveNetwork — Socket Timeout = 0 в Property Sheet (28.12.2026)
+
+- Сверил editor validation с runtime-семантикой `removeOldSessions`: нулевой `socket_timeout_ms` означает отключённое idle-expiry, а не ошибочную конфигурацию.
+- `NetworkPropertyDraft::TcpSlave::save` больше не запрещает 0; значение сохраняется без нормализации, а `current_connections` остаётся runtime telemetry и не затирается редактором.
+- Проверка `maximum_connections > 0` и `port > 0` сохранена. Ограничение `ZeroSocketTimeout` остаётся для TCP Client profile, где это отдельная настройка сокетного connect/read timeout.
+- Добавлен regression test `tcp_slave_editor_preserves_zero_socket_timeout_as_never_expire`.
+- Коммит: `1700a14c`. Тест добавлен, но не исполнен: локальный Cargo toolchain недоступен, CI run для нового HEAD ещё не подтверждён.
