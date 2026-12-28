@@ -238,6 +238,12 @@ impl TcpGatewayRuntime {
         expired
     }
 
+    pub fn record_requests(&mut self, unit_id: u8, count: u64) {
+        if let Some(health) = self.device_health.get_mut(&unit_id) {
+            health.requests = health.requests.saturating_add(count);
+        }
+    }
+
     pub fn record_timeout(&mut self, unit_id: u8) {
         if let Some(health) = self.device_health.get_mut(&unit_id) {
             health.timeouts = health.timeouts.saturating_add(1);
@@ -328,6 +334,7 @@ pub struct TcpGatewayStationRuntime {
     span_to_poll: BTreeMap<(u8, usize), u64>,
     next_poll_id: u64,
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
+    expired_write_transactions: Vec<(u16, u8)>,
 }
 impl TcpGatewayStationRuntime {
     pub fn new(gateway: TcpGatewayRuntime) -> Self {
@@ -339,6 +346,7 @@ impl TcpGatewayStationRuntime {
             span_to_poll: BTreeMap::new(),
             next_poll_id: 1,
             completed_write_responses: Vec::new(),
+            expired_write_transactions: Vec::new(),
         }
     }
 
@@ -475,9 +483,7 @@ impl TcpGatewayStationRuntime {
             if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
                 if !poll_ids.contains(&poll_id) { poll_ids.push(poll_id); }
             } else {
-                self.completed_write_responses.push((transaction_id, unit_id, DecodedResponse::Exception {
-                    function_code: 0, exception_code: 11,
-                }));
+                self.expired_write_transactions.push((transaction_id, unit_id));
             }
         }
         for poll_id in poll_ids {
@@ -531,6 +537,9 @@ impl TcpGatewayStationRuntime {
 
     pub fn take_write_completions(&mut self) -> Vec<(u16, u8, DecodedResponse)> {
         std::mem::take(&mut self.completed_write_responses)
+    }
+    pub fn take_expired_write_transactions(&mut self) -> Vec<(u16, u8)> {
+        std::mem::take(&mut self.expired_write_transactions)
     }
     pub fn device(&self, unit_id: u8) -> Option<&crate::runtime::ClientDeviceRuntime> {
         self.devices.get(&unit_id).map(|child| &child.runtime)
