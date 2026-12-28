@@ -2812,6 +2812,24 @@ mod niagara_exception_status_station_tests {
     }
 
     #[test]
+    fn tcp_station_exposes_exception_status_child_property_snapshot() {
+        let mut station = station();
+        let mut component = crate::exception_status::ExceptionStatusRuntime::default();
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0x8001, bytes_returned: 2 }, 42,
+        );
+        component.set_component_status_flags(true, false, false);
+        station.set_exception_status_component(7010, component);
+        let snapshot = station.exception_status_children(7010).unwrap();
+        assert_eq!(snapshot.out, Some(32769.0));
+        assert_eq!(snapshot.bits.unwrap()[0], true);
+        assert_eq!(snapshot.bits.unwrap()[15], true);
+        assert_eq!(snapshot.flags, crate::exception_status::ExceptionStatusChildFlags {
+            down: true, fault: false, disabled: false,
+        });
+    }
+
+    #[test]
     fn tcp_exception_status_poll_frequency_uses_station_scheduler_and_releases_on_response() {
         let mut station = station();
         station.register_scheduled_exception_status_poll(
