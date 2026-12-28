@@ -730,6 +730,26 @@ struct BacnetPointDiscoverCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetEventLogMetadataCommand {
+    device_instance: u32,
+    object_instance: u32,
+    timeout_ms: u32,
+}
+
+impl BacnetEventLogMetadataCommand {
+    fn validate(&self) -> Result<(), ApiError> {
+        if self.device_instance > 4_194_302
+            || self.object_instance > 4_194_302
+            || !(100..=30_000).contains(&self.timeout_ms)
+        {
+            return Err(ApiError::BadRequest("Invalid BACnet Event Log metadata request"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetEventLogReadRangeCommand {
     device_instance: u32,
     object_instance: u32,
@@ -1410,6 +1430,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/events/query",
                 post(query_bacnet_device_events),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/event-log/metadata",
+                post(read_bacnet_event_log_metadata),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/event-log/read-range",
@@ -3856,6 +3880,91 @@ async fn query_bacnet_device_events(
             "runtime_generation": runtime_generation,
             "event_query": validated,
             "next_page": next_page,
+        }))
+    });
+    match time::timeout(Duration::from_secs(40), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+/// Niagara Event Log initialization reads Total_Record_Count (145) and
+/// Record_Count (141) independently before choosing the retained sequence range.
+async fn read_bacnet_event_log_metadata(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String, String, String, String,
+    )>,
+    Json(request): Json<BacnetEventLogMetadataCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    request.validate()?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest("Event Log metadata is available only for BACnet drivers"));
+        }
+        let read_property = |property_id: u32| {
+            request_supervisor_bacnet_point_command_with_timeout(
+                client.clone(), installation_id.clone(), project_id.clone(),
+                station_id.clone(), driver_id.clone(), next_supervisor_request_id(),
+                "read_bacnet_point",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_type": 25,
+                    "object_instance": request.object_instance,
+                    "property_id": property_id,
+                    "array_index": u32::MAX,
+                    "timeout_ms": request.timeout_ms,
+                }),
+                Duration::from_millis(request.timeout_ms as u64 + 5_000),
+            )
+        };
+        let total_response = read_property(145)?;
+        let record_response = read_property(141)?;
+        let total_record_count = bacnet_history_unsigned_property(&total_response, 145)?;
+        let record_count = bacnet_history_unsigned_property(&record_response, 141)?;
+        let total_generation = total_response.get("runtime_generation")
+            .and_then(serde_json::Value::as_u64).filter(|value| *value > 0)
+            .ok_or(ApiError::Unavailable)?;
+        let record_generation = record_response.get("runtime_generation")
+            .and_then(serde_json::Value::as_u64).filter(|value| *value > 0)
+            .ok_or(ApiError::Unavailable)?;
+        if total_generation != record_generation || record_count > total_record_count {
+            return Err(ApiError::Unavailable);
+        }
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "object_type": 25,
+            "object_instance": request.object_instance,
+            "runtime_generation": total_generation,
+            "total_record_count": total_record_count,
+            "record_count": record_count,
         }))
     });
     match time::timeout(Duration::from_secs(40), task).await {
