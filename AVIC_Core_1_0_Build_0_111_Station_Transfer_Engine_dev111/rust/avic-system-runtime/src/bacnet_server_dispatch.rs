@@ -6442,28 +6442,32 @@ fn encode_rust_schedule_calendar_property(
     let Some(schedule) = device.schedule_exports.descriptors.get(&object.instance) else {
         return Ok(None);
     };
-    let Some(program) = schedule.wire_program.as_ref() else {
+    if let Some(program) = schedule.wire_program.as_ref() {
+        let bytes = match (property_id, array_index) {
+            (32, None) => wire::encode_effective_period(program),
+            (38, None) => wire::encode_exception_schedule(program),
+            (38, Some(0)) | (54, Some(0)) | (123, Some(0)) => return Ok(None),
+            (38, Some(index)) => wire::encode_exception_schedule_entry(program, index),
+            (54, None) => wire::encode_object_property_references(
+                &program.list_of_object_property_references,
+            ),
+            (54, Some(index)) => wire::encode_object_property_reference_entry(
+                &program.list_of_object_property_references,
+                index,
+            ),
+            (85 | 88 | 174, None) => wire::encode_schedule_scalar_property(program, property_id),
+            (123, None) => wire::encode_weekly_schedule(program),
+            (123, Some(index)) => wire::encode_weekly_schedule_day(program, index),
+            _ => return Ok(None),
+        }
+        .map_err(|_| ())?;
+        return Ok(Some(bytes));
+    }
+    let Some(program) = schedule.program.as_ref() else {
         return Ok(None);
     };
-    let bytes = match (property_id, array_index) {
-        (32, None) => wire::encode_effective_period(program),
-        (38, None) => wire::encode_exception_schedule(program),
-        (38, Some(0)) | (54, Some(0)) | (123, Some(0)) => return Ok(None),
-        (38, Some(index)) => wire::encode_exception_schedule_entry(program, index),
-        (54, None) => wire::encode_object_property_references(
-            &program.list_of_object_property_references,
-        ),
-        (54, Some(index)) => wire::encode_object_property_reference_entry(
-            &program.list_of_object_property_references,
-            index,
-        ),
-        (85 | 88 | 174, None) => wire::encode_schedule_scalar_property(program, property_id),
-        (123, None) => wire::encode_weekly_schedule(program),
-        (123, Some(index)) => wire::encode_weekly_schedule_day(program, index),
-        _ => return Ok(None),
-    }
-    .map_err(|_| ())?;
-    Ok(Some(bytes))
+    wire::encode_legacy_schedule_property(program, property_id, array_index)
+        .map_err(|_| ())
 }
 
 fn encoded_property_value(bytes: Vec<u8>) -> Value {
