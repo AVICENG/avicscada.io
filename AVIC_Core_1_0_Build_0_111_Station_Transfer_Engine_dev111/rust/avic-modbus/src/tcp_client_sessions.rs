@@ -2179,6 +2179,48 @@ mod niagara_individual_proxy_poll_station_tests {
     use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
 
     #[test]
+    fn device_poll_config_change_rebuilds_all_child_proxy_subscriptions() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(777).unwrap();
+        bridge.register_client_proxy(77, 777, ClientProxyConfig {
+            point_id: "ai-777".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 12,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        }).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(77, &mut device).unwrap();
+        bridge.subscribe_client_proxy(77, &device).unwrap();
+        assert_eq!(
+            bridge.client_proxy_mut(77).unwrap().data_source,
+            crate::runtime::ProxyDataSource::PointPoll,
+        );
+
+        let config = TcpClientDeviceConfig::default();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, bridge,
+        );
+        let rebuilt = station.set_device_poll_spans_and_rebuild_proxy_subscriptions(vec![
+            crate::runtime::PollSpan {
+                start_address: 12,
+                consecutive_points: 1,
+                read_group_size: 1,
+                register_kind: PollRegisterKind::HoldingRegister,
+                active: true,
+                response_bytes: Vec::new(),
+                last_error: None,
+            },
+        ]).unwrap();
+        assert_eq!(rebuilt, 1);
+        let proxy = station.bridge_mut().client_proxy_mut(77).unwrap();
+        assert_eq!(proxy.data_source, crate::runtime::ProxyDataSource::DevicePoll);
+        assert_eq!(proxy.last_poll_span, Some(0));
+    }
+
+    #[test]
     fn individual_proxy_read_uses_mbap_session_and_publishes_station_point() {
         let mut bridge = StationModbusBridge::new(&[]).unwrap();
         bridge.register_station_client_point(100).unwrap();
