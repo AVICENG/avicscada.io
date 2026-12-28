@@ -143,7 +143,7 @@ fn dispatch_inner(
             }
             let data = &request[7..];
             let expected = if function == constants::FORCE_MULTIPLE_COILS {
-                (usize::from(quantity_or_value) + 7) / 8
+                usize::from(quantity_or_value).div_ceil(8)
             } else {
                 usize::from(quantity_or_value) * 2
             };
@@ -173,7 +173,7 @@ fn dispatch_inner(
         }
         constants::WRITE_FILE_RECORD => {
             let byte_count = usize::from(request[2]);
-            if byte_count < 9 || byte_count > 245 || request.len() != 3 + byte_count { return Err(ServerDispatchError::MalformedRequest); }
+            if !(9..=245).contains(&byte_count) || request.len() != 3 + byte_count { return Err(ServerDispatchError::MalformedRequest); }
             let mut cursor = 3usize;
             let mut writes: Vec<(u16, u16, Vec<u8>)> = Vec::new();
             while cursor < request.len() {
