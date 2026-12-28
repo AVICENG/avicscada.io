@@ -584,6 +584,27 @@ impl TcpClientStationRuntime {
         self.session.queue_write_batch_at(&requests, now_ms).map_err(Into::into)
     }
 
+    /// Niagara ModbusWriteFloatRequest: serialize a typed numeric value
+    /// using the configured Niagara byte order, then queue FC06/FC16 chunks.
+    pub fn queue_preset_numeric(
+        &mut self,
+        unit_id: u8,
+        start_address: u16,
+        value: f64,
+        data_type: crate::point_data::NiagaraDataType,
+        float_3210_order: bool,
+        long_3210_order: bool,
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let requests = crate::preset::build_float_preset_requests_for_device(
+            unit_id, start_address, value, data_type, float_3210_order,
+            long_3210_order, device, network,
+        )?;
+        self.session.queue_write_batch_at(&requests, now_ms).map_err(Into::into)
+    }
+
     /// Niagara BModbusClientPresetRegisters command path. Register payloads
     /// must be word-aligned and are chunked according to presetMultipleRegisters.
     pub fn queue_preset_registers(
