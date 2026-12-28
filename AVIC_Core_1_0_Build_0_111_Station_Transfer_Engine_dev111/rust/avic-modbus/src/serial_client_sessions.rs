@@ -754,6 +754,30 @@ impl AsyncSerialClientStationRuntime {
         Ok(frame)
     }
 
+    /// Station entry point for Niagara File Manager FC20 reads. The result
+    /// returns through the same serial response completion queue as writes.
+    pub fn queue_file_record_read(
+        &mut self,
+        request: FileRecordReadRequest,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientStationError> {
+        let frame = self.session.queue_file_record_read(request, now_ms)?;
+        self.device.record_request_count(1);
+        Ok(frame)
+    }
+
+    /// Station entry point for Niagara String Record FC21 writes. A successful
+    /// response is surfaced only after the request-specific echo is validated.
+    pub fn queue_file_record_write(
+        &mut self,
+        request: FileRecordWriteRequest,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientStationError> {
+        let frame = self.session.queue_file_record_write(request, now_ms)?;
+        self.device.record_request_count(1);
+        Ok(frame)
+    }
+
     /// Queue the first request of a Niagara PollGroup. Subsequent requests are
     /// emitted by receive_byte() after each preceding response completes.
     pub fn queue_poll_group(
