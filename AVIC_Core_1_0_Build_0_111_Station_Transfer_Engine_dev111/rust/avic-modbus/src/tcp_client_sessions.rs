@@ -344,6 +344,8 @@ pub struct TcpClientStationRuntime {
     transaction_to_poll: BTreeMap<u16, u64>,
     span_to_poll: BTreeMap<usize, u64>,
     next_poll_id: u64,
+    completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
+    expired_write_transactions: Vec<(u16, u8)>,
 }
 impl TcpClientStationRuntime {
     pub fn from_config(
@@ -363,6 +365,8 @@ impl TcpClientStationRuntime {
             transaction_to_poll: BTreeMap::new(),
             span_to_poll: BTreeMap::new(),
             next_poll_id: 1,
+            completed_write_responses: Vec::new(),
+            expired_write_transactions: Vec::new(),
         }
     }
 
@@ -467,6 +471,7 @@ impl TcpClientStationRuntime {
         let mut completed_ids = Vec::new();
         for (transaction_id, _unit_id, response) in decoded {
             let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
+                self.completed_write_responses.push((transaction_id, _unit_id, response));
                 continue;
             };
             let Some(batch) = self.pending_polls.get_mut(&poll_id) else { continue };
@@ -496,9 +501,11 @@ impl TcpClientStationRuntime {
     pub fn expire_timeouts(&mut self, now_ms: u64, timeout_ms: u64) -> Result<Vec<usize>, TcpClientStationError> {
         let expired = self.session.expire_timeouts(now_ms, timeout_ms);
         let mut failed_poll_ids = Vec::new();
-        for (transaction_id, _) in expired {
+        for (transaction_id, unit_id) in expired {
             if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
                 if !failed_poll_ids.contains(&poll_id) { failed_poll_ids.push(poll_id); }
+            } else {
+                self.expired_write_transactions.push((transaction_id, unit_id));
             }
         }
         let mut failed_spans = Vec::new();
@@ -539,5 +546,13 @@ impl TcpClientStationRuntime {
     pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
     pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
     pub fn session(&self) -> &TcpClientSessionManager { &self.session }
-    pub fn session_mut(&mut self) -> &mut TcpClientSessionManager { &mut self.session }
+    /// Completed write echoes/exceptions are handed back to the Station
+    /// command executor for value/quality/audit completion.
+    pub fn take_write_completions(&mut self) -> Vec<(u16, u8, DecodedResponse)> {
+        std::mem::take(&mut self.completed_write_responses)
+    }
+    pub fn take_expired_write_transactions(&mut self) -> Vec<(u16, u8)> {
+        std::mem::take(&mut self.expired_write_transactions)
+    }
+    pub fn session(&self) -> &TcpClientSessionManager { &self.session }
 }
