@@ -504,6 +504,7 @@ pub enum TcpClientStationError {
     Scheduler(crate::poll_scheduler::PollSchedulerError),
     Config(crate::config::PollConfigError),
     ClientStringRecord(crate::client_string_record::ClientStringRecordManagerError),
+    ExceptionStatus(crate::exception_status::ExceptionStatusError),
 }
 impl From<crate::preset::PresetPlanError> for TcpClientStationError {
     fn from(value: crate::preset::PresetPlanError) -> Self { Self::Preset(value) }
@@ -567,6 +568,9 @@ pub struct TcpClientStationRuntime {
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
     /// Per-socket correlation keeps identical MBAP IDs on different TCP devices isolated.
     managed_client_string_record_operations: BTreeMap<u16, u64>,
+    /// Niagara BModbusClientExceptionStatus components keyed by Station device ID.
+    exception_statuses: BTreeMap<u64, crate::exception_status::ExceptionStatusRuntime>,
+    exception_status_transactions: BTreeMap<u16, u64>,
     expired_write_transactions: Vec<(u16, u8)>,
     pending_discovery_transactions: BTreeMap<u16, (u8, crate::discovery::DiscoveryProbeStrategy)>,
     completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, DecodedResponse)>,
@@ -640,6 +644,8 @@ impl TcpClientStationRuntime {
             next_poll_id: 1,
             completed_write_responses: Vec::new(),
             managed_client_string_record_operations: BTreeMap::new(),
+            exception_statuses: BTreeMap::new(),
+            exception_status_transactions: BTreeMap::new(),
             expired_write_transactions: Vec::new(),
             pending_discovery_transactions: BTreeMap::new(),
             completed_discovery_responses: Vec::new(),
@@ -1032,6 +1038,42 @@ impl TcpClientStationRuntime {
         self.device.stop_polling();
     }
 
+    /// Install/update one Niagara BModbusClientExceptionStatus component.
+    pub fn set_exception_status_component(
+        &mut self,
+        device_id: u64,
+        component: crate::exception_status::ExceptionStatusRuntime,
+    ) {
+        self.exception_statuses.insert(device_id, component);
+    }
+
+    pub fn exception_status_component(
+        &self,
+        device_id: u64,
+    ) -> Option<&crate::exception_status::ExceptionStatusRuntime> {
+        self.exception_statuses.get(&device_id)
+    }
+
+    /// Queue FC07 for the configured Niagara Exception Status component.
+    /// Completion is applied to that exact Station component on MBAP response.
+    pub fn queue_exception_status(
+        &mut self,
+        device_id: u64,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        let request = self.exception_statuses.entry(device_id).or_default()
+            .request(unit_id).map_err(TcpClientStationError::ExceptionStatus)?;
+        let (transaction_id, frame) = self.session.queue_exception_status(request, now_ms)?;
+        if self.exception_status_transactions.insert(transaction_id, device_id).is_some() {
+            self.session.cancel_transaction(transaction_id);
+            return Err(TcpClientStationError::Session(
+                TcpClientSessionError::TransactionIdCollision(transaction_id),
+            ));
+        }
+        Ok((transaction_id, frame))
+    }
+
     /// Queue Niagara BModbusClientDevice.doPing() through the same MBAP
     /// transaction/session path as ordinary reads. The result is consumed by
     /// ClientDeviceRuntime's dedicated strict-threshold ping health state.
@@ -1199,6 +1241,12 @@ impl TcpClientStationRuntime {
                 self.completed_discovery_responses.push((unit_id, strategy, response));
                 continue;
             }
+            if let Some(device_id) = self.exception_status_transactions.remove(&transaction_id) {
+                if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                    component.apply_response(&response, 0);
+                }
+                continue;
+            }
             let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
                 if let Some(point_poll_id) = self.transaction_to_point_poll.remove(&transaction_id) {
                     if let Some(batch) = self.pending_point_polls.get_mut(&point_poll_id) {
@@ -1262,6 +1310,12 @@ impl TcpClientStationRuntime {
             }
             if let Some((discovery_unit_id, _strategy)) = self.pending_discovery_transactions.remove(&transaction_id) {
                 self.expired_discovery_unit_ids.push(discovery_unit_id);
+                continue;
+            }
+            if let Some(device_id) = self.exception_status_transactions.remove(&transaction_id) {
+                if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                    component.fail_timeout(now_ms);
+                }
                 continue;
             }
             if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
