@@ -539,6 +539,49 @@ impl BacnetHistoryRuntimeTable {
         Ok(())
     }
 
+    pub fn insert_descriptor_with_station_manager(
+        &mut self,
+        descriptor: &BacnetHistoryExportDescriptor,
+        manager: &crate::station_history_manager::StationHistoryManager,
+    ) -> Result<(), BacnetHistoryError> {
+        let key = format!(
+            "{}:{}",
+            descriptor.log_kind.object_type_id(),
+            descriptor.object_instance
+        );
+        if self.buffers.contains_key(&key) {
+            return Err(BacnetHistoryError::DuplicateBuffer);
+        }
+        let buffer = BacnetHistoryBuffer::from_descriptor_with_station_manager(descriptor, manager)?;
+        self.buffers.insert(key, buffer);
+        Ok(())
+    }
+
+    /// Validate every descriptor against the authoritative Station History
+    /// Manager and atomically materialize the complete BACnet export table.
+    pub fn insert_export_table_with_station_manager(
+        &mut self,
+        exports: &BacnetHistoryExportTable,
+        manager: &crate::station_history_manager::StationHistoryManager,
+    ) -> Result<(), BacnetHistoryError> {
+        exports.validate().map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
+        let mut next = self.clone();
+        for descriptor in exports.descriptors.values() {
+            let key = format!(
+                "{}:{}",
+                descriptor.log_kind.object_type_id(),
+                descriptor.object_instance
+            );
+            if next.buffers.contains_key(&key) {
+                return Err(BacnetHistoryError::DuplicateBuffer);
+            }
+            let buffer = BacnetHistoryBuffer::from_descriptor_with_station_manager(descriptor, manager)?;
+            next.buffers.insert(key, buffer);
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// Atomically materialize all configured Niagara Log Export descriptors
     /// into Station runtime buffers. Existing runtime buffers are retained;
     /// any duplicate or invalid descriptor aborts the complete insertion.
