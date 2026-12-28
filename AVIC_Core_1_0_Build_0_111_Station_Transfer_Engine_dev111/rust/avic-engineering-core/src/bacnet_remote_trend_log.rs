@@ -252,8 +252,8 @@ impl TrendLogRemoteRuntime {
         if self.phase != TrendLogPhase::Running || self.acquisition != Some(TrendLogAcquisition::Cov) {
             return Err(TrendLogError::WrongPhase);
         }
-        let sub = self.subscription.as_mut().ok_or(TrendLogError::InvalidSubscription)?;
         if renewed {
+            let sub = self.subscription.as_mut().ok_or(TrendLogError::InvalidSubscription)?;
             let lifetime_ms = u64::from(sub.lifetime_seconds).checked_mul(1_000).ok_or(TrendLogError::CounterOverflow)?;
             sub.expires_at_ms = now_ms.checked_add(lifetime_ms).ok_or(TrendLogError::CounterOverflow)?;
             sub.renewal_due_at_ms = sub.expires_at_ms.saturating_sub(DEFAULT_COV_RENEWAL_MARGIN_MS.min(lifetime_ms / 2));
@@ -291,6 +291,9 @@ impl TrendLogRemoteRuntime {
         if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
         if self.accepted_record_digests.contains(&record.digest) || self.pending_record_digests.contains_key(&record.digest) {
             return Err(TrendLogError::DuplicateRecord);
+        }
+        if self.pending_record_digests.len() >= MAX_TREND_LOG_RECORD_DIGESTS {
+            return Err(TrendLogError::DigestCapacity);
         }
         if let (Some(last), Some(next)) = (self.last_committed_sequence, record.sequence_number) {
             if next != next_sequence(last) { return Err(TrendLogError::InvalidRecord); }
@@ -353,6 +356,43 @@ impl TrendLogRemoteRuntime {
         self.last_poll_due_at_ms = None;
         let reason = reason.into();
         self.failure = Some(reason.chars().take(256).collect());
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), TrendLogError> {
+        self.config.validate()?;
+        if self.generation == 0 || self.lifecycle_revision == 0
+            || self.accepted_record_digests.len() > MAX_TREND_LOG_RECORD_DIGESTS
+            || self.pending_record_digests.len() > MAX_TREND_LOG_RECORD_DIGESTS
+            || self.accepted_record_digests.iter().any(|v| v.is_empty() || v.len() > 256)
+            || self.pending_record_digests.iter().any(|(v, sequence)| {
+                v.is_empty() || v.len() > 256
+                    || sequence.is_some_and(|n| n == 0 || n > u32::MAX as u64)
+            })
+        { return Err(TrendLogError::InvalidConfig); }
+        if let Some(sub) = &self.subscription {
+            if sub.lifetime_seconds == 0 || sub.lifetime_seconds > 86_400
+                || sub.renewal_due_at_ms > sub.expires_at_ms
+                || self.acquisition != Some(TrendLogAcquisition::Cov)
+                || !matches!(self.phase, TrendLogPhase::Starting | TrendLogPhase::Running)
+            { return Err(TrendLogError::InvalidSubscription); }
+        }
+        if self.phase == TrendLogPhase::Running {
+            match self.acquisition {
+                Some(TrendLogAcquisition::Cov) if self.subscription.is_none() =>
+                    return Err(TrendLogError::InvalidSubscription),
+                Some(TrendLogAcquisition::Polling) if self.last_poll_due_at_ms.is_none() =>
+                    return Err(TrendLogError::InvalidConfig),
+                None => return Err(TrendLogError::InvalidConfig),
+                _ => {}
+            }
+        }
+        if matches!(self.phase, TrendLogPhase::Stopped | TrendLogPhase::Failed)
+            && (self.subscription.is_some() || self.last_poll_due_at_ms.is_some() || self.acquisition.is_some())
+        { return Err(TrendLogError::InvalidConfig); }
+        if self.last_committed_sequence.is_some_and(|v| v == 0 || v > u32::MAX as u64) {
+            return Err(TrendLogError::InvalidRecord);
+        }
         Ok(())
     }
 
