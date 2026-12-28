@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Niagara BBMD Broadcast Distribution Table and Foreign Device Table lifecycle.
+pub mod bacnet_bbmd;
 pub mod bacnet_object_type_catalog;
 pub mod bacnet_property_metadata_catalog;
 pub mod bacnet_point_discovery;
