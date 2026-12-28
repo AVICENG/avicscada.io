@@ -742,3 +742,10 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены regressions: нулевой timeout при большом времени не удаляет peer; ненулевой timeout удаляет только сессию, достигшую idle deadline; Station runtime сохраняет согласованность active sessions и currentConnections.
 - Коммит: `210ec214`.
 - Проверено чтением изменённого исходника и тестов через GitHub. Cargo test/fmt/Clippy и host-level socket acceptance ещё не выполнялись; CI для нового HEAD проверяется отдельно.
+
+### BModbusClientExceptionStatus — точная семантика enabled/subscribed/stopped из bytecode (28.12.2026)
+
+- `javap -p -c` по реальному `modbusCore-rt.jar` подтвердил: `changed(enabled)` вызывает `BStatus.makeDisabled(currentStatus, !enabled)`; это BIStatus disabled flag, а не изменение `readStatus` (BCommStatus). Ранее Rust setter смешивал эти два статуса; исправлено отдельным `component_disabled`, `set_enabled()` теперь меняет только enabled/BIStatus flag и не затирает readStatus.
+- Java `subscribed()` проверяет `isRunning()` и подписывает компонент в `BBasicNetwork.getPollScheduler()`; `unsubscribed()` снимает его с того же scheduler; `stopped()` вызывает `unsubscribed()` с безопасным подавлением исключения. Rust Station register/unregister/Stop lifecycle и общий PollScheduler теперь покрывают эти переходы.
+- `changed(status)` синхронизирует Down/Fault/Disabled-флаги родительского BIStatus с дочерними `BStatusValue` (Out и Bit0..Bit15). Сырые значения Out/BitN и Modbus `readStatus` уже представлены; полноценная выдача отдельных дочерних BStatus flags через Station/HTML binding остаётся отдельной интеграционной задачей.
+- Добавлен regression test: disabled блокирует FC07 request, toggling обратно разрешает poll, а независимый readStatus и last-good data сохраняются.
