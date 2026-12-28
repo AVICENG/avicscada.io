@@ -29,6 +29,8 @@ pub mod tcp_server_host_adapter;
 pub use tcp_server_host_adapter::{AcceptedTcpPeer, TcpPeerRead, TcpServerHostAdapter, TcpServerHostIoError, TcpServerHostPumpError, TcpServerHostPumpReport};
 pub mod tcp_server_sessions;
 pub mod tcp_client_sessions;
+pub mod tcp_client_host_adapter;
+pub use tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, TcpClientHostPumpReport};
 pub mod tcp_gateway;
 pub mod preset;
 pub mod exception_status;
