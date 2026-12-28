@@ -765,3 +765,4 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Тесты добавлены, но не исполнены: локальный Rust toolchain недоступен. Требуется Cargo CI на актуальном HEAD; компиляция/Clippy/rustfmt не заявляются.
 
 - Дополнительно `AsyncSerialClientStationRuntime::queue_preset_batch` подключает курсор к Station-owned session и учитывает каждый реально поставленный кадр в device diagnostics; API не отдаёт пачку кадров для одновременной отправки. Коммит: `c4e754ce`.
+- `ExceptionStatusRuntime` теперь хранит саму Niagara property `poll_frequency` (default Normal); Station `set_exception_status_poll_frequency` синхронно перестраивает Fast/Normal/Slow bucket, а register сохраняет выбранную частоту в компоненте. Добавлены TCP/Serial regression tests на изменение Normal → Fast и новый интервал следующего цикла.
