@@ -572,12 +572,13 @@ impl TcpClientStationRuntime {
     pub fn queue_preset_coils(
         &mut self,
         unit_id: u8,
-        start_address: u16,
+        address_state: &crate::preset::PresetAddressState,
         values: &[bool],
         device: crate::config::ModbusClientConfig,
         network: &crate::profiles::TcpClientNetworkConfig,
         now_ms: u64,
     ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let start_address = address_state.checked_start_address()?;
         let requests = crate::preset::build_coil_preset_requests_for_device(
             unit_id, start_address, values, device, network,
         )?;
@@ -589,7 +590,7 @@ impl TcpClientStationRuntime {
     pub fn queue_preset_numeric(
         &mut self,
         unit_id: u8,
-        start_address: u16,
+        address_state: &crate::preset::PresetAddressState,
         value: f64,
         data_type: crate::point_data::NiagaraDataType,
         float_3210_order: bool,
@@ -598,6 +599,7 @@ impl TcpClientStationRuntime {
         network: &crate::profiles::TcpClientNetworkConfig,
         now_ms: u64,
     ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let start_address = address_state.checked_start_address()?;
         let requests = crate::preset::build_float_preset_requests_for_device(
             unit_id, start_address, value, data_type, float_3210_order,
             long_3210_order, device, network,
@@ -610,12 +612,13 @@ impl TcpClientStationRuntime {
     pub fn queue_preset_registers(
         &mut self,
         unit_id: u8,
-        start_address: u16,
+        address_state: &crate::preset::PresetAddressState,
         register_bytes: &[u8],
         device: crate::config::ModbusClientConfig,
         network: &crate::profiles::TcpClientNetworkConfig,
         now_ms: u64,
     ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let start_address = address_state.checked_start_address()?;
         let requests = crate::preset::build_register_preset_requests_for_device(
             unit_id, start_address, register_bytes, device, network,
         )?;
