@@ -6424,16 +6424,20 @@ fn serialize_bacnet_server_ack(
     let BacnetServerServiceAck::ReadProperty(read_ack) = ack else {
         return Ok(encoded);
     };
-    if read_ack.array_index.is_some() {
-        return Ok(encoded);
-    }
 
     let bytes = if read_ack.object.object_type == 6 && read_ack.property_id == 23 {
         let key = format!("6:{}", read_ack.object.instance);
         let calendar = device.calendars.descriptors.get(&key).ok_or(())?;
-        avic_engineering_core::bacnet_schedule_wire_encode::encode_calendar_date_list(
-            &calendar.date_list,
-        )
+        match read_ack.array_index {
+            None => avic_engineering_core::bacnet_schedule_wire_encode::encode_calendar_date_list(
+                &calendar.date_list,
+            ),
+            Some(0) => return Ok(encoded),
+            Some(index) => avic_engineering_core::bacnet_schedule_wire_encode::encode_calendar_date_list_entry(
+                &calendar.date_list,
+                index,
+            ),
+        }
         .map_err(|_| ())?
     } else if read_ack.object.object_type == 17 {
         let schedule = device
@@ -6442,17 +6446,25 @@ fn serialize_bacnet_server_ack(
             .get(&read_ack.object.instance)
             .ok_or(())?;
         let program = schedule.wire_program.as_ref().ok_or(())?;
-        match read_ack.property_id {
-            32 => avic_engineering_core::bacnet_schedule_wire_encode::encode_effective_period(program),
-            38 => avic_engineering_core::bacnet_schedule_wire_encode::encode_exception_schedule(program),
-            54 => avic_engineering_core::bacnet_schedule_wire_encode::encode_object_property_references(
+        use avic_engineering_core::bacnet_schedule_wire_encode as schedule_wire;
+        match (read_ack.property_id, read_ack.array_index) {
+            (32, None) => schedule_wire::encode_effective_period(program),
+            (38, None) => schedule_wire::encode_exception_schedule(program),
+            (38, Some(0)) | (54, Some(0)) | (123, Some(0)) => return Ok(encoded),
+            (38, Some(index)) => schedule_wire::encode_exception_schedule_entry(program, index),
+            (54, None) => schedule_wire::encode_object_property_references(
                 &program.list_of_object_property_references,
             ),
-            85 | 88 | 174 => avic_engineering_core::bacnet_schedule_wire_encode::encode_schedule_scalar_property(
+            (54, Some(index)) => schedule_wire::encode_object_property_reference_entry(
+                &program.list_of_object_property_references,
+                index,
+            ),
+            (85 | 88 | 174, None) => schedule_wire::encode_schedule_scalar_property(
                 program,
                 read_ack.property_id,
             ),
-            123 => avic_engineering_core::bacnet_schedule_wire_encode::encode_weekly_schedule(program),
+            (123, None) => schedule_wire::encode_weekly_schedule(program),
+            (123, Some(index)) => schedule_wire::encode_weekly_schedule_day(program, index),
             _ => return Ok(encoded),
         }
         .map_err(|_| ())?
