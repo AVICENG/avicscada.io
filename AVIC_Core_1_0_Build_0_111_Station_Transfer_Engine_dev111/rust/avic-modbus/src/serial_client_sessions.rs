@@ -367,8 +367,17 @@ impl AsyncSerialClientStationRuntime {
     pub fn schedule_due_proxy_poll(
         &mut self, now_ms: u64,
     ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        if self.pending_poll.is_some() || self.pending_point_poll.is_some() || self.pending_ping {
+            return Ok(None);
+        }
         let Some(proxy_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
-        let config = self.bridge.client_proxy_poll_config(proxy_id)?;
+        let config = match self.bridge.client_proxy_poll_config(proxy_id) {
+            Ok(config) => config,
+            Err(error) => {
+                let _ = self.poll_scheduler.complete_poll(proxy_id, now_ms);
+                return Err(SerialClientStationError::Bridge(error));
+            }
+        };
         let wire_mode = match self.session.config.data_mode {
             ModbusDataMode::Rtu => crate::runtime::ClientWireMode::TcpOrRtu,
             ModbusDataMode::Ascii => crate::runtime::ClientWireMode::Ascii,
