@@ -3078,6 +3078,12 @@ static json_t *do_read_property_wire(
         json_t *error = error_payload(
             "READ_PROPERTY_FAILED", "BACnet ReadProperty did not return a value");
         if (error) {
+            json_object_set_new(error, "device_instance", json_integer(device_value));
+            json_object_set_new(error, "object_type", json_integer(object_type_value));
+            json_object_set_new(error, "object_instance", json_integer(object_instance_value));
+            json_object_set_new(error, "property_id", json_integer(property_value));
+            if (array_value >= 0)
+                json_object_set_new(error, "array_index", json_integer(array_value));
             json_object_set_new(error, "error_class", json_integer(read_error_class));
             json_object_set_new(error, "error_code", json_integer(read_error_code));
         }
