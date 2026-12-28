@@ -487,7 +487,7 @@ impl AsyncSerialClientStationRuntime {
         Ok(frame)
     }
 
-    pub fn diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
+    pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
     pub fn device(&self) -> &crate::runtime::ClientDeviceRuntime { &self.device }
     pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
     pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
