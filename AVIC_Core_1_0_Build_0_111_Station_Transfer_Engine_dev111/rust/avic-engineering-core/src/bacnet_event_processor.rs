@@ -160,6 +160,7 @@ impl BacnetEventProcessor {
             if existing.current_state != notification.from_state {
                 return Err(EventProcessorError::InvalidTransition);
             }
+            let next_revision = existing.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
             existing.current_state = notification.to_state;
             existing.last_seen = notification.timestamp;
             existing.notification_class = notification.notification_class;
@@ -171,7 +172,7 @@ impl BacnetEventProcessor {
             } else {
                 AlarmAcknowledgementState::NotRequired
             };
-            existing.revision = existing.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+            existing.revision = next_revision;
             return Ok(true);
         }
         if self.alarms.len() >= BACNET_EVENT_PROCESSOR_MAX_ALARMS {
@@ -238,8 +239,9 @@ impl BacnetEventProcessor {
             ack_source_name: ack_source_name.to_owned(),
             ack_timestamp,
         };
+        let next_revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
         record.acknowledgement = AlarmAcknowledgementState::DispatchPending;
-        record.revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+        record.revision = next_revision;
         Ok(request)
     }
 
@@ -254,12 +256,13 @@ impl BacnetEventProcessor {
         if record.acknowledgement != AlarmAcknowledgementState::DispatchPending {
             return Err(EventProcessorError::AcknowledgementAlreadyCompleted);
         }
+        let next_revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
         record.acknowledgement = if accepted {
             AlarmAcknowledgementState::Acknowledged
         } else {
             AlarmAcknowledgementState::DispatchFailed
         };
-        record.revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+        record.revision = next_revision;
         Ok(record.revision)
     }
 
