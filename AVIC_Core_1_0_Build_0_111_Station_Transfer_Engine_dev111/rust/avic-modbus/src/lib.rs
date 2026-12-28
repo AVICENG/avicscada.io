@@ -35,6 +35,8 @@ pub mod exception_status;
 pub mod comm_status;
 pub mod diagnostics;
 pub mod serial_client_sessions;
+pub mod serial_host_adapter;
+pub use serial_host_adapter::{SerialHostAdapter, SerialHostAdapterError, SerialHostPumpReport};
 pub mod server_queue;
 pub mod tree;
 
