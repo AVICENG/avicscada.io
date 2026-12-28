@@ -372,6 +372,8 @@ pub struct AsyncSerialClientStationRuntime {
     pending_point_poll: Option<PendingSerialPointPoll>,
     expired_write_units: Vec<u8>,
     completed_write_responses: Vec<SerialClientResponse>,
+    /// One in-flight operation token scoped to this physical serial session.
+    managed_client_string_record_operation: Option<u64>,
     pending_discovery_unit_id: Option<u8>,
     pending_discovery_strategy: Option<crate::discovery::DiscoveryProbeStrategy>,
     completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, SerialClientResponse)>,
@@ -401,6 +403,7 @@ impl AsyncSerialClientStationRuntime {
             pending_point_poll: None,
             expired_write_units: Vec::new(),
             completed_write_responses: Vec::new(),
+            managed_client_string_record_operation: None,
             pending_discovery_unit_id: None,
             pending_discovery_strategy: None,
             completed_discovery_responses: Vec::new(),
@@ -766,15 +769,15 @@ impl AsyncSerialClientStationRuntime {
     ) -> Result<(u64, Vec<u8>), SerialClientStationError> {
         let request = manager.begin_read(operation_id, record_id)
             .map_err(SerialClientStationError::ClientStringRecord)?;
-        if let Err(error) = manager.bind_transport(
-            crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(request.unit_id),
-            operation_id,
-        ) {
+        if self.managed_client_string_record_operation.is_some() {
             manager.cancel(operation_id);
-            return Err(SerialClientStationError::ClientStringRecord(error));
+            return Err(SerialClientStationError::Session(SerialClientSessionError::RequestAlreadyPending));
         }
         match self.queue_file_record_read(request, now_ms) {
-            Ok(frame) => Ok((operation_id, frame)),
+            Ok(frame) => {
+                self.managed_client_string_record_operation = Some(operation_id);
+                Ok((operation_id, frame))
+            },
             Err(error) => {
                 manager.cancel(operation_id);
                 Err(error)
@@ -794,15 +797,15 @@ impl AsyncSerialClientStationRuntime {
     ) -> Result<(u64, Vec<u8>), SerialClientStationError> {
         let request = manager.begin_write(operation_id, record_id, intent)
             .map_err(SerialClientStationError::ClientStringRecord)?;
-        if let Err(error) = manager.bind_transport(
-            crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(request.unit_id),
-            operation_id,
-        ) {
+        if self.managed_client_string_record_operation.is_some() {
             manager.cancel(operation_id);
-            return Err(SerialClientStationError::ClientStringRecord(error));
+            return Err(SerialClientStationError::Session(SerialClientSessionError::RequestAlreadyPending));
         }
         match self.queue_file_record_write(request, now_ms) {
-            Ok(frame) => Ok((operation_id, frame)),
+            Ok(frame) => {
+                self.managed_client_string_record_operation = Some(operation_id);
+                Ok((operation_id, frame))
+            },
             Err(error) => {
                 manager.cancel(operation_id);
                 Err(error)
@@ -1319,9 +1322,8 @@ impl AsyncSerialClientStationRuntime {
         let mut handled = 0usize;
         let mut unhandled = Vec::new();
         for completion in std::mem::take(&mut self.completed_write_responses) {
-            let key = crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(completion.unit_id);
-            if manager.has_transport(key) {
-                manager.complete_serial(completion.unit_id, &completion.response, now_ms)
+            if let Some(operation_id) = self.managed_client_string_record_operation.take() {
+                manager.complete(operation_id, &completion.response, now_ms)
                     .map_err(SerialClientStationError::ClientStringRecord)?;
                 handled = handled.saturating_add(1);
             } else {
@@ -1332,10 +1334,9 @@ impl AsyncSerialClientStationRuntime {
 
         let mut unhandled_expirations = Vec::new();
         for unit_id in std::mem::take(&mut self.expired_write_units) {
-            let key = crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(unit_id);
-            if manager.has_transport(key) {
-                manager.fail_transport(
-                    key,
+            if let Some(operation_id) = self.managed_client_string_record_operation.take() {
+                manager.fail(
+                    operation_id,
                     crate::comm_status::NiagaraCommStatus::from_error_code(9),
                     now_ms,
                 ).map_err(SerialClientStationError::ClientStringRecord)?;
@@ -1373,6 +1374,17 @@ impl AsyncSerialClientStationRuntime {
             self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
         }
         Ok(expired)
+    }
+
+    /// Cancel this physical serial session's managed String Record operation
+    /// on Host Stop, port replacement or generation change.
+    pub fn cancel_managed_client_string_record_operation(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) -> bool {
+        self.managed_client_string_record_operation.take()
+            .map(|operation_id| manager.cancel(operation_id))
+            .unwrap_or(false)
     }
 
     pub fn take_expired_write_units(&mut self) -> Vec<u8> {
