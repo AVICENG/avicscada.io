@@ -733,6 +733,10 @@ mod tests {
         assert_eq!(table.device_poll_config_list(), vec![enabled.clone(), disabled.clone()]);
         assert_eq!(table.possible_holding_register_poll_entries().len(), 2);
         assert_eq!(table.active_entries(RegisterKind::HoldingRegister).len(), 1);
+        assert_eq!(table.active_holding_register_poll_entries().len(), 1);
+        assert!(table.active_input_register_poll_entries().is_empty());
+        assert!(table.active_binary_coil_poll_entries().is_empty());
+        assert!(table.active_binary_input_poll_entries().is_empty());
         assert!(table.is_register_device_polled(RegisterKind::HoldingRegister, 2, 4).is_some());
         assert!(table.is_register_device_polled(RegisterKind::HoldingRegister, 20, 2).is_none());
 
