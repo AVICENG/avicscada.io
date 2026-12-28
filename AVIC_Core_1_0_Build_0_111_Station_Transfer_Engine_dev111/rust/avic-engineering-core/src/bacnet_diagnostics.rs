@@ -31,10 +31,7 @@ pub struct BacnetMstpMetricsSnapshot {
 }
 
 impl BacnetMstpMetricsSnapshot {
-    pub fn parse(
-        input: &str,
-        parse_all_metrics: bool,
-    ) -> Result<Self, BacnetDiagnosticsError> {
+    pub fn parse(input: &str, parse_all_metrics: bool) -> Result<Self, BacnetDiagnosticsError> {
         let mut snapshot = Self::default();
         for line in input.lines() {
             // Niagara BTokens.isLineValid(): blank lines and lines beginning
@@ -64,13 +61,15 @@ impl BacnetMstpMetricsSnapshot {
                     .parse::<i64>()
                     .ok()
                     .filter(|value| *value >= 0)
-                    .ok_or(BacnetDiagnosticsError::InvalidMstpMetric)? as u64;
+                    .ok_or(BacnetDiagnosticsError::InvalidMstpMetric)?
+                    as u64;
             } else if key.eq_ignore_ascii_case("generatedtokens") {
                 snapshot.generated_tokens = value
                     .parse::<i64>()
                     .ok()
                     .filter(|value| *value >= 0)
-                    .ok_or(BacnetDiagnosticsError::InvalidMstpMetric)? as u64;
+                    .ok_or(BacnetDiagnosticsError::InvalidMstpMetric)?
+                    as u64;
             } else if parse_all_metrics {
                 let metric = match value.parse::<f64>() {
                     Ok(number) if number.is_finite() => BacnetMstpMetricValue::Number(number),
@@ -578,10 +577,8 @@ mod tests {
 
     #[test]
     fn mstp_metrics_parser_skips_unknown_keys_unless_parse_all_is_enabled() {
-        let parsed = BacnetMstpMetricsSnapshot::parse(
-            "receivedTokens: 5\nOther: 2.5\n",
-            false,
-        ).unwrap();
+        let parsed =
+            BacnetMstpMetricsSnapshot::parse("receivedTokens: 5\nOther: 2.5\n", false).unwrap();
         assert_eq!(parsed.received_tokens, 5);
         assert!(parsed.additional_metrics.is_empty());
     }
