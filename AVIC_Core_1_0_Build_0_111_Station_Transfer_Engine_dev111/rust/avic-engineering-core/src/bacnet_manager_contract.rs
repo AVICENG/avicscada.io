@@ -125,6 +125,7 @@ pub enum BacnetDiscoveryJob {
     Configuration,
     Schedules,
     SchedulePropertyRead,
+    TrendLogDiscover,
     TrendLogs,
 }
 
@@ -403,6 +404,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PriorityArray => Some("read_property_wire"),
         BacnetDiscoveryJob::PointRead => Some("read"),
         BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
+        BacnetDiscoveryJob::TrendLogDiscover => Some("read_object_list_page"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
         BacnetDiscoveryJob::Schedules => Some("read_object_list_page"),
         BacnetDiscoveryJob::SchedulePropertyRead => Some("read_property_wire"),
@@ -426,6 +428,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
         BacnetManagerOperation::ReadPoint => Some(BacnetDiscoveryJob::PointRead),
         BacnetManagerOperation::PollPoints => Some(BacnetDiscoveryJob::PointPoll),
+        BacnetManagerOperation::DiscoverTrendLogs => Some(BacnetDiscoveryJob::TrendLogDiscover),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
         BacnetManagerOperation::DiscoverConfiguration => {
             Some(BacnetDiscoveryJob::ConfigurationDiscover)
