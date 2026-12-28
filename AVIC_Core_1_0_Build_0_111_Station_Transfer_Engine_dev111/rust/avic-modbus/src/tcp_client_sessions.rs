@@ -160,6 +160,31 @@ impl TcpClientSessionManager {
         self.queue_write_at(request, 0)
     }
 
+    /// Atomically allocate a group of Niagara preset writes. If any frame
+    /// cannot be encoded or a transaction ID collides, all earlier allocations
+    /// in this logical command are retired before returning the error.
+    pub fn queue_write_batch_at(
+        &mut self, requests: &[WriteRequest], now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let mut queued = Vec::with_capacity(requests.len());
+        for request in requests {
+            match self.queue_write_at(*request, now_ms) {
+                Ok(frame) => queued.push(frame),
+                Err(error) => {
+                    for (transaction_id, _) in &queued {
+                        self.pending.remove(transaction_id);
+                        self.runtime.cancel_transaction(*transaction_id);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(queued)
+    }
+
     pub fn queue_write_at(
         &mut self, request: WriteRequest, now_ms: u64,
     ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
