@@ -571,6 +571,7 @@ pub struct TcpClientStationRuntime {
     /// Niagara BModbusClientExceptionStatus components keyed by Station device ID.
     exception_statuses: BTreeMap<u64, crate::exception_status::ExceptionStatusRuntime>,
     exception_status_transactions: BTreeMap<u16, u64>,
+    completed_exception_status_responses: Vec<(u64, DecodedResponse)>,
     expired_write_transactions: Vec<(u16, u8)>,
     pending_discovery_transactions: BTreeMap<u16, (u8, crate::discovery::DiscoveryProbeStrategy)>,
     completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, DecodedResponse)>,
@@ -646,6 +647,7 @@ impl TcpClientStationRuntime {
             managed_client_string_record_operations: BTreeMap::new(),
             exception_statuses: BTreeMap::new(),
             exception_status_transactions: BTreeMap::new(),
+            completed_exception_status_responses: Vec::new(),
             expired_write_transactions: Vec::new(),
             pending_discovery_transactions: BTreeMap::new(),
             completed_discovery_responses: Vec::new(),
@@ -910,6 +912,7 @@ impl TcpClientStationRuntime {
         &mut self, bytes: &[u8], now_ms: u64,
     ) -> Result<usize, TcpClientStationError> {
         let result = self.receive(bytes);
+        self.drain_exception_status_responses(now_ms);
         if let Some(pollable_id) = self.poll_scheduler.in_flight() {
             let point_pending = if let Some(proxy_ids) = self.scheduled_fallback_proxy_ids.get(&pollable_id) {
                 self.pending_point_polls.values().any(|poll| proxy_ids.contains(&poll.proxy_id))
@@ -1072,6 +1075,18 @@ impl TcpClientStationRuntime {
             ));
         }
         Ok((transaction_id, frame))
+    }
+
+    /// Apply queued FC07 responses using the Host receive timestamp.
+    pub fn drain_exception_status_responses(&mut self, now_ms: u64) -> usize {
+        let responses = std::mem::take(&mut self.completed_exception_status_responses);
+        let count = responses.len();
+        for (device_id, response) in responses {
+            if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                component.apply_response(&response, now_ms);
+            }
+        }
+        count
     }
 
     /// Queue Niagara BModbusClientDevice.doPing() through the same MBAP
@@ -1242,9 +1257,7 @@ impl TcpClientStationRuntime {
                 continue;
             }
             if let Some(device_id) = self.exception_status_transactions.remove(&transaction_id) {
-                if let Some(component) = self.exception_statuses.get_mut(&device_id) {
-                    component.apply_response(&response, 0);
-                }
+                self.completed_exception_status_responses.push((device_id, response));
                 continue;
             }
             let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
@@ -1662,6 +1675,7 @@ impl TcpClientStationRuntime {
             }
         };
         self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
+        self.drain_exception_status_responses(now_ms);
         Ok(delivered)
     }
 
