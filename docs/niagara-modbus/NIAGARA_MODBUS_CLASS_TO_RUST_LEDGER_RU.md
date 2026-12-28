@@ -24,7 +24,7 @@
 | `com.tridium.modbusCore.client.BModbusClientNetwork` | config.rs + client_runtime.rs | Rust network config, polling groups and batching flags transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BCommStatus` | config.rs / Poll Config | Rust BCommStatus code/enum mapping transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BDevicePollConfigEntry` | config.rs / Poll Config | Rust poll-group entries/planning transferred; acceptance pending |
-| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigTable` | config.rs / Poll Config | Rust poll config grouping/contiguous planning transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigTable` | config.rs / Poll Config | Rust poll config grouping/contiguous planning, replace/append Learn optimum behavior, clear/list/set operations, active vs possible register-family selectors and enabled interval coverage lookup ported; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientConfig` | config.rs / Poll Config | Rust client config/address/data contracts transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientExceptionStatus` | config.rs / Poll Config | Rust FC07 runtime, status bits and timestamps transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoil` | config.rs / Poll Config | Rust FC05/FC15 preset planning transferred; Station command wiring pending |
