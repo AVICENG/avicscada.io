@@ -416,10 +416,16 @@ impl BacnetOwsEventQuery {
         active_generation: u64,
         payload: &serde_json::Value,
     ) -> Result<bool, BacnetOwsError> {
+        if payload.get("service_choice").and_then(serde_json::Value::as_u64) != Some(29) {
+            return Err(BacnetOwsError::InvalidWorkerResponse);
+        }
         let more_events = payload.get("more_events").and_then(serde_json::Value::as_bool)
             .ok_or(BacnetOwsError::InvalidWorkerResponse)?;
         let values = payload.get("events").and_then(serde_json::Value::as_array)
             .ok_or(BacnetOwsError::InvalidWorkerResponse)?;
+        if payload.get("event_count").and_then(serde_json::Value::as_u64) != Some(values.len() as u64) {
+            return Err(BacnetOwsError::InvalidWorkerResponse);
+        }
         let summaries: Vec<BacnetOwsEventSummary> = values.iter().cloned()
             .map(serde_json::from_value)
             .collect::<Result<_, _>>()
@@ -525,8 +531,14 @@ impl BacnetOwsEventQuery {
         active_generation: u64,
         payload: &serde_json::Value,
     ) -> Result<(), BacnetOwsError> {
+        if payload.get("service_choice").and_then(serde_json::Value::as_u64) != Some(3) {
+            return Err(BacnetOwsError::InvalidWorkerResponse);
+        }
         let values = payload.get("events").and_then(serde_json::Value::as_array)
             .ok_or(BacnetOwsError::InvalidWorkerResponse)?;
+        if payload.get("event_count").and_then(serde_json::Value::as_u64) != Some(values.len() as u64) {
+            return Err(BacnetOwsError::InvalidWorkerResponse);
+        }
         let summaries: Vec<BacnetOwsEventSummary> = values.iter().cloned()
             .map(serde_json::from_value)
             .collect::<Result<_, _>>()
