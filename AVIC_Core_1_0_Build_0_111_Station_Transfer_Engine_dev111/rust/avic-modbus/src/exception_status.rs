@@ -40,6 +40,8 @@ impl From<WireError> for ExceptionStatusError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionStatusRuntime {
     pub enabled: bool,
+    /// Parent BIStatus disabled flag, distinct from the Modbus readStatus property.
+    pub component_disabled: bool,
     pub bytes_returned: u8,
     pub value: Option<ExceptionStatusValue>,
     pub status: crate::comm_status::NiagaraCommStatus,
@@ -52,6 +54,7 @@ impl Default for ExceptionStatusRuntime {
     fn default() -> Self {
         Self {
             enabled: true,
+            component_disabled: false,
             bytes_returned: 1,
             value: None,
             status: crate::comm_status::NiagaraCommStatus::from_error_code(-2),
@@ -68,13 +71,11 @@ impl ExceptionStatusRuntime {
         ExceptionStatusRequest::new(unit_id, self.bytes_returned)
     }
 
+    /// Niagara changed(enabled) toggles the component BIStatus disabled flag;
+    /// it does not overwrite the independent BCommStatus readStatus property.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
-        if !enabled {
-            self.status = crate::comm_status::NiagaraCommStatus::from_error_code(-8);
-        } else if self.value.is_none() {
-            self.status = crate::comm_status::NiagaraCommStatus::from_error_code(-2);
-        }
+        self.component_disabled = !enabled;
     }
 
     pub fn apply_response(&mut self, response: &DecodedResponse, now_ms: u64) {
@@ -222,3 +223,26 @@ impl ExceptionStatusRequest {
         self.decode_payload(&frame[6..])
     }
 }
+
+#[cfg(test)]
+mod niagara_component_status_tests {
+    use super::*;
+
+    #[test]
+    fn enabled_changed_toggles_component_status_without_overwriting_read_status() {
+        let mut component = ExceptionStatusRuntime::default();
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0x0055, bytes_returned: 1 }, 10,
+        );
+        let read_status = component.status;
+        component.set_enabled(false);
+        assert!(component.component_disabled);
+        assert_eq!(component.status, read_status);
+        assert_eq!(component.request(1), Err(ExceptionStatusError::Disabled));
+        component.set_enabled(true);
+        assert!(!component.component_disabled);
+        assert_eq!(component.status, read_status);
+        assert!(component.request(1).is_ok());
+    }
+}
+
