@@ -224,6 +224,7 @@ impl TcpClientSessionManager {
                 return Err(TcpClientSessionError::Response(error));
             }
         };
+        let decoded_any_frames = !frames.is_empty();
         let mut decoded = Vec::with_capacity(frames.len());
         for frame in frames {
             if frame.len() < 2 {
@@ -277,7 +278,7 @@ impl TcpClientSessionManager {
                 }
             }
         }
-        if self.decoder.buffered_bytes() > 0 && (buffered_before == 0 || !frames.is_empty()) {
+        if self.decoder.buffered_bytes() > 0 && (buffered_before == 0 || decoded_any_frames) {
             self.diagnostics.record_partial_rx_message();
         }
         Ok(decoded)
