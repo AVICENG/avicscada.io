@@ -1,7 +1,7 @@
 //! Rust-owned Niagara BACnet Point Manager Learn/Discover orchestration.
 //!
 //! The C Worker exposes generic Device.Object_List pages and raw ReadProperty
-//! octets. Rust filters point object types, selects required properties from
+//! octets. Rust owns Learn object row selection and selects properties from
 //! Niagara objectTypes.xml, tracks partial reads and promotes only complete rows.
 
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ pub const BACNET_WORKER_PROPERTY_WIRE_COMMAND: &str = "read_property_wire";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PointLearnPhase {
+pub enum BacnetLearnPhase {
     Enumerating,
     ReadingProperties,
     Ready,
@@ -23,21 +23,21 @@ pub enum PointLearnPhase {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BacnetRemotePointId {
+pub struct BacnetLearnObjectId {
     pub object_type: u16,
     pub instance: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PointLearnWorkerRequest {
+pub struct BacnetLearnReadRequest {
     pub device_instance: u32,
-    pub object: BacnetRemotePointId,
+    pub object: BacnetLearnObjectId,
     pub property_id: u32,
     pub timeout_ms: u32,
 }
 
-impl PointLearnWorkerRequest {
+impl BacnetLearnReadRequest {
     pub fn worker_payload(&self) -> serde_json::Value {
         serde_json::json!({
             "device_instance": self.device_instance,
@@ -55,14 +55,14 @@ impl PointLearnWorkerRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PointObjectListPageRequest {
+pub struct BacnetLearnObjectListPageRequest {
     pub device_instance: u32,
     pub offset: u32,
     pub limit: u32,
     pub timeout_ms: u32,
 }
 
-impl PointObjectListPageRequest {
+impl BacnetLearnObjectListPageRequest {
     pub fn worker_payload(&self) -> serde_json::Value {
         serde_json::json!({
             "device_instance": self.device_instance,
@@ -79,14 +79,14 @@ impl PointObjectListPageRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DiscoveredPointProperties {
-    pub object: BacnetRemotePointId,
+pub struct DiscoveredLearnObject {
+    pub object: BacnetLearnObjectId,
     /// Exact BACnet application/context octets; semantic decoding is Rust-owned.
     pub properties: BTreeMap<u32, Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PointLearnError {
+pub enum BacnetLearnError {
     InvalidDeviceInstance,
     InvalidGeneration,
     InvalidTimeout,
@@ -104,16 +104,16 @@ pub enum PointLearnError {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BacnetPointLearnJob {
+pub struct BacnetLearnJob {
     pub job_id: String,
     pub device_instance: u32,
     pub station_generation: u64,
-    pub phase: PointLearnPhase,
+    pub phase: BacnetLearnPhase,
     pub next_object_offset: u32,
     pub more_follows: bool,
-    pub points: Vec<BacnetRemotePointId>,
-    pub completed: BTreeMap<BacnetRemotePointId, BTreeMap<u32, Vec<u8>>>,
-    pub failed: Vec<BacnetRemotePointId>,
+    pub points: Vec<BacnetLearnObjectId>,
+    pub completed: BTreeMap<BacnetLearnObjectId, BTreeMap<u32, Vec<u8>>>,
+    pub failed: Vec<BacnetLearnObjectId>,
 }
 
 fn niagara_learn_property_ids(object_type: u16) -> [u32; 3] {
@@ -123,12 +123,12 @@ fn niagara_learn_property_ids(object_type: u16) -> [u32; 3] {
     [77, discovery[0], discovery[1]]
 }
 
-impl BacnetPointLearnJob {
+impl BacnetLearnJob {
     pub fn new(
         job_id: impl Into<String>,
         device_instance: u32,
         station_generation: u64,
-    ) -> Result<Self, PointLearnError> {
+    ) -> Result<Self, BacnetLearnError> {
         let job_id = job_id.into();
         if job_id.is_empty()
             || job_id.len() > 128
@@ -136,19 +136,19 @@ impl BacnetPointLearnJob {
                 byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte)
             })
         {
-            return Err(PointLearnError::InvalidWireResponse);
+            return Err(BacnetLearnError::InvalidWireResponse);
         }
         if device_instance > 4_194_302 {
-            return Err(PointLearnError::InvalidDeviceInstance);
+            return Err(BacnetLearnError::InvalidDeviceInstance);
         }
         if station_generation == 0 {
-            return Err(PointLearnError::InvalidGeneration);
+            return Err(BacnetLearnError::InvalidGeneration);
         }
         Ok(Self {
             job_id,
             device_instance,
             station_generation,
-            phase: PointLearnPhase::Enumerating,
+            phase: BacnetLearnPhase::Enumerating,
             next_object_offset: 0,
             more_follows: true,
             points: Vec::new(),
@@ -160,17 +160,17 @@ impl BacnetPointLearnJob {
     pub fn object_list_page_request(
         &self,
         timeout_ms: u32,
-    ) -> Result<PointObjectListPageRequest, PointLearnError> {
-        if self.phase != PointLearnPhase::Enumerating
+    ) -> Result<BacnetLearnObjectListPageRequest, BacnetLearnError> {
+        if self.phase != BacnetLearnPhase::Enumerating
             || !self.more_follows
             || self.next_object_offset > BACNET_POINT_DISCOVERY_MAX_OBJECTS as u32
         {
-            return Err(PointLearnError::WrongPhase);
+            return Err(BacnetLearnError::WrongPhase);
         }
         if !(100..=30_000).contains(&timeout_ms) {
-            return Err(PointLearnError::InvalidTimeout);
+            return Err(BacnetLearnError::InvalidTimeout);
         }
-        Ok(PointObjectListPageRequest {
+        Ok(BacnetLearnObjectListPageRequest {
             device_instance: self.device_instance,
             offset: self.next_object_offset,
             limit: BACNET_POINT_OBJECT_LIST_PAGE_LIMIT,
@@ -178,73 +178,73 @@ impl BacnetPointLearnJob {
         })
     }
 
-    /// Consume generic Object_List results. Only Niagara point object families
-    /// enter Point Manager Learn; Schedule, Calendar and service objects do not.
+    /// Consume generic Object_List results. Niagara Point Manager Learn keeps
+    /// the device's object-list order and uses its type-specific two-property probe.
     pub fn accept_object_list_page_response(
         &mut self,
         payload: &serde_json::Value,
-    ) -> Result<(), PointLearnError> {
-        if self.phase != PointLearnPhase::Enumerating || !self.more_follows {
-            return Err(PointLearnError::WrongPhase);
+    ) -> Result<(), BacnetLearnError> {
+        if self.phase != BacnetLearnPhase::Enumerating || !self.more_follows {
+            return Err(BacnetLearnError::WrongPhase);
         }
         if payload.get("device_instance").and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
         {
-            return Err(PointLearnError::InvalidWireResponse);
+            return Err(BacnetLearnError::InvalidWireResponse);
         }
         let offset = payload.get("page_offset")
             .and_then(serde_json::Value::as_u64)
             .or_else(|| payload.get("offset").and_then(serde_json::Value::as_u64))
             .and_then(|value| u32::try_from(value).ok())
-            .ok_or(PointLearnError::InvalidWireResponse)?;
+            .ok_or(BacnetLearnError::InvalidWireResponse)?;
         if offset != self.next_object_offset {
-            return Err(PointLearnError::InvalidPage);
+            return Err(BacnetLearnError::InvalidPage);
         }
         let complete = payload.get("complete")
             .and_then(serde_json::Value::as_bool)
             .or_else(|| payload.get("has_more").and_then(serde_json::Value::as_bool).map(|more| !more))
-            .ok_or(PointLearnError::InvalidWireResponse)?;
+            .ok_or(BacnetLearnError::InvalidWireResponse)?;
         let objects = payload.get("objects")
             .and_then(serde_json::Value::as_array)
-            .ok_or(PointLearnError::InvalidWireResponse)?;
+            .ok_or(BacnetLearnError::InvalidWireResponse)?;
         if objects.len() > BACNET_POINT_OBJECT_LIST_PAGE_LIMIT as usize
             || (!complete && objects.is_empty())
         {
-            return Err(PointLearnError::InvalidPage);
+            return Err(BacnetLearnError::InvalidPage);
         }
         for item in objects {
             let object_type = item.get("object_type")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u16::try_from(value).ok())
-                .ok_or(PointLearnError::InvalidWireResponse)?;
+                .ok_or(BacnetLearnError::InvalidWireResponse)?;
             let instance = item.get("instance")
                 .or_else(|| item.get("object_instance"))
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
-                .ok_or(PointLearnError::InvalidWireResponse)?;
+                .ok_or(BacnetLearnError::InvalidWireResponse)?;
             if u32::from(object_type) >= 1024 || instance > 4_194_302 {
-                return Err(PointLearnError::InvalidPointIdentity);
+                return Err(BacnetLearnError::InvalidPointIdentity);
             }
-            let point = BacnetRemotePointId { object_type, instance };
+            let point = BacnetLearnObjectId { object_type, instance };
             if !self.points.contains(&point) {
                 if self.points.len() >= BACNET_POINT_DISCOVERY_MAX_OBJECTS {
-                    return Err(PointLearnError::TooManyObjects);
+                    return Err(BacnetLearnError::TooManyObjects);
                 }
                 self.points.push(point);
             }
         }
         self.next_object_offset = self.next_object_offset
             .checked_add(objects.len() as u32)
-            .ok_or(PointLearnError::InvalidPage)?;
+            .ok_or(BacnetLearnError::InvalidPage)?;
         if self.next_object_offset > BACNET_POINT_DISCOVERY_MAX_OBJECTS as u32 {
-            return Err(PointLearnError::TooManyObjects);
+            return Err(BacnetLearnError::TooManyObjects);
         }
         self.more_follows = !complete;
         if complete {
             self.phase = if self.points.is_empty() {
-                PointLearnPhase::Ready
+                BacnetLearnPhase::Ready
             } else {
-                PointLearnPhase::ReadingProperties
+                BacnetLearnPhase::ReadingProperties
             };
         }
         Ok(())
@@ -255,12 +255,12 @@ impl BacnetPointLearnJob {
     pub fn pending_property_reads(
         &self,
         timeout_ms: u32,
-    ) -> Result<Vec<PointLearnWorkerRequest>, PointLearnError> {
-        if self.phase != PointLearnPhase::ReadingProperties {
-            return Err(PointLearnError::WrongPhase);
+    ) -> Result<Vec<BacnetLearnReadRequest>, BacnetLearnError> {
+        if self.phase != BacnetLearnPhase::ReadingProperties {
+            return Err(BacnetLearnError::WrongPhase);
         }
         if !(100..=30_000).contains(&timeout_ms) {
-            return Err(PointLearnError::InvalidTimeout);
+            return Err(BacnetLearnError::InvalidTimeout);
         }
         let mut requests = Vec::new();
         for point in &self.points {
@@ -273,7 +273,7 @@ impl BacnetPointLearnJob {
                 if completed.is_some_and(|values| values.contains_key(property_id)) {
                     continue;
                 }
-                requests.push(PointLearnWorkerRequest {
+                requests.push(BacnetLearnReadRequest {
                     device_instance: self.device_instance,
                     object: *point,
                     property_id: *property_id,
@@ -286,11 +286,11 @@ impl BacnetPointLearnJob {
 
     pub fn record_property_wire_response(
         &mut self,
-        point: BacnetRemotePointId,
+        point: BacnetLearnObjectId,
         payload: &serde_json::Value,
-    ) -> Result<bool, PointLearnError> {
-        if self.phase != PointLearnPhase::ReadingProperties {
-            return Err(PointLearnError::WrongPhase);
+    ) -> Result<bool, BacnetLearnError> {
+        if self.phase != BacnetLearnPhase::ReadingProperties {
+            return Err(BacnetLearnError::WrongPhase);
         }
         if !self.points.contains(&point)
             || payload.get("device_instance").and_then(serde_json::Value::as_u64)
@@ -300,48 +300,48 @@ impl BacnetPointLearnJob {
             || payload.get("object_instance").and_then(serde_json::Value::as_u64)
                 != Some(u64::from(point.instance))
         {
-            return Err(PointLearnError::UnknownPoint);
+            return Err(BacnetLearnError::UnknownPoint);
         }
         let property_id = payload.get("property_id")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
-            .ok_or(PointLearnError::InvalidWireResponse)?;
+            .ok_or(BacnetLearnError::InvalidWireResponse)?;
         let required = niagara_learn_property_ids(point.object_type);
         if !required.contains(&property_id) {
-            return Err(PointLearnError::UnsupportedProperty);
+            return Err(BacnetLearnError::UnsupportedProperty);
         }
         let wire_hex = payload.get("wire_hex")
             .and_then(serde_json::Value::as_str)
-            .ok_or(PointLearnError::InvalidWireResponse)?;
+            .ok_or(BacnetLearnError::InvalidWireResponse)?;
         let encoded = decode_wire_hex(wire_hex)?;
         if encoded.is_empty() {
-            return Err(PointLearnError::EmptyProperty);
+            return Err(BacnetLearnError::EmptyProperty);
         }
         if encoded.len() > 65_536 {
-            return Err(PointLearnError::PropertyTooLarge);
+            return Err(BacnetLearnError::PropertyTooLarge);
         }
         let properties = self.completed.entry(point).or_default();
         if properties.contains_key(&property_id) {
-            return Err(PointLearnError::DuplicateProperty);
+            return Err(BacnetLearnError::DuplicateProperty);
         }
         properties.insert(property_id, encoded);
         self.refresh_phase();
-        Ok(matches!(self.phase, PointLearnPhase::Ready | PointLearnPhase::Partial))
+        Ok(matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial))
     }
 
     pub fn record_point_failure(
         &mut self,
-        point: BacnetRemotePointId,
-    ) -> Result<bool, PointLearnError> {
-        if self.phase != PointLearnPhase::ReadingProperties || !self.points.contains(&point) {
-            return Err(PointLearnError::UnknownPoint);
+        point: BacnetLearnObjectId,
+    ) -> Result<bool, BacnetLearnError> {
+        if self.phase != BacnetLearnPhase::ReadingProperties || !self.points.contains(&point) {
+            return Err(BacnetLearnError::UnknownPoint);
         }
         self.completed.remove(&point);
         if !self.failed.contains(&point) {
             self.failed.push(point);
         }
         self.refresh_phase();
-        Ok(matches!(self.phase, PointLearnPhase::Ready | PointLearnPhase::Partial))
+        Ok(matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial))
     }
 
     fn refresh_phase(&mut self) {
@@ -355,16 +355,16 @@ impl BacnetPointLearnJob {
         });
         if all_terminal {
             self.phase = if self.failed.is_empty() {
-                PointLearnPhase::Ready
+                BacnetLearnPhase::Ready
             } else {
-                PointLearnPhase::Partial
+                BacnetLearnPhase::Partial
             };
         }
     }
 
-    pub fn ready_points(&self) -> Result<Vec<DiscoveredPointProperties>, PointLearnError> {
-        if !matches!(self.phase, PointLearnPhase::Ready | PointLearnPhase::Partial) {
-            return Err(PointLearnError::WrongPhase);
+    pub fn ready_points(&self) -> Result<Vec<DiscoveredLearnObject>, BacnetLearnError> {
+        if !matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial) {
+            return Err(BacnetLearnError::WrongPhase);
         }
         Ok(self.points.iter().filter_map(|point| {
             let properties = self.completed.get(point)?;
@@ -372,21 +372,21 @@ impl BacnetPointLearnJob {
             if !required.iter().all(|id| properties.contains_key(id)) {
                 return None;
             }
-            Some(DiscoveredPointProperties {
+            Some(DiscoveredLearnObject {
                 object: *point,
                 properties: properties.clone(),
             })
         }).collect())
     }
 
-    pub fn failed_points(&self) -> &[BacnetRemotePointId] {
+    pub fn failed_points(&self) -> &[BacnetLearnObjectId] {
         &self.failed
     }
 }
 
-fn decode_wire_hex(hex: &str) -> Result<Vec<u8>, PointLearnError> {
+fn decode_wire_hex(hex: &str) -> Result<Vec<u8>, BacnetLearnError> {
     if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 131_072 {
-        return Err(PointLearnError::InvalidWireResponse);
+        return Err(BacnetLearnError::InvalidWireResponse);
     }
     let mut bytes = Vec::with_capacity(hex.len() / 2);
     for pair in hex.as_bytes().chunks_exact(2) {
@@ -396,8 +396,8 @@ fn decode_wire_hex(hex: &str) -> Result<Vec<u8>, PointLearnError> {
             b'A'..=b'F' => Some(byte - b'A' + 10),
             _ => None,
         };
-        let high = digit(pair[0]).ok_or(PointLearnError::InvalidWireResponse)?;
-        let low = digit(pair[1]).ok_or(PointLearnError::InvalidWireResponse)?;
+        let high = digit(pair[0]).ok_or(BacnetLearnError::InvalidWireResponse)?;
+        let low = digit(pair[1]).ok_or(BacnetLearnError::InvalidWireResponse)?;
         bytes.push((high << 4) | low);
     }
     Ok(bytes)
