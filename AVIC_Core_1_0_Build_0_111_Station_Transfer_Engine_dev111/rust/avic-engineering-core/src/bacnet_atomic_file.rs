@@ -217,6 +217,7 @@ impl BacnetWriteFileConfig {
         &mut self,
         ack: BacnetAtomicWriteAck,
         acknowledged_octets: u64,
+        acknowledged_units: u32,
         final_chunk: bool,
     ) -> Result<bool, BacnetAtomicFileError> {
         if self.completed {
@@ -230,7 +231,7 @@ impl BacnetWriteFileConfig {
         if start != self.next_position {
             return Err(BacnetAtomicFileError::AckOffsetMismatch);
         }
-        if acknowledged_octets == 0 && !final_chunk {
+        if (acknowledged_octets == 0 || acknowledged_units == 0) && !final_chunk {
             return Err(BacnetAtomicFileError::EmptyNonFinalAck);
         }
         let total = self.acknowledged_octets.checked_add(acknowledged_octets)
@@ -238,13 +239,8 @@ impl BacnetWriteFileConfig {
         if total > self.config.maximum_total_octets {
             return Err(BacnetAtomicFileError::TransferLimitExceeded);
         }
-        let next = match self.config.access {
-            BacnetAtomicFileAccess::Stream { .. } => u32::try_from(acknowledged_octets)
-                .ok().and_then(|count| self.next_position.checked_add(count))
-                .ok_or(BacnetAtomicFileError::OffsetOverflow)?,
-            BacnetAtomicFileAccess::Record { .. } => self.next_position.checked_add(1)
-                .ok_or(BacnetAtomicFileError::OffsetOverflow)?,
-        };
+        let next = self.next_position.checked_add(acknowledged_units)
+            .ok_or(BacnetAtomicFileError::OffsetOverflow)?;
         self.acknowledged_octets = total;
         self.next_position = next;
         self.completed = final_chunk;
