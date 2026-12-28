@@ -387,6 +387,10 @@ impl TcpClientSessionManager {
             match response {
                 Ok(response) => {
                     self.pending.remove(&expected_id);
+                    // FC20/FC21 use their request-owned decoder rather than the
+                    // generic transport decoder; retire the shared allocator ID
+                    // here as well. This is idempotent for existing request types.
+                    self.runtime.cancel_transaction(expected_id);
                     decoded.push((expected_id, unit_id, response));
                 }
                 Err(error) => {
