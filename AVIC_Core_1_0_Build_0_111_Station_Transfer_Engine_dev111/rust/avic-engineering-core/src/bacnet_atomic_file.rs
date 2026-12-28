@@ -210,6 +210,9 @@ impl BacnetWriteFileConfig {
         })
     }
 
+}
+
+impl BacnetAtomicWriteCursor {
     /// Correlate the AtomicWriteFile ACK with the exact chunk just sent.
     /// The caller supplies the payload length from its persisted in-flight
     /// request; a mismatched offset cannot advance the Station transfer.
@@ -246,6 +249,9 @@ impl BacnetWriteFileConfig {
         self.completed = final_chunk;
         Ok(self.completed)
     }
+}
+
+impl BacnetWriteFileConfig {
     pub fn validate(&self) -> Result<(), BacnetAtomicFileError> {
         self.file.validate()?;
         self.access.validate()?;
