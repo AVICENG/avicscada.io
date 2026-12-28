@@ -161,6 +161,10 @@ impl SerialServerStationRuntime {
                     self.receive_buffer.clear();
                     self.receive_buffer.push(byte);
                 } else if !self.receive_buffer.is_empty() {
+                    if self.receive_buffer.len() >= 1024 {
+                        self.reset_receiver();
+                        return Err(SerialServerError::InvalidFrame);
+                    }
                     self.receive_buffer.push(byte);
                 }
                 self.last_character_ms = Some(now_ms);
