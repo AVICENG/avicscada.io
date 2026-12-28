@@ -69,7 +69,7 @@ fn plan_device_reads(work: &DevicePollWork) -> Result<Vec<PollGroupAction>, Poll
         let quantity = remaining.min(chunk_size);
         if registers {
             actions.push(PollGroupAction::ReadRegisters {
-                function_code, start_address: address, quantity, read_group_size: work.read_group_size,
+                function_code, start_address: address, quantity, read_group_size: chunk_size,
             });
         } else {
             actions.push(PollGroupAction::ReadStatus {
