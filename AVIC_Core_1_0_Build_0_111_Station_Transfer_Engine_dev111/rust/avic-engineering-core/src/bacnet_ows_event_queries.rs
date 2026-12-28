@@ -40,13 +40,15 @@ impl BacnetOwsEventQueryKind {
 pub struct BacnetOwsEventQueryPlan {
     pub kind: BacnetOwsEventQueryKind,
     pub device_instance: u32,
+    pub station_generation: u64,
     pub timeout_ms: u32,
     pub last_received_object_identifier: Option<BacnetObjectId>,
 }
 
 impl BacnetOwsEventQueryPlan {
     pub fn validate(&self) -> Result<(), BacnetOwsEventQueryError> {
-        if self.device_instance > 4_194_302 || !(100..=30_000).contains(&self.timeout_ms) {
+        if self.device_instance > 4_194_302 || self.station_generation == 0
+            || !(100..=30_000).contains(&self.timeout_ms) {
             return Err(BacnetOwsEventQueryError::InvalidPlan);
         }
         match (self.kind, self.last_received_object_identifier) {
@@ -181,6 +183,7 @@ impl BacnetOwsEventSnapshot {
 pub struct BacnetOwsEventQueryResult {
     pub kind: BacnetOwsEventQueryKind,
     pub device_instance: u32,
+    pub station_generation: u64,
     pub event_count: u16,
     pub more_events: bool,
     pub events: Vec<BacnetOwsEventSnapshot>,
@@ -202,7 +205,9 @@ impl BacnetOwsEventQueryResult {
         value: &Value,
         expected_kind: BacnetOwsEventQueryKind,
         expected_device_instance: u32,
+        expected_station_generation: u64,
     ) -> Result<Self, BacnetOwsEventQueryError> {
+        if expected_station_generation == 0 { return Err(BacnetOwsEventQueryError::InvalidPlan); }
         let device_instance = json_u64(value, "device_instance")?;
         if device_instance != u64::from(expected_device_instance) {
             return Err(BacnetOwsEventQueryError::WrongDevice);
@@ -234,6 +239,7 @@ impl BacnetOwsEventQueryResult {
         Ok(Self {
             kind: expected_kind,
             device_instance: expected_device_instance,
+            station_generation: expected_station_generation,
             event_count: event_count as u16,
             more_events,
             events,
@@ -248,6 +254,7 @@ impl BacnetOwsEventQueryResult {
         let plan = BacnetOwsEventQueryPlan {
             kind: BacnetOwsEventQueryKind::GetEventInformation,
             device_instance: self.device_instance,
+            station_generation: self.station_generation,
             timeout_ms,
             last_received_object_identifier: Some(last.object_identifier),
         };
