@@ -1105,6 +1105,7 @@ pub struct BacnetTrendLogCreatorInitialValues {
     /// Niagara Creator properties not yet projected into the history archive
     /// descriptor are preserved byte-for-byte for Station Manager extensions.
     pub extension_properties: BTreeMap<u32, Vec<u8>>,
+    pub raw_properties: BTreeMap<u32, Vec<u8>>,
 }
 
 impl BacnetTrendLogCreatorInitialValues {
@@ -1138,6 +1139,8 @@ impl BacnetTrendLogCreatorInitialValues {
         if let Some(timestamp) = &self.stop_time { timestamp.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?; }
         if self.extension_properties.len() > 64
             || self.extension_properties.iter().any(|(id, bytes)| *id > 4_194_303 || bytes.is_empty() || bytes.len() > 65_536)
+            || self.raw_properties.len() > 64
+            || self.raw_properties.iter().any(|(id, bytes)| *id > 4_194_303 || bytes.is_empty() || bytes.len() > 65_536)
         {
             return Err(BacnetCreatorInitialValueError::InvalidPropertySet);
         }
@@ -1174,6 +1177,7 @@ impl BacnetTrendLogCreatorInitialValues {
             enable: self.enable,
             folder_id,
             property_revision: 1,
+            creator_initial_properties: self.raw_properties.clone(),
         };
         descriptor.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
         Ok(descriptor)
@@ -1294,9 +1298,23 @@ pub fn decode_trend_log_creator_initial_values(
         event_enable_mask: property_bitmask(encoded, 35)?,
         notify_type: property_u32(encoded, 72)?,
         extension_properties,
+        raw_properties: encoded.iter().map(|(id, bytes)| (*id, bytes.clone())).collect(),
     };
     initial_values.validate()?;
     Ok(initial_values)
+}
+
+pub fn decode_trend_log_settings_from_descriptor(
+    descriptor: &BacnetHistoryExportDescriptor,
+) -> Result<BacnetTrendLogCreatorInitialValues, BacnetCreatorInitialValueError> {
+    let object_id = BacnetObjectId {
+        object_type: descriptor.log_kind.object_type_id(),
+        instance: descriptor.object_instance,
+    };
+    let encoded = descriptor.creator_initial_properties.iter()
+        .map(|(property_id, bytes)| (*property_id, bytes.clone()))
+        .collect::<Vec<_>>();
+    decode_trend_log_creator_initial_values(object_id, &encoded)
 }
 
 pub fn create_trend_log_from_initial_values(
