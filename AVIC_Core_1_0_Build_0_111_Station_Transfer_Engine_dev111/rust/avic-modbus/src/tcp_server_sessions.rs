@@ -45,10 +45,12 @@ struct Session {
 pub struct TcpServerSessionManager {
     config: TcpServerSessionConfig,
     sessions: BTreeMap<u64, Session>,
+    diagnostics: crate::diagnostics::NetworkCommunicationCounters,
 }
 impl TcpServerSessionManager {
-    pub fn new(config: TcpServerSessionConfig) -> Self { Self { config, sessions: BTreeMap::new() } }
+    pub fn new(config: TcpServerSessionConfig) -> Self { Self { config, sessions: BTreeMap::new(), diagnostics: crate::diagnostics::NetworkCommunicationCounters::default() } }
     pub fn active_count(&self) -> usize { self.sessions.len() }
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
     pub fn peers(&self) -> impl Iterator<Item = (u64, &str)> {
         self.sessions.iter().map(|(id, session)| (*id, session.peer.as_str()))
     }
@@ -99,7 +101,11 @@ impl TcpServerSessionManager {
         let session = self.sessions.get_mut(&connection_id)
             .ok_or(TcpSessionError::UnknownConnection(connection_id))?;
         session.last_activity_ms = now_ms;
-        dispatch_tcp_server_chunk(&mut session.decoder, bytes, memory, bridge, admission).map_err(Into::into)
+        let result = dispatch_tcp_server_chunk(&mut session.decoder, bytes, memory, bridge, admission);
+        if session.decoder.buffered_len() > 0 {
+            self.diagnostics.record_partial_rx_message();
+        }
+        result.map_err(Into::into)
     }
     /// Multi-device receive path: each ADU is routed by Unit ID to the
     /// corresponding Station-owned device memory and proxy bindings.
@@ -111,8 +117,11 @@ impl TcpServerSessionManager {
         let session = self.sessions.get_mut(&connection_id)
             .ok_or(TcpSessionError::UnknownConnection(connection_id))?;
         session.last_activity_ms = now_ms;
-        dispatch_tcp_server_chunk_for_units(&mut session.decoder, bytes, registry, admission)
-            .map_err(Into::into)
+        let result = dispatch_tcp_server_chunk_for_units(&mut session.decoder, bytes, registry, admission);
+        if session.decoder.buffered_len() > 0 {
+            self.diagnostics.record_partial_rx_message();
+        }
+        result.map_err(Into::into)
     }
 
     /// Expire idle peers using Niagara TCP slave socket timeout semantics.
