@@ -694,3 +694,125 @@ impl BacnetLearnPointProposal {
         })
     }
 }
+
+
+/// One selected Niagara Learn row prepared for a single Station document
+/// transaction. The caller supplies canonical Station IDs and the expected
+/// point revision; no network or Worker identity is accepted from the browser.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnImportItem {
+    pub proposal: BacnetLearnProposalInput,
+    pub point_id: String,
+    pub point_revision: u64,
+    pub network_id: String,
+    pub driver_id: String,
+    pub device_id: String,
+    pub write_priority: u8,
+}
+
+/// Fully materialized Learn batch. It is intentionally just a value object:
+/// persistence must be performed once by the existing revision-fenced
+/// Engineering/Station document transaction, never by a second point store.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnImportBatch {
+    pub device_instance: u32,
+    pub points: Vec<crate::station_model::Point>,
+}
+
+impl BacnetLearnImportBatch {
+    pub fn prepare(items: &[BacnetLearnImportItem]) -> Result<Self, BacnetPointManagerError> {
+        if items.is_empty() {
+            return Err(BacnetPointManagerError::InvalidStationBinding);
+        }
+
+        let device_instance = items[0].proposal.device_instance;
+        if device_instance > 4_194_302 {
+            return Err(BacnetPointManagerError::InvalidObjectIdentity);
+        }
+
+        let mut point_ids = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeSet::new();
+        let mut remote_bindings = std::collections::BTreeSet::new();
+        let mut points = Vec::with_capacity(items.len());
+
+        for item in items {
+            if item.proposal.device_instance != device_instance
+                || !point_ids.insert(item.point_id.as_str())
+                || !names.insert(item.proposal.propose()?.name)
+            {
+                return Err(BacnetPointManagerError::InvalidStationBinding);
+            }
+            let identity = &item.proposal;
+            let remote_key = (
+                identity.device_instance,
+                identity.object_type,
+                identity.object_instance,
+                identity.property_id,
+                identity.array_index,
+            );
+            if !remote_bindings.insert(remote_key) {
+                return Err(BacnetPointManagerError::InvalidStationBinding);
+            }
+
+            let proposal = item.proposal.propose()?;
+            points.push(proposal.to_station_point(
+                item.point_id.clone(),
+                item.point_revision,
+                item.network_id.clone(),
+                item.driver_id.clone(),
+                item.device_id.clone(),
+                item.write_priority,
+            )?);
+        }
+
+        Ok(Self {
+            device_instance,
+            points,
+        })
+    }
+
+    /// Append the entire batch to a cloned canonical model. Any duplicate
+    /// Station point ID or BACnet ProxyExt binding aborts before the caller
+    /// swaps the candidate model into the document transaction.
+    pub fn append_to_station(
+        &self,
+        station: &mut crate::station_model::Station,
+    ) -> Result<(), BacnetPointManagerError> {
+        let mut next = station.clone();
+        let mut ids = next.points.iter().map(|point| point.id.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut bindings = next.points.iter().filter_map(|point| {
+            point.bacnet_proxy.as_ref().map(|proxy| (
+                proxy.device_instance,
+                proxy.object_type,
+                proxy.object_instance,
+                proxy.property_id,
+                proxy.array_index,
+            ))
+        }).collect::<std::collections::BTreeSet<_>>();
+
+        for point in &self.points {
+            if !ids.insert(point.id.as_str()) {
+                return Err(BacnetPointManagerError::InvalidStationBinding);
+            }
+            let proxy = point.bacnet_proxy.as_ref()
+                .ok_or(BacnetPointManagerError::InvalidStationBinding)?;
+            let binding = (
+                proxy.device_instance,
+                proxy.object_type,
+                proxy.object_instance,
+                proxy.property_id,
+                proxy.array_index,
+            );
+            if !bindings.insert(binding) {
+                return Err(BacnetPointManagerError::InvalidStationBinding);
+            }
+            next.points.push(point.clone());
+        }
+
+        *station = next;
+        Ok(())
+    }
+}
