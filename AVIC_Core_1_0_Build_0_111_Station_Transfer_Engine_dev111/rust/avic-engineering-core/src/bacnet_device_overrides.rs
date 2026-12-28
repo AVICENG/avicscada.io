@@ -141,13 +141,55 @@ impl BacnetDeviceOverrideConfig {
         })
     }
 
+    /// Apply a Niagara Workbench override edit with compare-and-swap revision
+    /// fencing. Nested Options distinguish leave-unchanged from clear.
+    pub fn apply_patch(
+        &mut self,
+        expected_revision: u64,
+        patch: BacnetDeviceOverridePatch,
+    ) -> Result<u64, BacnetDeviceOverrideError> {
+        if self.revision != expected_revision {
+            return Err(BacnetDeviceOverrideError::StaleRevision);
+        }
+        let next_revision = self.revision.checked_add(1)
+            .ok_or(BacnetDeviceOverrideError::RevisionExhausted)?;
+        let mut candidate = self.clone();
+        if let Some(value) = patch.enabled { candidate.enabled = value; }
+        if let Some(value) = patch.max_apdu_length_accepted { candidate.max_apdu_length_accepted = value; }
+        if let Some(value) = patch.segmentation_supported { candidate.segmentation_supported = value; }
+        if let Some(value) = patch.protocol_services_supported { candidate.protocol_services_supported = value; }
+        if let Some(value) = patch.use_rpm { candidate.use_rpm = value; }
+        candidate.revision = next_revision;
+        candidate.validate()?;
+        *self = candidate;
+        Ok(self.revision)
+    }
+
     /// Niagara BServicesSupportedOverride.reset(): restore the Device Object's
     /// configured service bit-string; if no Device Object exists, clear all.
+    /// Revision overflow is checked before any field is changed.
     pub fn reset_services_from_device(&mut self, device_services: Option<Vec<bool>>) -> Result<(), BacnetDeviceOverrideError> {
+        let next_revision = self.revision.checked_add(1)
+            .ok_or(BacnetDeviceOverrideError::RevisionExhausted)?;
+        if device_services.as_ref().is_some_and(|bits| bits.len() > BACNET_SERVICE_BITS) {
+            return Err(BacnetDeviceOverrideError::InvalidOverride);
+        }
         self.protocol_services_supported = Some(device_services.unwrap_or_default());
-        self.revision = self.revision.checked_add(1).ok_or(BacnetDeviceOverrideError::RevisionExhausted)?;
+        self.revision = next_revision;
         Ok(())
     }
+}
+
+/// Partial edit payload for the Niagara Device Override property sheet.
+/// Some(None) clears an optional override; None preserves it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDeviceOverridePatch {
+    pub enabled: Option<bool>,
+    pub max_apdu_length_accepted: Option<Option<u16>>,
+    pub segmentation_supported: Option<Option<BacnetSegmentation>>,
+    pub protocol_services_supported: Option<Option<Vec<bool>>>,
+    pub use_rpm: Option<Option<bool>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,5 +221,49 @@ fn valid_apdu_size(value: u16) -> bool {
 pub enum BacnetDeviceOverrideError {
     InvalidCapabilitySnapshot,
     InvalidOverride,
+    StaleRevision,
     RevisionExhausted,
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_is_revision_fenced_and_can_clear_overrides() {
+        let mut config = BacnetDeviceOverrideConfig {
+            max_apdu_length_accepted: Some(480), use_rpm: Some(false), enabled: true,
+            revision: 4, ..Default::default()
+        };
+        let patch = BacnetDeviceOverridePatch {
+            max_apdu_length_accepted: Some(None), use_rpm: Some(None), ..Default::default()
+        };
+        assert_eq!(config.apply_patch(3, patch.clone()), Err(BacnetDeviceOverrideError::StaleRevision));
+        assert_eq!(config.max_apdu_length_accepted, Some(480));
+        assert_eq!(config.apply_patch(4, patch), Ok(5));
+        assert_eq!(config.max_apdu_length_accepted, None);
+        assert_eq!(config.use_rpm, None);
+    }
+
+    #[test]
+    fn invalid_patch_does_not_partially_mutate_config() {
+        let mut config = BacnetDeviceOverrideConfig { enabled: false, revision: 1, ..Default::default() };
+        let before = config.clone();
+        let patch = BacnetDeviceOverridePatch {
+            enabled: Some(true), max_apdu_length_accepted: Some(Some(999)), ..Default::default()
+        };
+        assert_eq!(config.apply_patch(1, patch), Err(BacnetDeviceOverrideError::InvalidOverride));
+        assert_eq!(config, before);
+    }
+
+    #[test]
+    fn reset_checks_overflow_before_mutating_any_field() {
+        let mut config = BacnetDeviceOverrideConfig {
+            protocol_services_supported: Some(vec![true]), revision: u64::MAX, ..Default::default()
+        };
+        let before = config.clone();
+        assert_eq!(config.reset_services_from_device(None), Err(BacnetDeviceOverrideError::RevisionExhausted));
+        assert_eq!(config, before);
+    }
 }
