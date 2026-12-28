@@ -310,6 +310,91 @@ impl Default for BacnetScheduleExportTable {
 }
 
 impl BacnetScheduleExportTable {
+    fn data_type_for(value_type: crate::bacnet_server_schedule::ScheduleValueType) -> BacnetScheduleDataType {
+        use crate::bacnet_server_schedule::ScheduleValueType;
+        match value_type {
+            ScheduleValueType::Boolean => BacnetScheduleDataType::Boolean,
+            ScheduleValueType::Unsigned => BacnetScheduleDataType::Unsigned,
+            ScheduleValueType::Signed => BacnetScheduleDataType::Signed,
+            ScheduleValueType::Real => BacnetScheduleDataType::Real,
+            ScheduleValueType::Enumerated => BacnetScheduleDataType::Enumerated,
+            ScheduleValueType::String => BacnetScheduleDataType::String,
+        }
+    }
+
+    /// Niagara BBacnetScheduleExport.changeType equivalent: replace the typed
+    /// program atomically, update its declared data type, and advance revision.
+    pub fn replace_wire_program(
+        &mut self,
+        instance: u32,
+        program: crate::bacnet_server_schedule::BacnetScheduleWireProgram,
+    ) -> Result<u64, BacnetResourceError> {
+        program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+        let mut candidate = self.descriptors.get(&instance).cloned()
+            .ok_or(BacnetResourceError::UnknownObject)?;
+        if candidate.source_mode != BacnetScheduleSourceMode::StationSchedule {
+            return Err(BacnetResourceError::InvalidBinding);
+        }
+        candidate.data_type = Self::data_type_for(program.value_type);
+        candidate.program = None;
+        candidate.wire_program = Some(program);
+        candidate.property_revision = candidate.property_revision.checked_add(1)
+            .ok_or(BacnetResourceError::InvalidRevision)?;
+        candidate.validate()?;
+        let revision = candidate.property_revision;
+        self.descriptors.insert(instance, candidate);
+        Ok(revision)
+    }
+
+    /// Replace the minute-resolution compatibility program atomically.
+    pub fn replace_program(
+        &mut self,
+        instance: u32,
+        program: crate::bacnet_server_schedule::BacnetScheduleProgram,
+    ) -> Result<u64, BacnetResourceError> {
+        program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+        let mut candidate = self.descriptors.get(&instance).cloned()
+            .ok_or(BacnetResourceError::UnknownObject)?;
+        if candidate.source_mode != BacnetScheduleSourceMode::StationSchedule {
+            return Err(BacnetResourceError::InvalidBinding);
+        }
+        candidate.data_type = Self::data_type_for(program.value_type);
+        candidate.wire_program = None;
+        candidate.program = Some(program);
+        candidate.property_revision = candidate.property_revision.checked_add(1)
+            .ok_or(BacnetResourceError::InvalidRevision)?;
+        candidate.validate()?;
+        let revision = candidate.property_revision;
+        self.descriptors.insert(instance, candidate);
+        Ok(revision)
+    }
+
+    /// Niagara priorityForWriting property update with descriptor revision fencing.
+    pub fn set_priority_for_writing(
+        &mut self,
+        instance: u32,
+        priority: u8,
+    ) -> Result<u64, BacnetResourceError> {
+        if !(1..=16).contains(&priority) {
+            return Err(BacnetResourceError::InvalidScheduleProgram);
+        }
+        let mut candidate = self.descriptors.get(&instance).cloned()
+            .ok_or(BacnetResourceError::UnknownObject)?;
+        if let Some(program) = candidate.wire_program.as_mut() {
+            program.priority_for_writing = priority;
+        } else if let Some(program) = candidate.program.as_mut() {
+            program.priority_for_writing = priority;
+        } else {
+            return Err(BacnetResourceError::InvalidScheduleProgram);
+        }
+        candidate.property_revision = candidate.property_revision.checked_add(1)
+            .ok_or(BacnetResourceError::InvalidRevision)?;
+        candidate.validate()?;
+        let revision = candidate.property_revision;
+        self.descriptors.insert(instance, candidate);
+        Ok(revision)
+    }
+
     pub fn insert(
         &mut self,
         descriptor: BacnetScheduleExportDescriptor,
@@ -508,6 +593,42 @@ mod tests {
             folder_id: None,
             property_revision: 1,
         }
+    }
+
+    #[test]
+    fn schedule_program_replacement_and_priority_change_are_atomic_revisioned_updates() {
+        let mut table = BacnetScheduleExportTable::default();
+        table.insert(schedule(9, "office")).unwrap();
+        let program = crate::bacnet_server_schedule::BacnetScheduleWireProgram {
+            value_type: crate::bacnet_server_schedule::ScheduleValueType::Boolean,
+            present_value: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
+            out_of_service: false,
+            effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
+                start: crate::bacnet_server_schedule::ScheduleDate { year: 2026, month: 1, day: 1 },
+                end: crate::bacnet_server_schedule::ScheduleDate { year: 2026, month: 12, day: 31 },
+            },
+            weekly_schedule: crate::bacnet_server_schedule::BacnetScheduleWireWeeklyProgram {
+                days: std::array::from_fn(|_| crate::bacnet_server_schedule::BacnetScheduleWireDailyProgram {
+                    entries: vec![],
+                }),
+            },
+            exception_schedule: vec![],
+            schedule_default: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![
+                crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
+                    object_type: 0, object_instance: 1, property_id: 85, array_index: None,
+                },
+            ],
+            priority_for_writing: 8,
+            calendar_reference: None,
+        };
+        assert_eq!(table.replace_wire_program(9, program).unwrap(), 2);
+        assert_eq!(table.set_priority_for_writing(9, 4).unwrap(), 3);
+        let current = table.descriptors.get(&9).unwrap();
+        assert_eq!(current.property_revision, 3);
+        assert_eq!(current.data_type, BacnetScheduleDataType::Boolean);
+        assert_eq!(current.wire_program.as_ref().unwrap().priority_for_writing, 4);
+        assert!(table.set_priority_for_writing(9, 0).is_err());
     }
 
     #[test]
