@@ -877,6 +877,10 @@ impl AsyncSerialClientStationRuntime {
         if self.scheduled_exception_status_units.contains_key(&device_id) {
             self.poll_scheduler.set_pollable_enabled(device_id, enabled)
                 .map_err(SerialClientStationError::Scheduler)?;
+            if enabled {
+                self.poll_scheduler.give_dibs(device_id)
+                    .map_err(SerialClientStationError::Scheduler)?;
+            }
         }
         Ok(())
     }
