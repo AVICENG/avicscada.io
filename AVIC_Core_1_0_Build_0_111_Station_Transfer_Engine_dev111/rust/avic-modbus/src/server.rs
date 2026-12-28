@@ -441,6 +441,7 @@ pub struct ServerPersistedImage {
     /// Niagara BModbusServerStringRecord BBlob payloads are Station component
     /// data, not part of the four register-map persistedData arrays.
     pub file_records: Vec<ServerFileRecord>,
+    pub string_records: Vec<ServerStringRecordState>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -454,6 +455,7 @@ pub struct ServerDeviceMemory {
     coils: BTreeMap<u32, bool>,
     discrete_inputs: BTreeMap<u32, bool>,
     pub file_records: Vec<ServerFileRecord>,
+    pub string_records: Vec<ServerStringRecordState>,
 }
 
 impl ServerDeviceMemory {
@@ -486,6 +488,7 @@ impl ServerDeviceMemory {
         Self::restore_range_bytes(&memory.valid_holding_registers, &mut memory.holding_register_bytes, &persisted.holding_registers, true)?;
         Self::restore_range_bytes(&memory.valid_input_registers, &mut memory.input_register_bytes, &persisted.input_registers, true)?;
         memory.file_records = persisted.file_records.clone();
+        memory.string_records = persisted.string_records.clone();
         Ok(memory)
     }
 
@@ -527,6 +530,7 @@ impl ServerDeviceMemory {
             holding_registers: Self::snapshot_range_bytes(&self.valid_holding_registers, &self.holding_register_bytes, true),
             input_registers: Self::snapshot_range_bytes(&self.valid_input_registers, &self.input_register_bytes, true),
             file_records: self.file_records.clone(),
+            string_records: self.string_records.clone(),
         }
     }
 
@@ -640,6 +644,21 @@ impl ServerDeviceMemory {
         *slot = value;
         Ok(())
     }
+    /// Register a Niagara server string component and its File Record image
+    /// together so FC20/FC21 and Station properties share one byte image.
+    pub fn add_string_record(&mut self, record: ServerStringRecordState) -> Result<(), ServerMemoryError> {
+        if self.file_records.iter().any(|existing| existing.file_number == record.file_number
+            && existing.start_record == record.start_record) {
+            return Err(ServerMemoryError::FileRecordUnavailable {
+                file_number: record.file_number, start_record: record.start_record,
+                record_count: record.record_length,
+            });
+        }
+        self.file_records.push(record.file_record());
+        self.string_records.push(record);
+        Ok(())
+    }
+
     pub fn read_file_records(&self, file: u16, start: u16, count: u16) -> Result<Vec<u8>, ServerMemoryError> {
         self.file_records.iter().find(|r| r.file_number == file && r.contains(start, count))
             .and_then(|r| r.read(start, count))
@@ -650,6 +669,17 @@ impl ServerDeviceMemory {
         let Some(record) = self.file_records.iter_mut().find(|r| r.file_number == file && r.contains(start, count)) else {
             return Err(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count });
         };
-        record.write(start, count, data)
+        let echoed = record.write(start, count, data)?;
+        if let Some(component) = self.string_records.iter_mut().find(|r| r.file_number == file
+            && start >= r.start_record
+            && usize::from(start - r.start_record) + usize::from(count) <= usize::from(r.record_length)) {
+            let offset = usize::from(start - component.start_record) * 2;
+            let end = offset + data.len();
+            component.bytes[offset..end].copy_from_slice(data);
+            component.output = String::from_utf8_lossy(&component.bytes).trim().to_owned();
+            component.write_successful = false;
+            component.revision = component.revision.wrapping_add(1);
+        }
+        Ok(echoed)
     }
 }
