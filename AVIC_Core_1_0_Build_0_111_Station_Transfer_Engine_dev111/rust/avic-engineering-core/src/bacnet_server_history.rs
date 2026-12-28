@@ -286,6 +286,26 @@ impl BacnetHistoryBuffer {
         Ok(())
     }
 
+    pub fn stop(&mut self) -> Result<(), BacnetHistoryError> {
+        if self.stopped { return Ok(()); }
+        let next_revision = self.revision.checked_add(1).ok_or(BacnetHistoryError::CounterOverflow)?;
+        self.stopped = true;
+        self.revision = next_revision;
+        Ok(())
+    }
+
+    pub fn resume(&mut self) -> Result<(), BacnetHistoryError> {
+        if !self.enabled { return Err(BacnetHistoryError::LoggingDisabled); }
+        if !self.stopped { return Ok(()); }
+        if self.stop_when_full && self.records.len() >= self.buffer_size as usize {
+            return Err(BacnetHistoryError::BufferFull);
+        }
+        let next_revision = self.revision.checked_add(1).ok_or(BacnetHistoryError::CounterOverflow)?;
+        self.stopped = false;
+        self.revision = next_revision;
+        Ok(())
+    }
+
     pub fn clear(&mut self) -> Result<(), BacnetHistoryError> {
         let next_revision = self
             .revision
