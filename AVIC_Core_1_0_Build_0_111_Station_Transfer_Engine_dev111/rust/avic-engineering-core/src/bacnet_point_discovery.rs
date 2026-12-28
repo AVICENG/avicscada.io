@@ -90,6 +90,19 @@ pub struct DiscoveredLearnObject {
     pub properties: BTreeMap<u32, Vec<u8>>,
 }
 
+/// A completed Niagara Learn row enriched with the PointLearn.toTypes()
+/// choices. It is still a proposal: selecting a writable type does not grant
+/// command authority or bypass the Station Priority_Array ownership gate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnCandidateRow {
+    pub object: BacnetLearnObjectId,
+    pub object_name: Option<String>,
+    pub property_id: u32,
+    pub descriptor: crate::bacnet_point_manager::BacnetLearnPropertyDescriptor,
+    pub candidates: Vec<crate::bacnet_point_manager::BacnetLearnCandidate>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BacnetLearnError {
     InvalidDeviceInstance,
@@ -875,6 +888,79 @@ impl BacnetLearnJob {
                 properties: properties.clone(),
             })
         }).collect())
+    }
+
+    /// Convert completed Learn objects into Niagara Point Manager candidate
+    /// rows. The name and selected Present_Value property are decoded from the
+    /// exact wire bytes retained by Learn; property typing comes from the
+    /// Niagara XML metadata catalog. Failed/incomplete objects are never
+    /// promoted into candidate rows.
+    pub fn candidate_rows(&self) -> Result<Vec<BacnetLearnCandidateRow>, BacnetLearnError> {
+        if !matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial) {
+            return Err(BacnetLearnError::WrongPhase);
+        }
+        let mut rows = Vec::new();
+        for object in &self.points {
+            let Some(properties) = self.completed.get(object) else {
+                continue;
+            };
+            let required = niagara_learn_property_ids(object.object_type);
+            if !required.iter().all(|property_id| properties.contains_key(property_id)) {
+                continue;
+            }
+            let name_values = crate::bacnet_application_value::decode_application_values(
+                properties.get(&77).ok_or(BacnetLearnError::InvalidWireResponse)?,
+            ).map_err(|_| BacnetLearnError::InvalidWireResponse)?;
+            let object_name = match name_values.as_slice() {
+                [crate::bacnet_application_value::BacnetApplicationValue::CharacterString {
+                    encoding: 0,
+                    bytes,
+                }] => String::from_utf8(bytes.clone()).ok().filter(|value| !value.trim().is_empty()),
+                _ => None,
+            };
+            let property_id = required[1];
+            let metadata = crate::bacnet_property_metadata_catalog::find(
+                u32::from(object.object_type),
+                property_id,
+            );
+            let value_bytes = properties.get(&property_id)
+                .ok_or(BacnetLearnError::InvalidWireResponse)?;
+            let values = crate::bacnet_application_value::decode_application_values(value_bytes)
+                .map_err(|_| BacnetLearnError::InvalidWireResponse)?;
+            let asn_type = match values.as_slice() {
+                [crate::bacnet_application_value::BacnetApplicationValue::Null] => 0,
+                [crate::bacnet_application_value::BacnetApplicationValue::Boolean(_)] => 1,
+                [crate::bacnet_application_value::BacnetApplicationValue::Unsigned(_)] => 2,
+                [crate::bacnet_application_value::BacnetApplicationValue::Signed(_)] => 3,
+                [crate::bacnet_application_value::BacnetApplicationValue::Real(_)] => 4,
+                [crate::bacnet_application_value::BacnetApplicationValue::Double(_)] => 5,
+                [crate::bacnet_application_value::BacnetApplicationValue::OctetString(_)] => 6,
+                [crate::bacnet_application_value::BacnetApplicationValue::CharacterString { .. }] => 7,
+                [crate::bacnet_application_value::BacnetApplicationValue::BitString { .. }] => 8,
+                [crate::bacnet_application_value::BacnetApplicationValue::Enumerated(_)] => 9,
+                [crate::bacnet_application_value::BacnetApplicationValue::Date(_)] => 10,
+                [crate::bacnet_application_value::BacnetApplicationValue::Time(_)] => 11,
+                [crate::bacnet_application_value::BacnetApplicationValue::ObjectIdentifier { .. }] => 12,
+                _ => metadata.map(|item| item.asn_type as i16)
+                    .filter(|value| *value == -2)
+                    .unwrap_or(-1),
+            };
+            let descriptor = crate::bacnet_point_manager::BacnetLearnPropertyDescriptor {
+                object_type: object.object_type,
+                asn_type,
+                property_info_type: metadata.map(|item| item.declared_type.to_owned()),
+                array_index: None,
+            };
+            let candidates = descriptor.candidates();
+            rows.push(BacnetLearnCandidateRow {
+                object: *object,
+                object_name,
+                property_id,
+                descriptor,
+                candidates,
+            });
+        }
+        Ok(rows)
     }
 
     pub fn failed_points(&self) -> &[BacnetLearnObjectId] {
