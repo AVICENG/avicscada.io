@@ -152,18 +152,24 @@ impl DiscoveryJob {
         if observation.probe_id.trim().is_empty() {
             return Err(DiscoveryError::EmptyProbeId);
         }
-        self.acknowledge_probe(unit_id)?;
 
-        let observations = self.devices.entry(unit_id).or_default();
-        if let Some(existing) = observations.iter().find(|item| item.probe_id == observation.probe_id) {
-            if existing.response == observation.response {
-                return Ok(false);
+        if let Some(existing) = self.devices.get(&unit_id)
+            .and_then(|items| items.iter().find(|item| item.probe_id == observation.probe_id))
+        {
+            if existing.response != observation.response {
+                return Err(DiscoveryError::ConflictingObservation {
+                    unit_id,
+                    probe_id: observation.probe_id,
+                });
             }
-            return Err(DiscoveryError::ConflictingObservation {
-                unit_id,
-                probe_id: observation.probe_id,
-            });
+            if self.in_flight_unit_id == Some(unit_id) {
+                self.acknowledge_probe(unit_id)?;
+            }
+            return Ok(false);
         }
+
+        self.acknowledge_probe(unit_id)?;
+        let observations = self.devices.entry(unit_id).or_default();
         observations.push(observation);
         observations.sort_by(|a, b| a.probe_id.cmp(&b.probe_id));
         self.responsive_count = self.devices.len();
