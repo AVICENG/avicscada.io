@@ -207,6 +207,93 @@ impl BacnetEventProcessor {
         Ok(true)
     }
 
+    /// Feed Niagara OWS GetEventInformation/GetAlarmSummary snapshots into
+    /// the Station alarm model. Process ID, UUID and notification class are
+    /// supplied from the Station's EventEnrollment/facet registry; no values
+    /// are guessed from the remote event summary.
+    pub fn ingest_ows_summary(
+        &mut self,
+        initiating_device_instance: u32,
+        process_identifier: u32,
+        alarm_uuid: Option<String>,
+        notification_class: u32,
+        priority_override: Option<u8>,
+        message_text: Option<String>,
+        timestamp: AlarmEventTimestamp,
+        summary: &crate::bacnet_ows::BacnetOwsEventSummary,
+    ) -> Result<bool, EventProcessorError> {
+        summary.validate().map_err(|_| EventProcessorError::InvalidNotification)?;
+        timestamp.validate()?;
+        if initiating_device_instance > BACNET_MAX_EVENT_INSTANCE
+            || notification_class > BACNET_MAX_EVENT_INSTANCE
+            || message_text.as_ref().is_some_and(|value| value.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
+        {
+            return Err(EventProcessorError::InvalidNotification);
+        }
+        let current_state = match summary.event_state {
+            crate::bacnet_ows::BacnetOwsEventStateFilter::Normal => AlarmEventState::Normal,
+            crate::bacnet_ows::BacnetOwsEventStateFilter::Fault => AlarmEventState::Fault,
+            crate::bacnet_ows::BacnetOwsEventStateFilter::Offnormal
+            | crate::bacnet_ows::BacnetOwsEventStateFilter::HighLimit
+            | crate::bacnet_ows::BacnetOwsEventStateFilter::LowLimit
+            | crate::bacnet_ows::BacnetOwsEventStateFilter::LifeSafetyAlarm => AlarmEventState::Offnormal,
+            crate::bacnet_ows::BacnetOwsEventStateFilter::All
+            | crate::bacnet_ows::BacnetOwsEventStateFilter::Other(_) =>
+                return Err(EventProcessorError::InvalidNotification),
+        };
+        let priority = summary.priority_for_current_state().or(priority_override)
+            .ok_or(EventProcessorError::InvalidNotification)?;
+        if !(1..=16).contains(&priority) { return Err(EventProcessorError::InvalidNotification); }
+        let key = AlarmCorrelationKey {
+            initiating_device_instance,
+            event_object_type: summary.object_type,
+            event_object_instance: summary.object_instance,
+            process_identifier,
+            alarm_uuid,
+        };
+        key.validate()?;
+        let ack_state = if summary.is_acknowledged() {
+            AlarmAcknowledgementState::Acknowledged
+        } else {
+            AlarmAcknowledgementState::Required
+        };
+        let canonical = serde_json::to_vec(&(
+            &key, summary, notification_class, priority, &message_text, &timestamp,
+        )).map_err(|_| EventProcessorError::InvalidNotification)?;
+        let digest = stable_event_fingerprint(&canonical);
+        if self.seen_payload_digests.contains(&digest) { return Ok(false); }
+
+        if let Some(existing) = self.alarms.get_mut(&key) {
+            let next_revision = existing.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+            existing.current_state = current_state;
+            existing.last_seen = timestamp;
+            existing.notification_class = notification_class;
+            existing.priority = priority;
+            existing.message_text = message_text;
+            existing.acknowledgement = ack_state;
+            existing.last_payload_digest = digest.clone();
+            existing.revision = next_revision;
+        } else {
+            if self.alarms.len() >= BACNET_EVENT_PROCESSOR_MAX_ALARMS {
+                return Err(EventProcessorError::CapacityExceeded);
+            }
+            self.alarms.insert(key.clone(), StationAlarmRecord {
+                key,
+                first_seen: timestamp.clone(),
+                last_seen: timestamp,
+                current_state,
+                notification_class,
+                priority,
+                message_text,
+                acknowledgement: ack_state,
+                last_payload_digest: digest.clone(),
+                revision: 1,
+            });
+        }
+        self.remember_payload_digest(&digest);
+        Ok(true)
+    }
+
     fn remember_payload_digest(&mut self, digest: &str) {
         if self.seen_payload_digests.len() >= BACNET_EVENT_PROCESSOR_MAX_EVENT_DIGESTS {
             if let Some(oldest) = self.digest_order.pop_front() {
@@ -344,3 +431,15 @@ pub struct AcknowledgeAlarmRequest {
 impl AcknowledgeAlarmRequest {
     pub fn worker_command(&self) -> &'static str { "acknowledge_alarm" }
 }
+
+/// Stable bounded fingerprint for the Niagara hashed event buffer. This is a
+/// deduplication key only, not a cryptographic integrity or authentication tag.
+fn stable_event_fingerprint(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
