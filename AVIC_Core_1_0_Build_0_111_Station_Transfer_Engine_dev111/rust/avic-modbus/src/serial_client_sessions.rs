@@ -2035,7 +2035,7 @@ mod managed_client_string_record_serial_dispatch_tests {
         let mut manager = ClientStringRecordManager::default();
         manager.insert(
             9003,
-            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, true).unwrap(),
         ).unwrap();
         let intent = manager.set_input(9003, "OK").unwrap().unwrap();
         let (_, frame) = station.queue_managed_client_string_record_write(
