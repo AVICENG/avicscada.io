@@ -1594,6 +1594,21 @@ impl AsyncSerialClientStationRuntime {
         Ok(frame)
     }
 
+    /// Queue the next Niagara preset frame through the Station-owned serial
+    /// session. The caller must wait for the matching response before calling
+    /// again; the batch cursor and session both enforce one in-flight frame.
+    pub fn queue_preset_batch(
+        &mut self,
+        batch: &mut SerialPresetBatch,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        let frame = batch.queue_next(&mut self.session, now_ms)?;
+        if frame.is_some() {
+            self.device.record_request_count(1);
+        }
+        Ok(frame)
+    }
+
     pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
     pub fn device(&self) -> &crate::runtime::ClientDeviceRuntime { &self.device }
     pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
