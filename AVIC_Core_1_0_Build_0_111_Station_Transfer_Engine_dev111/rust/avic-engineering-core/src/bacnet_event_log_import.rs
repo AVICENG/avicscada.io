@@ -21,6 +21,36 @@ pub fn next_event_log_sequence(sequence: u32) -> u32 {
     if sequence == BACNET_EVENT_LOG_MAX_SEQUENCE { 1 } else { sequence + 1 }
 }
 
+/// Niagara's retained-buffer reconciliation: when the local cursor has fallen
+/// behind the remote ring buffer, resume at the oldest record still retained.
+pub fn determine_next_event_log_sequence(
+    last_processed: u32,
+    total_record_count: u32,
+    record_count: u32,
+) -> Option<u32> {
+    if record_count == 0 || total_record_count == 0
+        || last_processed == total_record_count {
+        return None;
+    }
+    let maximum = u64::from(BACNET_EVENT_LOG_MAX_SEQUENCE);
+    let total = u64::from(total_record_count);
+    let retained = u64::from(record_count);
+    let mut expected = u64::from(next_event_log_sequence(last_processed));
+    let oldest = if retained <= total {
+        total - retained + 1
+    } else {
+        maximum - retained + total + 1
+    };
+    if retained <= total {
+        if expected < oldest || expected > total {
+            expected = oldest;
+        }
+    } else if expected < oldest && expected > total {
+        expected = oldest;
+    }
+    u32::try_from(expected).ok()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventLogObject {
@@ -322,12 +352,18 @@ impl EventLogImportCursor {
         }
         self.total_record_count = Some(total_record_count);
         self.record_count = Some(record_count);
-        if total_record_count == 0 || self.last_sequence_processed == total_record_count {
-            self.phase = EventLogImportPhase::Complete;
-            self.next_sequence = None;
-        } else {
-            self.next_sequence = Some(next_event_log_sequence(self.last_sequence_processed));
+        self.next_sequence = determine_next_event_log_sequence(
+            self.last_sequence_processed,
+            total_record_count,
+            record_count,
+        );
+        if let Some(sequence) = self.next_sequence {
             self.phase = EventLogImportPhase::Ready;
+            if sequence == 0 {
+                return Err(EventLogImportError::InvalidSequence);
+            }
+        } else {
+            self.phase = EventLogImportPhase::Complete;
         }
         self.revision = self.revision.checked_add(1).ok_or(EventLogImportError::CounterOverflow)?;
         Ok(())
@@ -480,6 +516,13 @@ mod tests {
     fn sequence_wrap_skips_zero() {
         assert_eq!(next_event_log_sequence(u32::MAX), 1);
         assert_eq!(next_event_log_sequence(41), 42);
+    }
+
+    #[test]
+    fn retained_event_log_buffer_reconciles_stale_and_wrapped_cursors() {
+        assert_eq!(determine_next_event_log_sequence(4, 10, 4), Some(7));
+        assert_eq!(determine_next_event_log_sequence(u32::MAX, 3, 4), Some(1));
+        assert_eq!(determine_next_event_log_sequence(3, 3, 2), None);
     }
 
     #[test]
