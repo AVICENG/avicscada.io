@@ -65,7 +65,7 @@ pub use server_points::{index_server_points, validate_writable_server_point_coll
 
 pub use server_network::{release_removed_tree_addresses, ServerNetworkError, ServerNetworkPhase, ServerNetworkRuntime, ServerTreeNode};
 
-pub use poll_group::{plan_poll_failure, plan_poll_group, plan_unsubscribed_proxy_reads, DevicePollWork, PollGroupAction, PollGroupError, PollGroupItem};
+pub use poll_group::{plan_poll_failure, plan_poll_group, plan_poll_group_transport, plan_unsubscribed_proxy_reads, DevicePollWork, PollGroupAction, PollGroupError, PollGroupItem, PollGroupTransportError, PollGroupTransportPlan};
 
 pub use tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
 pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime};
