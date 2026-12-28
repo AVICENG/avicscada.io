@@ -17,6 +17,7 @@ pub mod server;
 pub mod server_points;
 pub mod server_network;
 pub mod poll_group;
+pub mod poll_scheduler;
 pub mod transport_runtime;
 pub mod station_bridge;
 pub mod server_dispatch;
@@ -86,6 +87,8 @@ pub use server::{ServerDeviceMemory, ServerFileRecord, ServerMemoryError, Server
 pub use server_points::{index_server_points, validate_writable_server_point_collisions, ServerPointBinding, ServerPointError, ServerPointKind, ServerPointValue};
 
 pub use server_network::{release_removed_tree_addresses, ServerNetworkError, ServerNetworkPhase, ServerNetworkRuntime, ServerTreeNode};
+
+pub use poll_scheduler::{effective_group_poll_frequency, PollRate, PollSchedulerConfig, PollSchedulerError, StationPollScheduler};
 
 pub use poll_group::{plan_poll_failure, plan_poll_group, plan_poll_group_transport, plan_unsubscribed_proxy_read, plan_unsubscribed_proxy_reads, DevicePollWork, PollGroupAction, PollGroupError, PollGroupItem, PollGroupTransportError, PollGroupTransportPlan};
 
