@@ -16,19 +16,14 @@ pub const PROP_LOG_DEVICE_OBJECT_PROPERTY: u32 = 132;
 pub const PROP_LOG_BUFFER: u32 = 131;
 pub const PROP_RECORD_COUNT: u32 = 141;
 pub const PROP_TOTAL_RECORD_COUNT: u32 = 145;
-pub const PROP_LOG_INTERVAL: u32 =  period_property();
-pub const PROP_LOGGING_TYPE: u32 =  logging_type_property();
+pub const PROP_LOG_INTERVAL: u32 = 134;
+pub const PROP_LOGGING_TYPE: u32 = 130;
 pub const MAX_TREND_LOG_ID_BYTES: usize = 512;
 pub const MAX_TREND_LOG_RECORD_DIGESTS: usize = 16_384;
 pub const DEFAULT_COV_RENEWAL_MARGIN_MS: u64 = 5_000;
 pub const MIN_POLL_INTERVAL_MS: u64 = 250;
 pub const MAX_POLL_INTERVAL_MS: u64 = 86_400_000;
 
-const fn period_property() -> u32 { 134 }
-const fn logging_type_property() -> u32 {  logging_type_value() }
-const fn logging_type_value() -> u32 { LoggingTypeProperty::ID }
-struct LoggingTypeProperty;
-impl LoggingTypeProperty { const ID: u32 = 130; }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -184,7 +179,6 @@ impl TrendLogRemoteRuntime {
             return Err(TrendLogError::WrongPhase);
         }
         self.bump_revision()?;
-        self.generation = self.config.station_generation;
         self.failure = None;
         self.subscription = None;
         self.accepted_record_digests.clear();
@@ -347,7 +341,6 @@ impl TrendLogRemoteRuntime {
         self.last_poll_due_at_ms = None;
         self.acquisition = None;
         self.generation = next_generation;
-        self.config.station_generation = next_generation;
         self.phase = TrendLogPhase::Stopped;
         Ok(self.lifecycle_revision)
     }
