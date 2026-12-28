@@ -2654,6 +2654,20 @@ mod niagara_exception_status_station_tests {
     }
 
     #[test]
+    fn tcp_exception_status_enabled_change_disables_and_resumes_poll_scheduler() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7008, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        station.set_exception_status_enabled(7008, false).unwrap();
+        assert_eq!(station.schedule_due_proxy_poll(0).unwrap(), None);
+        assert!(station.exception_status_component(7008).unwrap().child_status_flags().disabled);
+        station.set_exception_status_enabled(7008, true).unwrap();
+        assert!(station.schedule_due_proxy_poll(1).unwrap().is_some());
+        assert_eq!(station.poll_scheduler.in_flight(), Some(7008));
+    }
+
+    #[test]
     fn tcp_exception_status_poll_frequency_uses_station_scheduler_and_releases_on_response() {
         let mut station = station();
         station.register_scheduled_exception_status_poll(
