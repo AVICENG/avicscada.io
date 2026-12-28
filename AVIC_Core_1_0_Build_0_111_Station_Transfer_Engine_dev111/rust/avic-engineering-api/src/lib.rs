@@ -730,6 +730,44 @@ struct BacnetPointDiscoverCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetEventLogReadRangeCommand {
+    device_instance: u32,
+    object_instance: u32,
+    first_sequence: u32,
+    count: u16,
+    timeout_ms: u32,
+}
+
+impl BacnetEventLogReadRangeCommand {
+    fn validate(&self) -> Result<(), ApiError> {
+        if self.device_instance > 4_194_302
+            || self.object_instance > 4_194_302
+            || self.first_sequence == 0
+            || self.count == 0
+            || self.count > 100
+            || !(100..=30_000).contains(&self.timeout_ms)
+        {
+            return Err(ApiError::BadRequest("Invalid BACnet Event Log ReadRange request"));
+        }
+        Ok(())
+    }
+
+    fn worker_payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "device_instance": self.device_instance,
+            "object_type": 25,
+            "object_instance": self.object_instance,
+            "property_id": 131,
+            "first_sequence": self.first_sequence,
+            "count": self.count,
+            "range_mode": "sequence",
+            "timeout_ms": self.timeout_ms,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetOwsEventQueryCommand {
     device_instance: u32,
     kind: BacnetOwsEventQueryKind,
@@ -1384,6 +1422,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/events/query",
                 post(query_bacnet_device_events),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/event-log/read-range",
+                post(read_bacnet_event_log_page),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/change-device-ids",
@@ -3826,6 +3868,110 @@ async fn query_bacnet_device_events(
             "runtime_generation": runtime_generation,
             "event_query": validated,
             "next_page": next_page,
+        }))
+    });
+    match time::timeout(Duration::from_secs(40), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+/// Niagara Event Log import page. The Station cursor remains the owner of
+/// committed sequence state; this endpoint only acquires one bounded page.
+async fn read_bacnet_event_log_page(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String, String, String, String,
+    )>,
+    Json(request): Json<BacnetEventLogReadRangeCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    request.validate()?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest("Event Log import is available only for BACnet drivers"));
+        }
+        let worker_payload = serde_json::json!({ "probe": request.worker_payload() });
+        let result = request_supervisor_bacnet_point_command_with_timeout(
+            client, installation_id, project_id.clone(), station_id.clone(),
+            driver_id.clone(), request_id, "read_history", worker_payload,
+            Duration::from_millis(request.timeout_ms as u64 + 5_000),
+        )?;
+        let worker_result = result.get("result").ok_or(ApiError::Unavailable)?;
+        if worker_result.get("object_type").and_then(serde_json::Value::as_u64) != Some(25)
+            || worker_result.get("object_instance").and_then(serde_json::Value::as_u64)
+                != Some(request.object_instance as u64)
+            || worker_result.get("first_sequence").and_then(serde_json::Value::as_u64)
+                != Some(request.first_sequence as u64)
+        {
+            return Err(ApiError::Unavailable);
+        }
+        let records = worker_result.get("records").and_then(serde_json::Value::as_array)
+            .filter(|records| !records.is_empty() && records.len() <= request.count as usize)
+            .ok_or(ApiError::Unavailable)?;
+        if worker_result.get("item_count").and_then(serde_json::Value::as_u64)
+            != Some(records.len() as u64)
+        {
+            return Err(ApiError::Unavailable);
+        }
+        let mut expected = request.first_sequence;
+        for record in records {
+            if record.get("sequence").and_then(serde_json::Value::as_u64) != Some(expected as u64)
+                || record.get("datum_tag").and_then(serde_json::Value::as_u64).is_none_or(|tag| tag > 10)
+                || record.get("status_flags").and_then(serde_json::Value::as_u64).is_none_or(|flags| flags > 15)
+                || !record.get("timestamp").is_some_and(serde_json::Value::is_object)
+                || !record.get("value").is_some()
+            {
+                return Err(ApiError::Unavailable);
+            }
+            expected = if expected == u32::MAX { 1 } else { expected + 1 };
+        }
+        let digest = format!(
+            "sha256:{}",
+            hex::encode(Sha256::digest(serde_json::to_vec(worker_result)
+                .map_err(|_| ApiError::Internal)?))
+        );
+        let runtime_generation = result.get("runtime_generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|generation| *generation > 0)
+            .ok_or(ApiError::Unavailable)?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "object_type": 25,
+            "object_instance": request.object_instance,
+            "runtime_generation": runtime_generation,
+            "first_sequence_number": request.first_sequence,
+            "more_items": worker_result.get("more_items"),
+            "includes_last_item": worker_result.get("includes_last_item"),
+            "records": records,
+            "response_digest": digest,
         }))
     });
     match time::timeout(Duration::from_secs(40), task).await {
