@@ -754,7 +754,7 @@ impl BacnetEventLogMetadataCommand {
 struct BacnetEventLogReadRangeCommand {
     device_instance: u32,
     object_instance: u32,
-    first_sequence: u32,
+    first_sequence: Option<u32>,
     count: u16,
     timeout_ms: u32,
     range_mode: Option<String>,
@@ -763,9 +763,11 @@ struct BacnetEventLogReadRangeCommand {
 
 impl BacnetEventLogReadRangeCommand {
     fn validate(&self) -> Result<(), ApiError> {
+        let mode = self.range_mode.as_deref().unwrap_or("sequence");
         if self.device_instance > 4_194_302
             || self.object_instance > 4_194_302
-            || self.first_sequence == 0
+            || (mode == "sequence" && self.first_sequence.is_none_or(|sequence| sequence == 0))
+            || self.first_sequence.is_some_and(|sequence| sequence == 0)
             || self.count == 0
             || self.count > 100
             || !(100..=30_000).contains(&self.timeout_ms)
@@ -4039,7 +4041,7 @@ async fn read_bacnet_event_log_page(
             "device_instance": request.device_instance,
             "object_type": 25,
             "object_instance": request.object_instance,
-            "first_sequence": request.first_sequence,
+            "first_sequence": request.first_sequence.unwrap_or(1),
             "count": request.count,
             "range_mode": request.range_mode.as_deref().unwrap_or("sequence"),
             "timeout_ms": request.timeout_ms,
@@ -4069,7 +4071,7 @@ async fn read_bacnet_event_log_page(
             .filter(|value| *value != 0)
             .ok_or(ApiError::Unavailable)?;
         if request.range_mode.as_deref() != Some("time")
-            && response_first != request.first_sequence
+            && request.first_sequence != Some(response_first)
         {
             return Err(ApiError::Unavailable);
         }
