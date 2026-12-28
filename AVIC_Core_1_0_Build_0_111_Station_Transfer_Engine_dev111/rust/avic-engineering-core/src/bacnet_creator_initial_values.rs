@@ -1573,6 +1573,14 @@ pub fn decode_station_object_create_plan(
                 context.folder_id,
             )?,
         )),
+        15 => Ok(BacnetStationObjectCreatePlan::NotificationClass(
+            decode_notification_class_creator_initial_values(
+                object_id,
+                encoded,
+                context.component_binding.ok_or(BacnetCreatorInitialValueError::InvalidEventDescriptor)?,
+                context.folder_id,
+            )?,
+        )),
         9 => Ok(BacnetStationObjectCreatePlan::EventEnrollment(
             decode_event_enrollment_initial_values(
                 object_id,
