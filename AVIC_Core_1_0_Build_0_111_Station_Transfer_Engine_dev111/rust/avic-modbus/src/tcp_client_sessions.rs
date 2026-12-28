@@ -1518,6 +1518,46 @@ mod niagara_detached_poll_group_fallback_tests {
 }
 
 #[cfg(test)]
+mod niagara_tcp_discovery_session_tests {
+    use super::*;
+    use crate::discovery::{DiscoveryJob, DiscoveryProbeStrategy, DiscoveryRequest};
+    use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+    use crate::station_bridge::StationModbusBridge;
+
+    #[test]
+    fn tcp_discovery_response_is_applied_to_station_job_by_mbap_transaction() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, StationModbusBridge::new(&[]).unwrap(),
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 7, last_unit_id: 7, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "tcp-read-holding-0".into(),
+            function_code: 3, start_address: 0, quantity: 1,
+        };
+        let (transaction_id, _frame) = station.queue_discovery_probe(&mut job, &strategy, 10)
+            .unwrap().unwrap();
+        let response = [
+            (transaction_id >> 8) as u8, transaction_id as u8,
+            0, 0, 0, 5, 7, 3, 2, 0x12, 0x34,
+        ];
+        assert_eq!(station.receive(&response).unwrap(), 1);
+        assert_eq!(station.apply_discovery_completions(&mut job).unwrap(), 1);
+        assert_eq!(job.attempted_count(), 1);
+        assert_eq!(job.discovered_count(), 1);
+        assert_eq!(job.page(0).items[0].observations[0].response, vec![0x12, 0x34]);
+    }
+}
+
+#[cfg(test)]
 mod niagara_individual_proxy_poll_station_tests {
     use super::*;
     use crate::runtime::{ClientDeviceRuntime, ClientProxyConfig, PollRegisterKind};
