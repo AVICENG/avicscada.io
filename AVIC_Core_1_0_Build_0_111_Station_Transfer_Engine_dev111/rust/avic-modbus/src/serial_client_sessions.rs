@@ -6,7 +6,7 @@ use crate::exception_status::ExceptionStatusRequest;
 use crate::profiles::{AsyncSerialNetworkConfig, ModbusDataMode};
 use crate::protocol::{
     decode_ascii_response, decode_ascii_write_response, decode_rtu_response,
-    decode_rtu_write_response, DecodedResponse, ReadRequest, WireError, WriteRequest,
+    decode_rtu_write_response, DecodedResponse, FileRecordReadRequest, FileRecordWriteRequest, ReadRequest, WireError, WriteRequest,
 };
 use crate::serial_rx::{SerialRx, SerialRxError};
 use crate::transport_runtime::{SerialBusRuntime, TransportPhase};
@@ -16,6 +16,8 @@ enum PendingSerialRequest {
     Read { request: ReadRequest, sent_at_ms: u64 },
     Write { request: WriteRequest, sent_at_ms: u64 },
     ExceptionStatus { request: ExceptionStatusRequest, sent_at_ms: u64 },
+    FileRecordRead { request: FileRecordReadRequest, sent_at_ms: u64 },
+    FileRecordWrite { request: FileRecordWriteRequest, sent_at_ms: u64 },
 }
 
 impl PendingSerialRequest {
@@ -24,6 +26,8 @@ impl PendingSerialRequest {
             Self::Read { request, .. } => request.unit_id,
             Self::Write { request, .. } => request.unit_id,
             Self::ExceptionStatus { request, .. } => request.unit_id,
+            Self::FileRecordRead { request, .. } => request.unit_id,
+            Self::FileRecordWrite { request, .. } => request.unit_id,
         }
     }
 }
@@ -187,6 +191,35 @@ impl AsyncSerialClientSession {
         Ok(frame)
     }
 
+    /// Queue a Niagara FC20 read on the single in-flight RTU/ASCII bus lane.
+    pub fn queue_file_record_read(
+        &mut self, request: FileRecordReadRequest, now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientSessionError> {
+        self.ensure_transmit_ready(now_ms)?;
+        self.receiver.prepare_request(request.unit_id, request.rtu_response_size()?, now_ms)?;
+        let frame = match self.config.data_mode {
+            ModbusDataMode::Rtu => request.encode_rtu()?,
+            ModbusDataMode::Ascii => request.encode_ascii()?,
+        };
+        self.pending = Some(PendingSerialRequest::FileRecordRead { request, sent_at_ms: now_ms });
+        Ok(frame)
+    }
+
+    /// Queue a Niagara FC21 write; response echo is checked against the exact
+    /// File Number, record range and bytes before Station completion is reported.
+    pub fn queue_file_record_write(
+        &mut self, request: FileRecordWriteRequest, now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientSessionError> {
+        self.ensure_transmit_ready(now_ms)?;
+        self.receiver.prepare_request(request.unit_id, request.rtu_response_size()?, now_ms)?;
+        let frame = match self.config.data_mode {
+            ModbusDataMode::Rtu => request.encode_rtu()?,
+            ModbusDataMode::Ascii => request.encode_ascii()?,
+        };
+        self.pending = Some(PendingSerialRequest::FileRecordWrite { request, sent_at_ms: now_ms });
+        Ok(frame)
+    }
+
     fn ensure_transmit_ready(&self, now_ms: u64) -> Result<(), SerialClientSessionError> {
         if self.bus.phase != TransportPhase::Connected { return Err(SerialClientSessionError::Stopped); }
         if self.pending.is_some() { return Err(SerialClientSessionError::RequestAlreadyPending); }
@@ -224,6 +257,14 @@ impl AsyncSerialClientSession {
                 request.decode_rtu_response(&frame),
             (ModbusDataMode::Ascii, PendingSerialRequest::ExceptionStatus { request, .. }) =>
                 request.decode_ascii_response(&frame),
+            (ModbusDataMode::Rtu, PendingSerialRequest::FileRecordRead { request, .. }) =>
+                request.decode_rtu_response(&frame),
+            (ModbusDataMode::Ascii, PendingSerialRequest::FileRecordRead { request, .. }) =>
+                request.decode_ascii_response(&frame),
+            (ModbusDataMode::Rtu, PendingSerialRequest::FileRecordWrite { request, .. }) =>
+                request.decode_rtu_response(&frame),
+            (ModbusDataMode::Ascii, PendingSerialRequest::FileRecordWrite { request, .. }) =>
+                request.decode_ascii_response(&frame),
         };
         Some(decoded.map(|response| SerialClientResponse { unit_id, response }).map_err(Into::into))
     }
@@ -241,7 +282,9 @@ impl AsyncSerialClientSession {
         let sent_at_ms = match pending {
             PendingSerialRequest::Read { sent_at_ms, .. }
             | PendingSerialRequest::Write { sent_at_ms, .. }
-            | PendingSerialRequest::ExceptionStatus { sent_at_ms, .. } => *sent_at_ms,
+            | PendingSerialRequest::ExceptionStatus { sent_at_ms, .. }
+            | PendingSerialRequest::FileRecordRead { sent_at_ms, .. }
+            | PendingSerialRequest::FileRecordWrite { sent_at_ms, .. } => *sent_at_ms,
         };
         if now_ms.saturating_sub(sent_at_ms) < timeout_ms { return None; }
         let unit_id = pending.unit_id();
