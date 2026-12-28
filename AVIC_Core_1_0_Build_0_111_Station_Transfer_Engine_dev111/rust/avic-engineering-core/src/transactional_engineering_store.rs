@@ -71,7 +71,6 @@ impl StationScheduleManagerSnapshot {
     fn validate(&self) -> Result<(), EngineeringSnapshotStoreError> {
         if self.schema_version != STATION_SCHEDULE_MANAGER_SCHEMA_VERSION
             || self.station_id.trim().is_empty()
-            || self.generation == 0
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "invalid Station Schedule Manager identity, generation, or schema".into(),
@@ -83,10 +82,10 @@ impl StationScheduleManagerSnapshot {
             ))
         })?;
         if self.manager.jobs.values().any(|job| {
-            job.station_id != self.station_id || job.generation != self.generation
+            job.station_id != self.station_id || job.generation > self.generation
         }) {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station Schedule Manager contains a job from another Station generation".into(),
+                "Station Schedule Manager contains a job from another Station or a future generation".into(),
             ));
         }
         Ok(())
@@ -1897,6 +1896,32 @@ impl TransactionalEngineeringStore {
             revision: next_generation,
             bytes: history_bytes,
         });
+        // Fence the Niagara Schedule Manager envelope in the same manifest
+        // commit. Historical jobs remain inspectable with their old generation,
+        // but every executor must reject them via fence_generation before I/O.
+        let schedule_resource_id = format!("station-schedule.{}", hex_id(station_id));
+        if let Some(schedule_resource) = current.resources.get(&schedule_resource_id) {
+            let mut schedule_snapshot: StationScheduleManagerSnapshot =
+                serde_json::from_slice(&schedule_resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
+            if schedule_snapshot.station_id != station_id
+                || schedule_snapshot.generation != expected_station_generation
+            {
+                return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                    "Station Schedule Manager identity or generation is stale during BACnet lifecycle".into(),
+                ));
+            }
+            schedule_snapshot.generation = next_generation;
+            schedule_snapshot.validate()?;
+            let schedule_bytes = serde_json::to_vec(&schedule_snapshot)
+                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+            resources.push(ResourceSnapshot {
+                resource_id: schedule_resource_id,
+                revision: next_generation,
+                bytes: schedule_bytes,
+            });
+        }
         let projection_id = format!("bacnet-server.{}", hex_id(station_id));
         let projection_bytes = serde_json::to_vec(candidate)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
@@ -2753,7 +2778,6 @@ impl TransactionalEngineeringStore {
             })?;
         if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
             || metadata.actor.trim().is_empty()
-            || metadata.station_generation == 0
         {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "invalid snapshot metadata while committing Station Schedule Manager".into(),
