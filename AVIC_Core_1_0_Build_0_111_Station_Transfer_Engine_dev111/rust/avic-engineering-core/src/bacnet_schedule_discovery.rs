@@ -103,6 +103,55 @@ pub struct DiscoveredScheduleProperties {
     /// BACnet application/context encoded octets, not JSON-decoded C values.
     pub properties: BTreeMap<u32, Vec<u8>>,
 }
+impl DiscoveredScheduleProperties {
+    /// Port of BScheduleCreator.getScheduleType: prefer Schedule_Default,
+    /// then Present_Value, then resolve the first referenced local BACnet
+    /// property through Niagara's objectTypes.xml ASN catalog.
+    pub fn infer_schedule_value_type(
+        &self,
+    ) -> Option<crate::bacnet_server_schedule::ScheduleValueType> {
+        use crate::bacnet_application_value::BacnetApplicationValue as Value;
+        let application_tag = |property_id: u32| -> Option<u32> {
+            let bytes = self.properties.get(&property_id)?;
+            let values = crate::bacnet_application_value::decode_application_values(bytes).ok()?;
+            let first = values.first()?;
+            match first {
+                Value::Null => None,
+                Value::Boolean(_) => Some(1),
+                Value::Unsigned(_) => Some(2),
+                Value::Signed(_) => Some(3),
+                Value::Real(_) => Some(4),
+                Value::Double(_) => Some(5),
+                Value::OctetString(_) => Some(6),
+                Value::CharacterString { .. } => Some(7),
+                Value::BitString { .. } => Some(8),
+                Value::Enumerated(_) => Some(9),
+                Value::Date(_) => Some(10),
+                Value::Time(_) => Some(11),
+                Value::ObjectIdentifier { .. } => Some(12),
+                _ => None,
+            }
+        };
+        for property_id in [174, 85] {
+            if let Some(tag) = application_tag(property_id) {
+                return crate::bacnet_server_schedule::niagara_schedule_value_type_from_application_tag(tag);
+            }
+        }
+        let reference_values = self.properties.get(&54).and_then(|bytes| {
+            crate::bacnet_application_value::decode_application_values(bytes).ok()
+        })?;
+        let reference =
+            crate::bacnet_server_schedule::decode_niagara_schedule_object_property_reference(
+                &reference_values,
+            )?;
+        let asn_type = crate::bacnet_niagara_property_catalog::niagara_property_asn_type(
+            u32::from(reference.object_type),
+            reference.property_id,
+        )?;
+        let tag = u32::try_from(asn_type).ok()?;
+        crate::bacnet_server_schedule::niagara_schedule_value_type_from_application_tag(tag)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleDiscoveryError {
