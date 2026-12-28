@@ -46,7 +46,11 @@ pub struct DeviceCommunicationCounters {
 
 impl DeviceCommunicationCounters {
     pub fn record_request(&mut self) {
-        self.requests = self.requests.saturating_add(1);
+        self.record_requests(1);
+    }
+
+    pub fn record_requests(&mut self, count: u64) {
+        self.requests = self.requests.saturating_add(count);
     }
 
     pub fn record_timeout(&mut self) {
