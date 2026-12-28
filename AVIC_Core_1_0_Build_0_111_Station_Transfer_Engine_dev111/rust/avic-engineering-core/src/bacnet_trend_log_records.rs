@@ -838,6 +838,53 @@ impl BacnetTrendLogDiscoveryJob {
         Ok(proposals)
     }
 
+    pub fn validate(&self) -> Result<(), TrendLogDiscoveryError> {
+        if self.job_id.trim().is_empty() || self.job_id.len() > 128
+            || self.device_instance > 4_194_302 || self.station_generation == 0
+            || self.next_object_offset > 16_384
+            || self.objects.len() > BACNET_TREND_LOG_DISCOVERY_MAX_OBJECTS
+            || self.completed.len() > self.objects.len()
+            || self.in_flight_reads.len() > self.objects.len().saturating_mul(3)
+        {
+            return Err(TrendLogDiscoveryError::InvalidPage);
+        }
+        let object_set: std::collections::BTreeSet<_> = self.objects.iter().copied().collect();
+        let failed_set: std::collections::BTreeSet<_> = self.failed.iter().copied().collect();
+        if object_set.len() != self.objects.len() || failed_set.len() != self.failed.len()
+            || !failed_set.is_subset(&object_set)
+            || self.completed.keys().any(|object| !object_set.contains(object) || failed_set.contains(object))
+        {
+            return Err(TrendLogDiscoveryError::InvalidObject);
+        }
+        for (object, properties) in &self.completed {
+            object.validate()?;
+            if properties.len() > 3 || properties.iter().any(|(property, bytes)| {
+                !matches!(*property, 77 | PROP_LOG_DEVICE_OBJECT_PROPERTY | 28)
+                    || bytes.is_empty() || bytes.len() > BACNET_TREND_LOG_DISCOVERY_MAX_PROPERTY_BYTES
+            }) {
+                return Err(TrendLogDiscoveryError::PropertyTooLarge);
+            }
+        }
+        for (object, property) in &self.in_flight_reads {
+            if !object_set.contains(object) || failed_set.contains(object)
+                || !matches!(*property, 77 | PROP_LOG_DEVICE_OBJECT_PROPERTY | 28)
+                || self.completed.get(object).is_some_and(|map| map.contains_key(property))
+            {
+                return Err(TrendLogDiscoveryError::InvalidPage);
+            }
+        }
+        if matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial)
+            && (self.more_follows || self.objects.iter().any(|object| {
+                !failed_set.contains(object) && !self.completed.get(object).is_some_and(|map| {
+                    [77, PROP_LOG_DEVICE_OBJECT_PROPERTY, 28].iter().all(|id| map.contains_key(id))
+                })
+            }))
+        {
+            return Err(TrendLogDiscoveryError::WrongPhase);
+        }
+        Ok(())
+    }
+
     pub fn cancel(&mut self, active_generation: u64) -> Result<(), TrendLogDiscoveryError> {
         self.check_generation(active_generation)?;
         if matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial | TrendLogDiscoveryPhase::Cancelled) {
