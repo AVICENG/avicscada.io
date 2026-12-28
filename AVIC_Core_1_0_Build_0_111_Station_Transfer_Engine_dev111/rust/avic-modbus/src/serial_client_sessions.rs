@@ -269,6 +269,7 @@ pub enum SerialClientStationError {
     WireModeMismatch,
     IncompleteResponseBatch,
     Ping(crate::config::PingRequestError),
+    Scheduler(crate::poll_scheduler::PollSchedulerError),
 }
 impl From<SerialClientSessionError> for SerialClientStationError {
     fn from(value: SerialClientSessionError) -> Self { Self::Session(value) }
@@ -314,6 +315,7 @@ pub struct AsyncSerialClientStationRuntime {
     pending_ping: bool,
     poll_chunk_waiting: bool,
     network_diagnostics: crate::diagnostics::NetworkCommunicationCounters,
+    poll_scheduler: crate::poll_scheduler::StationPollScheduler,
 }
 impl AsyncSerialClientStationRuntime {
     pub fn new(
@@ -334,6 +336,49 @@ impl AsyncSerialClientStationRuntime {
             pending_ping: false,
             poll_chunk_waiting: false,
             network_diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
+            poll_scheduler: crate::poll_scheduler::StationPollScheduler::new(
+                crate::poll_scheduler::PollSchedulerConfig::default(),
+            ).expect("default Modbus poll scheduler config is valid"),
+        }
+    }
+
+    /// Register a Station ProxyExt in Niagara's periodic poll scheduler.
+    pub fn register_scheduled_proxy_poll(
+        &mut self, proxy_id: u64, rate: crate::poll_scheduler::PollRate, now_ms: u64,
+    ) -> Result<(), SerialClientStationError> {
+        self.bridge.client_proxy_poll_config(proxy_id)?;
+        self.poll_scheduler.subscribe(proxy_id, rate, now_ms)
+            .map_err(SerialClientStationError::Scheduler)
+    }
+
+    pub fn unregister_scheduled_proxy_poll(
+        &mut self, proxy_id: u64,
+    ) -> Result<(), SerialClientStationError> {
+        self.poll_scheduler.unsubscribe(proxy_id)
+            .map_err(SerialClientStationError::Scheduler)
+    }
+
+    pub fn poll_scheduler_mut(&mut self) -> &mut crate::poll_scheduler::StationPollScheduler {
+        &mut self.poll_scheduler
+    }
+
+    /// Host pump calls this on each scheduler tick. RTU/ASCII mode and Unit ID
+    /// are resolved from Station-owned network and ProxyExt configuration.
+    pub fn schedule_due_proxy_poll(
+        &mut self, now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        let Some(proxy_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
+        let config = self.bridge.client_proxy_poll_config(proxy_id)?;
+        let wire_mode = match self.session.config.data_mode {
+            ModbusDataMode::Rtu => crate::runtime::ClientWireMode::TcpOrRtu,
+            ModbusDataMode::Ascii => crate::runtime::ClientWireMode::Ascii,
+        };
+        match self.queue_proxy_poll(proxy_id, wire_mode, config.device_address, now_ms) {
+            Ok(frame) => Ok(frame),
+            Err(error) => {
+                let _ = self.poll_scheduler.complete_poll(proxy_id, now_ms);
+                Err(error)
+            }
         }
     }
 
@@ -535,6 +580,7 @@ impl AsyncSerialClientStationRuntime {
                 let completed = self.pending_point_poll.take().ok_or(
                     SerialClientStationError::IncompleteResponseBatch,
                 )?;
+                let completed_proxy_id = completed.proxy_id;
                 if completed.responses.len() != completed.chunks.len() {
                     return Err(SerialClientStationError::IncompleteResponseBatch);
                 }
@@ -543,6 +589,10 @@ impl AsyncSerialClientStationRuntime {
                     &completed.chunks, &completed.responses, completed.response_buffer_bytes,
                 ).map_err(|error| error.to_string());
                 self.bridge.complete_client_point_poll(completed.proxy_id, result)?;
+                if self.poll_scheduler.in_flight() == Some(completed_proxy_id) {
+                    self.poll_scheduler.complete_poll(completed_proxy_id, now_ms)
+                        .map_err(SerialClientStationError::Scheduler)?;
+                }
                 return Ok(None);
             }
             self.completed_write_responses.push(SerialClientResponse {
@@ -664,6 +714,11 @@ impl AsyncSerialClientStationRuntime {
             self.pending_ping = false;
             self.device.record_ping_response(None);
         } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
+            if let Some(proxy_id) = self.pending_point_poll.as_ref().map(|pending| pending.proxy_id) {
+                if self.poll_scheduler.in_flight() == Some(proxy_id) {
+                    let _ = self.poll_scheduler.complete_poll(proxy_id, now_ms);
+                }
+            }
             self.fail_pending("serial poll request timeout");
         } else {
             self.expired_write_units.push(unit_id);
