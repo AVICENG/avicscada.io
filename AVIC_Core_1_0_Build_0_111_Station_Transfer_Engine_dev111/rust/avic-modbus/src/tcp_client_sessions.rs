@@ -609,7 +609,7 @@ impl TcpClientStationRuntime {
         manager: &mut crate::client_string_record::ClientStringRecordManager,
     ) -> TcpClientConfigChange {
         let change = self.apply_device_config_change(config, network);
-        if matches!(change, TcpClientConfigChange::ReconnectRequired { .. }) {
+        if matches!(&change, TcpClientConfigChange::ReconnectRequired { .. }) {
             self.cancel_managed_client_string_record_operations(manager);
         }
         change
