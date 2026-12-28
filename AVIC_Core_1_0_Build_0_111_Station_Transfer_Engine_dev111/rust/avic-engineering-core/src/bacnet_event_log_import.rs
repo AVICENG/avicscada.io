@@ -321,6 +321,11 @@ impl EventLogImportCursor {
         if total_record_count > BACNET_EVENT_LOG_MAX_SEQUENCE || record_count > BACNET_EVENT_LOG_MAX_SEQUENCE {
             return Err(EventLogImportError::InvalidMetadata);
         }
+        // Record_Count is the currently retained buffer size and cannot
+        // exceed the monotonic Total_Record_Count counter.
+        if record_count > total_record_count {
+            return Err(EventLogImportError::InvalidMetadata);
+        }
         self.total_record_count = Some(total_record_count);
         self.record_count = Some(record_count);
         if total_record_count == 0 || self.last_sequence_processed == total_record_count {
@@ -381,8 +386,21 @@ impl EventLogImportCursor {
         }
         let last = records.last().ok_or(EventLogImportError::EmptyPage)?.sequence_number;
         let expected = next_event_log_sequence(self.last_sequence_processed);
-        if first != expected && self.last_sequence_processed != 0 {
+        if first != expected {
             return Err(EventLogImportError::SequenceGap);
+        }
+        // ReadRange result flags describe whether records remain outside this
+        // page. A response cannot claim both "more items" and "includes last".
+        if page.more_items && page.includes_last_item {
+            return Err(EventLogImportError::InvalidMetadata);
+        }
+        // Reject pages that would wrap through sequence zero or claim records
+        // beyond the remote monotonic total counter.
+        if last < first && first != BACNET_EVENT_LOG_MAX_SEQUENCE {
+            return Err(EventLogImportError::InvalidSequence);
+        }
+        if remote_total != 0 && last > remote_total && first <= remote_total {
+            return Err(EventLogImportError::InvalidSequence);
         }
         let remote_total = self.total_record_count.ok_or(EventLogImportError::MissingMetadata)?;
         let complete = !page.more_items && page.includes_last_item
