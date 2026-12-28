@@ -500,13 +500,27 @@ fn notification_bitmask(
     Ok(mask)
 }
 
+fn notification_device_object_identifier(node: &BacnetCreatorNode) -> Option<(u16, u32)> {
+    match node {
+        BacnetCreatorNode::Value(Value::ObjectIdentifier { object_type, instance }) =>
+            Some((*object_type, *instance)),
+        BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes }) if bytes.len() == 4 => {
+            let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            Some(((id >> 22) as u16, id & 0x003f_ffff))
+        }
+        BacnetCreatorNode::Constructed { children, .. } =>
+            children.iter().find_map(notification_device_object_identifier),
+        _ => None,
+    }
+}
+
 fn notification_recipient(
     node: &BacnetCreatorNode,
 ) -> Result<BacnetNotificationRecipient, BacnetCreatorInitialValueError> {
     // BACnetDestination sequence: validDays[0], fromTime[1], toTime[2],
     // recipient[3], processIdentifier[4], confirmed[5], transitions[6].
     let recipient = find_context(node, 3).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-    let (object_type, device_instance) = schedule_find_object_identifier(recipient)
+    let (object_type, device_instance) = notification_device_object_identifier(recipient)
         .ok_or(BacnetCreatorInitialValueError::InvalidObjectIdentifier)?;
     if object_type != 8 || device_instance > 4_194_302 {
         return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
