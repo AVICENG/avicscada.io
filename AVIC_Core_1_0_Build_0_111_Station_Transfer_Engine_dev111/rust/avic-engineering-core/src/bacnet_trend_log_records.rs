@@ -187,6 +187,16 @@ pub enum TrendLogTimestamp {
 }
 
 impl TrendLogTimestamp {
+    pub fn from_worker_json(value: &serde_json::Value) -> Result<Self, TrendLogRecordError> {
+        let field = |name: &str| value.get(name).and_then(serde_json::Value::as_u64)
+            .and_then(|v| u8::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidTimestamp);
+        let date = [field("year")?, field("month")?, field("day")?, field("weekday")?];
+        let time = [field("hour")?, field("minute")?, field("second")?, field("hundredths")?];
+        let timestamp = Self::DateTime { date, time };
+        timestamp.validate()?;
+        Ok(timestamp)
+    }
+
     pub fn validate(&self) -> Result<(), TrendLogRecordError> {
         if let Self::Time { time } | Self::DateTime { time, .. } = self {
             let value = crate::bacnet_server_calendar::BacnetTime {
@@ -215,6 +225,27 @@ pub struct BacnetTrendLogRecord {
 }
 
 impl BacnetTrendLogRecord {
+    pub fn from_worker_json(value: &serde_json::Value) -> Result<Self, TrendLogRecordError> {
+        let sequence_number = value.get("sequence").and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidRecord)?;
+        let datum_tag = value.get("datum_tag").and_then(serde_json::Value::as_u64)
+            .and_then(|v| u8::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidValue)?;
+        let status_flags = value.get("status_flags").and_then(serde_json::Value::as_u64)
+            .and_then(|v| u8::try_from(v).ok()).ok_or(TrendLogRecordError::InvalidRecord)?;
+        let timestamp = TrendLogTimestamp::from_worker_json(
+            value.get("timestamp").ok_or(TrendLogRecordError::InvalidTimestamp)?
+        )?;
+        let datum = value.get("value").ok_or(TrendLogRecordError::InvalidValue)?;
+        let record = Self {
+            sequence_number,
+            timestamp,
+            value: TrendLogTypedValue::from_worker_datum(datum_tag, datum)?,
+            status_flags,
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
     pub fn validate(&self) -> Result<(), TrendLogRecordError> {
         if self.sequence_number == 0 || self.status_flags & !0x0f != 0 {
             return Err(TrendLogRecordError::InvalidRecord);
