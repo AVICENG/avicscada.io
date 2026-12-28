@@ -226,6 +226,50 @@ impl StationModbusBridge {
         Ok(())
     }
 
+    /// Niagara BModbusClientProxyExt.changed(dataAddress): replace the
+    /// canonical address/config, retire old writable ownership, revalidate the
+    /// new address, and rebuild the current PollGroup subscription if subscribed.
+    pub fn update_client_proxy_config(
+        &mut self,
+        proxy_id: u64,
+        config: crate::runtime::ClientProxyConfig,
+        device: &mut crate::runtime::ClientDeviceRuntime,
+    ) -> Result<(), BridgeError> {
+        let (point_id, faulted) = {
+            let binding = self.client_proxies.get_mut(&proxy_id)
+                .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+            let was_running = binding.proxy.state == crate::runtime::ProxyRunState::Running;
+            let was_subscribed = binding.proxy.subscribed;
+            if was_running {
+                binding.proxy.stop(&mut device.writable_addresses);
+            }
+            binding.proxy.config = config;
+            binding.proxy.last_value = None;
+            binding.proxy.read_error = None;
+            binding.proxy.stale = true;
+            binding.proxy.config_fault = !binding.proxy.config.valid_address;
+            binding.proxy.writable_collision = false;
+            if was_running {
+                binding.proxy.start(&mut device.writable_addresses);
+                if was_subscribed {
+                    binding.proxy.subscribe(&device.poll_spans);
+                }
+            }
+            (
+                binding.station_point_id,
+                binding.proxy.config_fault || binding.proxy.writable_collision,
+            )
+        };
+        let image = self.point_images.get_mut(&point_id)
+            .ok_or(BridgeError::UnknownPoint(point_id))?;
+        image.value = None;
+        image.quality = if faulted { PointQuality::Fault } else { PointQuality::Stale };
+        image.error = faulted.then(|| {
+            "Niagara Modbus ProxyExt address invalid or writable collision".to_owned()
+        });
+        Ok(())
+    }
+
     /// Niagara stopped()/unsubscribed(): release writable ownership and clear
     /// the cached poll-group assignment.
     pub fn stop_client_proxy(
