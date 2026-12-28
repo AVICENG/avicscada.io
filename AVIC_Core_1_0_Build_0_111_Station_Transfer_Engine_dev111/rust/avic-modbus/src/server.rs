@@ -171,8 +171,9 @@ impl core::fmt::Display for ServerMemoryError {
             Self::MissingStringRecordImage { file_number, start_record } =>
                 write!(f, "persisted String Record has no file image: file {file_number}, record {start_record}"),
             Self::StringRecordImageMismatch { file_number, start_record } =>
-                write!(f, "String Record revision counter exhausted"),
                 write!(f, "persisted String Record image mismatch: file {file_number}, record {start_record}"),
+            Self::RevisionExhausted =>
+                write!(f, "String Record revision counter exhausted"),
         }
     }
 }
