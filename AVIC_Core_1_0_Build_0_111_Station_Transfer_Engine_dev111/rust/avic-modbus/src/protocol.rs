@@ -492,6 +492,17 @@ impl FileRecordReadRequest {
         }
         Ok(DecodedResponse::FileRecord { function_code: constants::READ_FILE_RECORD, data: payload[5..].to_vec() })
     }
+
+    pub fn decode_rtu_response(&self, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+        if frame.len() < 5 { return Err(WireError::FrameTooShort); }
+        if !verify_crc(frame) { return Err(WireError::InvalidCrc); }
+        self.decode_response_payload(&frame[..frame.len() - 2])
+    }
+
+    pub fn decode_ascii_response(&self, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+        let payload = decode_ascii_frame(frame)?;
+        self.decode_response_payload(&payload)
+    }
 }
 
 /// Niagara ModbusWriteFileRequest (FC21). Its byte slice is the selected
@@ -560,6 +571,17 @@ impl FileRecordWriteRequest {
         }
         if payload != expected.as_slice() { return Err(WireError::FileRecordResponseMismatch); }
         Ok(DecodedResponse::FileRecord { function_code: constants::WRITE_FILE_RECORD, data: payload[3..].to_vec() })
+    }
+
+    pub fn decode_rtu_response(&self, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+        if frame.len() < 5 { return Err(WireError::FrameTooShort); }
+        if !verify_crc(frame) { return Err(WireError::InvalidCrc); }
+        self.decode_response_payload(&frame[..frame.len() - 2])
+    }
+
+    pub fn decode_ascii_response(&self, frame: &[u8]) -> Result<DecodedResponse, WireError> {
+        let payload = decode_ascii_frame(frame)?;
+        self.decode_response_payload(&payload)
     }
 }
 
