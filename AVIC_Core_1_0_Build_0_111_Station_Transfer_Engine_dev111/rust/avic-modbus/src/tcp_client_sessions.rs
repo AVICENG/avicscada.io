@@ -503,6 +503,7 @@ pub enum TcpClientStationError {
     Discovery(crate::discovery::DiscoveryError),
     Scheduler(crate::poll_scheduler::PollSchedulerError),
     Config(crate::config::PollConfigError),
+    ClientStringRecord(crate::client_string_record::ClientStringRecordManagerError),
 }
 impl From<crate::preset::PresetPlanError> for TcpClientStationError {
     fn from(value: crate::preset::PresetPlanError) -> Self { Self::Preset(value) }
@@ -1421,6 +1422,47 @@ impl TcpClientStationRuntime {
         let queued = self.session.queue_write_batch_at(&requests, now_ms)?;
         self.device.record_request_count(queued.len());
         Ok(queued)
+    }
+
+    /// Queue a Station-managed FC20 operation. The returned operation token
+    /// is completed through ClientStringRecordManager::complete after receive().
+    pub fn queue_managed_client_string_record_read(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        operation_id: u64,
+        record_id: u64,
+        now_ms: u64,
+    ) -> Result<(u64, u16, Vec<u8>), TcpClientStationError> {
+        let request = manager.begin_read(operation_id, record_id)
+            .map_err(TcpClientStationError::ClientStringRecord)?;
+        match self.queue_file_record_read(request, now_ms) {
+            Ok((transaction_id, frame)) => Ok((operation_id, transaction_id, frame)),
+            Err(error) => {
+                manager.cancel(operation_id);
+                Err(error)
+            }
+        }
+    }
+
+    /// Queue a Station-managed FC21 operation. The operation token is kept
+    /// distinct from the MBAP transaction ID and returned for exact completion.
+    pub fn queue_managed_client_string_record_write(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        operation_id: u64,
+        record_id: u64,
+        intent: crate::client_string_record::ClientStringRecordWriteIntent,
+        now_ms: u64,
+    ) -> Result<(u64, u16, Vec<u8>), TcpClientStationError> {
+        let request = manager.begin_write(operation_id, record_id, intent)
+            .map_err(TcpClientStationError::ClientStringRecord)?;
+        match self.queue_file_record_write(request, now_ms) {
+            Ok((transaction_id, frame)) => Ok((operation_id, transaction_id, frame)),
+            Err(error) => {
+                manager.cancel(operation_id);
+                Err(error)
+            }
+        }
     }
 
     /// Niagara BModbusClientStringRecord read action: bind the Station-owned
