@@ -5882,6 +5882,56 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
     return result;
 }
 
+/* Station-scheduled BACnet/IP Foreign Device registration. This RPC only
+ * confirms local UDP submission; the Station must wait for BVLC-Result before
+ * advancing its registration lease to Registered. */
+static json_t *do_foreign_device_register(
+    worker_t *worker, json_t *payload, const char **kind)
+{
+    const char *bbmd_host = strval(payload, "bbmd_address");
+    json_int_t bbmd_port = 0, lifetime = 0, generation = 0, request_id = 0;
+    BACNET_ADDRESS endpoint;
+    BACNET_IP_ADDRESS bbmd;
+
+    *kind = "foreign_device_register_result";
+    if (json_object_size(payload) != 5u || bbmd_host == NULL ||
+        !intval(payload, "bbmd_port", &bbmd_port) ||
+        bbmd_port < 1 || bbmd_port > UINT16_MAX ||
+        !intval(payload, "lifetime_seconds", &lifetime) ||
+        lifetime < 1 || lifetime > UINT16_MAX ||
+        !intval(payload, "generation", &generation) ||
+        generation <= 0 || (uint64_t)generation != worker->generation ||
+        !intval(payload, "request_id", &request_id) || request_id <= 0) {
+        return error_payload("INVALID_FOREIGN_DEVICE_REGISTER",
+            "Expected bbmd_address, bbmd_port, lifetime_seconds, current generation and positive request_id");
+    }
+    if (!worker->started || !worker->ip_datalink_started) {
+        return error_payload("BACNET_IP_NOT_RUNNING",
+            "Foreign Device registration requires a running BACnet/IP port");
+    }
+    memset(&endpoint, 0, sizeof(endpoint));
+    if (!parse_ipv4(bbmd_host, (unsigned)bbmd_port, &endpoint) ||
+        endpoint.mac_len != 6u) {
+        return error_payload("INVALID_BBMD_ENDPOINT",
+            "BBMD must be a valid unicast IPv4 address and UDP port");
+    }
+    memset(&bbmd, 0, sizeof(bbmd));
+    memcpy(bbmd.address, endpoint.mac, IP_ADDRESS_MAX);
+    decode_unsigned16(&endpoint.mac[IP_ADDRESS_MAX], &bbmd.port);
+    if (bbmd.port == 0u ||
+        !avic_bacnet_network_link_register_foreign_device(
+            &worker->ip_network_link, &bbmd, (uint16_t)lifetime)) {
+        return error_payload("FOREIGN_DEVICE_REGISTER_SEND_FAILED",
+            "BACnet/IP datalink did not submit Register-Foreign-Device");
+    }
+    return json_pack("{s:b,s:I,s:I,s:I,s:s}",
+        "sent", 1,
+        "request_id", request_id,
+        "generation", generation,
+        "lifetime_seconds", lifetime,
+        "bbmd_address", bbmd_host);
+}
+
 static int process(worker_t *w,json_t *r) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -5902,7 +5952,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","bacnet.object_list.read_page","bacnet.property.read_wire","diagnostics.read","cov.client.subscription","bacnet.device_manager.actions","bacnet.ows.event_queries","bacnet.event_log.read_range"));}
+                "capabilities",json_pack("[s,s,s,s,s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","bacnet.object_list.read_page","bacnet.property.read_wire","diagnostics.read","cov.client.subscription","bacnet.device_manager.actions","bacnet.ows.event_queries","bacnet.event_log.read_range","bacnet.foreign_device.register"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -6059,6 +6109,10 @@ static int process(worker_t *w,json_t *r) {
         else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED",
             "BACnet Network could not start every configured IP/MS-TP port");
         else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",1);}
+    } else if(!strcmp(kind,"foreign_device_register")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_foreign_device_register(w,p,&out_kind);
     } else if(!strcmp(kind,"who_has")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
