@@ -151,6 +151,20 @@ fn dispatch_inner(
             bridge.admit_server_write(function, address32, quantity_or_value, data, admission)?;
             Ok(ServerDispatchResult::WriteEcho { function_code: function, address, value_or_quantity: quantity_or_value })
         }
+        // FC22 Mask Write Register. Read the current Station-backed image,
+        // apply the Modbus AND/OR mask formula, then submit one Station write.
+        // The response echoes the two masks, not the merged register value.
+        0x16 => {
+            if request.len() != 8 { return Err(ServerDispatchError::MalformedRequest); }
+            let and_mask = u16::from_be_bytes([request[4], request[5]]);
+            let or_mask = u16::from_be_bytes([request[6], request[7]]);
+            let current = memory.read_holding_registers(address32, 1)?;
+            if current.len() != 2 { return Err(ServerDispatchError::MalformedRequest); }
+            let current = u16::from_be_bytes([current[0], current[1]]);
+            let merged = (current & and_mask) | (or_mask & !and_mask);
+            bridge.admit_server_write(function, address32, 1, &merged.to_be_bytes(), admission)?;
+            Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..8].to_vec() })
+        }
         constants::READ_FILE_RECORD => {
             let byte_count = usize::from(request[2]);
             if byte_count == 0 || byte_count > 245 || request.len() != 3 + byte_count || byte_count % 7 != 0 { return Err(ServerDispatchError::MalformedRequest); }
