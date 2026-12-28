@@ -1251,6 +1251,28 @@ mod niagara_individual_proxy_serial_poll_tests {
     }
 
     #[test]
+    fn serial_discovery_timeout_advances_scan_without_creating_device() {
+        use crate::discovery::{DiscoveryJob, DiscoveryProbeStrategy, DiscoveryRequest};
+        let (mut station, _) = station_with_proxy(32, 132);
+        station.start();
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 8, last_unit_id: 8, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "serial-read-holding-0".into(),
+            function_code: 3, start_address: 0, quantity: 1,
+        };
+        station.queue_discovery_probe(&mut job, &strategy, 10).unwrap().unwrap();
+        assert!(station.expire_timeout(111, 100).unwrap());
+        assert_eq!(station.apply_discovery_completions(&mut job).unwrap(), 1);
+        assert_eq!(job.attempted_count(), 1);
+        assert_eq!(job.discovered_count(), 0);
+        assert_eq!(job.in_flight_unit_id(), None);
+        job.complete().unwrap();
+    }
+
+    #[test]
     fn serial_discovery_rtu_response_is_applied_to_station_job() {
         use crate::discovery::{DiscoveryJob, DiscoveryProbeStrategy, DiscoveryRequest};
         let (mut station, _) = station_with_proxy(31, 131);
