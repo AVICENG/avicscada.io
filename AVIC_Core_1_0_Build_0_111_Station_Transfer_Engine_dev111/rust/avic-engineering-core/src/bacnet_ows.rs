@@ -218,6 +218,7 @@ pub enum BacnetOwsError {
     StaleGeneration,
     WrongPhase,
     InvalidEventSummary,
+    InvalidEnrollmentSummary,
     DuplicateEventSummary,
     EventCapacityExceeded,
     InvalidContinuation,
@@ -463,5 +464,107 @@ impl BacnetOwsEventQuery {
 
     fn check_generation(&self, active_generation: u64) -> Result<(), BacnetOwsError> {
         if self.generation != active_generation { Err(BacnetOwsError::StaleGeneration) } else { Ok(()) }
+    }
+}
+
+
+/// One BACnet EnrollmentSummary returned by GetEnrollmentSummary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetOwsEnrollmentSummary {
+    pub enrollment_object_type: u16,
+    pub enrollment_object_instance: u32,
+    pub event_type: u32,
+    pub event_state: BacnetOwsEventStateFilter,
+    pub priority: u8,
+    pub notification_class: u32,
+}
+
+impl BacnetOwsEnrollmentSummary {
+    pub fn validate(&self) -> Result<(), BacnetOwsError> {
+        if self.enrollment_object_type > 1_023
+            || self.enrollment_object_instance > 4_194_302
+            || self.event_type > 255
+            || !(1..=16).contains(&self.priority)
+            || self.notification_class > 4_194_302
+        {
+            return Err(BacnetOwsError::InvalidEnrollmentSummary);
+        }
+        Ok(())
+    }
+
+    pub fn matches_config(&self, config: &BacnetGetEnrollmentSummaryConfig) -> bool {
+        let event_state = config.event_state.map_or(true, |v| v == BacnetOwsEventStateFilter::All || v == self.event_state);
+        let event_type = config.event_type.map_or(true, |v| v == self.event_type);
+        let priority = config.priority.map_or(true, |v| (v.min_priority..=v.max_priority).contains(&self.priority));
+        let notification_class = config.notification_class.map_or(true, |v| v == self.notification_class);
+        event_state && event_type && priority && notification_class
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetOwsEnrollmentQueryPhase {
+    Ready,
+    Complete,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetOwsEnrollmentSummaryQuery {
+    pub config: BacnetGetEnrollmentSummaryConfig,
+    pub generation: u64,
+    pub phase: BacnetOwsEnrollmentQueryPhase,
+    pub summaries: BTreeMap<(u16, u32), BacnetOwsEnrollmentSummary>,
+}
+
+impl BacnetOwsEnrollmentSummaryQuery {
+    pub fn new(config: BacnetGetEnrollmentSummaryConfig, generation: u64) -> Result<Self, BacnetOwsError> {
+        config.validate()?;
+        if generation == 0 { return Err(BacnetOwsError::InvalidNetworkConfig); }
+        Ok(Self {
+            config, generation, phase: BacnetOwsEnrollmentQueryPhase::Ready,
+            summaries: BTreeMap::new(),
+        })
+    }
+
+    /// Commit the complete confirmed GetEnrollmentSummary ACK atomically.
+    pub fn accept_response(
+        &mut self,
+        active_generation: u64,
+        summaries: &[BacnetOwsEnrollmentSummary],
+    ) -> Result<(), BacnetOwsError> {
+        if self.generation != active_generation { return Err(BacnetOwsError::StaleGeneration); }
+        if self.phase != BacnetOwsEnrollmentQueryPhase::Ready {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        if summaries.len() > BACNET_OWS_MAX_EVENT_SUMMARIES {
+            return Err(BacnetOwsError::EventCapacityExceeded);
+        }
+        let mut staged = BTreeMap::new();
+        for summary in summaries {
+            summary.validate()?;
+            let id = (summary.enrollment_object_type, summary.enrollment_object_instance);
+            if staged.insert(id, summary.clone()).is_some() {
+                return Err(BacnetOwsError::DuplicateEventSummary);
+            }
+        }
+        self.summaries = staged;
+        self.phase = BacnetOwsEnrollmentQueryPhase::Complete;
+        Ok(())
+    }
+
+    pub fn filtered_summaries(&self) -> Vec<&BacnetOwsEnrollmentSummary> {
+        self.summaries.values().filter(|summary| summary.matches_config(&self.config)).collect()
+    }
+
+    pub fn cancel(&mut self, active_generation: u64) -> Result<(), BacnetOwsError> {
+        if self.generation != active_generation { return Err(BacnetOwsError::StaleGeneration); }
+        if self.phase != BacnetOwsEnrollmentQueryPhase::Ready {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        self.phase = BacnetOwsEnrollmentQueryPhase::Cancelled;
+        Ok(())
     }
 }
