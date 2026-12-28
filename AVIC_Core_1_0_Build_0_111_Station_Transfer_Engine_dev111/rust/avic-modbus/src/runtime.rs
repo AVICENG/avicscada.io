@@ -303,19 +303,27 @@ pub fn register_read_buffer_bytes(
         .ok_or(ClientReadError::AddressOverflow)
 }
 
-pub fn build_register_read_plan(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterReadPlan {
+    pub chunks: Vec<ReadChunk>,
+    /// Exact Niagara poll byte-array capacity, including the spare group
+    /// allocated when quantity is an exact multiple of read_group_size.
+    pub response_buffer_bytes: usize,
+}
+
+pub fn build_register_read_plan_with_buffer(
     function_code: u8,
     start_address: u32,
     quantity: u16,
     read_group_size: u16,
     mode: ClientWireMode,
-) -> Result<Vec<ReadChunk>, ClientReadError> {
+) -> Result<RegisterReadPlan, ClientReadError> {
     if function_code != 3 && function_code != 4 { return Err(ClientReadError::UnsupportedFunction(function_code)); }
     if quantity == 0 { return Err(ClientReadError::EmptyRange); }
     if read_group_size == 0 { return Err(ClientReadError::InvalidGroupSize); }
     let end = start_address.checked_add(u32::from(quantity)).ok_or(ClientReadError::AddressOverflow)?;
     if end > 65_536 { return Err(ClientReadError::AddressOverflow); }
-    let _buffer_bytes = register_read_buffer_bytes(quantity, read_group_size)?;
+    let response_buffer_bytes = register_read_buffer_bytes(quantity, read_group_size)?;
     let mut cap = 125u16.saturating_sub(125 % read_group_size);
     if mode == ClientWireMode::Ascii { cap /= 2; }
     if cap == 0 { return Err(ClientReadError::InvalidGroupSize); }
@@ -344,7 +352,20 @@ pub fn build_register_read_plan(
         byte_offset = byte_offset.checked_add(bytes)
             .ok_or(ClientReadError::AddressOverflow)?;
     }
-    Ok(chunks)
+    Ok(RegisterReadPlan { chunks, response_buffer_bytes })
+}
+
+/// Compatibility projection for callers that only need the wire requests.
+pub fn build_register_read_plan(
+    function_code: u8,
+    start_address: u32,
+    quantity: u16,
+    read_group_size: u16,
+    mode: ClientWireMode,
+) -> Result<Vec<ReadChunk>, ClientReadError> {
+    Ok(build_register_read_plan_with_buffer(
+        function_code, start_address, quantity, read_group_size, mode,
+    )?.chunks)
 }
 
 /// Niagara readStatusRegisters(): discrete reads use a 2000-bit cap, halved
