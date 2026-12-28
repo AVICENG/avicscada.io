@@ -460,6 +460,55 @@ mod tests {
     }
 
     #[test]
+    fn calendar_date_list_encodes_all_three_niagara_choices() {
+        let entries = [
+            BacnetCalendarEntry::Date {
+                date: BacnetCalendarDate { year: 126, month: 12, day: 24, weekday: 4 },
+            },
+            BacnetCalendarEntry::DateRange {
+                start: BacnetCalendarDate { year: 126, month: 12, day: 24, weekday: 255 },
+                end: BacnetCalendarDate { year: 126, month: 12, day: 26, weekday: 255 },
+            },
+            BacnetCalendarEntry::WeekNDay { month: 12, week: 3, weekday: 5 },
+        ];
+        let encoded = encode_calendar_date_list(&entries).unwrap();
+        assert_eq!(&encoded[..5], &[0x04, 126, 12, 24, 4]);
+        assert_eq!(&encoded[5..16], &[
+            0x1e, 0xa4, 126, 12, 24, 255, 0xa4, 126, 12, 26, 255, 0x1f
+        ]);
+        assert_eq!(&encoded[16..], &[0x23, 12, 3, 5]);
+    }
+
+    #[test]
+    fn effective_period_uses_application_date_range_and_open_boundary_sentinel() {
+        let mut program = sample();
+        program.effective_period.start = crate::bacnet_server_schedule::ScheduleDate {
+            year: 2155, month: 255, day: 255,
+        };
+        let encoded = encode_effective_period(&program).unwrap();
+        assert_eq!(encoded, vec![0xf5, 26, 8, 255, 255, 255, 255, 126, 12, 31, 255]);
+    }
+
+    #[test]
+    fn schedule_scalar_and_target_reference_use_bacnet_application_and_context_tags() {
+        let program = sample();
+        assert_eq!(
+            encode_schedule_scalar_property(&program, 174).unwrap(),
+            vec![0x10]
+        );
+        let references = [crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
+            object_type: 0,
+            object_instance: 3,
+            property_id: 85,
+            array_index: Some(2),
+        }];
+        assert_eq!(
+            encode_object_property_references(&references).unwrap(),
+            vec![0x0c, 0, 0, 0, 3, 0x11, 85, 0x21, 2]
+        );
+    }
+
+    #[test]
     fn exception_encoder_rejects_invalid_priority() {
         let mut program = sample();
         program.exception_schedule.push(BacnetScheduleWireException {
