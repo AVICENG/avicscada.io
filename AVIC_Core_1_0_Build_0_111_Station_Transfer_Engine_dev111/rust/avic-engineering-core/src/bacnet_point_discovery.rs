@@ -348,13 +348,9 @@ impl BacnetPointFacetPlan {
         if !(100..=30_000).contains(&timeout_ms) {
             return Err(PointDiscoverError::InvalidTimeout);
         }
-        let properties = crate::bacnet_property_metadata_catalog::BACNET_NIAGARA_PROPERTY_CATALOG
-            .iter()
-            .filter(|property| {
-                property.object_type == u32::from(self.object.object_type) && property.facet
-            })
-            .map(|property| property.property_id)
-            .collect::<Vec<_>>();
+        let properties = crate::bacnet_manager_contract::point_facet_probe_property_ids(
+            u32::from(self.object.object_type),
+        );
         Ok(properties.into_iter().filter(|property_id| {
             !self.values.contains_key(property_id)
         }).map(|property_id| BacnetLearnReadRequest {
@@ -383,13 +379,9 @@ impl BacnetPointFacetPlan {
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(PointDiscoverError::InvalidResponse)?;
-        let allowed = crate::bacnet_property_metadata_catalog::BACNET_NIAGARA_PROPERTY_CATALOG
-            .iter()
-            .filter(|property| {
-                property.object_type == u32::from(self.object.object_type) && property.facet
-            })
-            .map(|property| property.property_id)
-            .collect::<Vec<_>>();
+        let allowed = crate::bacnet_manager_contract::point_facet_probe_property_ids(
+            u32::from(self.object.object_type),
+        );
         if !allowed.contains(&property_id) {
             return Err(PointDiscoverError::UnsupportedProperty);
         }
