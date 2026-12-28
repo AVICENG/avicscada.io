@@ -74,11 +74,12 @@ impl TcpServerHostLifecycle {
         self.attempts = 0;
         self.retry_at_ms = None;
         self.last_error = None;
-        station.begin_start(enabled, base_down, base_fault)
-            .map_err(|error| TcpServerHostLifecycleError::Station(format!("{error:?}")))?;
         if !enabled || base_down || base_fault {
+            let _ = station.begin_start(enabled, base_down, base_fault);
             return Ok(());
         }
+        station.begin_start(true, false, false)
+            .map_err(|error| TcpServerHostLifecycleError::Station(format!("{error:?}")))?;
         match Self::bind(config) {
             Ok(adapter) => {
                 station.listener_opened()
@@ -183,7 +184,9 @@ impl TcpServerHostLifecycle {
         }
         let result = self.adapter.as_mut().ok_or(TcpServerHostLifecycleError::NotRunning)?
             .pump_station(station, admission, now_ms);
-        if let Err(TcpServerHostPumpError::Io(error)) = &result {
+        if let Err(TcpServerHostPumpError::Io(
+            error @ (TcpServerHostIoError::Accept(_) | TcpServerHostIoError::SetNonblocking(_))
+        )) = &result {
             self.adapter = None;
             station.listener_failed(format!("{error:?}"));
             self.schedule_retry(now_ms, base_delay_ms, maximum_delay_ms, format!("{error:?}"));
@@ -240,13 +243,16 @@ mod tests {
 
     #[test]
     fn listener_activation_uses_real_ephemeral_bind_and_station_state() {
+        let reservation = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let available_port = reservation.local_addr().unwrap().port();
+        drop(reservation);
         let mut config = TcpSlaveNetworkConfig::default();
-        config.port = 0;
+        config.port = available_port;
         let mut station = TcpServerStationRuntime::from_config(&config);
         let mut host = TcpServerHostLifecycle::default();
         host.activate(7, 2, true, false, false, &config, &mut station).unwrap();
         assert_eq!(host.phase(), TcpServerHostPhase::Listening);
-        assert_ne!(host.local_addr().unwrap().port(), 0);
+        assert_eq!(host.local_addr().unwrap().port(), available_port);
         assert_eq!(station.phase(), crate::tcp_server_runtime::TcpServerPhase::Listening);
         host.stop(7, &mut station).unwrap();
         assert_eq!(host.phase(), TcpServerHostPhase::Stopped);
