@@ -349,7 +349,7 @@ pub struct BacnetLearnPropertyDescriptor {
     /// INTEGER=3, REAL=4, DOUBLE=5, ENUMERATED=9, ARRAY=-2.
     pub asn_type: i16,
     /// Niagara PropertyInfo type name, when the catalog provides one.
-    pub property_info_type: Option<&'static str>,
+    pub property_info_type: Option<String>,
     /// ARRAY element index. Index zero is the array-length read, not a point.
     pub array_index: Option<u32>,
 }
@@ -394,7 +394,7 @@ impl BacnetLearnPropertyDescriptor {
                 1 => &[LearnCandidateGroup::Boolean],
                 2 | 3 => &[LearnCandidateGroup::Enum, LearnCandidateGroup::Boolean],
                 4 | 5 => &[LearnCandidateGroup::Numeric],
-                9 if self.property_info_type == Some("bacnet:BacnetBinaryPv") =>
+                9 if self.property_info_type.as_deref() == Some("bacnet:BacnetBinaryPv") =>
                     &[LearnCandidateGroup::Enum, LearnCandidateGroup::Boolean],
                 9 => &[LearnCandidateGroup::Enum],
                 // Unsupported application-data choices do not create numeric,
@@ -436,4 +436,127 @@ fn append_learn_candidate_pair(
         point_type,
         writable_first,
     }));
+}
+
+
+/// Result of Niagara BacnetPointUxManager.getProposedValuesFromDiscovery().
+/// This is a draft Station point only; persistence still goes through the
+/// revision-fenced Station Manager transaction.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnProposalInput {
+    pub device_instance: u32,
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub object_name: Option<String>,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub asn_type: Option<i16>,
+    pub selected_type: BacnetLearnPointType,
+    pub device_facets: Option<Value>,
+    pub property_facets: Option<Value>,
+    pub priority_array_state: BacnetPriorityArrayState,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnPointProposal {
+    pub name: String,
+    pub identity: BacnetPointManagerIdentity,
+    pub niagara_type: String,
+    pub read_status: String,
+    pub write_status: BacnetPointWriteStatus,
+    pub enabled: bool,
+    pub asn_type: Option<i16>,
+    pub device_facets: Option<Value>,
+    pub facets: Option<Value>,
+    pub priority_array_state: BacnetPriorityArrayState,
+    pub priority_array_checked: bool,
+}
+
+impl BacnetLearnProposalInput {
+    pub fn propose(&self) -> Result<BacnetLearnPointProposal, BacnetPointManagerError> {
+        if self.device_instance > 4_194_302 {
+            return Err(BacnetPointManagerError::InvalidObjectIdentity);
+        }
+        let identity = BacnetPointManagerIdentity {
+            object_type: self.object_type,
+            object_instance: self.object_instance,
+            property_id: self.property_id,
+            array_index: self.array_index,
+        };
+        identity.validate()?;
+
+        let mut name = self.object_name.as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{}:{}", self.object_type, self.object_instance));
+        if self.property_id != 85 {
+            name.push('_');
+            name.push_str(&self.property_id.to_string());
+        }
+        if let Some(index) = self.array_index {
+            if index == 0 {
+                return Err(BacnetPointManagerError::InvalidPropertyAddress);
+            }
+            name.push('_');
+            name.push_str(&index.to_string());
+        }
+        name = name.replace('/', ".");
+
+        let writable = matches!(
+            self.selected_type,
+            BacnetLearnPointType::NumericWritable
+                | BacnetLearnPointType::BooleanWritable
+                | BacnetLearnPointType::EnumWritable
+                | BacnetLearnPointType::StringWritable
+        );
+        let priority_array_managed = match self.object_type {
+            // Niagara treats output objects as intrinsically prioritized.
+            1 | 4 | 14 => true,
+            // Value objects require an explicit successful index-zero probe.
+            2 | 5 | 19 => self.priority_array_state == BacnetPriorityArrayState::Present,
+            _ => false,
+        };
+        let priority_array_checked = matches!(
+            self.priority_array_state,
+            BacnetPriorityArrayState::Present | BacnetPriorityArrayState::Absent
+        ) || matches!(self.object_type, 1 | 4 | 14);
+        let enabled = !(writable && priority_array_managed);
+
+        let facets = self.property_facets.as_ref().map(|value| {
+            let mut projected = value.clone();
+            if let Some(object) = projected.as_object_mut() {
+                object.remove("priPV");
+            }
+            projected
+        });
+
+        Ok(BacnetLearnPointProposal {
+            name,
+            identity,
+            niagara_type: match self.selected_type {
+                BacnetLearnPointType::NumericPoint => "NumericPoint",
+                BacnetLearnPointType::NumericWritable => "NumericWritable",
+                BacnetLearnPointType::BooleanPoint => "BooleanPoint",
+                BacnetLearnPointType::BooleanWritable => "BooleanWritable",
+                BacnetLearnPointType::EnumPoint => "EnumPoint",
+                BacnetLearnPointType::EnumWritable => "EnumWritable",
+                BacnetLearnPointType::StringPoint => "StringPoint",
+                BacnetLearnPointType::StringWritable => "StringWritable",
+            }.to_owned(),
+            read_status: "unsubscribed".to_owned(),
+            write_status: if writable {
+                BacnetPointWriteStatus::WritablePriorityArrayManaged
+            } else {
+                BacnetPointWriteStatus::ReadOnly
+            },
+            enabled,
+            asn_type: self.asn_type,
+            device_facets: self.device_facets.clone(),
+            facets,
+            priority_array_state: self.priority_array_state,
+            priority_array_checked,
+        })
+    }
 }
