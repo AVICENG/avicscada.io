@@ -634,11 +634,11 @@ impl BacnetLearnPropertyDescriptor {
             append_learn_candidate_pair(&mut result, *group, writable_first);
         }
 
-        // Niagara appends the String pair after every supported non-NULL
-        // scalar/array case and always offers the read-only type first.
-        if array || matches!(self.asn_type, 1 | 2 | 3 | 4 | 5 | 9) {
-            append_learn_candidate_pair(&mut result, LearnCandidateGroup::String, false);
-        }
+        // Niagara appends the String pair for every remaining ASN choice,
+        // including octet/character/bit strings, dates, times, object IDs,
+        // ANY, CHOICE and unknown proprietary values. NULL, LIST and
+        // constructed values were returned early above.
+        append_learn_candidate_pair(&mut result, LearnCandidateGroup::String, false);
         result
     }
 }
@@ -1075,5 +1075,38 @@ impl BacnetLearnImportBatch {
 
         *station = next;
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod niagara_point_learn_tests {
+    use super::*;
+
+    #[test]
+    fn point_learn_offers_string_pair_for_all_non_null_non_list_asn_choices() {
+        for asn_type in [6, 7, 8, 10, 11, 12, -4, -5, -6, 99] {
+            let descriptor = BacnetLearnPropertyDescriptor {
+                object_type: 0,
+                asn_type,
+                property_info_type: None,
+                array_index: None,
+            };
+            let candidates = descriptor.candidates();
+            assert_eq!(candidates.len(), 2, "ASN type {asn_type}");
+            assert_eq!(candidates[0].point_type, BacnetLearnPointType::StringPoint);
+            assert_eq!(candidates[1].point_type, BacnetLearnPointType::StringWritable);
+            assert!(!candidates[0].writable_first);
+            assert!(!candidates[1].writable_first);
+        }
+        for asn_type in [0, -1, -3] {
+            let descriptor = BacnetLearnPropertyDescriptor {
+                object_type: 0,
+                asn_type,
+                property_info_type: None,
+                array_index: None,
+            };
+            assert!(descriptor.candidates().is_empty());
+        }
     }
 }
