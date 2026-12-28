@@ -25,7 +25,7 @@ impl BacnetRemoteFileId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetAtomicFileAccess {
     Stream { start_position: u32, chunk_octets: u32 },
@@ -196,6 +196,60 @@ impl BacnetAtomicReadCursor {
 }
 
 impl BacnetWriteFileConfig {
+    pub fn begin(self) -> Result<BacnetAtomicWriteCursor, BacnetAtomicFileError> {
+        self.validate()?;
+        let next_position = match self.access {
+            BacnetAtomicFileAccess::Stream { start_position, .. } => start_position,
+            BacnetAtomicFileAccess::Record { start_record, .. } => start_record,
+        };
+        Ok(BacnetAtomicWriteCursor {
+            config: self,
+            next_position,
+            acknowledged_octets: 0,
+            completed: false,
+        })
+    }
+
+    /// Correlate the AtomicWriteFile ACK with the exact chunk just sent.
+    /// The caller supplies the payload length from its persisted in-flight
+    /// request; a mismatched offset cannot advance the Station transfer.
+    pub fn accept_ack(
+        &mut self,
+        ack: BacnetAtomicWriteAck,
+        acknowledged_octets: u64,
+        final_chunk: bool,
+    ) -> Result<bool, BacnetAtomicFileError> {
+        if self.completed {
+            return Err(BacnetAtomicFileError::TransferAlreadyComplete);
+        }
+        let start = match (self.config.access, ack) {
+            (BacnetAtomicFileAccess::Stream { .. }, BacnetAtomicWriteAck::Stream { file_start_position }) => file_start_position,
+            (BacnetAtomicFileAccess::Record { .. }, BacnetAtomicWriteAck::Record { file_start_record }) => file_start_record,
+            _ => return Err(BacnetAtomicFileError::AccessMethodMismatch),
+        };
+        if start != self.next_position {
+            return Err(BacnetAtomicFileError::AckOffsetMismatch);
+        }
+        if acknowledged_octets == 0 && !final_chunk {
+            return Err(BacnetAtomicFileError::EmptyNonFinalAck);
+        }
+        let total = self.acknowledged_octets.checked_add(acknowledged_octets)
+            .ok_or(BacnetAtomicFileError::TransferLimitExceeded)?;
+        if total > self.config.maximum_total_octets {
+            return Err(BacnetAtomicFileError::TransferLimitExceeded);
+        }
+        let next = match self.config.access {
+            BacnetAtomicFileAccess::Stream { .. } => u32::try_from(acknowledged_octets)
+                .ok().and_then(|count| self.next_position.checked_add(count))
+                .ok_or(BacnetAtomicFileError::OffsetOverflow)?,
+            BacnetAtomicFileAccess::Record { .. } => self.next_position.checked_add(1)
+                .ok_or(BacnetAtomicFileError::OffsetOverflow)?,
+        };
+        self.acknowledged_octets = total;
+        self.next_position = next;
+        self.completed = final_chunk;
+        Ok(self.completed)
+    }
     pub fn validate(&self) -> Result<(), BacnetAtomicFileError> {
         self.file.validate()?;
         self.access.validate()?;
