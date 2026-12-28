@@ -3470,6 +3470,130 @@ impl StationRuntime {
         Ok(())
     }
 
+    pub fn replace_bacnet_history_export(
+        &mut self,
+        device_instance: u32,
+        old_object_type: u16,
+        object_instance: u32,
+        descriptor: &BacnetHistoryExportDescriptor,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        if descriptor.object_instance != object_instance
+            || descriptor.histories.iter().any(|binding| {
+                binding.station_id != self.station_id || binding.generation != self.generation
+            })
+        {
+            return Err(StationHistoryError::InvalidStationBinding);
+        }
+        descriptor.validate().map_err(StationHistoryError::Resource)?;
+        let history_ids = descriptor.histories.iter()
+            .map(|binding| binding.history_id.clone())
+            .collect::<Vec<_>>();
+        let mut manager = self.station_history_manager.clone();
+        manager.detach_trend_log(device_instance, old_object_type, object_instance)
+            .map_err(StationHistoryError::Manager)?;
+        let resolved = manager.attach_trend_log(
+            device_instance,
+            descriptor.log_kind.object_type_id(),
+            object_instance,
+            &history_ids,
+        ).map_err(StationHistoryError::Manager)?;
+        if resolved != descriptor.histories {
+            return Err(StationHistoryError::InvalidStationBinding);
+        }
+        let old_kind = match old_object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        let mut history = self.bacnet_history.clone();
+        history.remove(old_kind, object_instance).map_err(StationHistoryError::History)?;
+        history.insert_descriptor_with_station_manager(descriptor, &manager)
+            .map_err(StationHistoryError::History)?;
+        self.station_history_manager = manager;
+        self.bacnet_history = history;
+        Ok(())
+    }
+
+    pub fn set_bacnet_history_export_enabled(
+        &mut self,
+        object_type: u16,
+        object_instance: u32,
+        enabled: bool,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        self.bacnet_history.get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+            .set_enabled(enabled)
+            .map_err(StationHistoryError::History)
+    }
+
+    pub fn clear_bacnet_history_export(
+        &mut self,
+        object_type: u16,
+        object_instance: u32,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        self.bacnet_history.get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+            .clear()
+            .map_err(StationHistoryError::History)
+    }
+
+    pub fn stop_bacnet_history_export(
+        &mut self,
+        object_type: u16,
+        object_instance: u32,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        self.bacnet_history.get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+            .stop()
+            .map_err(StationHistoryError::History)
+    }
+
+    pub fn resume_bacnet_history_export(
+        &mut self,
+        object_type: u16,
+        object_instance: u32,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        self.bacnet_history.get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+            .resume()
+            .map_err(StationHistoryError::History)
+    }
+
     pub fn remove_bacnet_history_export(
         &mut self,
         device_instance: u32,
