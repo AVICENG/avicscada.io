@@ -368,6 +368,27 @@ impl AsyncSerialClientStationRuntime {
         &mut self.poll_scheduler
     }
 
+    /// Atomically restore persisted ProxyExt poll subscriptions after a
+    /// Station load/restart; stale bindings and duplicate IDs are rejected.
+    pub fn restore_scheduled_proxy_polls(
+        &mut self, registrations: &[(u64, u8, crate::poll_scheduler::PollRate)],
+        now_ms: u64,
+    ) -> Result<(), SerialClientStationError> {
+        let mut next = crate::poll_scheduler::StationPollScheduler::new(
+            self.poll_scheduler.config(),
+        ).map_err(SerialClientStationError::Scheduler)?;
+        let mut unit_ids = std::collections::BTreeMap::new();
+        for (proxy_id, unit_id, rate) in registrations {
+            self.bridge.client_proxy_poll_config(*proxy_id)?;
+            next.subscribe(*proxy_id, *rate, now_ms)
+                .map_err(SerialClientStationError::Scheduler)?;
+            unit_ids.insert(*proxy_id, *unit_id);
+        }
+        self.poll_scheduler = next;
+        self.scheduled_proxy_unit_ids = unit_ids;
+        Ok(())
+    }
+
     /// Host pump calls this on each scheduler tick. RTU/ASCII mode and Unit ID
     /// are resolved from Station-owned network and ProxyExt configuration.
     pub fn schedule_due_proxy_poll(
