@@ -320,11 +320,6 @@ impl EventLogImportCursor {
         if total_record_count > BACNET_EVENT_LOG_MAX_SEQUENCE || record_count > BACNET_EVENT_LOG_MAX_SEQUENCE {
             return Err(EventLogImportError::InvalidMetadata);
         }
-        // Record_Count is the currently retained buffer size and cannot
-        // exceed the monotonic Total_Record_Count counter.
-        if record_count > total_record_count {
-            return Err(EventLogImportError::InvalidMetadata);
-        }
         self.total_record_count = Some(total_record_count);
         self.record_count = Some(record_count);
         if total_record_count == 0 || self.last_sequence_processed == total_record_count {
@@ -394,12 +389,11 @@ impl EventLogImportCursor {
         if page.more_items && page.includes_last_item {
             return Err(EventLogImportError::InvalidMetadata);
         }
-        // Reject pages that would wrap through sequence zero or claim records
-        // beyond the remote monotonic total counter.
-        if last < first && first != BACNET_EVENT_LOG_MAX_SEQUENCE {
-            return Err(EventLogImportError::InvalidSequence);
-        }
-        if remote_total != 0 && last > remote_total && first <= remote_total {
+        // Sequence rollover is valid: the next record after u32::MAX is 1.
+        // When the page starts before the current total, it must not claim a
+        // last sequence beyond that total; a page already beyond total is the
+        // normal retained-buffer case after the counter has wrapped.
+        if remote_total != 0 && first <= remote_total && last > remote_total {
             return Err(EventLogImportError::InvalidSequence);
         }
         let complete = !page.more_items && page.includes_last_item
@@ -555,9 +549,9 @@ mod tests {
     }
 
     #[test]
-    fn event_log_rejects_impossible_metadata_and_sequence_gaps() {
+    fn event_log_allows_wrapped_buffer_counts_and_rejects_sequence_gaps() {
         let mut cursor = EventLogImportCursor::new(object(), 0, 10).unwrap();
-        assert_eq!(cursor.accept_metadata(3, 4), Err(EventLogImportError::InvalidMetadata));
+        cursor.accept_metadata(3, 4).unwrap();
 
         let mut cursor = EventLogImportCursor::new(object(), 9, 10).unwrap();
         cursor.accept_metadata(20, 10).unwrap();
