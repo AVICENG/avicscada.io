@@ -271,6 +271,108 @@ pub struct ServerFileRecord {
     pub bytes: Vec<u8>,
 }
 
+/// Station-owned equivalent of Niagara BModbusServerStringRecord.
+///
+/// The byte encoding is explicit: the Station host supplies bytes in the
+/// configured Java-compatible charset. A padding pattern is repeated until
+/// the fixed record capacity is filled, matching BModbusStringRecord.padBytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerStringRecordState {
+    pub file_number: u16,
+    pub start_record: u16,
+    pub record_length: u16,
+    pub input: String,
+    pub output: String,
+    pub padding: Option<Vec<u8>>,
+    pub write_on_input_change: bool,
+    pub write_successful: bool,
+    pub revision: u64,
+    bytes: Vec<u8>,
+}
+
+impl ServerStringRecordState {
+    pub fn new(
+        file_number: u16,
+        start_record: u16,
+        record_length: u16,
+        padding: Option<Vec<u8>>,
+    ) -> Result<Self, ServerMemoryError> {
+        if record_length == 0 || padding.as_ref().is_some_and(Vec::is_empty) {
+            return Err(ServerMemoryError::FileRecordUnavailable {
+                file_number, start_record, record_count: record_length,
+            });
+        }
+        let bytes = Self::encode_fixed(&[], usize::from(record_length) * 2, padding.as_deref());
+        Ok(Self {
+            file_number, start_record, record_length, input: String::new(),
+            output: String::new(), padding, write_on_input_change: false,
+            write_successful: false, revision: 0, bytes,
+        })
+    }
+
+    fn encode_fixed(input: &[u8], capacity: usize, padding: Option<&[u8]>) -> Vec<u8> {
+        let mut bytes = vec![0; capacity];
+        let copied = input.len().min(capacity);
+        bytes[..copied].copy_from_slice(&input[..copied]);
+        if copied < capacity {
+            if let Some(pattern) = padding.filter(|pattern| !pattern.is_empty()) {
+                for (index, slot) in bytes[copied..].iter_mut().enumerate() {
+                    *slot = pattern[index % pattern.len()];
+                }
+            }
+        }
+        bytes
+    }
+
+    /// Mirrors the Niagara input subscriber: only an enabled
+    /// writeOnInputChange property schedules a write action.
+    pub fn set_input(&mut self, value: impl Into<String>, encoded_input: &[u8]) -> Option<Vec<u8>> {
+        self.input = value.into();
+        if !self.write_on_input_change { return None; }
+        Some(Self::encode_fixed(
+            encoded_input, usize::from(self.record_length) * 2, self.padding.as_deref(),
+        ))
+    }
+
+    /// Complete the asynchronous Station write action. The successful event
+    /// is raised only after the caller has received an admitted transport ACK.
+    pub fn complete_write(&mut self, bytes: &[u8]) -> Result<(), ServerMemoryError> {
+        let expected = usize::from(self.record_length) * 2;
+        if bytes.len() != expected {
+            return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: bytes.len() });
+        }
+        self.bytes.copy_from_slice(bytes);
+        self.output = String::from_utf8_lossy(bytes).trim().to_owned();
+        self.write_successful = true;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Apply a remote FC21 update to the Station component image. The
+    /// dispatcher still owns LEASE→ARB→VALID admission and atomic commit.
+    pub fn apply_remote_bytes(&mut self, start: u16, bytes: &[u8]) -> Result<(), ServerMemoryError> {
+        let expected = usize::from(self.record_length) * 2;
+        if start != self.start_record || bytes.len() != expected {
+            return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: bytes.len() });
+        }
+        self.bytes.copy_from_slice(bytes);
+        self.output = String::from_utf8_lossy(bytes).trim().to_owned();
+        self.write_successful = false;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    pub fn file_record(&self) -> ServerFileRecord {
+        ServerFileRecord {
+            file_number: self.file_number,
+            start_record: self.start_record,
+            bytes: self.bytes.clone(),
+        }
+    }
+
+    pub fn output_bytes(&self) -> &[u8] { &self.bytes }
+}
+
 impl ServerFileRecord {
     /// Build the fixed-size data blob used by Niagara BModbusServerStringRecord.
     /// The record length is measured in 16-bit records; short source data is
