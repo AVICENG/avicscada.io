@@ -261,4 +261,24 @@ mod tests {
         assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Stopped);
         assert!(lifecycle.adapter().is_none());
     }
+
+    #[test]
+    fn failed_reopen_schedules_the_next_bounded_retry_and_checks_config_revision() {
+        let mut lifecycle = SerialPortLifecycle::default();
+        lifecycle.activate(5, 9, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        lifecycle.record_io_failure(5, 9, 10, "removed", 20, 100).unwrap();
+
+        assert_eq!(
+            lifecycle.retry(5, 8, 30, 20, 100, || Ok::<_, &'static str>(FakePort::default())),
+            Err(SerialPortLifecycleError::StaleConfigRevision { expected: 9, actual: 8 })
+        );
+        assert_eq!(
+            lifecycle.retry(5, 9, 30, 20, 100, || Err::<FakePort, _>("busy")),
+            Err(SerialPortLifecycleError::Open("busy"))
+        );
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Backoff);
+        assert_eq!(lifecycle.retry_at_ms(), Some(70));
+        assert_eq!(lifecycle.open_attempts(), 2);
+    }
+
 }
