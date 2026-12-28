@@ -116,6 +116,13 @@ pub struct BacnetPointLearnJob {
     pub failed: Vec<BacnetRemotePointId>,
 }
 
+fn niagara_learn_property_ids(object_type: u16) -> [u32; 3] {
+    let discovery = crate::bacnet_manager_contract::niagara_point_learn_property_ids(
+        u32::from(object_type),
+    );
+    [77, discovery[0], discovery[1]]
+}
+
 impl BacnetPointLearnJob {
     pub fn new(
         job_id: impl Into<String>,
@@ -215,10 +222,7 @@ impl BacnetPointLearnJob {
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or(PointLearnError::InvalidWireResponse)?;
-            if !crate::bacnet_object_type_catalog::is_point_object_type(u32::from(object_type)) {
-                continue;
-            }
-            if instance > 4_194_302 {
+            if u32::from(object_type) >= 1024 || instance > 4_194_302 {
                 return Err(PointLearnError::InvalidPointIdentity);
             }
             let point = BacnetRemotePointId { object_type, instance };
@@ -263,11 +267,9 @@ impl BacnetPointLearnJob {
             if self.failed.contains(point) {
                 continue;
             }
-            let required = crate::bacnet_object_type_catalog::required_property_ids(
-                u32::from(point.object_type),
-            ).ok_or(PointLearnError::InvalidPointIdentity)?;
+            let required = niagara_learn_property_ids(point.object_type);
             let completed = self.completed.get(point);
-            for property_id in required {
+            for property_id in &required {
                 if completed.is_some_and(|values| values.contains_key(property_id)) {
                     continue;
                 }
@@ -304,9 +306,7 @@ impl BacnetPointLearnJob {
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(PointLearnError::InvalidWireResponse)?;
-        let required = crate::bacnet_object_type_catalog::required_property_ids(
-            u32::from(point.object_type),
-        ).ok_or(PointLearnError::InvalidPointIdentity)?;
+        let required = niagara_learn_property_ids(point.object_type);
         if !required.contains(&property_id) {
             return Err(PointLearnError::UnsupportedProperty);
         }
@@ -348,9 +348,9 @@ impl BacnetPointLearnJob {
         let all_terminal = self.points.iter().all(|point| {
             self.failed.contains(point)
                 || self.completed.get(point).is_some_and(|properties| {
-                    crate::bacnet_object_type_catalog::required_property_ids(
-                        u32::from(point.object_type),
-                    ).is_some_and(|required| required.iter().all(|id| properties.contains_key(id)))
+                    niagara_learn_property_ids(point.object_type)
+                        .iter()
+                        .all(|id| properties.contains_key(id))
                 })
         });
         if all_terminal {
@@ -368,9 +368,7 @@ impl BacnetPointLearnJob {
         }
         Ok(self.points.iter().filter_map(|point| {
             let properties = self.completed.get(point)?;
-            let required = crate::bacnet_object_type_catalog::required_property_ids(
-                u32::from(point.object_type),
-            )?;
+            let required = niagara_learn_property_ids(point.object_type);
             if !required.iter().all(|id| properties.contains_key(id)) {
                 return None;
             }
