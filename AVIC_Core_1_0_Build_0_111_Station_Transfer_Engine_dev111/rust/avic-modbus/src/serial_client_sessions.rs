@@ -665,6 +665,7 @@ impl AsyncSerialClientStationRuntime {
                 self.pending_ping = false;
                 self.device.record_ping_response(None);
             } else if let Some(discovery_unit_id) = self.pending_discovery_unit_id.take() {
+                self.pending_discovery_strategy = None;
                 self.expired_discovery_unit_ids.push(discovery_unit_id);
             } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
                 self.fail_pending("serial network receiver configuration changed");
