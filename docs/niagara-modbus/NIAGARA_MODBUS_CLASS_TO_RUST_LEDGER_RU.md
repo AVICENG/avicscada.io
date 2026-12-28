@@ -857,3 +857,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Изменение только UART properties теперь явно требует Host reopen; изменение framing одновременно отражается в `receiver_reset`. Остальные изменения сохраняют прежние результаты `Unchanged` / `ReceiverReset`.
 - Добавлен regression test `niagara_serial_server_port_property_change_requests_host_reopen`, который проверяет требование reopen и то, что изменение UART properties само по себе не теряет частичный кадр.
 - Коммит: `d2c61157`. Тест добавлен и проверен чтением исходника; Cargo tests, Clippy и rustfmt не запускались.
+
+
+### BModbusSerialSlaveNetwork — Host применяет PortReopenRequired заменой физического handle (28.12.2026)
+
+- Продолжен сквозной путь после результата `SerialServerNetworkChange::PortReopenRequired`: `SerialHostAdapter::replace_port(new_handle)` устанавливает заново открытый COM/TTY handle.
+- При замене атомарно очищается очередь TX старого порта и возвращается количество отброшенных байтов. Это не позволяет кадрам, поставленным в очередь для старой физической линии, уйти на новый порт.
+- Открытие/настройка системного COM/TTY остаётся обязанностью платформенного Host; адаптер не выдумывает параметры UART и не открывает второй протокол на той же линии.
+- Добавлен тест `replacing_uart_handle_discards_old_port_transmit_queue`: очередь старого порта удаляется, новый handle не получает старые байты.
+- Коммит: `7dfea05a`. Тест добавлен и исходник повторно прочитан; Cargo/Clippy/rustfmt/CI не запускались.
