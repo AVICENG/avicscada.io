@@ -284,6 +284,7 @@ impl AsyncSerialClientStationRuntime {
         let request = crate::config::build_ping_request(config)
             .map_err(SerialClientStationError::Ping)?;
         let frame = self.session.queue_read(request, now_ms)?;
+        self.device.record_request_count(1);
         self.pending_ping = true;
         Ok(frame)
     }
@@ -329,6 +330,7 @@ impl AsyncSerialClientStationRuntime {
             }).max().unwrap_or(0)
         });
         let first = self.session.queue_read(plan.wire_requests[0], now_ms)?;
+        self.device.record_request_count(1);
         self.poll_chunk_waiting = false;
         self.pending_poll = Some(PendingSerialStationPoll {
             span_index,
@@ -440,6 +442,7 @@ impl AsyncSerialClientStationRuntime {
             SerialClientStationError::IncompleteResponseBatch,
         )?;
         pending.next_chunk += 1;
+        self.device.record_request_count(1);
         self.poll_chunk_waiting = false;
         Ok(Some(frame))
     }
@@ -479,9 +482,12 @@ impl AsyncSerialClientStationRuntime {
         request: WriteRequest,
         now_ms: u64,
     ) -> Result<Vec<u8>, SerialClientStationError> {
-        self.session.queue_write(request, now_ms).map_err(Into::into)
+        let frame = self.session.queue_write(request, now_ms)?;
+        self.device.record_request_count(1);
+        Ok(frame)
     }
 
+    pub fn diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
     pub fn device(&self) -> &crate::runtime::ClientDeviceRuntime { &self.device }
     pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
     pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
