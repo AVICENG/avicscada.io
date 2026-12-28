@@ -81,7 +81,7 @@ impl SerialServerStream {
                     return Err(SerialStreamError::FrameTooLarge { maximum: self.config.maximum_frame_bytes });
                 }
                 self.last_byte_ms = Some(tick_ms);
-                if byte == b'\\n' {
+                if byte == b'\n' {
                     let completed = std::mem::take(&mut self.frame);
                     self.last_byte_ms = None;
                     self.last_receive_ms = Some(tick_ms);
