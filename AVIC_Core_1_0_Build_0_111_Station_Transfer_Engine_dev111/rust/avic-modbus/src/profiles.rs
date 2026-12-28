@@ -293,6 +293,7 @@ impl Default for ServerDeviceConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RegisterRangeEntry;
 
     #[test]
     fn niagara_transport_enum_ordinals_are_preserved() {
