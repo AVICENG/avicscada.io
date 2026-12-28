@@ -74,6 +74,9 @@ pub enum WireError {
     InvalidByteCount { declared: usize, actual: usize },
     ModbusException { function_code: u8, exception_code: u8 },
     WriteEchoMismatch { field: String, expected: u16, actual: u16 },
+    InvalidFileRecordLength { record_length: u16, maximum: u16 },
+    FileRecordDataLengthMismatch { expected: usize, actual: usize },
+    FileRecordResponseMismatch,
 }
 
 impl fmt::Display for WireError {
@@ -105,6 +108,9 @@ impl fmt::Display for WireError {
             Self::InvalidByteCount { declared, actual } => write!(f, "Modbus byte count {declared} does not match {actual} data bytes"),
             Self::ModbusException { function_code, exception_code } => write!(f, "Modbus exception {exception_code} for function {function_code}"),
             Self::WriteEchoMismatch { field, expected, actual } => write!(f, "Modbus write echo {field} mismatch: expected {expected}, got {actual}"),
+            Self::InvalidFileRecordLength { record_length, maximum } => write!(f, "Modbus file record length {record_length} is outside 1..={maximum}"),
+            Self::FileRecordDataLengthMismatch { expected, actual } => write!(f, "Modbus file record data requires {expected} bytes, got {actual}"),
+            Self::FileRecordResponseMismatch => write!(f, "Modbus file record response does not echo the requested record"),
         }
     }
 }
@@ -407,6 +413,177 @@ impl WriteReadRequest {
             TransportMode::Tcp => self.encode_tcp(transaction_id),
         }
     }
+}
+
+/// Niagara ModbusReadFileRequest (FC20), reconstructed from the supplied
+/// modbusCore-rt.jar bytecode. The Java class emits one reference-type-6
+/// subrequest: file number, starting record and record length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileRecordReadRequest {
+    pub unit_id: u8,
+    pub file_number: u16,
+    pub start_record: u16,
+    pub record_length: u16,
+}
+impl FileRecordReadRequest {
+    pub fn validate(&self) -> Result<(), WireError> {
+        if self.record_length == 0 || self.record_length > 125 {
+            return Err(WireError::InvalidFileRecordLength { record_length: self.record_length, maximum: 125 });
+        }
+        Ok(())
+    }
+    pub fn encode_payload(&self) -> Result<Vec<u8>, WireError> {
+        self.validate()?;
+        let mut payload = Vec::with_capacity(10);
+        payload.extend_from_slice(&[
+            self.unit_id, constants::READ_FILE_RECORD, 7, 6,
+        ]);
+        payload.extend_from_slice(&self.file_number.to_be_bytes());
+        payload.extend_from_slice(&self.start_record.to_be_bytes());
+        payload.extend_from_slice(&self.record_length.to_be_bytes());
+        Ok(payload)
+    }
+    pub fn rtu_response_size(&self) -> Result<usize, WireError> {
+        self.validate()?;
+        Ok(7 + usize::from(self.record_length) * 2)
+    }
+    pub fn encode_rtu(&self) -> Result<Vec<u8>, WireError> {
+        let mut frame = self.encode_payload()?;
+        let crc = niagara_crc_value(&frame);
+        frame.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+        Ok(frame)
+    }
+    pub fn encode_ascii(&self) -> Result<Vec<u8>, WireError> {
+        encode_modbus_ascii(&self.encode_payload()?)
+    }
+    pub fn encode_tcp(&self, transaction_id: u16) -> Result<Vec<u8>, WireError> {
+        encode_modbus_tcp(&self.encode_payload()?, transaction_id)
+    }
+    pub fn encode(&self, mode: TransportMode, transaction_id: u16) -> Result<Vec<u8>, WireError> {
+        match mode {
+            TransportMode::Rtu => self.encode_rtu(),
+            TransportMode::Ascii => self.encode_ascii(),
+            TransportMode::Tcp => self.encode_tcp(transaction_id),
+        }
+    }
+    /// Validate FC20 reference type, subrecord byte count and exact response
+    /// length against the original request before exposing record bytes.
+    pub fn decode_response_payload(&self, payload: &[u8]) -> Result<DecodedResponse, WireError> {
+        self.validate()?;
+        if payload.len() < 2 { return Err(WireError::FrameTooShort); }
+        if payload[0] != self.unit_id {
+            return Err(WireError::UnitIdMismatch { expected: self.unit_id, actual: payload[0] });
+        }
+        if payload[1] == (constants::READ_FILE_RECORD | constants::ERROR_FUNCTION) {
+            if payload.len() != 3 { return Err(WireError::FrameTooShort); }
+            return Ok(DecodedResponse::Exception { function_code: constants::READ_FILE_RECORD, exception_code: payload[2] });
+        }
+        if payload[1] != constants::READ_FILE_RECORD {
+            return Err(WireError::FunctionCodeMismatch { expected: constants::READ_FILE_RECORD, actual: payload[1] });
+        }
+        if payload.len() < 5 { return Err(WireError::FrameTooShort); }
+        let declared = usize::from(payload[2]);
+        if declared != payload.len() - 3 {
+            return Err(WireError::InvalidByteCount { declared, actual: payload.len() - 3 });
+        }
+        let expected_data = usize::from(self.record_length) * 2;
+        if declared != expected_data + 2 || payload[3] != 6 || usize::from(payload[4]) != expected_data {
+            return Err(WireError::FileRecordResponseMismatch);
+        }
+        Ok(DecodedResponse::FileRecord { function_code: constants::READ_FILE_RECORD, data: payload[5..].to_vec() })
+    }
+}
+
+/// Niagara ModbusWriteFileRequest (FC21). Its byte slice is the selected
+/// inclusive startIdx..=endIdx portion of the component's inputData.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRecordWriteRequest {
+    pub unit_id: u8,
+    pub file_number: u16,
+    pub start_record: u16,
+    pub record_length: u16,
+    pub data: Vec<u8>,
+}
+impl FileRecordWriteRequest {
+    pub fn validate(&self) -> Result<(), WireError> {
+        if self.record_length == 0 || self.record_length > 122 {
+            return Err(WireError::InvalidFileRecordLength { record_length: self.record_length, maximum: 122 });
+        }
+        let expected = usize::from(self.record_length) * 2;
+        if self.data.len() != expected {
+            return Err(WireError::FileRecordDataLengthMismatch { expected, actual: self.data.len() });
+        }
+        Ok(())
+    }
+    pub fn encode_payload(&self) -> Result<Vec<u8>, WireError> {
+        self.validate()?;
+        let subrequest_bytes = 7 + self.data.len();
+        let mut payload = Vec::with_capacity(3 + subrequest_bytes);
+        payload.extend_from_slice(&[self.unit_id, constants::WRITE_FILE_RECORD, subrequest_bytes as u8, 6]);
+        payload.extend_from_slice(&self.file_number.to_be_bytes());
+        payload.extend_from_slice(&self.start_record.to_be_bytes());
+        payload.extend_from_slice(&self.record_length.to_be_bytes());
+        payload.extend_from_slice(&self.data);
+        Ok(payload)
+    }
+    pub fn rtu_response_size(&self) -> Result<usize, WireError> {
+        self.validate()?;
+        Ok(12 + self.data.len())
+    }
+    pub fn encode_rtu(&self) -> Result<Vec<u8>, WireError> {
+        let mut frame = self.encode_payload()?;
+        let crc = niagara_crc_value(&frame);
+        frame.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+        Ok(frame)
+    }
+    pub fn encode_ascii(&self) -> Result<Vec<u8>, WireError> {
+        encode_modbus_ascii(&self.encode_payload()?)
+    }
+    pub fn encode_tcp(&self, transaction_id: u16) -> Result<Vec<u8>, WireError> {
+        encode_modbus_tcp(&self.encode_payload()?, transaction_id)
+    }
+    pub fn encode(&self, mode: TransportMode, transaction_id: u16) -> Result<Vec<u8>, WireError> {
+        match mode {
+            TransportMode::Rtu => self.encode_rtu(),
+            TransportMode::Ascii => self.encode_ascii(),
+            TransportMode::Tcp => self.encode_tcp(transaction_id),
+        }
+    }
+    /// FC21 response must echo the complete reference/file/range/data body.
+    pub fn decode_response_payload(&self, payload: &[u8]) -> Result<DecodedResponse, WireError> {
+        let expected = self.encode_payload()?;
+        if payload.len() >= 3 && payload[0] == self.unit_id
+            && payload[1] == (constants::WRITE_FILE_RECORD | constants::ERROR_FUNCTION)
+        {
+            if payload.len() != 3 { return Err(WireError::FrameTooShort); }
+            return Ok(DecodedResponse::Exception { function_code: constants::WRITE_FILE_RECORD, exception_code: payload[2] });
+        }
+        if payload != expected.as_slice() { return Err(WireError::FileRecordResponseMismatch); }
+        Ok(DecodedResponse::FileRecord { function_code: constants::WRITE_FILE_RECORD, data: payload[3..].to_vec() })
+    }
+}
+
+fn encode_modbus_ascii(payload: &[u8]) -> Result<Vec<u8>, WireError> {
+    let mut bytes = payload.to_vec();
+    bytes.push(calc_lrc(&bytes));
+    let mut frame = Vec::with_capacity(1 + bytes.len() * 2 + 2);
+    frame.push(b':');
+    for byte in bytes {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        frame.push(HEX[(byte >> 4) as usize]);
+        frame.push(HEX[(byte & 0x0f) as usize]);
+    }
+    frame.extend_from_slice(b"\\r\\n");
+    Ok(frame)
+}
+fn encode_modbus_tcp(payload: &[u8], transaction_id: u16) -> Result<Vec<u8>, WireError> {
+    let length = u16::try_from(payload.len()).map_err(|_| WireError::FrameTooShort)?;
+    let mut frame = Vec::with_capacity(6 + payload.len());
+    frame.extend_from_slice(&transaction_id.to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&length.to_be_bytes());
+    frame.extend_from_slice(payload);
+    Ok(frame)
 }
 
 /// Parsed successful response PDU. Register and bit payloads retain their
