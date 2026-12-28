@@ -24,6 +24,26 @@ pub enum TcpClientConfigChange {
         previous_endpoint: String,
         next_endpoint: String,
     },
+    /// A Niagara property draft is rejected before the active socket, pending
+    /// transactions, or Station poll ownership are changed.
+    RejectedInvalidEndpoint { address: String, port: u16 },
+}
+
+fn valid_tcp_client_endpoint(address: &str, port: u16) -> bool {
+    if port == 0 || address.is_empty()
+        || address != address.trim()
+        || address.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    if address.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    address.len() <= 253 && address.split('.').all(|label| {
+        !label.is_empty() && label.len() <= 63
+            && !label.starts_with('-') && !label.ends_with('-')
+            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +128,14 @@ impl TcpClientSessionManager {
         config: &TcpClientDeviceConfig,
         network: &crate::profiles::TcpClientNetworkConfig,
     ) -> TcpClientConfigChange {
+        // Niagara BModbusTcpDevice.changed() must not tear down a working
+        // connection for an invalid intermediate Property Sheet value.
+        if !valid_tcp_client_endpoint(&config.ip_address, config.port) {
+            return TcpClientConfigChange::RejectedInvalidEndpoint {
+                address: config.ip_address.clone(),
+                port: config.port,
+            };
+        }
         let previous_endpoint = format!("{}:{}", self.runtime.endpoint, self.runtime.port);
         let endpoint_changed =
             self.runtime.endpoint != config.ip_address || self.runtime.port != config.port;
@@ -594,6 +622,14 @@ impl TcpClientStationRuntime {
         config: &TcpClientDeviceConfig,
         network: &crate::profiles::TcpClientNetworkConfig,
     ) -> TcpClientConfigChange {
+        // Validate before clear_pending(): rejected drafts must leave all
+        // Station poll leases and in-flight requests intact.
+        if !valid_tcp_client_endpoint(&config.ip_address, config.port) {
+            return TcpClientConfigChange::RejectedInvalidEndpoint {
+                address: config.ip_address.clone(),
+                port: config.port,
+            };
+        }
         let endpoint_or_identity_changed =
             self.session.runtime.endpoint != config.ip_address
             || self.session.runtime.port != config.port
@@ -1994,6 +2030,40 @@ mod tcp_client_config_change_tests {
             session.apply_device_config_change(&config, &network),
             TcpClientConfigChange::Unchanged
         );
+    }
+
+    #[test]
+    fn invalid_endpoint_draft_preserves_open_socket_and_pending_transaction() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut session = TcpClientSessionManager::from_config(&config, 4096);
+        session.begin_connect(true).unwrap();
+        session.connected();
+        session.queue_read(ReadRequest::new(1, 3, 0, 1)).unwrap();
+
+        let mut invalid = config.clone();
+        invalid.ip_address = " bad-host.example".to_owned();
+        assert_eq!(
+            session.apply_device_config_change(&invalid, &network),
+            TcpClientConfigChange::RejectedInvalidEndpoint {
+                address: " bad-host.example".to_owned(), port: 502,
+            },
+        );
+        assert_eq!(session.pending_transactions(), 1);
+        assert_eq!(session.runtime.phase, TransportPhase::Connected);
+        assert_eq!(session.runtime.endpoint, "127.0.0.1");
+    }
+
+    #[test]
+    fn tcp_client_endpoint_validation_accepts_ip_and_dns_but_rejects_bad_drafts() {
+        for address in ["127.0.0.1", "2001:db8::1", "device.example.net"] {
+            assert!(valid_tcp_client_endpoint(address, 502));
+        }
+        for address in ["", " host.example", "host.example ", "host .example", "-bad.example"] {
+            assert!(!valid_tcp_client_endpoint(address, 502));
+        }
+        assert!(!valid_tcp_client_endpoint("host.example", 0));
     }
 
     #[test]
