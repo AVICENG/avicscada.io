@@ -292,6 +292,9 @@ impl BacnetAwsTransferState {
         if generation != self.expected_generation {
             return Err(BacnetAwsError::StaleGeneration);
         }
+        if matches!(self.phase, BacnetAwsTransferPhase::Completed | BacnetAwsTransferPhase::Failed | BacnetAwsTransferPhase::Cancelled) {
+            return Err(BacnetAwsError::InvalidTransferTransition);
+        }
         let valid = matches!(
             (self.phase, next),
             (BacnetAwsTransferPhase::Prepared, BacnetAwsTransferPhase::RequestingRemoteFile)
@@ -308,11 +311,28 @@ impl BacnetAwsTransferState {
         Ok(())
     }
 
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        if self.transfer_id.is_empty() || self.transfer_id.len() > 128
+            || self.expected_generation == 0
+            || self.total_bytes.is_some_and(|total| self.bytes_transferred > total)
+            || self.last_error.as_ref().is_some_and(|error| error.is_empty() || error.len() > 512)
+            || (self.phase == BacnetAwsTransferPhase::Completed
+                && self.total_bytes.is_some_and(|total| total != self.bytes_transferred))
+        {
+            return Err(BacnetAwsError::InvalidTransferProgress);
+        }
+        Ok(())
+    }
+
     pub fn record_progress(&mut self, bytes: u64, total: Option<u64>) -> Result<(), BacnetAwsError> {
         if self.phase != BacnetAwsTransferPhase::Transferring
             || total.is_some_and(|value| bytes > value)
+            || bytes < self.bytes_transferred
             || self.total_bytes.is_some_and(|old| total.is_some_and(|new| old != new))
         {
+            return Err(BacnetAwsError::InvalidTransferProgress);
+        }
+        if self.total_bytes.is_some_and(|known| bytes > known) {
             return Err(BacnetAwsError::InvalidTransferProgress);
         }
         self.bytes_transferred = bytes;
