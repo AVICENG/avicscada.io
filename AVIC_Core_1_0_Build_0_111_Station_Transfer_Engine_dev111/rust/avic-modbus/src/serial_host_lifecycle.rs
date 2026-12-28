@@ -78,6 +78,51 @@ impl<P: Read + Write> SerialPortLifecycle<P> {
         self.try_open(open)
     }
 
+    /// Niagara changed()/reconfigure path for serial network properties.
+    ///
+    /// A physical-port or line-parameter change invalidates the old handle.
+    /// The old adapter is dropped before the Host opener is called, ensuring
+    /// that one physical RS-485 port is never held by two protocol sessions.
+    /// The caller must pass a new monotonically increasing config revision.
+    pub fn reconfigure<E>(
+        &mut self,
+        generation: u64,
+        previous_config_revision: u64,
+        next_config_revision: u64,
+        now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        open: impl FnOnce() -> Result<P, E>,
+    ) -> Result<(), SerialPortLifecycleError<E>> {
+        self.check_identity(generation, previous_config_revision)?;
+        if next_config_revision <= previous_config_revision {
+            return Err(SerialPortLifecycleError::StaleConfigRevision {
+                expected: previous_config_revision.saturating_add(1),
+                actual: next_config_revision,
+            });
+        }
+
+        // Release the old OS handle before acquiring the new serial settings.
+        self.adapter = None;
+        self.config_revision = next_config_revision;
+        self.retry_at_ms = None;
+        self.phase = SerialPortLifecyclePhase::Stopped;
+        match self.try_open(open) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let delay = Self::backoff_delay(
+                    self.open_attempts,
+                    base_delay_ms,
+                    maximum_delay_ms,
+                );
+                self.retry_at_ms = Some(now_ms.saturating_add(delay));
+                self.phase = SerialPortLifecyclePhase::Backoff;
+                self.last_error = Some("serial reconfiguration open failed".to_owned());
+                Err(error)
+            }
+        }
+    }
+
     /// Retry only after the scheduled backoff and only for the active
     /// Station generation/configuration. Stale workers cannot reopen a port.
     pub fn retry<E>(
@@ -247,6 +292,35 @@ mod tests {
         lifecycle.retry(11, 4, 125, 25, 200, || Ok::<_, &'static str>(FakePort::default())).unwrap();
         assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Open);
         assert_eq!(lifecycle.open_attempts(), 0);
+    }
+
+    #[test]
+    fn reconfigure_releases_old_port_and_fences_previous_revision() {
+        let mut lifecycle = SerialPortLifecycle::default();
+        lifecycle.activate(4, 2, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        lifecycle.reconfigure(4, 2, 3, 50, 10, 100, || {
+            Ok::<_, &'static str>(FakePort::default())
+        }).unwrap();
+        assert_eq!(lifecycle.config_revision(), 3);
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Open);
+        assert!(matches!(
+            lifecycle.reconfigure(4, 2, 4, 60, 10, 100, || Ok::<_, &'static str>(FakePort::default())),
+            Err(SerialPortLifecycleError::StaleConfigRevision { expected: 3, actual: 2 })
+        ));
+    }
+
+    #[test]
+    fn failed_serial_reconfigure_schedules_retry_for_new_revision() {
+        let mut lifecycle = SerialPortLifecycle::default();
+        lifecycle.activate(4, 2, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        assert_eq!(
+            lifecycle.reconfigure(4, 2, 3, 50, 10, 100, || Err::<FakePort, _>("port busy")),
+            Err(SerialPortLifecycleError::Open("port busy"))
+        );
+        assert_eq!(lifecycle.config_revision(), 3);
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Backoff);
+        assert_eq!(lifecycle.retry_at_ms(), Some(60));
+        assert!(lifecycle.adapter().is_none());
     }
 
     #[test]
