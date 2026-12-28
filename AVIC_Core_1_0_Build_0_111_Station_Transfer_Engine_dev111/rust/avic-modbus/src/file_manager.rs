@@ -148,6 +148,7 @@ impl StationFileManager {
         let old_input = old.input.clone();
         let old_output = old.output_bytes().to_vec();
         let old_revision = old.revision;
+        let next_revision = old_revision.checked_add(1).ok_or(ServerMemoryError::RevisionExhausted)?;
         let old_write_successful = old.write_successful;
 
         let mut staged = memory.clone();
@@ -168,7 +169,7 @@ impl StationFileManager {
             }
         }
         replacement.complete_write(&bytes)?;
-        replacement.revision = old_revision.wrapping_add(1);
+        replacement.revision = next_revision;
         replacement.write_successful = old_write_successful;
 
         staged.string_records[old_index] = replacement;
@@ -192,19 +193,24 @@ impl StationFileManager {
         value: impl Into<String>,
         encoded_input: &[u8],
     ) -> Result<Option<FileRecordWriteIntent>, FileManagerError> {
-        let Some(record) = memory.string_records.iter_mut().find(|record|
+        let Some(index) = memory.string_records.iter().position(|record|
             record.file_number == file_number && record.start_record == start_record
         ) else {
             return Err(FileManagerError::UnknownRecord { file_number, start_record });
         };
+        // Stage input and revision together. Exhaustion must not publish a
+        // changed input with an unadvanceable fencing token.
+        let mut staged = memory.clone();
+        let record = &mut staged.string_records[index];
+        let expected_revision = record.revision.checked_add(1)
+            .ok_or(ServerMemoryError::RevisionExhausted)?;
         let bytes = record.set_input(value, encoded_input);
-        // Input edits advance the component revision before any asynchronous
-        // write is admitted, fencing ACKs for older input values.
-        record.revision = record.revision.wrapping_add(1);
-        let expected_revision = record.revision;
-        Ok(bytes.map(|bytes| FileRecordWriteIntent {
+        record.revision = expected_revision;
+        let intent = bytes.map(|bytes| FileRecordWriteIntent {
             file_number, start_record, expected_revision, bytes,
-        }))
+        });
+        *memory = staged;
+        Ok(intent)
     }
 
     /// Commit a completed input write only after Station admission/transport
