@@ -1154,9 +1154,9 @@ impl BacnetLearnJob {
             station.points.push(point);
         }
 
-        proposed.revision = current.revision.checked_add(1)
-            .ok_or(PointDiscoverError::InvalidIdentity)?;
         station.revision = station.revision.checked_add(1)
+            .ok_or(PointDiscoverError::InvalidIdentity)?;
+        proposed.revision = current.revision.checked_add(1)
             .ok_or(PointDiscoverError::InvalidIdentity)?;
 
         validate_station_document(&proposed)
