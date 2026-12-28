@@ -262,6 +262,10 @@ pub enum BacnetDeviceOverrideError {
     InvalidServiceBitString,
     StaleRevision,
     RevisionExhausted,
+    InvalidRuntimeIdentity,
+    StaleGeneration,
+    StaleCapabilityRevision,
+    InconsistentEffectiveCapabilities,
 }
 
 
@@ -326,5 +330,192 @@ mod tests {
         let before = config.clone();
         assert_eq!(config.reset_services_from_device(None), Err(BacnetDeviceOverrideError::RevisionExhausted));
         assert_eq!(config, before);
+    }
+
+    fn capability(revision: u64, rpm: bool, apdu: u16) -> BacnetDeviceCapabilitySnapshot {
+        let mut services_supported = vec![false; BACNET_SERVICE_READ_PROPERTY_MULTIPLE + 1];
+        services_supported[BACNET_SERVICE_READ_PROPERTY_MULTIPLE] = rpm;
+        BacnetDeviceCapabilitySnapshot {
+            max_apdu_length_accepted: apdu,
+            segmentation_supported: BacnetSegmentation::SegmentedBoth,
+            services_supported,
+            revision,
+        }
+    }
+
+    #[test]
+    fn tuning_runtime_uses_worker_ceiling_and_selects_rpm_only_when_effective() {
+        let runtime = BacnetDeviceTuningRuntime::new(
+            "device-1".into(),
+            9,
+            capability(1, true, 1476),
+            capability(1, false, 480),
+            BacnetDeviceOverrideConfig { enabled: true, revision: 1, use_rpm: Some(true), ..Default::default() },
+        ).unwrap();
+        assert_eq!(runtime.max_apdu_length_accepted(), 480);
+        assert_eq!(runtime.read_strategy(), BacnetReadStrategy::ReadProperty);
+        assert!(runtime.validate_snapshot(9).is_ok());
+    }
+
+    #[test]
+    fn tuning_patch_is_generation_and_revision_fenced_and_atomic() {
+        let mut runtime = BacnetDeviceTuningRuntime::new(
+            "device-1".into(), 9, capability(1, true, 1476), capability(1, true, 1024),
+            BacnetDeviceOverrideConfig { enabled: true, revision: 2, ..Default::default() },
+        ).unwrap();
+        let before = runtime.clone();
+        let patch = BacnetDeviceOverridePatch { use_rpm: Some(Some(false)), ..Default::default() };
+        assert_eq!(
+            runtime.apply_override_patch(8, 2, patch.clone()),
+            Err(BacnetDeviceOverrideError::StaleGeneration)
+        );
+        assert_eq!(runtime, before);
+        assert_eq!(
+            runtime.apply_override_patch(9, 1, patch.clone()),
+            Err(BacnetDeviceOverrideError::StaleRevision)
+        );
+        assert_eq!(runtime, before);
+        assert_eq!(runtime.apply_override_patch(9, 2, patch), Ok(3));
+        assert_eq!(runtime.read_strategy(), BacnetReadStrategy::ReadProperty);
+    }
+
+    #[test]
+    fn tuning_refresh_rejects_stale_discovery_and_tampered_snapshot() {
+        let mut runtime = BacnetDeviceTuningRuntime::new(
+            "device-1".into(), 9, capability(2, true, 1024), capability(3, true, 1024),
+            BacnetDeviceOverrideConfig { enabled: true, revision: 1, ..Default::default() },
+        ).unwrap();
+        let before = runtime.clone();
+        assert_eq!(
+            runtime.refresh_capabilities(9, capability(2, false, 480), capability(3, true, 1024)),
+            Err(BacnetDeviceOverrideError::StaleCapabilityRevision)
+        );
+        assert_eq!(runtime, before);
+        runtime.effective.max_apdu_length_accepted = 1476;
+        assert_eq!(
+            runtime.validate_snapshot(9),
+            Err(BacnetDeviceOverrideError::InconsistentEffectiveCapabilities)
+        );
+    }
+
+
+}
+
+
+/// Station-owned runtime aggregate for Niagara Device Tuning. It binds the
+/// Device Object's observed capabilities, the actual Worker capability ceiling
+/// and the Workbench override property group into one generation-fenced view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDeviceTuningRuntime {
+    pub device_id: String,
+    pub generation: u64,
+    pub device_capabilities: BacnetDeviceCapabilitySnapshot,
+    pub worker_capabilities: BacnetDeviceCapabilitySnapshot,
+    pub overrides: BacnetDeviceOverrideConfig,
+    pub effective: BacnetEffectiveDeviceCapabilities,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetReadStrategy {
+    ReadProperty,
+    ReadPropertyMultiple,
+}
+
+impl BacnetDeviceTuningRuntime {
+    pub fn new(
+        device_id: String,
+        generation: u64,
+        device_capabilities: BacnetDeviceCapabilitySnapshot,
+        worker_capabilities: BacnetDeviceCapabilitySnapshot,
+        overrides: BacnetDeviceOverrideConfig,
+    ) -> Result<Self, BacnetDeviceOverrideError> {
+        if device_id.is_empty() || device_id.len() > 128 || generation == 0 {
+            return Err(BacnetDeviceOverrideError::InvalidRuntimeIdentity);
+        }
+        let effective = overrides.effective(&device_capabilities, &worker_capabilities)?;
+        Ok(Self {
+            device_id,
+            generation,
+            device_capabilities,
+            worker_capabilities,
+            overrides,
+            effective,
+        })
+    }
+
+    /// Recompute before committing an override edit. A rejected or stale
+    /// Workbench edit leaves both the stored config and effective view intact.
+    pub fn apply_override_patch(
+        &mut self,
+        generation: u64,
+        expected_revision: u64,
+        patch: BacnetDeviceOverridePatch,
+    ) -> Result<u64, BacnetDeviceOverrideError> {
+        if generation != self.generation {
+            return Err(BacnetDeviceOverrideError::StaleGeneration);
+        }
+        let mut candidate = self.overrides.clone();
+        let revision = candidate.apply_patch(expected_revision, patch)?;
+        let effective = candidate.effective(
+            &self.device_capabilities,
+            &self.worker_capabilities,
+        )?;
+        self.overrides = candidate;
+        self.effective = effective;
+        Ok(revision)
+    }
+
+    /// Refresh observations only when both source revisions advance or remain
+    /// current. Stale discovery responses cannot overwrite newer capabilities.
+    pub fn refresh_capabilities(
+        &mut self,
+        generation: u64,
+        device: BacnetDeviceCapabilitySnapshot,
+        worker: BacnetDeviceCapabilitySnapshot,
+    ) -> Result<(), BacnetDeviceOverrideError> {
+        if generation != self.generation {
+            return Err(BacnetDeviceOverrideError::StaleGeneration);
+        }
+        if device.revision <= self.device_capabilities.revision
+            || worker.revision < self.worker_capabilities.revision
+        {
+            return Err(BacnetDeviceOverrideError::StaleCapabilityRevision);
+        }
+        let effective = self.overrides.effective(&device, &worker)?;
+        self.device_capabilities = device;
+        self.worker_capabilities = worker;
+        self.effective = effective;
+        Ok(())
+    }
+
+    pub fn read_strategy(&self) -> BacnetReadStrategy {
+        if self.effective.supports_rpm() {
+            BacnetReadStrategy::ReadPropertyMultiple
+        } else {
+            BacnetReadStrategy::ReadProperty
+        }
+    }
+
+    pub fn max_apdu_length_accepted(&self) -> u16 {
+        self.effective.max_apdu_length_accepted
+    }
+
+    /// Validate persisted Station state and reject a tampered/stale derived
+    /// capability view rather than trusting serialized effective values.
+    pub fn validate_snapshot(&self, expected_generation: u64) -> Result<(), BacnetDeviceOverrideError> {
+        if self.device_id.is_empty() || self.device_id.len() > 128
+            || self.generation == 0 || self.generation != expected_generation
+        {
+            return Err(BacnetDeviceOverrideError::InvalidRuntimeIdentity);
+        }
+        let effective = self.overrides.effective(
+            &self.device_capabilities,
+            &self.worker_capabilities,
+        )?;
+        if effective != self.effective {
+            return Err(BacnetDeviceOverrideError::InconsistentEffectiveCapabilities);
+        }
+        Ok(())
     }
 }
