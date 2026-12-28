@@ -4617,7 +4617,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
     unsigned timeout_ms = 0u;
     json_int_t device_value, type_value, instance_value, first_value, count_value, timeout_value;
     static const char *const allowed[] = {
-        "device_instance", "object_type", "object_instance",
+        "device_instance", "object_type", "object_instance", "property_id",
         "first_sequence", "count", "timeout_ms", "range_mode", "reference_time"
     };
     json_t *error = NULL;
@@ -4627,6 +4627,14 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         ? json_string_value(mode_json) : "sequence";
     int by_reference_time = range_mode && strcmp(range_mode, "time") == 0;
     BACNET_DATE_TIME reference_time = { 0 };
+    json_t *property_json = json_object_get(payload, "property_id");
+    json_int_t property_value = PROP_LOG_BUFFER;
+    if (property_json && (!json_is_integer(property_json) ||
+            json_integer_value(property_json) != PROP_LOG_BUFFER)) {
+        *kind = "history_read_error";
+        return error_payload("INVALID_HISTORY_PROPERTY",
+            "History ReadRange is restricted to BACnet Log_Buffer property 131");
+    }
     if (!object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0])) ||
         !intval(payload, "device_instance", &device_value) ||
         !intval(payload, "object_type", &type_value) ||
@@ -4641,7 +4649,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
             : (reference_json != NULL &&
                 !parse_history_reference_time(reference_json, &reference_time))) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
-        (type_value != 20 && type_value != 27) ||
+        (type_value != 20 && type_value != 25 && type_value != 27) ||
         instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
         first_value < 1 || (uint64_t)first_value > UINT32_MAX ||
         count_value < 1 || count_value > 512 ||
@@ -4690,7 +4698,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
     BACNET_READ_RANGE_DATA request = { 0 };
     request.object_type = (BACNET_OBJECT_TYPE)object_type;
     request.object_instance = object_instance;
-    request.object_property = PROP_LOG_BUFFER;
+    request.object_property = (BACNET_PROPERTY_ID)property_value;
     request.array_index = BACNET_ARRAY_ALL;
     request.RequestType = by_reference_time ? RR_BY_TIME : RR_BY_SEQUENCE;
     if (by_reference_time) {
@@ -6096,6 +6104,11 @@ static int process(worker_t *w,json_t *r) {
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_object_list_page(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_history")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_history(w,p,&out_kind);
     } else if(!strcmp(kind,"ows_get_event_information")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
