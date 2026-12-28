@@ -3159,6 +3159,15 @@ pub enum HostControlOperation {
         driver_instance_id: String,
         probe: Value,
     },
+    /// Niagara OWS GetEventInformation / GetAlarmSummary query, read-only.
+    BacnetOwsEventQuery {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        operation: String,
+        probe: Value,
+    },
     /// Explicit Device Manager TimeSynchronization; never scheduled implicitly.
     TimeSynchronizeBacnetDevice {
         installation_id: String,
@@ -3475,6 +3484,42 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
         || !(1..=128).contains(&maximum)
     {
         return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
+fn validate_bacnet_ows_event_query_probe(
+    probe: &Value,
+    operation: &str,
+) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    let allow_continuation = operation == "ows_get_event_information";
+    if !matches!(operation, "ows_get_event_information" | "ows_get_alarm_summary")
+        || object.keys().any(|key| !matches!(
+            key.as_str(),
+            "device_instance" | "timeout_ms" | "last_received_object_identifier"
+        ))
+        || (allow_continuation && object.len() > 3)
+        || (!allow_continuation && object.len() != 2)
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let device = object.get("device_instance").and_then(Value::as_u64)
+        .ok_or(HostControlError::InvalidPayload)?;
+    let timeout = object.get("timeout_ms").and_then(Value::as_u64)
+        .ok_or(HostControlError::InvalidPayload)?;
+    if device > 4_194_302 || !(100..=30_000).contains(&timeout) {
+        return Err(HostControlError::InvalidPayload);
+    }
+    if let Some(continuation) = object.get("last_received_object_identifier") {
+        let identity = continuation.as_object().ok_or(HostControlError::InvalidPayload)?;
+        if !allow_continuation || identity.len() != 2
+            || identity.keys().any(|key| !matches!(key.as_str(), "object_type" | "instance"))
+            || identity.get("object_type").and_then(Value::as_u64).is_none_or(|value| value > 1_023)
+            || identity.get("instance").and_then(Value::as_u64).is_none_or(|value| value > 4_194_302)
+        {
+            return Err(HostControlError::InvalidPayload);
+        }
     }
     Ok(())
 }
@@ -8801,6 +8846,49 @@ impl HostControlRequest {
                 return Err(HostControlError::InvalidPayload)
             }
 
+            "ows_get_event_information" | "ows_get_alarm_summary"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 5
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload.get(key).and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty() && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let probe = payload.get("probe").filter(|value| value.is_object())
+                    .cloned().ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_ows_event_query_probe(&probe, operation)?;
+                HostControlOperation::BacnetOwsEventQuery {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    operation: operation.to_owned(),
+                    probe,
+                }
+            }
+            "ows_get_event_information" | "ows_get_alarm_summary"
+                if version == HOST_CONTROL_VERSION =>
+            {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "ows_get_event_information" | "ows_get_alarm_summary"
+                if version == HOST_CONTROL_MUTATION_VERSION =>
+            {
+                return Err(HostControlError::InvalidPayload)
+            }
+
             "time_synchronize_bacnet_device"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 6
@@ -12255,6 +12343,27 @@ impl HostControlRequest {
                         .map_err(|_| "supervisor_error"),
                     Err(crate::SupervisorError::UnknownWorker(_)) => Err("worker_not_found"),
                     Err(_) => Err("supervisor_error"),
+                }
+            }
+            HostControlOperation::BacnetOwsEventQuery {
+                installation_id, project_id, station_id, driver_instance_id,
+                operation, probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    let result_kind = if operation == "ows_get_event_information" {
+                        "ows_event_information_result"
+                    } else {
+                        "ows_alarm_summary_result"
+                    };
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, &operation, result_kind,
+                        probe, None,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
                 }
             }
             HostControlOperation::WhoHasBacnetObjects {
