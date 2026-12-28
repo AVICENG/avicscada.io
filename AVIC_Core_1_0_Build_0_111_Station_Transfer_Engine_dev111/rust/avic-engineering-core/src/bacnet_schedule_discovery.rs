@@ -121,6 +121,7 @@ pub enum ScheduleDiscoveryError {
     PropertyTooLarge,
     EmptyProperty,
     InvalidScheduleIdentity,
+    InvalidWireResponse,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,6 +348,25 @@ impl CalendarDateListReadPlan {
     }
 }
 
+fn decode_wire_hex(hex: &str) -> Result<Vec<u8>, ScheduleDiscoveryError> {
+    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > BACNET_SCHEDULE_DISCOVERY_MAX_PROPERTY_BYTES * 2 {
+        return Err(ScheduleDiscoveryError::InvalidWireResponse);
+    }
+    let mut bytes = Vec::with_capacity(hex.len() / 2);
+    for pair in hex.as_bytes().chunks_exact(2) {
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        };
+        let high = digit(pair[0]).ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+        let low = digit(pair[1]).ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+        bytes.push((high << 4) | low);
+    }
+    Ok(bytes)
+}
+
 impl BacnetScheduleDiscoveryJob {
     pub fn new(
         job_id: impl Into<String>,
@@ -401,6 +421,84 @@ impl BacnetScheduleDiscoveryJob {
             array_index: None,
             timeout_ms,
         }])
+    }
+
+    /// Decode the generic C Worker wire response for Device.Protocol_Revision.
+    pub fn record_protocol_revision_wire_hex(
+        &mut self,
+        wire_hex: &str,
+    ) -> Result<(), ScheduleDiscoveryError> {
+        let values = crate::bacnet_application_value::decode_application_values_hex(wire_hex)
+            .map_err(|_| ScheduleDiscoveryError::InvalidWireResponse)?;
+        match values.as_slice() {
+            [crate::bacnet_application_value::BacnetApplicationValue::Unsigned(value)] => {
+                let revision = u32::try_from(*value)
+                    .map_err(|_| ScheduleDiscoveryError::InvalidProtocolRevision)?;
+                self.set_protocol_revision(revision)
+            }
+            _ => Err(ScheduleDiscoveryError::InvalidProtocolRevision),
+        }
+    }
+
+    /// Consume the C Worker's generic Object_List page response.
+    pub fn accept_object_list_page_response(
+        &mut self,
+        payload: &serde_json::Value,
+    ) -> Result<(), ScheduleDiscoveryError> {
+        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(self.device_instance))
+        {
+            return Err(ScheduleDiscoveryError::InvalidWireResponse);
+        }
+        let offset = payload.get("page_offset")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+        let complete = payload.get("complete")
+            .and_then(serde_json::Value::as_bool)
+            .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+        let objects = payload.get("objects")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+        let mut decoded = Vec::with_capacity(objects.len());
+        for object in objects {
+            let object_type = object.get("object_type")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u16::try_from(value).ok())
+                .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+            let instance = object.get("instance")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+            decoded.push(RemoteScheduleObjectId { object_type, instance });
+        }
+        self.accept_object_page(offset, &decoded, complete)
+    }
+
+    /// Consume a generic raw ReadProperty response and preserve its exact
+    /// BACnet octets in the Station-owned discovery record.
+    pub fn record_property_wire_response(
+        &mut self,
+        object: RemoteScheduleObjectId,
+        payload: &serde_json::Value,
+    ) -> Result<bool, ScheduleDiscoveryError> {
+        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(self.device_instance))
+            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(object.object_type))
+            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(object.instance))
+        {
+            return Err(ScheduleDiscoveryError::InvalidWireResponse);
+        }
+        let property_id = payload.get("property_id")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+        let wire_hex = payload.get("wire_hex")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
+        self.record_property(object, property_id, decode_wire_hex(wire_hex)?)
     }
 
     /// The decoded Device.Protocol_Revision (139) selects Niagara's ordered
