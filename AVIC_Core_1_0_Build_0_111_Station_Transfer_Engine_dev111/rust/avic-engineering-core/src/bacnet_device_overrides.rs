@@ -276,6 +276,141 @@ pub struct BacnetDeviceOverridePatch {
     pub use_rpm: Option<Option<bool>>,
 }
 
+/// Niagara BBacnetDevice keeps an ordered list of DeviceOverride children.
+/// APDU overrides combine by minimum, segmentation uses the first matching
+/// override, and ServiceOverride children transform the current bit string
+/// sequentially in component-start order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDeviceOverrideChain {
+    pub revision: u64,
+    pub entries: Vec<BacnetDeviceOverrideEntry>,
+}
+
+impl Default for BacnetDeviceOverrideChain {
+    fn default() -> Self {
+        Self { revision: 1, entries: Vec::new() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDeviceOverrideEntry {
+    pub id: String,
+    pub kind: BacnetDeviceOverrideKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetDeviceOverrideKind {
+    ApduSize(u16),
+    Segmentation(BacnetSegmentation),
+    ServicesSupported(Vec<bool>),
+    UseRpm(bool),
+}
+
+impl BacnetDeviceOverrideChain {
+    pub fn validate(&self) -> Result<(), BacnetDeviceOverrideError> {
+        if self.revision == 0 || self.entries.len() > 256 {
+            return Err(BacnetDeviceOverrideError::InvalidOverride);
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for entry in &self.entries {
+            if entry.id.is_empty()
+                || entry.id.len() > 128
+                || !entry.id.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)
+                })
+                || !ids.insert(entry.id.as_str())
+            {
+                return Err(BacnetDeviceOverrideError::InvalidOverride);
+            }
+            match &entry.kind {
+                BacnetDeviceOverrideKind::ApduSize(size) if !valid_apdu_size(*size) => {
+                    return Err(BacnetDeviceOverrideError::InvalidOverride);
+                }
+                BacnetDeviceOverrideKind::ServicesSupported(bits)
+                    if bits.len() > BACNET_SERVICE_BITS =>
+                {
+                    return Err(BacnetDeviceOverrideError::InvalidOverride);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub fn replace(
+        &mut self,
+        expected_revision: u64,
+        entries: Vec<BacnetDeviceOverrideEntry>,
+    ) -> Result<u64, BacnetDeviceOverrideError> {
+        if self.revision != expected_revision {
+            return Err(BacnetDeviceOverrideError::StaleRevision);
+        }
+        let revision = self.revision.checked_add(1)
+            .ok_or(BacnetDeviceOverrideError::RevisionExhausted)?;
+        let candidate = Self { revision, entries };
+        candidate.validate()?;
+        *self = candidate;
+        Ok(revision)
+    }
+
+    /// Apply the same ordered extension semantics as BBacnetDevice:
+    /// every APDU override lowers the current ceiling, the first segmentation
+    /// override wins, and service masks/RPM toggles compose in list order.
+    /// The Worker capability intersection is applied last as AVIC's safety cap.
+    pub fn effective(
+        &self,
+        device: &BacnetDeviceCapabilitySnapshot,
+        worker: &BacnetDeviceCapabilitySnapshot,
+    ) -> Result<BacnetEffectiveDeviceCapabilities, BacnetDeviceOverrideError> {
+        self.validate()?;
+        device.validate()?;
+        worker.validate()?;
+
+        let mut apdu = device.max_apdu_length_accepted;
+        let mut segmentation = None;
+        let mut services = device.services_supported.clone();
+        for entry in &self.entries {
+            match &entry.kind {
+                BacnetDeviceOverrideKind::ApduSize(size) => apdu = apdu.min(*size),
+                BacnetDeviceOverrideKind::Segmentation(value) => {
+                    if segmentation.is_none() {
+                        segmentation = Some(*value);
+                    }
+                }
+                BacnetDeviceOverrideKind::ServicesSupported(bits) => {
+                    services = bits.clone();
+                }
+                BacnetDeviceOverrideKind::UseRpm(enabled) => {
+                    if services.len() <= BACNET_SERVICE_READ_PROPERTY_MULTIPLE {
+                        services.resize(BACNET_SERVICE_READ_PROPERTY_MULTIPLE + 1, false);
+                    }
+                    services[BACNET_SERVICE_READ_PROPERTY_MULTIPLE] = *enabled;
+                }
+            }
+        }
+        let max_bits = services.len().max(worker.services_supported.len());
+        let services_supported = (0..max_bits)
+            .map(|index| {
+                services.get(index).copied().unwrap_or(false)
+                    && worker.services_supported.get(index).copied().unwrap_or(false)
+            })
+            .collect();
+        Ok(BacnetEffectiveDeviceCapabilities {
+            max_apdu_length_accepted: apdu.min(worker.max_apdu_length_accepted),
+            segmentation_supported: segmentation
+                .unwrap_or(device.segmentation_supported)
+                .intersect(worker.segmentation_supported),
+            services_supported,
+            source_device_revision: device.revision,
+            source_worker_revision: worker.revision,
+            override_revision: self.revision,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetEffectiveDeviceCapabilities {
@@ -430,6 +565,94 @@ mod tests {
             services_supported,
             revision,
         }
+    }
+
+    #[test]
+    fn ordered_niagara_overrides_apply_min_first_and_service_transformations_in_order() {
+        let device = capability(1, true, 1476);
+        let worker = capability(1, true, 1024);
+        let mut chain = BacnetDeviceOverrideChain::default();
+        chain.replace(1, vec![
+            BacnetDeviceOverrideEntry {
+                id: "apdu-a".into(),
+                kind: BacnetDeviceOverrideKind::ApduSize(1024),
+            },
+            BacnetDeviceOverrideEntry {
+                id: "apdu-b".into(),
+                kind: BacnetDeviceOverrideKind::ApduSize(480),
+            },
+            BacnetDeviceOverrideEntry {
+                id: "rpm-off".into(),
+                kind: BacnetDeviceOverrideKind::UseRpm(false),
+            },
+            BacnetDeviceOverrideEntry {
+                id: "services".into(),
+                kind: BacnetDeviceOverrideKind::ServicesSupported(vec![true; BACNET_SERVICE_BITS]),
+            },
+        ]).unwrap();
+        let effective = chain.effective(&device, &worker).unwrap();
+        assert_eq!(effective.max_apdu_length_accepted, 480);
+        // Later BServicesSupportedOverride replaces the earlier RPM toggle.
+        assert!(effective.supports_rpm());
+
+        chain.replace(2, vec![
+            BacnetDeviceOverrideEntry {
+                id: "services".into(),
+                kind: BacnetDeviceOverrideKind::ServicesSupported(vec![true; BACNET_SERVICE_BITS]),
+            },
+            BacnetDeviceOverrideEntry {
+                id: "rpm-off".into(),
+                kind: BacnetDeviceOverrideKind::UseRpm(false),
+            },
+        ]).unwrap();
+        assert!(!chain.effective(&device, &worker).unwrap().supports_rpm());
+    }
+
+    #[test]
+    fn ordered_segmentation_override_uses_first_child_and_worker_intersection() {
+        let device = capability(1, true, 1476);
+        let mut worker = capability(1, true, 1024);
+        worker.segmentation_supported = BacnetSegmentation::SegmentedReceive;
+        let chain = BacnetDeviceOverrideChain {
+            revision: 1,
+            entries: vec![
+                BacnetDeviceOverrideEntry {
+                    id: "first".into(),
+                    kind: BacnetDeviceOverrideKind::Segmentation(BacnetSegmentation::SegmentedBoth),
+                },
+                BacnetDeviceOverrideEntry {
+                    id: "second".into(),
+                    kind: BacnetDeviceOverrideKind::Segmentation(BacnetSegmentation::NoSegmentation),
+                },
+            ],
+        };
+        let effective = chain.effective(&device, &worker).unwrap();
+        assert_eq!(effective.segmentation_supported, BacnetSegmentation::SegmentedReceive);
+    }
+
+    #[test]
+    fn ordered_override_replace_is_revision_fenced_and_atomic() {
+        let mut chain = BacnetDeviceOverrideChain::default();
+        let before = chain.clone();
+        assert_eq!(
+            chain.replace(0, vec![]),
+            Err(BacnetDeviceOverrideError::StaleRevision)
+        );
+        assert_eq!(chain, before);
+        assert_eq!(
+            chain.replace(1, vec![
+                BacnetDeviceOverrideEntry {
+                    id: "same".into(),
+                    kind: BacnetDeviceOverrideKind::ApduSize(480),
+                },
+                BacnetDeviceOverrideEntry {
+                    id: "same".into(),
+                    kind: BacnetDeviceOverrideKind::ApduSize(206),
+                },
+            ]),
+            Err(BacnetDeviceOverrideError::InvalidOverride)
+        );
+        assert_eq!(chain, before);
     }
 
     #[test]
@@ -599,6 +822,10 @@ pub struct BacnetDeviceTuningRuntime {
     pub device_capabilities: BacnetDeviceCapabilitySnapshot,
     pub worker_capabilities: BacnetDeviceCapabilitySnapshot,
     pub overrides: BacnetDeviceOverrideConfig,
+    /// Optional ordered Niagara DeviceOverride child list. When non-empty,
+    /// this takes precedence over the legacy single-property override record.
+    #[serde(default)]
+    pub ordered_overrides: BacnetDeviceOverrideChain,
     pub effective: BacnetEffectiveDeviceCapabilities,
     /// Dynamic per-device downgrade learned from real BACnet RPM Reject APDUs.
     #[serde(default)]
@@ -632,10 +859,50 @@ impl BacnetDeviceTuningRuntime {
             device_capabilities,
             worker_capabilities,
             overrides,
+            ordered_overrides: BacnetDeviceOverrideChain::default(),
             effective,
             rpm_disabled_after_reject: false,
             max_apdu_after_reject: None,
         })
+    }
+
+    fn recompute_effective(
+        &self,
+        overrides: &BacnetDeviceOverrideConfig,
+        ordered: &BacnetDeviceOverrideChain,
+        device: &BacnetDeviceCapabilitySnapshot,
+        worker: &BacnetDeviceCapabilitySnapshot,
+    ) -> Result<BacnetEffectiveDeviceCapabilities, BacnetDeviceOverrideError> {
+        if ordered.entries.is_empty() {
+            overrides.effective(device, worker)
+        } else {
+            ordered.effective(device, worker)
+        }
+    }
+
+    /// Atomically replace Niagara's ordered DeviceOverride children. The
+    /// exact list order is significant for service overrides; a stale edit
+    /// cannot reorder or partially mutate the active chain.
+    pub fn replace_ordered_overrides(
+        &mut self,
+        generation: u64,
+        expected_revision: u64,
+        entries: Vec<BacnetDeviceOverrideEntry>,
+    ) -> Result<u64, BacnetDeviceOverrideError> {
+        if generation != self.generation {
+            return Err(BacnetDeviceOverrideError::StaleGeneration);
+        }
+        let mut candidate = self.ordered_overrides.clone();
+        let revision = candidate.replace(expected_revision, entries)?;
+        let effective = self.recompute_effective(
+            &self.overrides,
+            &candidate,
+            &self.device_capabilities,
+            &self.worker_capabilities,
+        )?;
+        self.ordered_overrides = candidate;
+        self.effective = effective;
+        Ok(revision)
     }
 
     /// Recompute before committing an override edit. A rejected or stale
@@ -651,8 +918,12 @@ impl BacnetDeviceTuningRuntime {
         }
         let mut candidate = self.overrides.clone();
         let revision = candidate.apply_patch(expected_revision, patch)?;
-        let effective =
-            candidate.effective(&self.device_capabilities, &self.worker_capabilities)?;
+        let effective = self.recompute_effective(
+            &candidate,
+            &self.ordered_overrides,
+            &self.device_capabilities,
+            &self.worker_capabilities,
+        )?;
         self.overrides = candidate;
         self.effective = effective;
         Ok(revision)
@@ -676,7 +947,12 @@ impl BacnetDeviceTuningRuntime {
         {
             return Err(BacnetDeviceOverrideError::StaleCapabilityRevision);
         }
-        let effective = self.overrides.effective(&device, &worker)?;
+        let effective = self.recompute_effective(
+            &self.overrides,
+            &self.ordered_overrides,
+            &device,
+            &worker,
+        )?;
         self.device_capabilities = device;
         self.worker_capabilities = worker;
         self.effective = effective;
@@ -751,9 +1027,12 @@ impl BacnetDeviceTuningRuntime {
         {
             return Err(BacnetDeviceOverrideError::InvalidRuntimeIdentity);
         }
-        let effective = self
-            .overrides
-            .effective(&self.device_capabilities, &self.worker_capabilities)?;
+        let effective = self.recompute_effective(
+            &self.overrides,
+            &self.ordered_overrides,
+            &self.device_capabilities,
+            &self.worker_capabilities,
+        )?;
         if effective != self.effective
             || self
                 .max_apdu_after_reject
