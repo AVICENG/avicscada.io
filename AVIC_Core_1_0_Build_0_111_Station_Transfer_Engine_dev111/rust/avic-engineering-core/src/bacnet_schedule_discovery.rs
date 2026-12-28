@@ -151,6 +151,21 @@ impl DiscoveredScheduleProperties {
         let tag = u32::try_from(asn_type).ok()?;
         crate::bacnet_server_schedule::niagara_schedule_value_type_from_application_tag(tag)
     }
+
+    pub fn infer_component_kind(
+        &self,
+    ) -> Option<crate::bacnet_schedule_import::BacnetScheduleComponentKind> {
+        use crate::bacnet_schedule_import::BacnetScheduleComponentKind as Component;
+        use crate::bacnet_server_schedule::ScheduleValueType as ValueType;
+        match self.infer_schedule_value_type()? {
+            ValueType::Boolean => Some(Component::BooleanSchedule),
+            ValueType::Real => Some(Component::NumericSchedule),
+            ValueType::Unsigned | ValueType::Signed | ValueType::Enumerated => {
+                Some(Component::EnumSchedule)
+            }
+            ValueType::String => Some(Component::StringSchedule),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
