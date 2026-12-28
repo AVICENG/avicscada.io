@@ -3385,6 +3385,358 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
     return result;
 }
 
+
+#define BACNET_OWS_MAX_EVENT_SUMMARIES 256u
+
+static int valid_ows_query_keys(json_t *payload, int allow_continuation)
+{
+    static const char *const base[] = { "device_instance", "timeout_ms" };
+    static const char *const with_continuation[] = {
+        "device_instance", "timeout_ms", "last_received_object_identifier"
+    };
+    return allow_continuation
+        ? object_has_only_keys(payload, with_continuation, 3u)
+        : object_has_only_keys(payload, base, 2u);
+}
+
+static json_t *ows_event_state_json(uint32_t state)
+{
+    switch (state) {
+        case 0u: return json_string("normal");
+        case 1u: return json_string("fault");
+        case 2u: return json_string("offnormal");
+        case 3u: return json_string("high_limit");
+        case 4u: return json_string("low_limit");
+        case 5u: return json_string("life_safety_alarm");
+        default: return json_pack("{s:I}", "other", (json_int_t)state);
+    }
+}
+
+static uint8_t ows_bitstring_mask(const BACNET_BIT_STRING *bits)
+{
+    uint8_t mask = 0u;
+    if (!bits) return 0u;
+    for (uint8_t bit = 0u; bit < 3u; ++bit) {
+        if (bitstring_bit(bits, bit)) mask |= (uint8_t)(1u << bit);
+    }
+    return mask;
+}
+
+static json_t *ows_event_information_json(
+    const BACNET_GET_EVENT_INFORMATION_DATA *event)
+{
+    json_t *timestamps = json_array();
+    json_t *priorities = json_array();
+    json_t *state = NULL;
+    json_t *record = NULL;
+    if (!event || !timestamps || !priorities) goto cleanup;
+    for (unsigned i = 0u; i < 3u; ++i) {
+        char text[128] = {0};
+        if (bacapp_timestamp_to_ascii(text, sizeof(text), &event->eventTimeStamps[i]) <= 0)
+            goto cleanup;
+        json_t *value = json_string(text);
+        if (!value || json_array_append_new(timestamps, value) != 0) goto cleanup;
+        value = json_integer((json_int_t)event->eventPriorities[i]);
+        if (!value || json_array_append_new(priorities, value) != 0) goto cleanup;
+    }
+    state = ows_event_state_json((uint32_t)event->eventState);
+    if (!state) goto cleanup;
+    record = json_pack("{s:i,s:I,s:o,s:i,s:i,s:o,s:o,s:o}",
+        "object_type", (int)event->objectIdentifier.type,
+        "object_instance", (json_int_t)event->objectIdentifier.instance,
+        "event_state", state,
+        "acknowledged_transitions", (int)ows_bitstring_mask(&event->acknowledgedTransitions),
+        "notify_type", (int)event->notifyType,
+        "event_enable", json_integer(ows_bitstring_mask(&event->eventEnable)),
+        "priority", priorities,
+        "event_timestamps", timestamps);
+    if (record) return record;
+cleanup:
+    if (state) json_decref(state);
+    if (priorities) json_decref(priorities);
+    if (timestamps) json_decref(timestamps);
+    return NULL;
+}
+
+static json_t *ows_alarm_summary_json(const BACNET_GET_ALARM_SUMMARY_DATA *alarm)
+{
+    if (!alarm) return NULL;
+    json_t *state = ows_event_state_json((uint32_t)alarm->alarmState);
+    if (!state) return NULL;
+    json_t *record = json_pack("{s:i,s:I,s:o,s:i,s:o,s:o,s:o}",
+        "object_type", (int)alarm->objectIdentifier.type,
+        "object_instance", (json_int_t)alarm->objectIdentifier.instance,
+        "event_state", state,
+        "acknowledged_transitions", (int)ows_bitstring_mask(&alarm->acknowledgedTransitions),
+        "notify_type", json_null(),
+        "event_enable", json_null(),
+        "priority", json_null());
+    if (!record) {
+        json_decref(state);
+        return NULL;
+    }
+    json_object_set_new(record, "event_timestamps", json_array());
+    return record;
+}
+
+/* Station-owned OWS query; C performs only confirmed BACnet service encoding,
+ * response decoding and transport. All filters, paging state and alarm routing
+ * remain in Rust. */
+static json_t *do_ows_event_query(
+    worker_t *worker, json_t *payload, uint8_t service_choice,
+    const char **kind)
+{
+    json_int_t device_value = 0, timeout_value = 0;
+    const discovery_entry_t *entry = NULL;
+    BACNET_OBJECT_ID last_object = {0};
+    const BACNET_OBJECT_ID *last_object_ptr = NULL;
+    uint8_t request_apdu[MAX_APDU] = {0};
+    uint8_t packet[MAX_MPDU] = {0};
+    BACNET_NPDU_DATA npdu_data;
+    BACNET_ADDRESS local_address = {0};
+    int request_length = 0;
+    int npdu_length = 0;
+    int response_state = 0;
+    uint8_t invoke_id = 0u;
+
+    if (!valid_ows_query_keys(payload, service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION)
+        || !intval(payload, "device_instance", &device_value)
+        || device_value < 0 || device_value > BACNET_MAX_INSTANCE
+        || !intval(payload, "timeout_ms", &timeout_value)
+        || timeout_value < 100 || timeout_value > 30000
+        || (unsigned)timeout_value > worker->timeout_ms) {
+        *kind = "ows_query_error";
+        return error_payload("INVALID_OWS_QUERY", "Expected discovered device_instance and configured timeout_ms");
+    }
+    if (service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION) {
+        json_t *continuation = json_object_get(payload, "last_received_object_identifier");
+        if (continuation) {
+            json_int_t type_value = 0, instance_value = 0;
+            if (!json_is_object(continuation)
+                || json_object_size(continuation) != 2u
+                || !intval(continuation, "object_type", &type_value)
+                || !intval(continuation, "instance", &instance_value)
+                || type_value < 0 || type_value > 1023
+                || instance_value < 0 || instance_value > BACNET_MAX_INSTANCE) {
+                *kind = "ows_query_error";
+                return error_payload("INVALID_OWS_CONTINUATION", "Continuation must be a BACnet Object Identifier");
+            }
+            last_object.type = (BACNET_OBJECT_TYPE)type_value;
+            last_object.instance = (uint32_t)instance_value;
+            last_object_ptr = &last_object;
+        }
+    }
+    for (unsigned i = 0u; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "ows_query_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE", "OWS query requires one unambiguous device address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict || !avic_bacnet_source_address_is_unicast(&entry->source)) {
+        *kind = "ows_query_error";
+        return error_payload("DEVICE_NOT_UNIQUE", "OWS query requires a discovered unambiguous BACnet device");
+    }
+
+    if (service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION)
+        request_length = getevent_encode_apdu(request_apdu, 1u, last_object_ptr);
+    else if (service_choice == SERVICE_CONFIRMED_GET_ALARM_SUMMARY)
+        request_length = get_alarm_summary_encode_apdu(request_apdu, 1u);
+    else {
+        *kind = "ows_query_error";
+        return error_payload("UNSUPPORTED_OWS_SERVICE", "Unsupported OWS service choice");
+    }
+    if (request_length <= 0 || (size_t)request_length > sizeof(request_apdu)) {
+        *kind = "ows_query_error";
+        return error_payload("OWS_REQUEST_ENCODE_FAILED", "Unable to encode BACnet OWS request");
+    }
+
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+    invoke_id = tsm_next_free_invokeID();
+    if (!invoke_id) {
+        *kind = "ows_query_error";
+        return error_payload("NO_INVOKE_ID", "No BACnet transaction identifier is available");
+    }
+    /* Re-encode with the allocated invoke ID. */
+    if (service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION)
+        request_length = getevent_encode_apdu(request_apdu, invoke_id, last_object_ptr);
+    else
+        request_length = get_alarm_summary_encode_apdu(request_apdu, invoke_id);
+
+    datalink_get_my_address(&local_address);
+    npdu_encode_npdu_data(&npdu_data, true, MESSAGE_PRIORITY_NORMAL);
+    npdu_length = npdu_encode_pdu(packet, (BACNET_ADDRESS *)&entry->source, &local_address, &npdu_data);
+    if (npdu_length <= 0 || (size_t)npdu_length + (size_t)request_length > sizeof(packet)) {
+        tsm_free_invoke_id(invoke_id);
+        *kind = "ows_query_error";
+        return error_payload("OWS_REQUEST_ENCODE_FAILED", "BACnet NPDU/APDU exceeds the bounded packet buffer");
+    }
+    memcpy(packet + npdu_length, request_apdu, (size_t)request_length);
+    ows_target = entry->source;
+    ows_invoke_id = invoke_id;
+    ows_state = 0;
+    ows_data_length = 0u;
+    ows_error_class = ows_error_code = ows_abort_reason = ows_reject_reason = 0u;
+    ows_service_choice = service_choice;
+    tsm_set_confirmed_unsegmented_transaction(
+        invoke_id, (BACNET_ADDRESS *)&entry->source, &npdu_data,
+        packet, (uint16_t)(npdu_length + request_length));
+    if (bacnet_station_network_send(
+            (BACNET_ADDRESS *)&entry->source, &npdu_data, packet,
+            (unsigned)(npdu_length + request_length)) <= 0) {
+        ows_state = -6;
+    }
+
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u, maintenance_ms = 0u;
+    if (ows_state == 0 && !monotonic_milliseconds(&start_ms)) ows_state = -7;
+    previous_ms = start_ms;
+    while (ows_state == 0) {
+        if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms || now_ms < previous_ms) {
+            ows_state = -7;
+            break;
+        }
+        uint64_t elapsed = now_ms - start_ms;
+        if (elapsed >= (uint64_t)timeout_value) break;
+        uint64_t remaining = (uint64_t)timeout_value - elapsed;
+        uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
+        BACNET_ADDRESS source = {0};
+        uint8_t rx[MAX_MPDU] = {0};
+        uint16_t received = worker_datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+        if (received > 0u) dispatch_bacnet_network_npdu(&source, rx, received);
+        if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+            ows_state = -7;
+            break;
+        }
+        uint64_t delta_ms = now_ms - previous_ms;
+        tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        maintenance_ms += delta_ms;
+        while (maintenance_ms >= 1000u) {
+            worker_datalink_maintenance_timer();
+            maintenance_ms -= 1000u;
+        }
+        previous_ms = now_ms;
+        if (tsm_invoke_id_failed(invoke_id) && ows_state == 0) ows_state = -5;
+    }
+
+    json_t *events = json_array();
+    if (!events) ows_state = -8;
+    if (ows_state == 1 && service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION) {
+        BACNET_GET_EVENT_INFORMATION_DATA decoded[BACNET_OWS_MAX_EVENT_SUMMARIES];
+        bool more_events = false;
+        memset(decoded, 0, sizeof(decoded));
+        for (unsigned i = 0u; i < BACNET_OWS_MAX_EVENT_SUMMARIES; ++i)
+            decoded[i].objectIdentifier.type = MAX_BACNET_OBJECT_TYPE;
+        getevent_information_link_array(decoded, BACNET_OWS_MAX_EVENT_SUMMARIES);
+        int consumed = getevent_ack_decode_service_request(
+            ows_data, (int)ows_data_length, decoded, &more_events);
+        if (consumed != (int)ows_data_length) {
+            ows_state = -9;
+        } else {
+            unsigned count = 0u;
+            while (count < BACNET_OWS_MAX_EVENT_SUMMARIES
+                && decoded[count].objectIdentifier.type != MAX_BACNET_OBJECT_TYPE) {
+                json_t *row = ows_event_information_json(&decoded[count]);
+                if (!row || json_array_append_new(events, row) != 0) {
+                    if (row) json_decref(row);
+                    ows_state = -8;
+                    break;
+                }
+                count++;
+            }
+            if (ows_state == 1) {
+                json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:o}",
+                    "device_instance", (int)device_value,
+                    "service_choice", (json_int_t)service_choice,
+                    "event_count", (int)count,
+                    "more_events", more_events,
+                    "events", events);
+                if (invoke_id && !tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
+                ows_invoke_id = 0u;
+                if (!result) {
+                    if (events) json_decref(events);
+                    *kind = "ows_query_error";
+                    return error_payload("OUT_OF_MEMORY", "Unable to build GetEventInformation response");
+                }
+                *kind = "ows_event_information_result";
+                return result;
+            }
+        }
+    } else if (ows_state == 1 && service_choice == SERVICE_CONFIRMED_GET_ALARM_SUMMARY) {
+        size_t offset = 0u;
+        unsigned count = 0u;
+        while (offset < ows_data_length && count < BACNET_OWS_MAX_EVENT_SUMMARIES) {
+            BACNET_GET_ALARM_SUMMARY_DATA decoded = {0};
+            int consumed = get_alarm_summary_ack_decode_apdu_data(
+                ows_data + offset, ows_data_length - offset, &decoded);
+            if (consumed <= 0 || (size_t)consumed > ows_data_length - offset) {
+                ows_state = -9;
+                break;
+            }
+            json_t *row = ows_alarm_summary_json(&decoded);
+            if (!row || json_array_append_new(events, row) != 0) {
+                if (row) json_decref(row);
+                ows_state = -8;
+                break;
+            }
+            offset += (size_t)consumed;
+            count++;
+        }
+        if (offset != ows_data_length) ows_state = -9;
+        if (ows_state == 1) {
+            json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:o}",
+                "device_instance", (int)device_value,
+                "service_choice", (json_int_t)service_choice,
+                "event_count", (int)count,
+                "more_events", 0,
+                "events", events);
+            if (invoke_id && !tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
+            ows_invoke_id = 0u;
+            if (!result) {
+                if (events) json_decref(events);
+                *kind = "ows_query_error";
+                return error_payload("OUT_OF_MEMORY", "Unable to build GetAlarmSummary response");
+            }
+            *kind = "ows_alarm_summary_result";
+            return result;
+        }
+    }
+
+    if (events) json_decref(events);
+    if (invoke_id && !tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
+    ows_invoke_id = 0u;
+    *kind = "ows_query_error";
+    json_t *error = error_payload(
+        ows_state == -2 ? "BACNET_ERROR" :
+        ows_state == -3 ? "BACNET_ABORT" :
+        ows_state == -4 ? "BACNET_REJECT" :
+        ows_state == -5 ? "BACNET_TIMEOUT" :
+        ows_state == -9 ? "OWS_ACK_DECODE_FAILED" :
+        ows_state == -8 ? "OUT_OF_MEMORY" :
+        ows_state == -7 ? "CLOCK_FAILURE" : "OWS_REQUEST_FAILED",
+        "BACnet OWS confirmed service did not produce a valid complete response");
+    if (error) {
+        json_object_set_new(error, "error_class", json_integer(ows_error_class));
+        json_object_set_new(error, "error_code", json_integer(ows_error_code));
+        json_object_set_new(error, "abort_reason", json_integer(ows_abort_reason));
+        json_object_set_new(error, "reject_reason", json_integer(ows_reject_reason));
+    }
+    return error;
+}
+
+static json_t *do_ows_get_event_information(worker_t *worker, json_t *payload, const char **kind)
+{
+    return do_ows_event_query(worker, payload, SERVICE_CONFIRMED_GET_EVENT_INFORMATION, kind);
+}
+
+static json_t *do_ows_get_alarm_summary(worker_t *worker, json_t *payload, const char **kind)
+{
+    return do_ows_event_query(worker, payload, SERVICE_CONFIRMED_GET_ALARM_SUMMARY, kind);
+}
+
 static int probe_priority_array(
     const discovery_entry_t *entry,
     uint32_t object_type,
