@@ -216,8 +216,12 @@ pub fn build_file_export_learn_tree(
     let mut roots = std::collections::BTreeMap::<String, FileLearnNodeBuilder>::new();
     let mut seen_bindings = BTreeSet::new();
     for candidate in candidates {
-        candidate.binding.validate()
-            .map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
+        if candidate.binding.station_id.trim().is_empty()
+            || candidate.binding.file_id.trim().is_empty()
+            || candidate.binding.generation == 0
+        {
+            return Err(BacnetFileManagerError::InvalidMetadata);
+        }
         candidate.validate_learn_row()?;
         let binding = (
             candidate.binding.station_id.as_str(),
