@@ -589,3 +589,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены regression tests на успешное восстановление, нечётную длину, overlap, отсутствующий image, stale bytes и переполнение последнего record address.
 - Проверка выполняется до присваивания file/string коллекций live memory; ошибка не возвращает частично восстановленный Station device.
 - Тесты добавлены, но не исполнены: Rust toolchain локально недоступен; CI для нового HEAD требуется проверить.
+
+
+### Дополнение: Niagara File Manager Station read/query API и закрытие обходного ACK пути (28.12.2026)
+
+- `StationFileManager::get/list/read` дают Station API для чтения String Record descriptor и FC20 raw File Record bytes по File Number + Start Record.
+- `ServerUnitDevice` публикует `get_string_record`, `list_string_records` и `read_file_records`; все операции адресованы памяти конкретного Unit ID, а не общей сетевой памяти.
+- Удалены старые `ServerDeviceMemory::set_string_record_input/complete_string_record_write` и соответствующие `ServerUnitDevice` wrappers. Они позволяли завершить запись только по File Number/Start Record/bytes, без revision token, и обходили stale-ACK fencing.
+- Единственный Station write lifecycle для String Record Input теперь: `prepare_string_record_input_write` → `FileRecordWriteIntent` → обычная Station admission/transport → `complete_string_record_input_write(intent)`. Поздний ACK с предыдущей revision отклоняется.
+- Добавлены тесты поиска descriptor, чтения точного FC20 диапазона и отказа чтения вне backing range.
+- Существующие прямые протокольные методы `read_file_records/write_file_records` на `ServerDeviceMemory` остаются частью серверного FC20/FC21 dispatcher; удалён именно небезопасный обход component input ACK lifecycle.
+- Тесты добавлены, но не исполнены: локальный Rust toolchain недоступен; CI для нового HEAD должен быть проверен отдельно.
