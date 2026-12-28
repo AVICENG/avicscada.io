@@ -751,3 +751,4 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлен regression test: disabled блокирует FC07 request, toggling обратно разрешает poll, а независимый readStatus и last-good data сохраняются.
 
 - Дополнительно перенесена ветка `changed(status)`: Rust `ExceptionStatusChildFlags` хранит Down/Fault/Disabled родительского BIStatus и отдаёт единый snapshot для `Out` + `Bit0..Bit15`; `set_enabled` переключает только Disabled и не меняет `readStatus` или последние считанные биты. Тип экспортирован из crate. Добавлен отдельный тест на наследование Down/Fault/Disabled всеми child values.
+- TCP и Serial Station получили `set_exception_status_enabled`: disabled снимает pollable из due dispatch, enable повторно ставит его в Niagara dibs LIFO; обновление компонента синхронизирует его `enabled` с scheduler. Добавлены отдельные TCP/Serial tests на disable → no FC07 → enable → immediate scheduled FC07.
