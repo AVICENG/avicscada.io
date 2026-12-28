@@ -489,3 +489,107 @@ mod tests {
         assert_eq!(rows[0].history_id, "h0");
     }
 }
+
+
+/// Niagara history import's optional timezone correction. Java computes:
+/// source record UTC offset - configured device timezone UTC offset, applies
+/// that delta to the absolute timestamp, then labels the result in device TZ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryTimestampCorrection {
+    pub source_utc_offset_seconds: i32,
+    pub device_utc_offset_seconds: i32,
+}
+
+impl HistoryTimestampCorrection {
+    pub fn correct_epoch_seconds(self, source_epoch_seconds: i64) -> Result<i64, HistoryImportError> {
+        let delta = self.source_utc_offset_seconds as i64
+            - self.device_utc_offset_seconds as i64;
+        source_epoch_seconds.checked_add(delta).ok_or(HistoryImportError::InvalidPageShape)
+    }
+}
+
+/// Niagara Log_Interval is in hundredths of a second. A negative value maps
+/// to an irregular history; non-negative values become fixed collection
+/// intervals after multiplication by 10 milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportedHistoryInterval {
+    Irregular,
+    FixedMilliseconds(u64),
+}
+
+pub fn interval_from_bacnet_log_interval(log_interval_hundredths: i64)
+    -> Result<ImportedHistoryInterval, HistoryImportError>
+{
+    if log_interval_hundredths < 0 {
+        return Ok(ImportedHistoryInterval::Irregular);
+    }
+    let milliseconds = (log_interval_hundredths as u64)
+        .checked_mul(10).ok_or(HistoryImportError::InvalidRequestLimit)?;
+    if milliseconds == 0 {
+        Ok(ImportedHistoryInterval::Irregular)
+    } else {
+        Ok(ImportedHistoryInterval::FixedMilliseconds(milliseconds))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryValueFacetReference {
+    pub device_instance: Option<u32>,
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+}
+
+impl HistoryValueFacetReference {
+    /// Mirrors BAbstractBacnetHistory.hasValueFacets(): only Present_Value
+    /// of the enumerated object families qualifies, and only when scalar.
+    pub fn requires_facets_discovery(&self) -> bool {
+        self.property_id == 85
+            && self.array_index.is_none()
+            && matches!(self.object_type, 3 | 4 | 5 | 13 | 14 | 19)
+    }
+
+    pub fn resolved_device_instance(&self, owning_device_instance: u32) -> u32 {
+        self.device_instance.unwrap_or(owning_device_instance)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryImportDeviceOverrides {
+    pub timezone_id: String,
+    pub timezone_utc_offset_seconds: i32,
+    pub log_interval: ImportedHistoryInterval,
+    pub value_facets: Option<Vec<(String, String)>>,
+}
+
+impl HistoryImportDeviceOverrides {
+    pub fn build(
+        timezone_id: Option<&str>,
+        timezone_utc_offset_seconds: Option<i32>,
+        log_interval_hundredths: Result<i64, ()>,
+        value_reference: Option<&HistoryValueFacetReference>,
+        owning_device_instance: u32,
+        discovered_facets: Option<Vec<(String, String)>>,
+    ) -> Result<Self, HistoryImportError> {
+        let timezone_id = timezone_id.filter(|v| !v.is_empty())
+            .unwrap_or("local").to_owned();
+        let timezone_utc_offset_seconds = timezone_utc_offset_seconds.unwrap_or(0);
+        let log_interval = match log_interval_hundredths {
+            Ok(value) => interval_from_bacnet_log_interval(value)?,
+            // Niagara logs the read failure and leaves the collection
+            // interval irregular instead of aborting the history import.
+            Err(()) => ImportedHistoryInterval::Irregular,
+        };
+        let should_discover = value_reference.is_some_and(|reference| {
+            reference.requires_facets_discovery()
+                && reference.resolved_device_instance(owning_device_instance) <= 4_194_302
+        });
+        let value_facets = if should_discover { discovered_facets } else { None };
+        Ok(Self { timezone_id, timezone_utc_offset_seconds, log_interval, value_facets })
+    }
+}
