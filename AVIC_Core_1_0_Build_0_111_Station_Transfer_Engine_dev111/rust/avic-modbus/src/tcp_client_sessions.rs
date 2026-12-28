@@ -448,6 +448,26 @@ pub struct TcpClientStationRuntime {
     pending_ping_transactions: BTreeSet<u16>,
 }
 impl TcpClientStationRuntime {
+    /// Station-level Niagara changed() bridge. Retires all pending point polls
+    /// before asking the Host to replace a socket whose endpoint or Unit-ID
+    /// identity changed. Socket timeout changes preserve in-flight requests.
+    pub fn apply_device_config_change(
+        &mut self,
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+    ) -> TcpClientConfigChange {
+        let endpoint_or_identity_changed =
+            self.session.runtime.endpoint != config.ip_address
+            || self.session.runtime.port != config.port
+            || self.session.runtime.default_unit_id != Some(config.device_address)
+            || self.session.runtime.disable_transaction_id_check != config.disable_transaction_id_check
+            || self.session.runtime.max_transaction_id != config.max_transaction_id;
+        if endpoint_or_identity_changed {
+            self.clear_pending("TCP client configuration changed; pending poll retired");
+        }
+        self.session.apply_device_config_change(config, network)
+    }
+
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
     pub fn network_spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.session.spy_snapshot() }
     pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
