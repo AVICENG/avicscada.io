@@ -1644,4 +1644,40 @@ mod niagara_individual_proxy_poll_station_tests {
         assert_eq!(station.bridge().point_image(130).unwrap().quality, PointQuality::Good);
     }
 
+    #[test]
+    fn unregister_tcp_proxy_poll_cancels_all_mbap_correlations() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(199).unwrap();
+        let proxy = ClientProxyConfig {
+            point_id: "ai-199".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 12,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(99, 199, proxy).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(99, &mut device).unwrap();
+        bridge.subscribe_client_proxy(99, &device).unwrap();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &TcpClientNetworkConfig::default(), 4096, 3, bridge,
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+        station.register_scheduled_proxy_poll(
+            99, config.device_address, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+        let queued = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        let transaction_id = u16::from_be_bytes([queued[0].1[0], queued[0].1[1]]);
+        assert!(station.transaction_to_point_poll.contains_key(&transaction_id));
+        station.unregister_scheduled_proxy_poll(99).unwrap();
+        assert!(station.pending_point_polls.is_empty());
+        assert!(!station.transaction_to_point_poll.contains_key(&transaction_id));
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.bridge().point_image(199).unwrap().quality, PointQuality::Fault);
+    }
+
 }
