@@ -53,6 +53,12 @@ impl BacnetBdtEntry {
     pub fn validate(self) -> Result<Self, BacnetBbmdError> {
         self.endpoint.validate()?;
         let mask = u32::from(self.broadcast_mask);
+        // A directed-broadcast subnet needs at least one network bit. A zero
+        // mask would turn every peer into 255.255.255.255 and is not a usable
+        // BDT subnet; /31 and /32 are rejected by the host-part check below.
+        if mask == 0 {
+            return Err(BacnetBbmdError::InvalidBroadcastMask);
+        }
         // A subnet mask must be a contiguous run of one bits followed by zeroes.
         let inverse = !mask;
         if inverse & inverse.wrapping_add(1) != 0 {
@@ -1078,6 +1084,14 @@ mod tests {
         assert_eq!(
             BacnetBdtEntry {
                 broadcast_mask: Ipv4Addr::new(255, 0, 255, 0),
+                ..entry
+            }
+            .validate(),
+            Err(BacnetBbmdError::InvalidBroadcastMask)
+        );
+        assert_eq!(
+            BacnetBdtEntry {
+                broadcast_mask: Ipv4Addr::UNSPECIFIED,
                 ..entry
             }
             .validate(),
