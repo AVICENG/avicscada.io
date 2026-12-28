@@ -35,6 +35,7 @@ use crate::bacnet_server_schedule::{
     ScheduleTimeValue, ScheduleValue, ScheduleValueType,
     infer_niagara_schedule_value_type_with_reference_lookup,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1063,6 +1064,7 @@ impl BacnetTrendLogCreatorInitialValues {
         if self.object_name.trim().is_empty() || self.object_name.len() > 255
             || self.description.len() > 1_024
             || self.log_device_object_properties.is_empty()
+            || (self.log_kind == BacnetTrendLogKind::TrendLog && self.log_device_object_properties.len() != 1)
             || self.log_device_object_properties.len() > 256
             || self.client_cov_increment.is_some_and(|value| !value.is_finite() || value < 0.0)
             || self.log_interval.is_some_and(|value| value > 86_400_000)
@@ -1128,9 +1130,9 @@ fn property_real(
 ) -> Result<Option<f64>, BacnetCreatorInitialValueError> {
     let Some(values) = property_values(encoded, property_id)? else { return Ok(None); };
     if values.len() != 1 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
-    let value = match values[0] {
-        Value::Real(value) => f64::from(value),
-        Value::Double(value) => value,
+    let value = match &values[0] {
+        Value::Real(value) => f64::from(*value),
+        Value::Double(value) => *value,
         _ => return Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
     };
     if !value.is_finite() { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
@@ -1201,8 +1203,10 @@ pub fn decode_trend_log_creator_initial_values(
         properties.get(&132).ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?,
         &mut references,
     )?;
-    let object_name = property_string(encoded, 77)?
-        .unwrap_or_else(|| format!("trendLog_{}", object_id.instance));
+    let object_name = property_string(encoded, 77)?.unwrap_or_else(|| {
+        if object_id.object_type == 27 { format!("trendLogMultiple_{}", object_id.instance) }
+        else { format!("trendLog_{}", object_id.instance) }
+    });
     let description = property_string(encoded, 28)?.unwrap_or_default();
     let enable = match properties.get(&133) {
         Some(node) => node_bool(node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
