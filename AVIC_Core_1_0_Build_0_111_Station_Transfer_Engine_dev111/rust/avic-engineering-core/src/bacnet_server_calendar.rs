@@ -403,6 +403,60 @@ impl BacnetCalendarTable {
         Ok(candidate.revision)
     }
 
+    /// Optimistic-concurrency variants used by Station commands. Niagara
+    /// Workbench edits carry the descriptor revision observed when opened.
+    pub fn replace_date_list_if_revision(
+        &mut self,
+        instance: u32,
+        expected_revision: u64,
+        entries: Vec<BacnetCalendarEntry>,
+    ) -> Result<u64, BacnetCalendarError> {
+        self.check_descriptor_revision(instance, expected_revision)?;
+        self.replace_date_list(instance, entries)
+    }
+
+    pub fn add_date_list_entries_if_revision(
+        &mut self,
+        instance: u32,
+        expected_revision: u64,
+        entries: &[BacnetCalendarEntry],
+    ) -> Result<u64, BacnetCalendarError> {
+        self.check_descriptor_revision(instance, expected_revision)?;
+        self.add_date_list_entries(instance, entries)
+    }
+
+    pub fn remove_date_list_entries_if_revision(
+        &mut self,
+        instance: u32,
+        expected_revision: u64,
+        entries: &[BacnetCalendarEntry],
+    ) -> Result<u64, BacnetCalendarError> {
+        self.check_descriptor_revision(instance, expected_revision)?;
+        self.remove_date_list_entries(instance, entries)
+    }
+
+    pub fn remove_if_revision(
+        &mut self,
+        instance: u32,
+        expected_revision: u64,
+    ) -> Result<BacnetCalendarDescriptor, BacnetCalendarError> {
+        self.check_descriptor_revision(instance, expected_revision)?;
+        self.remove(instance)
+    }
+
+    fn check_descriptor_revision(
+        &self,
+        instance: u32,
+        expected_revision: u64,
+    ) -> Result<(), BacnetCalendarError> {
+        let key = format!("6:{instance}");
+        let descriptor = self.descriptors.get(&key).ok_or(BacnetCalendarError::UnknownCalendar)?;
+        if descriptor.revision != expected_revision {
+            return Err(BacnetCalendarError::StaleRevision);
+        }
+        Ok(())
+    }
+
     pub fn remove(
         &mut self,
         instance: u32,
@@ -446,6 +500,7 @@ pub enum BacnetCalendarError {
     ObjectKeyMismatch,
     UnsupportedSchemaVersion,
     UnknownCalendar,
+    StaleRevision,
 }
 
 #[cfg(test)]
