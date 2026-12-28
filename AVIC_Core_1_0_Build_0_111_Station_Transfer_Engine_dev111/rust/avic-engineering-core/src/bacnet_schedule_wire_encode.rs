@@ -450,7 +450,14 @@ mod tests {
             weekly_schedule: BacnetScheduleWireWeeklyProgram { days: std::array::from_fn(|_| daily.clone()) },
             exception_schedule: vec![],
             schedule_default: ScheduleValue::Boolean(false),
-            list_of_object_property_references: vec![],
+            list_of_object_property_references: vec![
+                crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
+                    object_type: 0,
+                    object_instance: 1,
+                    property_id: 85,
+                    array_index: None,
+                },
+            ],
             priority_for_writing: 16,
             calendar_reference: None,
         }
