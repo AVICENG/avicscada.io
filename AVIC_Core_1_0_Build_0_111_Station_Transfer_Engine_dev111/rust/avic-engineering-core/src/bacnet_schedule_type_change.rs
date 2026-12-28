@@ -272,9 +272,9 @@ mod tests {
             (ScheduleTypeChangeProperty::WeeklySchedule, ScheduleTypeChangeWriteResult::Acknowledged),
             (ScheduleTypeChangeProperty::ExceptionSchedule, ScheduleTypeChangeWriteResult::Acknowledged),
         ] { exec.record_result(p, r, 7, 9).unwrap(); }
-        exec.apply_local_metadata_after_default_phase();
+        assert_eq!(exec.apply_local_metadata_after_default_phase(), Err(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged));
         assert!(exec.ensure_all_attempted().is_ok());
         assert!(!exec.all_wire_writes_acknowledged());
-        assert!(exec.local_data_type_updated);
+        assert!(!exec.local_data_type_updated);
     }
 }
