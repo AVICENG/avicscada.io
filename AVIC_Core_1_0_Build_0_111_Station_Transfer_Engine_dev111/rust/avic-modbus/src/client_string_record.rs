@@ -485,6 +485,7 @@ impl ClientStringRecordManager {
     ) -> Result<(), ClientStringRecordManagerError> {
         let operation = self.pending.remove(&operation_id)
             .ok_or(ClientStringRecordManagerError::UnknownOperation(operation_id))?;
+        self.transport_operations.retain(|_, pending_id| *pending_id != operation_id);
         match operation {
             PendingClientStringRecordOperation::Read { record_id } =>
                 self.get_mut(record_id)?.fail_read(status, now_ms),
