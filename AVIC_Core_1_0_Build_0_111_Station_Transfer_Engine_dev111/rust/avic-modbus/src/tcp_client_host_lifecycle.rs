@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+use crate::discovery::{DiscoveryJob, DiscoveryPhase, DiscoveryProbeStrategy};
 use crate::tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, TcpClientSocketRead};
 use crate::tcp_client_sessions::{TcpClientConfigChange, TcpClientStationRuntime};
 
@@ -31,6 +32,14 @@ pub struct TcpClientHostPumpReport {
     pub expired_poll_spans: Vec<usize>,
     pub written_bytes: usize,
     pub pending_transmit_bytes: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TcpClientDiscoverPumpReport {
+    pub pump: TcpClientHostPumpReport,
+    pub queued_probe: bool,
+    pub applied_probes: usize,
+    pub completed: bool,
 }
 
 #[derive(Debug)]
@@ -266,6 +275,68 @@ impl TcpClientHostLifecycle {
         }
         report.pending_transmit_bytes = self.adapter.as_ref()
             .map(|adapter| adapter.queued_write_bytes()).unwrap_or(0);
+        Ok(report)
+    }
+
+    /// Drive one complete Host-owned Niagara Discover iteration:
+    /// apply prior completions, lease/queue the next configured probe, pump
+    /// MBAP I/O and timeouts, then apply the resulting response/no-response.
+    /// The caller repeats this method until the completed flag becomes true.
+    pub fn service_discovery(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        now_ms: u64,
+        request_timeout_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        station: &mut TcpClientStationRuntime,
+        job: &mut DiscoveryJob,
+        strategy: &DiscoveryProbeStrategy,
+    ) -> Result<TcpClientDiscoverPumpReport, TcpClientLifecycleError> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != TcpClientLifecyclePhase::Connected {
+            return Err(TcpClientLifecycleError::NotRunning);
+        }
+        if job.phase() == DiscoveryPhase::Queued {
+            job.start().map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+        }
+        let mut report = TcpClientDiscoverPumpReport::default();
+        report.applied_probes += station.apply_discovery_completions(job)
+            .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+
+        if job.in_flight_unit_id().is_none() {
+            if let Some((transaction_id, frame)) = station.queue_discovery_probe(job, strategy, now_ms)
+                .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))? {
+                let unit_id = job.in_flight_unit_id().ok_or_else(||
+                    TcpClientLifecycleError::Station("Discover probe lease disappeared before TX".to_owned())
+                )?;
+                if let Err(error) = self.adapter.as_mut()
+                    .ok_or(TcpClientLifecycleError::NotRunning)?
+                    .queue_write(&frame)
+                {
+                    station.cancel_discovery_probe(transaction_id, unit_id, job)
+                        .map_err(|cancel| TcpClientLifecycleError::Station(format!("{cancel:?}")))?;
+                    return Err(error.into());
+                }
+                report.queued_probe = true;
+            } else if job.scan_exhausted() {
+                job.complete().map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+                report.completed = true;
+                return Ok(report);
+            }
+        }
+
+        report.pump = self.pump_station(
+            generation, config_revision, now_ms, request_timeout_ms,
+            base_delay_ms, maximum_delay_ms, station,
+        )?;
+        report.applied_probes += station.apply_discovery_completions(job)
+            .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+        if job.scan_exhausted() {
+            job.complete().map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+            report.completed = true;
+        }
         Ok(report)
     }
 
