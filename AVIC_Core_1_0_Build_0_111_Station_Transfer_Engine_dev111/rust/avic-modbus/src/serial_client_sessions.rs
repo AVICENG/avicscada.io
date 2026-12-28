@@ -36,6 +36,9 @@ impl PendingSerialRequest {
 pub enum SerialClientSessionError {
     RequestAlreadyPending,
     Stopped,
+    /// Niagara BModbusAsyncNetwork.sendSync() returns no response while
+    /// snifferMode is active; the Station must not emit active requests.
+    SnifferModeActive,
     WaitForQuietPeriod { remaining_ms: u64 },
     Receiver(SerialRxError),
     Wire(WireError),
@@ -221,6 +224,12 @@ impl AsyncSerialClientSession {
     }
 
     fn ensure_transmit_ready(&self, now_ms: u64) -> Result<(), SerialClientSessionError> {
+        // Match BModbusAsyncNetwork.sendSync(): sniffer mode is receive-only.
+        // Keep this guard in the shared session gate so every function code,
+        // PollGroup, Discover and File/String Record path fails closed.
+        if self.config.sniffer_mode {
+            return Err(SerialClientSessionError::SnifferModeActive);
+        }
         if self.bus.phase != TransportPhase::Connected { return Err(SerialClientSessionError::Stopped); }
         if self.pending.is_some() { return Err(SerialClientSessionError::RequestAlreadyPending); }
         if !self.bus.transmit_allowed_at(now_ms) {
@@ -1826,6 +1835,52 @@ impl AsyncSerialClientStationRuntime {
 #[cfg(test)]
 mod niagara_network_changed_tests {
     use super::*;
+
+    #[test]
+    fn niagara_sniffer_mode_blocks_all_active_serial_request_lanes() {
+        let mut config = AsyncSerialNetworkConfig::default();
+        config.sniffer_mode = true;
+        let mut session = AsyncSerialClientSession::new(config, 1, 41);
+
+        let read = ReadRequest::new(1, 3, 0, 1);
+        assert_eq!(
+            session.queue_read(read, 0),
+            Err(SerialClientSessionError::SnifferModeActive)
+        );
+
+        let write = WriteRequest::new(1, 6, 0, 1, vec![0, 1]);
+        assert_eq!(
+            session.queue_write(write, 0),
+            Err(SerialClientSessionError::SnifferModeActive)
+        );
+
+        let file_read = FileRecordReadRequest {
+            unit_id: 1, file_number: 1, start_record: 0, record_length: 1,
+        };
+        assert_eq!(
+            session.queue_file_record_read(file_read, 0),
+            Err(SerialClientSessionError::SnifferModeActive)
+        );
+        assert_eq!(session.pending_unit_id(), None);
+        assert_eq!(session.bus.pending_tx_bytes, 0);
+    }
+
+    #[test]
+    fn disabling_niagara_sniffer_mode_restores_normal_serial_request_admission() {
+        let mut config = AsyncSerialNetworkConfig::default();
+        config.sniffer_mode = true;
+        let mut session = AsyncSerialClientSession::new(config, 1, 42);
+        assert_eq!(
+            session.queue_read(ReadRequest::new(1, 3, 0, 1), 0),
+            Err(SerialClientSessionError::SnifferModeActive)
+        );
+
+        let mut normal = session.config.clone();
+        normal.sniffer_mode = false;
+        let change = session.apply_network_config(normal);
+        assert!(change.receiver_reset);
+        assert!(session.queue_read(ReadRequest::new(1, 3, 0, 1), 100).is_ok());
+    }
 
     #[test]
     fn async_network_changed_rebuilds_receiver_and_cancels_inflight_request() {
