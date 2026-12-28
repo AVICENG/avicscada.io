@@ -338,7 +338,7 @@ impl NiagaraScheduleTypeChangePlan {
                 BACNET_PROP_EXCEPTION_SCHEDULE,
             ],
             properties_to_read_back: vec![
-                crate::bacnet_server_schedule::BACNET_SCHEDULE_DEFAULT_PROPERTY,
+                174,
                 BACNET_PROP_WEEKLY_SCHEDULE,
                 BACNET_PROP_EXCEPTION_SCHEDULE,
             ],
@@ -379,8 +379,8 @@ pub fn sort_special_events_by_priority<T>(
     events.sort_by_key(|event| priority(event));
 }
 
-/// Assign priorities in source order using BACnet's 1..=16 range. Events
-/// beyond the protocol range are rejected rather than silently sharing priority.
+/// Assign priorities in source order using Niagara's 1..=16 range. Niagara
+/// saturates at priority 16 when more than sixteen SpecialEvents are present.
 pub fn assign_special_event_priorities<T>(
     events: &mut [T],
     mut set_priority: impl FnMut(&mut T, u8),
@@ -533,7 +533,7 @@ mod tests {
         let mut descriptor = export();
         descriptor.skip_write_properties.insert(BACNET_PROP_WEEKLY_SCHEDULE);
         assert_eq!(export_property_plan(&descriptor).unwrap(), vec![
-            crate::bacnet_server_schedule::BACNET_SCHEDULE_DEFAULT_PROPERTY,
+            174,
             BACNET_PROP_EXCEPTION_SCHEDULE
         ]);
         descriptor.out_of_service = true;
