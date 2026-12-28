@@ -34,6 +34,7 @@ pub struct TcpClientSessionManager {
     pub runtime: TcpClientRuntime,
     decoder: TcpClientFrameDecoder,
     pending: BTreeMap<u16, PendingRequest>,
+    diagnostics: crate::diagnostics::NetworkCommunicationCounters,
 }
 
 impl TcpClientSessionManager {
@@ -42,8 +43,11 @@ impl TcpClientSessionManager {
             runtime: TcpClientRuntime::from_config(config),
             decoder: TcpClientFrameDecoder::new(maximum_buffer_bytes),
             pending: BTreeMap::new(),
+            diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
         }
     }
+
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
 
     pub fn from_config_with_network(
         config: &TcpClientDeviceConfig,
@@ -75,6 +79,7 @@ impl TcpClientSessionManager {
             runtime: TcpClientRuntime::from_gateway_config(config, max_transaction_id),
             decoder: TcpClientFrameDecoder::new(maximum_buffer_bytes),
             pending: BTreeMap::new(),
+            diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
         }
     }
 
@@ -238,6 +243,7 @@ impl TcpClientSessionManager {
                     }
                 }
             } else {
+                self.diagnostics.record_transaction_id_error();
                 self.fail_connection();
                 return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
                     TransportError::UnknownTransaction(received_id),
@@ -270,6 +276,9 @@ impl TcpClientSessionManager {
                 }
             }
         }
+        if self.decoder.buffered_bytes() > 0 {
+            self.diagnostics.record_partial_rx_message();
+        }
         Ok(decoded)
     }
 
@@ -292,6 +301,7 @@ impl TcpClientSessionManager {
     }
 
     pub fn pending_transactions(&self) -> usize { self.pending.len() }
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
 
     /// Retire one request from both the Niagara session table and transaction
     /// allocator without disconnecting the healthy TCP socket.
@@ -377,6 +387,7 @@ pub struct TcpClientStationRuntime {
     expired_write_transactions: Vec<(u16, u8)>,
 }
 impl TcpClientStationRuntime {
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
     pub fn from_config(
         config: &TcpClientDeviceConfig,
         network: &crate::profiles::TcpClientNetworkConfig,
