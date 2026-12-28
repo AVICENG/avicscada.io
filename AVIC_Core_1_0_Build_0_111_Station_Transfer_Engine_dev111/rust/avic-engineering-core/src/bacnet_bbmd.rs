@@ -311,6 +311,205 @@ impl BacnetForeignDeviceRegistrationConfig {
     }
 }
 
+/// BVLL operation delegated to the BACnet/IP C worker. The Station owns
+/// scheduling, generation fencing and retry policy; the worker only sends the
+/// corresponding Register-Foreign-Device or Delete-Foreign-Device BVLL frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetForeignDeviceOperation {
+    Register,
+    Unregister,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetForeignDevicePhase {
+    Disabled,
+    Due,
+    InFlight,
+    Registered,
+    Backoff,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetForeignDeviceAction {
+    pub request_id: u64,
+    pub generation: u64,
+    pub operation: BacnetForeignDeviceOperation,
+    pub bbmd: BacnetIpEndpoint,
+    /// Present only for Register-Foreign-Device.
+    pub lifetime_seconds: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetForeignDeviceRegistrationRuntime {
+    pub config: BacnetForeignDeviceRegistrationConfig,
+    /// Station deployment generation; late worker responses from older
+    /// generations are rejected and cannot resurrect an obsolete registration.
+    pub generation: u64,
+    pub revision: u64,
+    pub phase: BacnetForeignDevicePhase,
+    pub registered_at_unix_seconds: Option<u64>,
+    pub next_action_at_unix_seconds: Option<u64>,
+    pub retry_attempt: u8,
+    next_request_id: u64,
+    pending: Option<BacnetForeignDeviceAction>,
+}
+
+impl BacnetForeignDeviceRegistrationRuntime {
+    pub fn new(
+        config: BacnetForeignDeviceRegistrationConfig,
+        generation: u64,
+        now_unix_seconds: u64,
+    ) -> Result<Self, BacnetBbmdError> {
+        config.validate()?;
+        if generation == 0 || now_unix_seconds == 0 {
+            return Err(BacnetBbmdError::InvalidRegistration);
+        }
+        Ok(Self {
+            phase: if config.enabled {
+                BacnetForeignDevicePhase::Due
+            } else {
+                BacnetForeignDevicePhase::Disabled
+            },
+            config,
+            generation,
+            revision: 1,
+            registered_at_unix_seconds: None,
+            next_action_at_unix_seconds: Some(now_unix_seconds),
+            retry_attempt: 0,
+            next_request_id: 1,
+            pending: None,
+        })
+    }
+
+    /// Change enablement only through a newer Station generation. If an
+    /// earlier registration exists, disabling schedules an explicit BVLL
+    /// Delete-Foreign-Device instead of silently forgetting the remote lease.
+    pub fn set_enabled(
+        &mut self,
+        enabled: bool,
+        generation: u64,
+        now_unix_seconds: u64,
+    ) -> Result<(), BacnetBbmdError> {
+        if generation <= self.generation || now_unix_seconds == 0 {
+            return Err(BacnetBbmdError::StaleGeneration);
+        }
+        self.config.enabled = enabled;
+        self.generation = generation;
+        self.pending = None;
+        self.retry_attempt = 0;
+        self.next_action_at_unix_seconds = Some(now_unix_seconds);
+        self.phase = if enabled || self.registered_at_unix_seconds.is_some() {
+            BacnetForeignDevicePhase::Due
+        } else {
+            BacnetForeignDevicePhase::Disabled
+        };
+        self.bump_revision()
+    }
+
+    /// Produce at most one outstanding BVLL action. Callers send the returned
+    /// action through the worker and feed its correlated response to complete.
+    pub fn begin_due_action(
+        &mut self,
+        now_unix_seconds: u64,
+    ) -> Result<Option<BacnetForeignDeviceAction>, BacnetBbmdError> {
+        if self.pending.is_some() {
+            return Ok(None);
+        }
+        let due_at = self.next_action_at_unix_seconds.unwrap_or(u64::MAX);
+        if now_unix_seconds < due_at {
+            return Ok(None);
+        }
+
+        let operation = if !self.config.enabled {
+            if self.registered_at_unix_seconds.is_some() {
+                BacnetForeignDeviceOperation::Unregister
+            } else {
+                self.phase = BacnetForeignDevicePhase::Disabled;
+                self.next_action_at_unix_seconds = None;
+                return Ok(None);
+            }
+        } else {
+            BacnetForeignDeviceOperation::Register
+        };
+        let request_id = self.next_request_id;
+        self.next_request_id = self.next_request_id
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        let action = BacnetForeignDeviceAction {
+            request_id,
+            generation: self.generation,
+            operation,
+            bbmd: self.config.bbmd,
+            lifetime_seconds: (operation == BacnetForeignDeviceOperation::Register)
+                .then_some(self.config.lifetime_seconds),
+        };
+        self.pending = Some(action.clone());
+        self.phase = BacnetForeignDevicePhase::InFlight;
+        self.next_action_at_unix_seconds = None;
+        self.bump_revision()?;
+        Ok(Some(action))
+    }
+
+    /// Correlate a worker result with both request id and Station generation.
+    /// Failed registrations back off exponentially (capped at 60 seconds);
+    /// successful registrations schedule renewal before the configured TTL.
+    pub fn complete(
+        &mut self,
+        request_id: u64,
+        generation: u64,
+        succeeded: bool,
+        now_unix_seconds: u64,
+    ) -> Result<(), BacnetBbmdError> {
+        if now_unix_seconds == 0 || generation != self.generation {
+            return Err(BacnetBbmdError::StaleGeneration);
+        }
+        let pending = self.pending.as_ref().ok_or(BacnetBbmdError::NoPendingAction)?;
+        if pending.request_id != request_id || pending.generation != generation {
+            return Err(BacnetBbmdError::StaleResponse);
+        }
+        let operation = pending.operation;
+        self.pending = None;
+        if !succeeded {
+            self.retry_attempt = self.retry_attempt.saturating_add(1).min(16);
+            let delay = 1u64
+                .checked_shl(u32::from(self.retry_attempt.saturating_sub(1)))
+                .unwrap_or(60)
+                .min(60);
+            self.next_action_at_unix_seconds = Some(
+                now_unix_seconds.checked_add(delay).ok_or(BacnetBbmdError::TimeOverflow)?
+            );
+            self.phase = BacnetForeignDevicePhase::Backoff;
+            return self.bump_revision();
+        }
+
+        self.retry_attempt = 0;
+        match operation {
+            BacnetForeignDeviceOperation::Register => {
+                self.registered_at_unix_seconds = Some(now_unix_seconds);
+                self.next_action_at_unix_seconds = self.config
+                    .renewal_due_at(now_unix_seconds)?;
+                self.phase = BacnetForeignDevicePhase::Registered;
+            }
+            BacnetForeignDeviceOperation::Unregister => {
+                self.registered_at_unix_seconds = None;
+                self.next_action_at_unix_seconds = None;
+                self.phase = BacnetForeignDevicePhase::Disabled;
+            }
+        }
+        self.bump_revision()
+    }
+
+    fn bump_revision(&mut self) -> Result<(), BacnetBbmdError> {
+        self.revision = self.revision.checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetBbmdError {
@@ -327,6 +526,9 @@ pub enum BacnetBbmdError {
     FdtCapacity,
     RevisionExhausted,
     TimeOverflow,
+    StaleGeneration,
+    StaleResponse,
+    NoPendingAction,
 }
 
 #[cfg(test)]
