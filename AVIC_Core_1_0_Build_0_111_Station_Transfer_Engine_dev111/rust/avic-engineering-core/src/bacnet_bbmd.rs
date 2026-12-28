@@ -123,6 +123,41 @@ impl BacnetBdt {
         Ok(())
     }
 
+    /// Replace the complete BDT as one Station transaction. The caller
+    /// supplies the revision it edited; stale engineering sessions cannot
+    /// overwrite a newer table. Validation occurs before mutating live state.
+    pub fn replace_entries(
+        &mut self,
+        expected_revision: u64,
+        entries: Vec<BacnetBdtEntry>,
+    ) -> Result<(), BacnetBbmdError> {
+        if expected_revision != self.revision {
+            return Err(BacnetBbmdError::RevisionConflict);
+        }
+        let candidate = Self {
+            schema_version: self.schema_version,
+            revision: self.revision,
+            entries,
+        };
+        candidate.validate()?;
+        if candidate.entries == self.entries {
+            return Ok(());
+        }
+        let next_revision = self.revision.checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        self.entries = candidate.entries;
+        self.revision = next_revision;
+        Ok(())
+    }
+
+    /// Return a stable, sorted engineering view of BDT peers.
+    pub fn ordered_entries(&self) -> Result<Vec<BacnetBdtEntry>, BacnetBbmdError> {
+        self.validate()?;
+        let mut entries = self.entries.clone();
+        entries.sort_by_key(|entry| entry.endpoint);
+        Ok(entries)
+    }
+
     pub fn upsert(&mut self, entry: BacnetBdtEntry) -> Result<(), BacnetBbmdError> {
         let entry = entry.validate()?;
         if let Some(existing) = self.entries.iter_mut().find(|item| item.endpoint == entry.endpoint) {
@@ -221,6 +256,40 @@ impl BacnetFdt {
         self.entries.get(&endpoint).ok_or(BacnetBbmdError::InvalidFdt)
     }
 
+    /// Restore a persisted FDT snapshot after process restart. Expired
+    /// registrations are discarded before the snapshot becomes live; an
+    /// invalid or oversized snapshot is rejected without partial mutation.
+    pub fn restore_snapshot(
+        &mut self,
+        snapshot: BacnetFdt,
+        now_unix_seconds: u64,
+    ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        if now_unix_seconds == 0 {
+            return Err(BacnetBbmdError::InvalidFdt);
+        }
+        snapshot.validate()?;
+        let mut candidate = snapshot;
+        let expired = candidate.purge_expired(now_unix_seconds)?;
+        *self = candidate;
+        Ok(expired)
+    }
+
+    /// Return active registrations in endpoint order for deterministic
+    /// diagnostics, persistence and BBMD management responses.
+    pub fn active_entries(
+        &self,
+        now_unix_seconds: u64,
+    ) -> Result<Vec<BacnetFdtEntry>, BacnetBbmdError> {
+        self.validate()?;
+        if now_unix_seconds == 0 {
+            return Err(BacnetBbmdError::InvalidFdt);
+        }
+        Ok(self.entries.values()
+            .filter(|entry| !entry.is_expired_at(now_unix_seconds))
+            .cloned()
+            .collect())
+    }
+
     pub fn unregister(&mut self, endpoint: BacnetIpEndpoint) -> Result<bool, BacnetBbmdError> {
         if self.entries.contains_key(&endpoint) {
             let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
@@ -249,6 +318,52 @@ impl BacnetFdt {
     fn bump_revision(&mut self) -> Result<(), BacnetBbmdError> {
         self.revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
         Ok(())
+    }
+}
+
+/// Durable Station snapshot for BBMD tables. BDT engineering changes and
+/// FDT lease state share one versioned envelope while retaining independent
+/// table revisions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetBbmdTableSnapshot {
+    pub schema_version: u16,
+    pub bdt: BacnetBdt,
+    pub fdt: BacnetFdt,
+}
+
+impl BacnetBbmdTableSnapshot {
+    pub fn validate(&self) -> Result<(), BacnetBbmdError> {
+        if self.schema_version != BACNET_BBMD_SCHEMA_VERSION {
+            return Err(BacnetBbmdError::InvalidSnapshot);
+        }
+        self.bdt.validate()?;
+        self.fdt.validate()
+    }
+
+    pub fn capture(bdt: &BacnetBdt, fdt: &BacnetFdt) -> Result<Self, BacnetBbmdError> {
+        let snapshot = Self {
+            schema_version: BACNET_BBMD_SCHEMA_VERSION,
+            bdt: bdt.clone(),
+            fdt: fdt.clone(),
+        };
+        snapshot.validate()?;
+        Ok(snapshot)
+    }
+
+    pub fn restore(
+        &self,
+        bdt: &mut BacnetBdt,
+        fdt: &mut BacnetFdt,
+        now_unix_seconds: u64,
+    ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        self.validate()?;
+        let mut next_bdt = self.bdt.clone();
+        let mut next_fdt = self.fdt.clone();
+        let expired = next_fdt.purge_expired(now_unix_seconds)?;
+        *bdt = next_bdt;
+        *fdt = next_fdt;
+        Ok(expired)
     }
 }
 
@@ -715,6 +830,51 @@ mod tests {
         fdt.register(endpoint(20), 30, 100).unwrap();
         let targets = plan_broadcast_forwarding(&bdt, &fdt, Some(endpoint(10)), 130).unwrap();
         assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn bdt_replace_is_atomic_and_uses_optimistic_revision() {
+        let mut bdt = BacnetBdt::default();
+        let first = BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        bdt.replace_entries(1, vec![first]).unwrap();
+        assert_eq!(bdt.revision, 2);
+        let invalid = BacnetBdtEntry {
+            endpoint: endpoint(11),
+            broadcast_mask: Ipv4Addr::new(255, 0, 255, 0),
+        };
+        assert_eq!(
+            bdt.replace_entries(2, vec![invalid]),
+            Err(BacnetBbmdError::InvalidBroadcastMask)
+        );
+        assert_eq!(bdt.entries, vec![first]);
+        assert_eq!(
+            bdt.replace_entries(1, Vec::new()),
+            Err(BacnetBbmdError::RevisionConflict)
+        );
+    }
+
+    #[test]
+    fn bbmd_snapshot_restore_prunes_expired_fdt_without_partial_state() {
+        let mut bdt = BacnetBdt::default();
+        bdt.upsert(BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        }).unwrap();
+        let mut fdt = BacnetFdt::default();
+        fdt.register(endpoint(20), 30, 100).unwrap();
+        fdt.register(endpoint(21), 60, 100).unwrap();
+        let snapshot = BacnetBbmdTableSnapshot::capture(&bdt, &fdt).unwrap();
+
+        let mut restored_bdt = BacnetBdt::default();
+        let mut restored_fdt = BacnetFdt::default();
+        let expired = snapshot.restore(&mut restored_bdt, &mut restored_fdt, 160).unwrap();
+        assert_eq!(expired, vec![endpoint(20)]);
+        assert_eq!(restored_bdt.entries, bdt.entries);
+        assert!(restored_fdt.entries.contains_key(&endpoint(21)));
+        assert!(!restored_fdt.entries.contains_key(&endpoint(20)));
     }
 
     #[test]
