@@ -47,6 +47,8 @@ pub struct ExceptionStatusChildFlags {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionStatusRuntime {
     pub enabled: bool,
+    /// Niagara BIPollable.pollFrequency (Fast/Normal/Slow).
+    pub poll_frequency: crate::poll_scheduler::PollRate,
     /// Parent BIStatus flags copied to the Out and Bit0..Bit15 BStatusValue children.
     pub component_flags: ExceptionStatusChildFlags,
     pub bytes_returned: u8,
@@ -61,6 +63,7 @@ impl Default for ExceptionStatusRuntime {
     fn default() -> Self {
         Self {
             enabled: true,
+            poll_frequency: crate::poll_scheduler::PollRate::Normal,
             component_flags: ExceptionStatusChildFlags::default(),
             bytes_returned: 1,
             value: None,
@@ -76,6 +79,10 @@ impl ExceptionStatusRuntime {
     pub fn request(&self, unit_id: u8) -> Result<ExceptionStatusRequest, ExceptionStatusError> {
         if !self.enabled { return Err(ExceptionStatusError::Disabled); }
         ExceptionStatusRequest::new(unit_id, self.bytes_returned)
+    }
+
+    pub fn set_poll_frequency(&mut self, frequency: crate::poll_scheduler::PollRate) {
+        self.poll_frequency = frequency;
     }
 
     /// Niagara changed(enabled) toggles the component BIStatus disabled flag;
@@ -244,6 +251,14 @@ impl ExceptionStatusRequest {
 #[cfg(test)]
 mod niagara_component_status_tests {
     use super::*;
+
+    #[test]
+    fn poll_frequency_defaults_to_normal_and_can_be_changed() {
+        let mut component = ExceptionStatusRuntime::default();
+        assert_eq!(component.poll_frequency, crate::poll_scheduler::PollRate::Normal);
+        component.set_poll_frequency(crate::poll_scheduler::PollRate::Fast);
+        assert_eq!(component.poll_frequency, crate::poll_scheduler::PollRate::Fast);
+    }
 
     #[test]
     fn status_changed_propagates_down_fault_disabled_flags_to_all_child_values() {
