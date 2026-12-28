@@ -850,7 +850,7 @@ static int valid_object_list_page_keys(json_t *payload) {
 
 
 
-static int valid_point_property_discovery_keys(json_t *payload) {
+static int valid_object_all_properties_rpm_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "object_type", "object_instance", "timeout_ms"
     };
@@ -3347,7 +3347,7 @@ static json_t *do_read_object_all_properties_rpm(
     worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, type_value, instance_value, timeout_value;
-    if (!valid_point_property_discovery_keys(payload) ||
+    if (!valid_object_all_properties_rpm_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "object_type", &type_value) ||
@@ -4057,7 +4057,7 @@ static int resolve_remote_object_target(
     json_int_t device_value, type_value, instance_value, timeout_value;
     *entry = NULL;
     *error = NULL;
-    if (!valid_point_property_discovery_keys(payload) ||
+    if (!valid_object_all_properties_rpm_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "object_type", &type_value) ||
