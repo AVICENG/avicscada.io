@@ -909,6 +909,8 @@ pub enum BacnetEventError {
     DeliveryLeaseExpired,
     StaleDeliveryLease,
     UnsupportedSchemaVersion,
+    InvalidObservation,
+    UnsupportedObservation,
 }
 
 /// Current Event_State maintained by the Station-owned BACnet event evaluator.
@@ -1207,6 +1209,146 @@ impl BacnetEventNotificationOutbox {
             return Err(BacnetEventError::InvalidDescriptor);
         }
         Ok(())
+    }
+}
+
+/// Typed value snapshot supplied by the Station Point Runtime to the
+/// Niagara EventEnrollment evaluator. No protocol parsing occurs in this
+/// layer; the BACnet worker has already decoded the property value.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetEventObservedValue {
+    Boolean(bool),
+    Real(f64),
+    Unsigned(u64),
+    Signed(i64),
+    Enumerated(u32),
+    Text(String),
+    BitString(BacnetEventBitStringValue),
+    Null,
+}
+
+/// One coherent Point Runtime observation. previous_value is required for
+/// ChangeOfValue; reliability_fault drives Event_State=Fault independently
+/// from the event's normal/offnormal criterion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventObservation {
+    pub value: BacnetEventObservedValue,
+    pub previous_value: Option<BacnetEventObservedValue>,
+    pub reliability_fault: bool,
+    /// BACnet Status_Flags bitstring in order in_alarm, fault, overridden,
+    /// out_of_service (least-significant bit is in_alarm).
+    pub status_flags: u8,
+}
+
+impl BacnetEventEnrollmentDescriptor {
+    /// Evaluate the supported Niagara Event_Parameter choices against one
+    /// Station-owned point snapshot. Choices requiring a second remote
+    /// property reference or a specialized protocol datum return an error;
+    /// they are never silently approximated.
+    pub fn evaluate_observation(
+        &self,
+        observation: &BacnetEventObservation,
+        current_state: BacnetEventState,
+    ) -> Result<BacnetEventState, BacnetEventError> {
+        self.validate()?;
+        if observation.reliability_fault {
+            return Ok(BacnetEventState::Fault);
+        }
+        let offnormal = match &self.event_parameters {
+            BacnetEventParameters::UnsignedRange { low_limit, high_limit, .. } => {
+                let value = observed_unsigned(&observation.value)?;
+                value < u64::from(*low_limit) || value > u64::from(*high_limit)
+            }
+            BacnetEventParameters::ChangeOfValue { increment, .. } => {
+                let current = observed_numeric(&observation.value)?;
+                let previous = observed_numeric(
+                    observation.previous_value.as_ref().ok_or(BacnetEventError::InvalidObservation)?
+                )?;
+                (current - previous).abs() >= *increment
+            }
+            BacnetEventParameters::OutOfRange { low_limit, high_limit, deadband, .. } => {
+                let value = observed_numeric(&observation.value)?;
+                if current_state == BacnetEventState::Offnormal {
+                    value < low_limit + deadband || value > high_limit - deadband
+                } else {
+                    value < *low_limit || value > *high_limit
+                }
+            }
+            BacnetEventParameters::ChangeOfState { monitored_states, property_states, .. } => {
+                match &observation.value {
+                    BacnetEventObservedValue::Boolean(value) => {
+                        property_states.iter().any(|state| state.value == BacnetEventPropertyStateValue::Boolean(*value))
+                    }
+                    BacnetEventObservedValue::Unsigned(value) => {
+                        property_states.iter().any(|state| state.value == BacnetEventPropertyStateValue::Unsigned(*value))
+                            || u32::try_from(*value).ok().is_some_and(|value| monitored_states.contains(&value))
+                    }
+                    BacnetEventObservedValue::Enumerated(value) => {
+                        property_states.iter().any(|state| state.value == BacnetEventPropertyStateValue::Enumerated(*value))
+                            || monitored_states.contains(value)
+                    }
+                    _ => return Err(BacnetEventError::InvalidObservation),
+                }
+            }
+            BacnetEventParameters::ChangeOfCharacterString { alarm_values, .. } => {
+                let BacnetEventObservedValue::Text(value) = &observation.value else {
+                    return Err(BacnetEventError::InvalidObservation);
+                };
+                alarm_values.iter().any(|candidate| candidate.bytes == value.as_bytes())
+            }
+            BacnetEventParameters::ChangeOfStatusFlags { selected_flags, .. } => {
+                let selected = selected_flags.bytes.first().copied().unwrap_or(0);
+                observation.status_flags & selected != 0
+            }
+            BacnetEventParameters::ChangeOfBitstring { bitmask_unused_bits, bitmask, list_of_bitstring_values, .. } => {
+                let BacnetEventObservedValue::BitString(value) = &observation.value else {
+                    return Err(BacnetEventError::InvalidObservation);
+                };
+                let width = bitmask.len().max(value.bytes.len());
+                let masked: Vec<u8> = (0..width).map(|index| {
+                    let source = value.bytes.get(index).copied().unwrap_or(0);
+                    let mask = bitmask.get(index).copied().unwrap_or(0);
+                    source & mask
+                }).collect();
+                list_of_bitstring_values.iter().any(|candidate| {
+                    candidate.unused_bits == *bitmask_unused_bits
+                        && candidate.bytes == masked
+                })
+            }
+            BacnetEventParameters::ChangeOfValueBitmask { unused_bits, bitmask, .. } => {
+                let BacnetEventObservedValue::BitString(value) = &observation.value else {
+                    return Err(BacnetEventError::InvalidObservation);
+                };
+                let width = bitmask.len().max(value.bytes.len());
+                (0..width).any(|index| {
+                    (value.bytes.get(index).copied().unwrap_or(0)
+                        & bitmask.get(index).copied().unwrap_or(0)) != 0
+                }) && value.unused_bits == *unused_bits
+            }
+            _ => return Err(BacnetEventError::UnsupportedObservation),
+        };
+        Ok(if offnormal { BacnetEventState::Offnormal } else { BacnetEventState::Normal })
+    }
+}
+
+fn observed_numeric(value: &BacnetEventObservedValue) -> Result<f64, BacnetEventError> {
+    let numeric = match value {
+        BacnetEventObservedValue::Real(value) => *value,
+        BacnetEventObservedValue::Unsigned(value) => *value as f64,
+        BacnetEventObservedValue::Signed(value) => *value as f64,
+        BacnetEventObservedValue::Enumerated(value) => f64::from(*value),
+        _ => return Err(BacnetEventError::InvalidObservation),
+    };
+    if numeric.is_finite() { Ok(numeric) } else { Err(BacnetEventError::InvalidObservation) }
+}
+
+fn observed_unsigned(value: &BacnetEventObservedValue) -> Result<u64, BacnetEventError> {
+    match value {
+        BacnetEventObservedValue::Unsigned(value) => Ok(*value),
+        BacnetEventObservedValue::Enumerated(value) => Ok(u64::from(*value)),
+        _ => Err(BacnetEventError::InvalidObservation),
     }
 }
 
