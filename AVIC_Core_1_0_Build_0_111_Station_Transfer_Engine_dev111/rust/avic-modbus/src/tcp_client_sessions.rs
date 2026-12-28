@@ -974,6 +974,12 @@ impl TcpClientStationRuntime {
         &mut self, bytes: &[u8], now_ms: u64,
     ) -> Result<usize, TcpClientStationError> {
         let result = self.receive(bytes);
+        if result.is_err() {
+            self.fail_pending_exception_status(
+                "TCP receive failed or connection was reset", Some(now_ms),
+            );
+            return result;
+        }
         self.drain_exception_status_responses(now_ms);
         if let Some(pollable_id) = self.poll_scheduler.in_flight() {
             let point_pending = if let Some(proxy_ids) = self.scheduled_fallback_proxy_ids.get(&pollable_id) {
@@ -1467,13 +1473,29 @@ impl TcpClientStationRuntime {
         }
     }
 
+    fn fail_pending_exception_status(&mut self, reason: &str, now_ms: Option<u64>) {
+        let pending = std::mem::take(&mut self.exception_status_transactions);
+        self.completed_exception_status_responses.clear();
+        for (_, device_id) in pending {
+            if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                if let Some(timestamp) = now_ms {
+                    component.fail_transport_at(reason, timestamp);
+                } else {
+                    component.fail_transport(reason);
+                }
+            }
+            if self.poll_scheduler.in_flight() == Some(device_id) {
+                let _ = self.poll_scheduler.retry_poll(device_id);
+            }
+        }
+    }
+
     fn clear_pending(&mut self, reason: &str) {
         if !self.pending_ping_transactions.is_empty() {
             self.device.record_ping_response(None);
         }
         self.pending_ping_transactions.clear();
-        self.exception_status_transactions.clear();
-        self.completed_exception_status_responses.clear();
+        self.fail_pending_exception_status("TCP client stopped or transport generation changed", None);
         self.expired_discovery_unit_ids.extend(
             self.pending_discovery_transactions.values().map(|(unit_id, _)| *unit_id),
         );
