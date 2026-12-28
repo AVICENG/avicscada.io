@@ -767,6 +767,57 @@ mod tests {
     }
 
     #[test]
+    fn reconciles_station_file_metadata_without_changing_bacnet_identity() {
+        let original = device();
+        let refreshed = reconcile_file_export_metadata(
+            &original,
+            &[
+                metadata("backup-a", "renamed-backup.bin"),
+                metadata("backup-b", "backup-current.bin"),
+            ],
+        )
+        .unwrap();
+        let before = original.file_descriptors.get(BacnetObjectId {
+            object_type: BACNET_FILE_OBJECT_TYPE,
+            instance: 2,
+        }).unwrap();
+        let after = refreshed.file_descriptors.get(BacnetObjectId {
+            object_type: BACNET_FILE_OBJECT_TYPE,
+            instance: 2,
+        }).unwrap();
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.object_name, before.object_name);
+        assert_eq!(after.archive, before.archive);
+        assert_eq!(after.access_method, before.access_method);
+        assert_eq!(after.file.file_id, before.file.file_id);
+        assert_eq!(after.description, "renamed-backup.bin");
+        assert_eq!(after.file_size, 100);
+        assert!(!after.read_only);
+        assert_eq!(after.modification_date.year, 127);
+    }
+
+    #[test]
+    fn file_metadata_reconciliation_rejects_stale_generation_atomically() {
+        let original = device();
+        let mut stale = metadata("backup-a", "renamed.bin");
+        stale.binding.generation = 6;
+        assert_eq!(
+            reconcile_file_export_metadata(
+                &original,
+                &[stale, metadata("backup-b", "backup-current.bin")],
+            ),
+            Err(BacnetFileManagerError::StaleMetadata)
+        );
+        assert_eq!(
+            original.file_descriptors.get(BacnetObjectId {
+                object_type: BACNET_FILE_OBJECT_TYPE,
+                instance: 2,
+            }).unwrap().description,
+            ""
+        );
+    }
+
+    #[test]
     fn allocates_first_free_instance_across_file_exports() {
         let mut device = device();
         assert_eq!(next_file_object_instance(&device, 10), Ok(0));
