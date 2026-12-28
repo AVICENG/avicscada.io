@@ -12,7 +12,7 @@ pub enum BacnetPointManagerColumn {
     Conversion, ReadValue, WriteValue, FaultCause,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BacnetPointManagerColumnSpec {
     pub id: BacnetPointManagerColumn,
     pub label: &'static str,
@@ -167,7 +167,7 @@ impl BacnetPointManagerPoint {
         let object_name = bacnet_object_type_name(self.identity.object_type)
             .map(str::to_owned).unwrap_or_else(|| format!("ObjectType {}", self.identity.object_type));
         let asn_name = self.asn_type.map(bacnet_asn_type_name)
-            .map(str::to_owned).unwrap_or_else(|| "Not modeled".to_owned());
+            .unwrap_or_else(|| "Not modeled".to_owned());
         Ok(BacnetPointManagerRow {
             path: self.path.clone(),
             name: self.name.clone(),
