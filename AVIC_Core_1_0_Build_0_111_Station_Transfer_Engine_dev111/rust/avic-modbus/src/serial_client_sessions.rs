@@ -378,6 +378,8 @@ pub struct AsyncSerialClientStationRuntime {
     /// Niagara BModbusClientExceptionStatus components owned by this Station device.
     exception_statuses: std::collections::BTreeMap<u64, crate::exception_status::ExceptionStatusRuntime>,
     pending_exception_status: Option<u64>,
+    /// Exception Status component ID -> Modbus Unit ID, scheduled on this physical bus.
+    scheduled_exception_status_units: std::collections::BTreeMap<u64, u8>,
     pending_discovery_unit_id: Option<u8>,
     pending_discovery_strategy: Option<crate::discovery::DiscoveryProbeStrategy>,
     completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, SerialClientResponse)>,
@@ -410,6 +412,7 @@ impl AsyncSerialClientStationRuntime {
             managed_client_string_record_operation: None,
             exception_statuses: std::collections::BTreeMap::new(),
             pending_exception_status: None,
+            scheduled_exception_status_units: std::collections::BTreeMap::new(),
             pending_discovery_unit_id: None,
             pending_discovery_strategy: None,
             completed_discovery_responses: Vec::new(),
@@ -434,6 +437,48 @@ impl AsyncSerialClientStationRuntime {
         self.poll_scheduler.subscribe(proxy_id, rate, now_ms)
             .map_err(SerialClientStationError::Scheduler)?;
         self.scheduled_proxy_unit_ids.insert(proxy_id, unit_id);
+        Ok(())
+    }
+
+    /// Register Niagara BModbusClientExceptionStatus.poll() in the shared
+    /// scheduler; FC07 still occupies the single physical serial request lane.
+    pub fn register_scheduled_exception_status_poll(
+        &mut self,
+        device_id: u64,
+        unit_id: u8,
+        rate: crate::poll_scheduler::PollRate,
+        now_ms: u64,
+    ) -> Result<(), SerialClientStationError> {
+        if self.scheduled_proxy_unit_ids.contains_key(&device_id)
+            || self.scheduled_device_groups.contains_key(&device_id)
+            || self.scheduled_exception_status_units.contains_key(&device_id)
+        {
+            return Err(SerialClientStationError::Scheduler(
+                crate::poll_scheduler::PollSchedulerError::DuplicatePollable(device_id),
+            ));
+        }
+        self.poll_scheduler.subscribe(device_id, rate, now_ms)
+            .map_err(SerialClientStationError::Scheduler)?;
+        self.exception_statuses.entry(device_id).or_default();
+        self.scheduled_exception_status_units.insert(device_id, unit_id);
+        Ok(())
+    }
+
+    pub fn unregister_scheduled_exception_status_poll(
+        &mut self,
+        device_id: u64,
+    ) -> Result<(), SerialClientStationError> {
+        self.scheduled_exception_status_units.remove(&device_id)
+            .ok_or(SerialClientStationError::Scheduler(
+                crate::poll_scheduler::PollSchedulerError::UnknownPollable(device_id),
+            ))?;
+        if self.pending_exception_status == Some(device_id) {
+            self.pending_exception_status = None;
+            self.session.stop();
+            let _ = self.poll_scheduler.retry_poll(device_id);
+        }
+        self.poll_scheduler.unsubscribe(device_id)
+            .map_err(SerialClientStationError::Scheduler)?;
         Ok(())
     }
 
@@ -582,7 +627,9 @@ impl AsyncSerialClientStationRuntime {
     pub fn schedule_due_proxy_poll(
         &mut self, now_ms: u64,
     ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
-        if self.pending_poll.is_some() || self.pending_point_poll.is_some() || self.pending_ping {
+        if self.pending_poll.is_some() || self.pending_point_poll.is_some()
+            || self.pending_ping || self.pending_exception_status.is_some()
+        {
             return Ok(None);
         }
 
@@ -647,6 +694,15 @@ impl AsyncSerialClientStationRuntime {
         }
 
         let Some(pollable_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
+        if let Some(unit_id) = self.scheduled_exception_status_units.get(&pollable_id).copied() {
+            return match self.queue_exception_status(pollable_id, unit_id, now_ms) {
+                Ok(frame) => Ok(Some(frame)),
+                Err(error) => {
+                    let _ = self.poll_scheduler.retry_poll(pollable_id);
+                    Err(error)
+                }
+            };
+        }
         if let Some(group) = self.scheduled_device_groups.get(&pollable_id).cloned() {
             if let crate::poll_group::PollGroupItem::Device(work) = &group.item {
                 if work.enabled && !work.device_attached {
@@ -1036,6 +1092,9 @@ impl AsyncSerialClientStationRuntime {
                             _ => component.fail_timeout(now_ms),
                         }
                     }
+                    if self.poll_scheduler.in_flight() == Some(device_id) {
+                        let _ = self.poll_scheduler.complete_poll(device_id, now_ms);
+                    }
                 }
                 match &error {
                     SerialClientSessionError::Wire(crate::protocol::WireError::InvalidCrc) => {
@@ -1068,6 +1127,10 @@ impl AsyncSerialClientStationRuntime {
         if let Some(device_id) = self.pending_exception_status.take() {
             if let Some(component) = self.exception_statuses.get_mut(&device_id) {
                 component.apply_response(&response.response, now_ms);
+            }
+            if self.poll_scheduler.in_flight() == Some(device_id) {
+                self.poll_scheduler.complete_poll(device_id, now_ms)
+                    .map_err(SerialClientStationError::Scheduler)?;
             }
             return Ok(None);
         }
@@ -1244,6 +1307,10 @@ impl AsyncSerialClientStationRuntime {
         } else if let Some(device_id) = self.pending_exception_status.take() {
             if let Some(component) = self.exception_statuses.get_mut(&device_id) {
                 component.fail_timeout(now_ms);
+            }
+            if self.poll_scheduler.in_flight() == Some(device_id) {
+                self.poll_scheduler.complete_poll(device_id, now_ms)
+                    .map_err(SerialClientStationError::Scheduler)?;
             }
         } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
             if let Some(proxy_id) = self.pending_point_poll.as_ref().map(|pending| pending.proxy_id) {
