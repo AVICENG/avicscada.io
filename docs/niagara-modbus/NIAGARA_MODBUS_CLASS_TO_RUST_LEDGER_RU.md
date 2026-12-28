@@ -531,3 +531,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Удалённая FC21 запись проходит через staging-копию `ServerDeviceMemory`, обновляя raw file image и связанный String Record одной транзакцией.
 - Добавлены unit tests для create/remove, overlap rejection, input→admission intent→ACK, stale ACK fencing и FC21→String Record sync.
 - Ограничение: модуль предоставляет Station API, но ещё не подключён к HTML5 File Manager view и реальному persistence transaction store. Тесты добавлены, но не заявляются как выполненные: локальный cargo/rustc отсутствует; CI нужно проверить по новому HEAD.
+
+
+### Дополнение: String Record property replacement
+
+- Добавлен атомарный `replace_string_record`: перенос File Number/Record range, изменение длины, padding и `writeOnInputChange`.
+- Существующие выходные байты сохраняются в пределах новой ёмкости; расширение заполняется повторяющимся padding pattern либо нулями. Старый FC20/FC21 диапазон удаляется только в staged-копии, новый компонент и backing image публикуются вместе.
+- Исправлена проверка диапазона замены: прежний диапазон исключается из self-overlap и duplicate проверки, остальные пересечения остаются запрещены.
+- Добавлен тест замены свойств с переносом диапазона и сохранением содержимого.
