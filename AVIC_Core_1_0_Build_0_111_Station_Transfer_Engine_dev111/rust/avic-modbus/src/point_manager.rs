@@ -67,6 +67,9 @@ pub enum PointManagerError {
     UnexpectedStringRegisterCount,
     NumericTypeNotSupported(DataType),
     UnsupportedPointKindForManager(ManagedPointKind),
+    UnknownParent(u64),
+    ExistingProxyId(u64),
+    IllegalTreeParent { child: crate::tree::ModbusTreeKind, parent: crate::tree::ModbusTreeKind },
 }
 
 impl PointCreateRequest {
@@ -175,6 +178,42 @@ impl PointCreateRequest {
     }
 }
 
+/// Commit proxy nodes into the canonical Station tree as one transaction.
+/// Point identities remain owned by Station; this operation only installs the
+/// protocol ProxyExt nodes after their point plans have passed validation.
+pub fn commit_point_creation_batch(
+    root: &mut crate::tree::ModbusTreeNode,
+    parent_id: u64,
+    manager: PointManagerKind,
+    plans: &[PointCreatePlan],
+) -> Result<Vec<u64>, PointManagerError> {
+    let mut candidate = root.clone();
+    let mut created = Vec::with_capacity(plans.len());
+    let proxy_kind = match manager {
+        PointManagerKind::Client => crate::tree::ModbusTreeKind::ClientProxy,
+        PointManagerKind::Server => crate::tree::ModbusTreeKind::ServerProxy,
+    };
+    for plan in plans {
+        if plan.manager != manager {
+            return Err(PointManagerError::UnsupportedPointKindForManager(plan.kind));
+        }
+        if candidate.find(plan.proxy_id).is_some() {
+            return Err(PointManagerError::ExistingProxyId(plan.proxy_id));
+        }
+        let parent = candidate.find_mut(parent_id)
+            .ok_or(PointManagerError::UnknownParent(parent_id))?;
+        let parent_kind = parent.kind;
+        if !crate::tree::is_legal_parent(proxy_kind, parent_kind) {
+            return Err(PointManagerError::IllegalTreeParent { child: proxy_kind, parent: parent_kind });
+        }
+        parent.add_child(crate::tree::ModbusTreeNode::new(plan.proxy_id, proxy_kind))
+            .map_err(|_| PointManagerError::IllegalTreeParent { child: proxy_kind, parent: parent_kind })?;
+        created.push(plan.proxy_id);
+    }
+    *root = candidate;
+    Ok(created)
+}
+
 /// Validate the complete Manager selection before the caller commits any tree
 /// mutation. Niagara's Manager creates rows as a batch; partial creation on a
 /// late validation error is deliberately prevented at the Station boundary.
@@ -234,6 +273,18 @@ mod tests {
         let mut bit = request(ManagedPointKind::RegisterBit, "40001", RegisterKind::HoldingRegister);
         bit.bit_offset = Some(16);
         assert_eq!(bit.plan(PointManagerKind::Client), Err(PointManagerError::BitOffsetOutOfRange(16)));
+    }
+
+    #[test]
+    fn proxy_tree_batch_commit_is_atomic_and_preserves_station_point_ownership() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, crate::tree::ModbusTreeKind::ClientPointDeviceExt);
+        let mut point = request(ManagedPointKind::Boolean, "00001", RegisterKind::DiscreteCoil);
+        point.station_point_id = 99;
+        let plan = point.plan(PointManagerKind::Client).unwrap();
+        assert_eq!(commit_point_creation_batch(&mut root, 10, PointManagerKind::Client, &[plan.clone()]), Ok(vec![11]));
+        assert_eq!(root.find(11).unwrap().kind, crate::tree::ModbusTreeKind::ClientProxy);
+        assert!(root.find(99).is_none(), "proxy manager must not invent or insert Station point identity");
+        assert_eq!(commit_point_creation_batch(&mut root, 10, PointManagerKind::Client, &[plan]), Err(PointManagerError::ExistingProxyId(11)));
     }
 
     #[test]
