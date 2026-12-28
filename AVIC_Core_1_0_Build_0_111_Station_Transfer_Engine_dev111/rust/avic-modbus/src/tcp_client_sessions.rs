@@ -1172,6 +1172,10 @@ impl TcpClientStationRuntime {
             self.device.record_ping_response(None);
         }
         self.pending_ping_transactions.clear();
+        self.expired_discovery_unit_ids.extend(
+            self.pending_discovery_transactions.values().copied(),
+        );
+        self.pending_discovery_transactions.clear();
         let batches = std::mem::take(&mut self.pending_polls);
         self.transaction_to_poll.clear();
         self.span_to_poll.clear();
