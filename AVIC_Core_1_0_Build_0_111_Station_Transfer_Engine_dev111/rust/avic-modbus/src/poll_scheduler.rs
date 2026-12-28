@@ -164,6 +164,9 @@ impl StationPollScheduler {
         let pollable = self.pollables.get_mut(&pollable_id)
             .ok_or(PollSchedulerError::UnknownPollable(pollable_id))?;
         pollable.enabled = enabled;
+        if enabled && pollable.next_due_ms.is_none() {
+            self.last_rebuild_ms = None;
+        }
         Ok(())
     }
 
@@ -236,10 +239,9 @@ impl StationPollScheduler {
                 expected: in_flight.pollable_id, actual: pollable_id,
             });
         }
-        let Some(pollable) = self.pollables.get_mut(&pollable_id) else {
-            return Err(PollSchedulerError::UnknownPollable(pollable_id));
-        };
-        let interval = self.config.interval_ms(pollable.rate);
+        let rate = self.pollables.get(&pollable_id)
+            .ok_or(PollSchedulerError::UnknownPollable(pollable_id))?.rate;
+        let interval = self.config.interval_ms(rate);
         let next = if in_flight.from_dibs {
             now_ms.saturating_add(interval)
         } else {
@@ -247,10 +249,20 @@ impl StationPollScheduler {
             if scheduled_next > now_ms {
                 scheduled_next
             } else {
-                now_ms.saturating_add(self.bucket_spacing_ms(pollable.rate))
+                now_ms.saturating_add(self.bucket_spacing_ms(rate))
             }
         };
-        pollable.next_due_ms = Some(next);
+        if let Some(pollable) = self.pollables.get_mut(&pollable_id) {
+            pollable.next_due_ms = Some(next);
+        }
+        // Once the initial LIFO dibs burst drains, rebuild all rate buckets
+        // together so the first regular cycle is evenly staggered.
+        if in_flight.from_dibs && self.dibs_lifo.is_empty() {
+            for pollable in self.pollables.values_mut() {
+                pollable.next_due_ms = None;
+            }
+            self.last_rebuild_ms = None;
+        }
         Ok(())
     }
 
@@ -339,7 +351,10 @@ mod tests {
         assert_eq!(scheduler.next_due(1), Some(1));
         scheduler.complete_poll(1, 2).unwrap();
         assert_eq!(scheduler.next_due(2), None);
-        assert_eq!(scheduler.next_due(2_500), Some(2));
+        assert_eq!(scheduler.next_due(2_500), Some(1));
+        scheduler.complete_poll(1, 2_500).unwrap();
+        assert_eq!(scheduler.next_due(2_500), None);
+        assert_eq!(scheduler.next_due(5_001), Some(2));
     }
 
     #[test]
