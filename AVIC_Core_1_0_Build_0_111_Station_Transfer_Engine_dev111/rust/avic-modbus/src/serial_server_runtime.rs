@@ -119,6 +119,7 @@ pub struct SerialServerStationRuntime {
     config: crate::profiles::SerialSlaveNetworkConfig,
     devices: crate::server_units::ServerUnitRegistry,
     stream: crate::serial_server_stream::SerialServerStream,
+    diagnostics: crate::diagnostics::NetworkCommunicationCounters,
 }
 impl SerialServerStationRuntime {
     pub fn new(
@@ -138,7 +139,7 @@ impl SerialServerStationRuntime {
                 rx_priority: false,
             },
         )?;
-        Ok(Self { config, devices, stream })
+        Ok(Self { config, devices, stream, diagnostics: crate::diagnostics::NetworkCommunicationCounters::default() })
     }
 
     pub fn device_registry(&self) -> &crate::server_units::ServerUnitRegistry {
@@ -151,6 +152,7 @@ impl SerialServerStationRuntime {
     pub fn buffered_bytes(&self) -> usize { self.stream.buffered_len() }
     pub fn can_transmit(&self, now_ms: u64) -> bool { self.stream.can_transmit(now_ms) }
     pub fn receiver_thread_priority(&self) -> u8 { self.stream.receiver_thread_priority() }
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
 
     pub fn feed_byte(
         &mut self,
@@ -186,8 +188,19 @@ impl SerialServerStationRuntime {
             crate::profiles::ModbusDataMode::Rtu => TransportMode::Rtu,
             crate::profiles::ModbusDataMode::Ascii => TransportMode::Ascii,
         };
-        dispatch_serial_server_frame_for_units(mode, frame, &mut self.devices, admission)
-            .map_err(SerialServerStationError::Server)
+        match dispatch_serial_server_frame_for_units(mode, frame, &mut self.devices, admission) {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                if matches!(error, SerialServerError::InvalidFrame) {
+                    match mode {
+                        TransportMode::Rtu => self.diagnostics.record_crc_error(),
+                        TransportMode::Ascii => self.diagnostics.record_lrc_error(),
+                        TransportMode::Tcp => {}
+                    }
+                }
+                Err(SerialServerStationError::Server(error))
+            }
+        }
     }
 
     pub fn reset_receiver(&mut self) {
