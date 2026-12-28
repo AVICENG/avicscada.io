@@ -126,6 +126,7 @@ pub enum PointManagerError {
     WrongProxyKind { proxy_id: u64, expected: crate::tree::ModbusTreeKind, actual: crate::tree::ModbusTreeKind },
     DuplicateProxyRemoval(u64),
     IllegalTreeParent { child: crate::tree::ModbusTreeKind, parent: crate::tree::ModbusTreeKind },
+    WrongProxyParent { proxy_id: u64, parent_id: u64 },
 }
 
 impl PointCreateRequest {
@@ -293,6 +294,16 @@ pub fn commit_point_learn(
 ) -> Result<Vec<u64>, PointManagerError> {
     let mut candidate = root.clone();
     if !plan.remove_proxy_ids.is_empty() {
+        let parent = candidate.find(plan.parent_id)
+            .ok_or(PointManagerError::UnknownParent(plan.parent_id))?;
+        for proxy_id in &plan.remove_proxy_ids {
+            if !parent.children.iter().any(|child| child.id == *proxy_id) {
+                return Err(PointManagerError::WrongProxyParent {
+                    proxy_id: *proxy_id,
+                    parent_id: plan.parent_id,
+                });
+            }
+        }
         commit_point_removal_batch(
             &mut candidate,
             plan.manager,
@@ -531,6 +542,36 @@ mod tests {
         assert_eq!(commit_point_learn(&mut root, &plan), Ok(vec![21]));
         assert!(root.find(20).is_none());
         assert!(root.find(21).is_some());
+    }
+
+    #[test]
+    fn niagara_learn_replace_cannot_delete_proxy_from_another_device() {
+        let mut root = crate::tree::ModbusTreeNode::new(1, crate::tree::ModbusTreeKind::ClientNetwork);
+        let mut first_device = crate::tree::ModbusTreeNode::new(2, crate::tree::ModbusTreeKind::ClientDevice);
+        let mut first_ext = crate::tree::ModbusTreeNode::new(3, crate::tree::ModbusTreeKind::ClientPointDeviceExt);
+        first_ext.add_child(crate::tree::ModbusTreeNode::new(20, crate::tree::ModbusTreeKind::ClientProxy)).unwrap();
+        first_device.add_child(first_ext).unwrap();
+        let mut second_device = crate::tree::ModbusTreeNode::new(4, crate::tree::ModbusTreeKind::ClientDevice);
+        let second_ext = crate::tree::ModbusTreeNode::new(5, crate::tree::ModbusTreeKind::ClientPointDeviceExt);
+        second_device.add_child(second_ext).unwrap();
+        root.add_child(first_device).unwrap();
+        root.add_child(second_device).unwrap();
+
+        let mut learned = request(ManagedPointKind::Boolean, "00002", RegisterKind::DiscreteCoil);
+        learned.proxy_id = 21;
+        let plan = PointLearnPlan {
+            manager: PointManagerKind::Client,
+            parent_id: 5,
+            replace_mode: ReplaceExistingMode::ReplaceExistingEntries,
+            remove_proxy_ids: vec![20],
+            create_points: vec![learned.plan(PointManagerKind::Client).unwrap()],
+        };
+        let before = root.clone();
+        assert_eq!(
+            commit_point_learn(&mut root, &plan),
+            Err(PointManagerError::WrongProxyParent { proxy_id: 20, parent_id: 5 })
+        );
+        assert_eq!(root, before, "a Replace Existing operation must never remove another device's proxy");
     }
 
     #[test]
