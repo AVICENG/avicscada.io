@@ -582,6 +582,9 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
         BacnetDiscoveryJob::Schedules => Some("read_object_list_page"),
         BacnetDiscoveryJob::SchedulePropertyRead => Some("read_property_wire"),
+        // The aggregate Configuration job is Station-owned; only the typed
+        // Discover/Read variants are dispatched as BACnet worker IPC.
+        BacnetDiscoveryJob::Configuration => None,
         BacnetDiscoveryJob::ConfigurationDiscover => Some("read_object_all_properties_rpm"),
         BacnetDiscoveryJob::ConfigurationRead => Some("read_property_wire"),
     }

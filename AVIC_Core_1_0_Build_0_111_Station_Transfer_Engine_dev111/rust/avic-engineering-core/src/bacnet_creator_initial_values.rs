@@ -34,7 +34,7 @@ use crate::bacnet_server_schedule::{
     infer_niagara_schedule_value_type_with_reference_lookup, BacnetScheduleProgram,
     BacnetScheduleTime, BacnetScheduleWireDailyProgram, BacnetScheduleWireException,
     BacnetScheduleWireProgram, BacnetScheduleWireTimeValue, BacnetScheduleWireWeeklyProgram,
-    ScheduleDailyProgram, ScheduleDate, ScheduleDateRange, ScheduleException,
+    ScheduleDate, ScheduleDateRange, ScheduleException,
     ScheduleExceptionDate, ScheduleObjectPropertyReference, ScheduleValue, ScheduleValueType,
 };
 use crate::bacnet_trend_log_records::TrendLogMultipleReference;
