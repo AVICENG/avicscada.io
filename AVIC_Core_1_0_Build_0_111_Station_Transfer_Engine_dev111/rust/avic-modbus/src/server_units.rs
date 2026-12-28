@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use crate::server::ServerDeviceMemory;
 use crate::station_bridge::StationModbusBridge;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerUnitDevice {
     pub unit_id: u8,
     pub enabled: bool,
@@ -100,7 +99,7 @@ pub enum ServerUnitRegistryError {
     DuplicateUnitId(u8),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub struct ServerUnitRegistry {
     devices: BTreeMap<u8, ServerUnitDevice>,
 }
