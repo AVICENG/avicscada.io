@@ -190,11 +190,23 @@ fn dispatch_inner(
                 cursor = data_end;
             }
             if cursor != request.len() || writes.is_empty() { return Err(ServerDispatchError::MalformedRequest); }
-            // Validate the entire compound request before any Station command.
-            // The Station implementation performs rights, lease/arbiter/valid
-            // admission and audit; absent that implementation, fail closed.
+            // Stage every subrequest against a private copy first. Niagara
+            // resolves each subrequest to one BModbusServerStringRecord and
+            // mutates its BBlob only when the complete requested range belongs
+            // to that record. No prefix is committed if a later record fails.
+            let mut staged_memory = memory.clone();
+            for (file, start, data) in &writes {
+                if data.len() % 2 != 0 { return Err(ServerDispatchError::MalformedRequest); }
+                let count = u16::try_from(data.len() / 2)
+                    .map_err(|_| ServerDispatchError::MalformedRequest)?;
+                staged_memory.write_file_records(*file, *start, count, data)?;
+            }
+            // Station admission is the commit gate: rights, LEASE -> ARB ->
+            // VALID and audit must succeed before the staged file image is
+            // made visible to subsequent FC20 reads.
             admission.admit_file_record_writes(&writes)
                 .map_err(|error| ServerDispatchError::Station(BridgeError::StationAdmission(error)))?;
+            *memory = staged_memory;
             Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..].to_vec() })
         }
         other => Err(ServerDispatchError::UnsupportedFunction(other)),
