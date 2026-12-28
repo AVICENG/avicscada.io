@@ -525,7 +525,7 @@ impl ServerDeviceMemory {
         Ok(())
     }
     pub fn write_multiple_coils(&mut self, address: u32, quantity: u16, packed: &[u8]) -> Result<(), ServerMemoryError> {
-        let expected = (usize::from(quantity) + 7) / 8;
+        let expected = usize::from(quantity).div_ceil(8);
         if quantity == 0 || packed.len() != expected {
             return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: packed.len() });
         }
