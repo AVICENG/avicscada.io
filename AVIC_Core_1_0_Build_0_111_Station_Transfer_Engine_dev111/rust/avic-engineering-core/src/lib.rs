@@ -15,6 +15,7 @@ pub mod bacnet_point_discovery;
 
 pub mod ai_assistant;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
+pub mod bacnet_atomic_file;
 pub mod bacnet_application_value;
 /// Shared nested-tag decoder and property-envelope validator for all BACnet Creators.
 pub mod bacnet_creator_decode;
