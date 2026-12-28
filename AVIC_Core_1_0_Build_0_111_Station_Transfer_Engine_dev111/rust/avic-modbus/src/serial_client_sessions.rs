@@ -433,6 +433,20 @@ impl AsyncSerialClientStationRuntime {
         self.poll_scheduler.unsubscribe(scheduler_id)
             .map_err(SerialClientStationError::Scheduler)?;
         self.scheduled_device_groups.remove(&scheduler_id);
+        self.detached_fallback_proxy_ids.remove(&scheduler_id);
+        if self.poll_scheduler.in_flight() == Some(scheduler_id) {
+            // A serial request already on the wire cannot be safely cancelled
+            // without resetting the shared bus receiver. Retire its Station
+            // completion target; the late frame is consumed by the RX lane.
+            if let Some(pending) = self.pending_point_poll.take() {
+                let _ = self.bridge.complete_client_point_poll(
+                    pending.proxy_id, Err("detached PollGroup was unregistered".to_owned()),
+                );
+            }
+            if self.pending_poll.is_none() {
+                let _ = self.poll_scheduler.retry_poll(scheduler_id);
+            }
+        }
         Ok(())
     }
 
@@ -501,9 +515,20 @@ impl AsyncSerialClientStationRuntime {
                     .cloned().ok_or(SerialClientStationError::Scheduler(
                         crate::poll_scheduler::PollSchedulerError::UnknownPollable(scheduler_id),
                     ))?;
-                let config = self.bridge.client_proxy_unsubscribed_poll_config(
+                let config = match self.bridge.client_proxy_unsubscribed_poll_config(
                     proxy_id, group.span_index,
-                )?;
+                ) {
+                    Ok(config) => config,
+                    Err(error) => {
+                        if let Some(queue) = self.detached_fallback_proxy_ids.get_mut(&scheduler_id) {
+                            queue.pop_front();
+                        }
+                        let _ = self.bridge.complete_client_point_poll(
+                            proxy_id, Err("ProxyExt is no longer an eligible detached PollGroup member".to_owned()),
+                        );
+                        return Err(SerialClientStationError::Bridge(error));
+                    }
+                };
                 match self.queue_proxy_poll_with_config(
                     proxy_id, &config, group.wire_mode, group.unit_id, now_ms,
                 ) {
@@ -1175,6 +1200,90 @@ mod niagara_individual_proxy_serial_poll_tests {
         assert_eq!(station.bridge().point_image(121).unwrap().value, Some(vec![0x56, 0x78]));
         assert!(station.schedule_due_proxy_poll(1_000).unwrap().is_none());
         assert!(station.schedule_due_proxy_poll(2_000).unwrap().is_some());
+    }
+
+    #[test]
+    fn detached_serial_poll_group_reads_proxy_exts_sequentially_on_one_bus_lane() {
+        let (mut station, _) = station_with_proxy(41, 141);
+        station.start();
+        let second_proxy = ClientProxyConfig {
+            point_id: "ai-142".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 6,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        station.bridge_mut().register_station_client_point(142).unwrap();
+        station.bridge_mut().register_client_proxy(42, 142, second_proxy).unwrap();
+        station.bridge_mut().start_client_proxy(42, station.device_mut()).unwrap();
+        let spans = vec![crate::runtime::PollSpan {
+            register_kind: PollRegisterKind::HoldingRegister,
+            start_address: 5, consecutive_points: 2, read_group_size: 2,
+            active: true, response_bytes: Vec::new(), last_error: None,
+        }];
+        station.device_mut().set_poll_spans(spans);
+        let snapshot = station.device().clone();
+        station.bridge_mut().rebuild_client_proxy_subscription(41, &snapshot).unwrap();
+        station.bridge_mut().rebuild_client_proxy_subscription(42, &snapshot).unwrap();
+        station.bridge_mut().subscribe_client_proxy(42, &snapshot).unwrap();
+
+        let item = crate::poll_group::PollGroupItem::Device(crate::poll_group::DevicePollWork {
+            enabled: true, device_attached: false,
+            register_kind: crate::enums::RegisterKind::HoldingRegister,
+            start_address: 5, consecutive_points: 2, read_group_size: 2,
+        });
+        station.register_scheduled_device_poll_group(
+            9_041, 0, item, crate::runtime::ClientWireMode::TcpOrRtu,
+            1, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+
+        let first = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(first[0], 1);
+        assert_eq!(first[1], 3);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(9_041));
+        assert!(station.schedule_due_proxy_poll(1).unwrap().is_none());
+
+        let mut response = vec![1, 3, 2, 0x11, 0x22];
+        let mut crc = 0xffffu16;
+        for byte in &response {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
+            }
+        }
+        let crc = crc.swap_bytes();
+        response.push((crc >> 8) as u8);
+        response.push(crc as u8);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        assert_eq!(station.bridge().point_image(141).unwrap().value, Some(vec![0x11, 0x22]));
+        assert_eq!(station.bridge().point_image(141).unwrap().quality, PointQuality::Good);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(9_041));
+
+        let second = station.schedule_due_proxy_poll(100).unwrap().unwrap();
+        assert_eq!(second[0], 1);
+        assert_eq!(second[1], 3);
+        assert_eq!(station.session().pending_unit_id(), Some(1));
+        let mut response = vec![1, 3, 2, 0x33, 0x44];
+        let mut crc = 0xffffu16;
+        for byte in &response {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
+            }
+        }
+        let crc = crc.swap_bytes();
+        response.push((crc >> 8) as u8);
+        response.push(crc as u8);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte(byte, 120 + index as u64).unwrap();
+        }
+        assert_eq!(station.bridge().point_image(142).unwrap().value, Some(vec![0x33, 0x44]));
+        assert_eq!(station.bridge().point_image(142).unwrap().quality, PointQuality::Good);
+        assert!(station.schedule_due_proxy_poll(200).unwrap().is_none());
+        assert_eq!(station.poll_scheduler.in_flight(), None);
     }
 
     #[test]
