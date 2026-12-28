@@ -41,6 +41,8 @@ pub mod tcp_gateway_host_lifecycle;
 pub use tcp_gateway_host_lifecycle::{TcpGatewayHostError, TcpGatewayHostLifecycle, TcpGatewayHostPhase, TcpGatewayHostPumpReport};
 pub mod preset;
 pub mod exception_status;
+pub mod file_manager;
+pub use file_manager::{FileManagerError, FileRecordDescriptor, FileRecordWriteIntent, StationFileManager};
 pub mod comm_status;
 pub mod diagnostics;
 pub mod discovery;
