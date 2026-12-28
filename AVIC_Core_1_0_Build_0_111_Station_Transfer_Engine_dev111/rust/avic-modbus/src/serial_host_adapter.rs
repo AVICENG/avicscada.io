@@ -278,4 +278,49 @@ mod tests {
         assert_eq!(host.read_ready().unwrap(), vec![1, 2, 3]);
         assert_eq!(host.read_ready().unwrap(), vec![4, 5]);
     }
+
+    struct AllowStationCommands;
+    impl crate::station_bridge::StationCommandAdmission for AllowStationCommands {
+        fn admit_and_execute(&mut self, _station_point_id: u64, _value: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn rtu_server_host_pump_dispatches_through_station_unit_registry() {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let device = crate::server_units::ServerUnitDevice::from_config(
+            crate::profiles::ServerDeviceConfig::default(),
+            bridge,
+            true,
+            None,
+        ).unwrap();
+        let mut registry = crate::server_units::ServerUnitRegistry::default();
+        registry.register(device).unwrap();
+        let mut station = crate::serial_server_runtime::SerialServerStationRuntime::new(
+            crate::profiles::SerialSlaveNetworkConfig::default(),
+            registry,
+        ).unwrap();
+
+        let request = crate::protocol::ReadRequest::new(1, 3, 0, 1).encode_rtu();
+        let port = FakeSerialPort {
+            incoming: VecDeque::from(request),
+            ..FakeSerialPort::default()
+        };
+        let mut host = SerialHostAdapter::new(port);
+        let mut admission = AllowStationCommands;
+
+        let receive = host.pump_server(&mut station, &mut admission, 100).unwrap();
+        assert_eq!(receive.received_bytes, 8);
+        assert_eq!(receive.queued_frames, 0);
+
+        let response = host.pump_server(&mut station, &mut admission, 151).unwrap();
+        assert_eq!(response.queued_frames, 1);
+        assert_eq!(response.written_bytes, 7);
+        assert_eq!(host.port().outgoing.len(), 7);
+        assert_eq!(host.port().outgoing[0], 1);
+        assert_eq!(host.port().outgoing[1], 3);
+        assert_eq!(host.port().outgoing[2], 2);
+        assert!(crate::protocol::verify_crc(&host.port().outgoing));
+    }
 }
