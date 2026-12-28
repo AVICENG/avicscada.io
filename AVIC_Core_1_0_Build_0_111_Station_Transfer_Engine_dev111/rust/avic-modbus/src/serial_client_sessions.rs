@@ -297,6 +297,7 @@ struct ScheduledSerialDevicePollGroup {
     item: crate::poll_group::PollGroupItem,
     wire_mode: crate::runtime::ClientWireMode,
     unit_id: u8,
+    rate: crate::poll_scheduler::PollRate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,7 +386,7 @@ impl AsyncSerialClientStationRuntime {
         self.poll_scheduler.subscribe(scheduler_id, rate, now_ms)
             .map_err(SerialClientStationError::Scheduler)?;
         self.scheduled_device_groups.insert(scheduler_id, ScheduledSerialDevicePollGroup {
-            span_index, item, wire_mode, unit_id,
+            span_index, item, wire_mode, unit_id, rate,
         });
         Ok(())
     }
@@ -427,6 +428,10 @@ impl AsyncSerialClientStationRuntime {
             next.subscribe(*proxy_id, *rate, now_ms)
                 .map_err(SerialClientStationError::Scheduler)?;
             unit_ids.insert(*proxy_id, *unit_id);
+        }
+        for (scheduler_id, group) in &self.scheduled_device_groups {
+            next.subscribe(*scheduler_id, group.rate, now_ms)
+                .map_err(SerialClientStationError::Scheduler)?;
         }
         self.poll_scheduler = next;
         self.scheduled_proxy_unit_ids = unit_ids;
@@ -1062,6 +1067,50 @@ mod niagara_individual_proxy_serial_poll_tests {
         assert!(result.is_err());
         assert_eq!(station.poll_scheduler.pollable_count(), 1);
         assert_eq!(station.poll_scheduler.dibs_count(), 1);
+    }
+
+    #[test]
+    fn scheduled_serial_device_poll_group_updates_subscribed_station_points() {
+        let (mut station, _) = station_with_proxy(31, 131);
+        station.start();
+        station.device_mut().set_poll_spans(vec![crate::runtime::PollSpan {
+            register_kind: PollRegisterKind::HoldingRegister,
+            start_address: 5, consecutive_points: 1, read_group_size: 1,
+            active: true, response_bytes: Vec::new(), last_error: None,
+        }]);
+        let device_snapshot = station.device().clone();
+        station.bridge_mut().rebuild_client_proxy_subscription(31, &device_snapshot).unwrap();
+        let item = crate::poll_group::PollGroupItem::Device(crate::poll_group::DevicePollWork {
+            enabled: true, device_attached: true,
+            register_kind: crate::enums::RegisterKind::HoldingRegister,
+            start_address: 5, consecutive_points: 1, read_group_size: 1,
+        });
+        station.register_scheduled_device_poll_group(
+            9_001, 0, item, crate::runtime::ClientWireMode::TcpOrRtu,
+            1, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+        let frame = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(frame[0], 1);
+        assert_eq!(frame[1], 3);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(9_001));
+
+        let mut response = vec![1, 3, 2, 0xAB, 0xCD];
+        let mut crc = 0xffffu16;
+        for byte in &response {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
+            }
+        }
+        let crc = crc.swap_bytes();
+        response.push((crc >> 8) as u8);
+        response.push(crc as u8);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte(byte, 25 + index as u64).unwrap();
+        }
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.bridge().point_image(131).unwrap().value, Some(vec![0xAB, 0xCD]));
+        assert_eq!(station.bridge().point_image(131).unwrap().quality, PointQuality::Good);
     }
 
 }
