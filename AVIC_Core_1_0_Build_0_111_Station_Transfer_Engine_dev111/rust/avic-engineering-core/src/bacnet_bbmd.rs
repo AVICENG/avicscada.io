@@ -473,7 +473,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
         Ok(())
     }
 
-    pub fn set_enabled_inner(
+    fn set_enabled_inner(
         &mut self,
         enabled: bool,
         generation: u64,
@@ -518,7 +518,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
         Ok(action)
     }
 
-    pub fn begin_due_action_inner(
+    fn begin_due_action_inner(
         &mut self,
         now_unix_seconds: u64,
     ) -> Result<Option<BacnetForeignDeviceAction>, BacnetBbmdError> {
@@ -576,7 +576,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
         Ok(())
     }
 
-    pub fn complete_inner(
+    fn complete_inner(
         &mut self,
         request_id: u64,
         generation: u64,
