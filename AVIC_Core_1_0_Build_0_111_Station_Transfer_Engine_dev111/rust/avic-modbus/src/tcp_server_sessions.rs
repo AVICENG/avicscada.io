@@ -233,6 +233,34 @@ impl TcpServerStationRuntime {
         self.sessions.shutdown_with_runtime(&mut self.runtime)
     }
 
+    /// Apply a Niagara network property change as a lifecycle boundary.
+    /// The caller must close every returned OS socket before starting the
+    /// replacement listener. Device objects and their Station point images
+    /// remain registered; only transport/session state is discarded.
+    pub fn reconfigure_network(
+        &mut self,
+        config: &crate::profiles::TcpSlaveNetworkConfig,
+    ) -> Vec<u64> {
+        let connection_ids = self.sessions.shutdown();
+        self.runtime.stop();
+        self.runtime = TcpServerRuntime::from_config(config);
+        self.sessions = TcpServerSessionManager::new(
+            TcpServerSessionConfig::from_network_config(config),
+        );
+        connection_ids
+    }
+
+    /// Snapshot accepted peers for Station diagnostics and Host reconciliation.
+    pub fn connection_peers(&self) -> Vec<(u64, String)> {
+        self.sessions.peers()
+            .map(|(id, peer)| (id, peer.to_owned()))
+            .collect()
+    }
+
+    /// Expose the configured bind port without giving callers mutable access
+    /// to the lifecycle state machine.
+    pub fn port(&self) -> u16 { self.runtime.port }
+
     pub fn phase(&self) -> crate::tcp_server_runtime::TcpServerPhase {
         self.runtime.phase
     }
