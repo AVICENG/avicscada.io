@@ -640,6 +640,22 @@ impl TcpClientStationRuntime {
     pub fn unregister_scheduled_proxy_poll(
         &mut self, proxy_id: u64,
     ) -> Result<(), TcpClientStationError> {
+        // Retire the entire MBAP read batch before removing the scheduler
+        // subscription; sibling chunks must not publish after ProxyExt removal.
+        let poll_ids: Vec<u64> = self.pending_point_polls.iter()
+            .filter_map(|(poll_id, batch)| (batch.proxy_id == proxy_id).then_some(*poll_id))
+            .collect();
+        for poll_id in poll_ids {
+            if let Some(batch) = self.pending_point_polls.remove(&poll_id) {
+                for transaction_id in batch.transaction_ids {
+                    self.transaction_to_point_poll.remove(&transaction_id);
+                    self.session.cancel_transaction(transaction_id);
+                }
+                let _ = self.bridge.complete_client_point_poll(
+                    proxy_id, Err("ProxyExt poll unregistered; pending MBAP batch retired".to_owned()),
+                );
+            }
+        }
         self.poll_scheduler.unsubscribe(proxy_id)
             .map_err(TcpClientStationError::Scheduler)?;
         self.scheduled_proxy_unit_ids.remove(&proxy_id);
