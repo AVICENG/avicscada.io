@@ -425,6 +425,14 @@ impl AsyncSerialClientStationRuntime {
         self.network_diagnostics
     }
 
+    pub fn network_spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot {
+        self.network_diagnostics.spy_snapshot()
+    }
+
+    pub fn device_spy_snapshot(&self) -> crate::diagnostics::DeviceSpySnapshot {
+        self.device.spy_snapshot()
+    }
+
     /// Advance a split Niagara PollGroup only after the physical bus quiet
     /// window has elapsed. A response never causes an immediate back-to-back
     /// RTU/ASCII request while the receiver is still in its RX quiet period.
