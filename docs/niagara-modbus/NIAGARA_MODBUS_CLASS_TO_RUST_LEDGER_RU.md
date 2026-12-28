@@ -878,3 +878,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Коммиты: `0a679b41`, `d8a533c2`, `dbb646dd`. Исходники повторно проверены после коммитов. Cargo tests, Clippy, rustfmt и физический COM acceptance не запускались.
 
 - Дополнительная compile-review после расширения `PortReopenRequired`: удалён некорректный `Copy` derive у `SerialServerNetworkChange`, поскольку варианты теперь содержат `SerialPortConfig` с `BTreeMap`; `Clone/PartialEq/Eq` сохранены. Host сопоставляет результат по ссылке, сохраняя значение для возврата. Коммит: `9cae1806`.
+
+
+### BModbusSlaveNetwork / ModbusSlaveRxDriver — Niagara sniffer mode (28.12.2026)
+
+- Проверены реальные классы из `/niagara.zip`: `modbusSlave-rt.jar`, `BModbusSlaveNetwork`, `ModbusSlaveRxDriver`, `ModbusSlaveSerialComm`. В bytecode `messageComplete()` сначала проверяет RTU CRC либо ASCII LRC, увеличивает сетевой счётчик ошибки при плохом кадре, а при `getSnifferMode()==true` не ставит `UnsolicitedMessageElement` в очередь `ModbusUnsolicitedReceive`. Следовательно, sniffer — пассивный приём/контроль кадров без исполнения серверной команды и без ответа.
+- В Rust `SerialServerStationRuntime::dispatch_frame()` перенесено это поведение: RTU проверяется `verify_crc`, ASCII — `decode_ascii_frame` (включая LRC); плохие кадры учитываются в network CRC/LRC counters; в обоих случаях запрос не попадает в Unit-ID dispatcher и не создаёт ответ.
+- Изменение `sniffer_mode` теперь считается lifecycle/framing change и сбрасывает незавершённый RX кадр, чтобы один кадр не обрабатывался в разных режимах.
+- Добавлены тесты `niagara_serial_slave_sniffer_validates_frames_without_dispatching_requests` и `toggling_niagara_sniffer_mode_retires_partial_frame_before_mode_switch`.
+- Ограничение: Java `ModbusSlaveRxDriver` также пишет принятые кадры в Niagara Log и считает общее количество received; текущий Rust diagnostics пока имеет CRC/LRC/transaction/partial counters, но не полный аналог message log/received total. Эти поля не заявлены перенесёнными.
+- Коммиты: `11340142`, `f148b93f`. Проверка bytecode выполнена непосредственно по сохранённому `niagara.zip`; Cargo/rustfmt/Clippy и CI для новых тестов ещё не запускались.
