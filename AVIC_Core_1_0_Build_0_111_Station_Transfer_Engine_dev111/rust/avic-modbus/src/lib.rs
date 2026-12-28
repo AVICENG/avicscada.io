@@ -34,7 +34,7 @@ pub mod tcp_client_sessions;
 pub mod tcp_client_host_adapter;
 pub use tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, TcpClientSocketRead};
 pub mod tcp_client_host_lifecycle;
-pub use tcp_client_host_lifecycle::{TcpClientHostLifecycle, TcpClientLifecycleError, TcpClientLifecyclePhase};
+pub use tcp_client_host_lifecycle::{TcpClientHostLifecycle, TcpClientLifecycleError, TcpClientLifecyclePhase, TcpClientHostPumpReport};
 pub mod tcp_gateway;
 pub mod tcp_gateway_host_lifecycle;
 pub use tcp_gateway_host_lifecycle::{TcpGatewayHostError, TcpGatewayHostLifecycle, TcpGatewayHostPhase};
