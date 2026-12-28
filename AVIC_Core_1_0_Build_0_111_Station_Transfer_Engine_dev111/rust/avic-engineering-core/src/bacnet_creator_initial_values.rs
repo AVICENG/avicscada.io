@@ -743,11 +743,19 @@ fn schedule_collect_references(
     node: &BacnetCreatorNode,
     output: &mut Vec<ScheduleObjectPropertyReference>,
 ) -> Result<(), BacnetCreatorInitialValueError> {
-    let mut fields = Vec::new();
-    collect_context_primitives(node, &mut fields);
-    if fields.iter().any(|(tag, bytes)| *tag == 0 && bytes.len() == 4)
-        && fields.iter().any(|(tag, _)| *tag == 1)
-    {
+    let direct_reference = match node {
+        BacnetCreatorNode::Constructed { children, .. } => {
+            let has_object = children.iter().any(|child| matches!(
+                child, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes }) if bytes.len() == 4
+            ));
+            let has_property = children.iter().any(|child| matches!(
+                child, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, .. })
+            ));
+            has_object && has_property
+        }
+        _ => false,
+    };
+    if direct_reference {
         output.push(schedule_object_property_reference(node)?);
         if output.len() > 256 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
         return Ok(());
@@ -758,70 +766,88 @@ fn schedule_collect_references(
     Ok(())
 }
 
-fn schedule_decode_exception_date(node: &BacnetCreatorNode) -> Result<ScheduleExceptionDate, BacnetCreatorInitialValueError> {
-    let BacnetCreatorNode::Constructed { tag_number, .. } = node else {
-        return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
-    };
-    match *tag_number {
-        0 => {
-            let entry_node = node;
-            let BacnetCreatorNode::Constructed { children, .. } = entry_node else { unreachable!() };
-            let choice = children.first().ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-            let BacnetCreatorNode::Constructed { tag_number: entry_choice, .. } = choice else {
-                return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
-            };
-            let entry = match *entry_choice {
-                0 => BacnetCalendarEntry::Date {
-                    date: schedule_node_calendar_date(
-                        match choice { BacnetCreatorNode::Constructed { children, .. } =>
-                            children.first().ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?, _ => unreachable!() }
-                    )?,
-                },
-                1 => {
-                    let range = schedule_date_range(choice)?;
-                    let start = BacnetCalendarDate {
-                        year: u8::try_from(range.start.year.saturating_sub(1900)).map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?,
-                        month: range.start.month, day: range.start.day, weekday: u8::MAX,
-                    };
-                    let end = BacnetCalendarDate {
-                        year: u8::try_from(range.end.year.saturating_sub(1900)).map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?,
-                        month: range.end.month, day: range.end.day, weekday: u8::MAX,
-                    };
-                    BacnetCalendarEntry::DateRange { start, end }
-                }
-                2 => {
-                    let month = find_context(choice, 0).and_then(node_unsigned).and_then(|v| u8::try_from(v).ok())
-                        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-                    let week = find_context(choice, 1).and_then(node_unsigned).and_then(|v| u8::try_from(v).ok())
-                        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-                    let weekday = find_context(choice, 2).and_then(node_unsigned).and_then(|v| u8::try_from(v).ok())
-                        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-                    BacnetCalendarEntry::WeekNDay { month, week, weekday }
-                }
-                _ => return Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
-            };
-            Ok(ScheduleExceptionDate::CalendarEntry { entry })
+fn schedule_find_object_identifier(node: &BacnetCreatorNode) -> Option<(u16, u32)> {
+    match node {
+        BacnetCreatorNode::Value(Value::ObjectIdentifier { object_type, instance }) =>
+            Some((*object_type, *instance)),
+        BacnetCreatorNode::Value(Value::ContextPrimitive { bytes, .. }) if bytes.len() == 4 => {
+            let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            Some(((id >> 22) as u16, id & 0x003f_ffff))
         }
-        1 => {
-            let reference = node_unsigned(
-                find_context(node, 0).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?
-            ).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-            Ok(ScheduleExceptionDate::CalendarReference { instance: reference })
+        BacnetCreatorNode::Constructed { children, .. } =>
+            children.iter().find_map(schedule_find_object_identifier),
+        _ => None,
+    }
+}
+
+fn schedule_decode_calendar_entry(node: &BacnetCreatorNode) -> Result<BacnetCalendarEntry, BacnetCreatorInitialValueError> {
+    match node {
+        BacnetCreatorNode::Value(Value::Date(_))
+        | BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, .. }) =>
+            Ok(BacnetCalendarEntry::Date { date: schedule_node_calendar_date(node)? }),
+        BacnetCreatorNode::Constructed { tag_number: 0, children } => {
+            let date = children.first().ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+            Ok(BacnetCalendarEntry::Date { date: schedule_node_calendar_date(date)? })
         }
-        2 => Ok(ScheduleExceptionDate::DateRange { range: schedule_date_range(node)? }),
+        BacnetCreatorNode::Constructed { tag_number: 1, .. } => {
+            let range = schedule_date_range(node)?;
+            let start = BacnetCalendarDate {
+                year: u8::try_from(range.start.year.saturating_sub(1900)).map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+                month: range.start.month, day: range.start.day, weekday: u8::MAX,
+            };
+            let end = BacnetCalendarDate {
+                year: u8::try_from(range.end.year.saturating_sub(1900)).map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+                month: range.end.month, day: range.end.day, weekday: u8::MAX,
+            };
+            Ok(BacnetCalendarEntry::DateRange { start, end })
+        }
+        BacnetCreatorNode::Constructed { tag_number: 2, .. } => {
+            let month = find_context(node, 0).and_then(node_unsigned).and_then(|v| u8::try_from(v).ok())
+                .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+            let week = find_context(node, 1).and_then(node_unsigned).and_then(|v| u8::try_from(v).ok())
+                .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+            let weekday = find_context(node, 2).and_then(node_unsigned).and_then(|v| u8::try_from(v).ok())
+                .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+            Ok(BacnetCalendarEntry::WeekNDay { month, week, weekday })
+        }
         _ => Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
     }
 }
 
+fn schedule_decode_exception_date(node: &BacnetCreatorNode) -> Result<ScheduleExceptionDate, BacnetCreatorInitialValueError> {
+    match node {
+        BacnetCreatorNode::Constructed { tag_number: 0, children } => {
+            let entry = children.first().ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+            Ok(ScheduleExceptionDate::CalendarEntry {
+                entry: schedule_decode_calendar_entry(entry)?,
+            })
+        }
+        BacnetCreatorNode::Constructed { tag_number: 2, .. } =>
+            Ok(ScheduleExceptionDate::DateRange { range: schedule_date_range(node)? }),
+        BacnetCreatorNode::Constructed { tag_number: 1, .. }
+        | BacnetCreatorNode::Value(Value::ObjectIdentifier { .. })
+        | BacnetCreatorNode::Value(Value::ContextPrimitive { .. }) => {
+            let (object_type, instance) = schedule_find_object_identifier(node)
+                .ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?;
+            if object_type != 6 || instance > 4_194_302 {
+                return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
+            }
+            Ok(ScheduleExceptionDate::CalendarReference { instance })
+        }
+        _ => Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
+    }
+}
 fn schedule_decode_exception(
     node: &BacnetCreatorNode,
 ) -> Result<BacnetScheduleWireException, BacnetCreatorInitialValueError> {
     let period = find_context(node, 0).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-    let dates = match period {
-        BacnetCreatorNode::Constructed { children, .. } if children.len() > 1 =>
-            children.iter().map(schedule_decode_exception_date).collect::<Result<Vec<_>, _>>()?,
-        _ => vec![schedule_decode_exception_date(period)?],
+    let period_choices: Vec<&BacnetCreatorNode> = match period {
+        BacnetCreatorNode::Constructed { children, .. } if children.len() > 1 => children.iter().collect(),
+        BacnetCreatorNode::Constructed { children, .. } if children.len() == 1 => vec![&children[0]],
+        _ => vec![period],
     };
+    let dates = period_choices.iter().map(|choice| schedule_decode_exception_date(choice))
+        .collect::<Result<Vec<_>, _>>()?;
     let daily = find_context(node, 1).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
     let daily_program = schedule_daily_program(daily)?;
     let event_priority = find_context(node, 2).and_then(node_unsigned)
@@ -921,9 +947,7 @@ pub fn decode_schedule_creator_initial_values(
     let schedule_default = schedule_property_value(&properties, 174)?;
     let present_value = properties.get(&85).map(schedule_node_value)
         .transpose()?.unwrap_or(ScheduleValue::Null);
-    let out_of_service = properties.get(&81).map(node_bool)
-        .transpose().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?
-        .flatten().unwrap_or(false);
+    let out_of_service = properties.get(&81).and_then(node_bool).unwrap_or(false);
     let priority_for_writing = property_u32(encoded, 88)?
         .and_then(|value| u8::try_from(value).ok())
         .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
