@@ -125,4 +125,3 @@ pub use device_properties::{DevicePropertyConfig, DevicePropertyDraft, DevicePro
 pub use point_properties::{PointPropertyDraft, PointPropertyError};
 pub use network_properties::{NetworkPropertyConfig, NetworkPropertyDraft, NetworkPropertyError};
 
-pub use discovery::{plan_discovered_device_import, DiscoveredDevice, DiscoveryError, DiscoveryJob, DiscoveryObservation, DiscoveryPage, DiscoveryPhase, DiscoveryRequest};
