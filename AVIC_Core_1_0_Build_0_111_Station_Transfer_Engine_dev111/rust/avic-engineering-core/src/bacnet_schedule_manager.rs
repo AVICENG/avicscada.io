@@ -1095,6 +1095,57 @@ impl NiagaraScheduleManagerState {
         Ok(self.revision)
     }
 
+    /// Niagara Schedule Manager multi-select removal. Both extension catalogs
+    /// are staged together and committed with one manager revision; unknown
+    /// IDs, duplicate selections, or a stale editor revision leave both maps
+    /// untouched.
+    pub fn remove_extensions(
+        &mut self,
+        expected_manager_revision: u64,
+        import_ids: &[String],
+        export_ids: &[String],
+    ) -> Result<(Vec<NiagaraScheduleImportExtension>, Vec<NiagaraScheduleExportExtension>, u64), ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        let mut seen_imports = BTreeSet::new();
+        for id in import_ids {
+            valid_id(id)?;
+            if !seen_imports.insert(id.as_str()) {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+            if !self.imports.contains_key(id) {
+                return Err(ScheduleManagerError::UnknownExtension);
+            }
+        }
+        let mut seen_exports = BTreeSet::new();
+        for id in export_ids {
+            valid_id(id)?;
+            if !seen_exports.insert(id.as_str()) {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+            if !self.exports.contains_key(id) {
+                return Err(ScheduleManagerError::UnknownExtension);
+            }
+        }
+        if import_ids.is_empty() && export_ids.is_empty() {
+            return Err(ScheduleManagerError::EmptyBatch);
+        }
+
+        let next_revision = self.next_revision()?;
+        let mut next_imports = self.imports.clone();
+        let mut next_exports = self.exports.clone();
+        let removed_imports = import_ids.iter()
+            .map(|id| next_imports.remove(id).ok_or(ScheduleManagerError::UnknownExtension))
+            .collect::<Result<Vec<_>, _>>()?;
+        let removed_exports = export_ids.iter()
+            .map(|id| next_exports.remove(id).ok_or(ScheduleManagerError::UnknownExtension))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        self.imports = next_imports;
+        self.exports = next_exports;
+        self.revision = next_revision;
+        Ok((removed_imports, removed_exports, self.revision))
+    }
+
     pub fn insert_import(
         &mut self,
         extension: NiagaraScheduleImportExtension,
@@ -1179,6 +1230,7 @@ pub enum ScheduleManagerError {
     UnknownExtension,
     JobNotTerminal,
     InvalidManagerState,
+    EmptyBatch,
 }
 
 fn valid_id(value: &str) -> Result<(), ScheduleManagerError> {
@@ -1277,6 +1329,47 @@ mod tests {
                 .unwrap(),
             3
         );
+    }
+
+    #[test]
+    fn schedule_manager_multi_select_remove_is_atomic_and_single_revision() {
+        let mut state = NiagaraScheduleManagerState::default();
+        let mut imported = NiagaraScheduleImportExtension {
+            station_schedule_id: "import-1".into(),
+            supervisor_id: "station:|slot:/Schedules/In".into(),
+            object_type: 17,
+            object_instance: 20,
+            priority_for_writing: 8,
+            enabled: true,
+            revision: 1,
+        };
+        imported.validate().unwrap();
+        let mut exported = export();
+        exported.station_schedule_id = "export-1".into();
+        state.insert_import(imported.clone()).unwrap();
+        state.insert_export(exported.clone()).unwrap();
+        let before = state.clone();
+
+        assert_eq!(
+            state.remove_extensions(3, &["import-1".into()], &["missing".into()]),
+            Err(ScheduleManagerError::UnknownExtension)
+        );
+        assert_eq!(state, before);
+
+        assert_eq!(
+            state.remove_extensions(2, &["import-1".into(), "import-1".into()], &[]),
+            Err(ScheduleManagerError::DuplicateExtension)
+        );
+        assert_eq!(state, before);
+
+        let (removed_imports, removed_exports, revision) = state
+            .remove_extensions(3, &["import-1".into()], &["export-1".into()])
+            .unwrap();
+        assert_eq!(removed_imports, vec![imported]);
+        assert_eq!(removed_exports, vec![exported]);
+        assert_eq!(revision, 4);
+        assert!(state.imports.is_empty());
+        assert!(state.exports.is_empty());
     }
 
     #[test]
