@@ -2611,12 +2611,26 @@ mod niagara_exception_status_station_tests {
         ).unwrap();
         let requests = station.schedule_due_proxy_poll(0).unwrap().unwrap();
         assert_eq!(requests.len(), 1);
-        let transaction_id = u16::from_be_bytes([requests[0].0.to_be_bytes()[0], requests[0].0.to_be_bytes()[1]]);
+        let transaction_id = requests[0].0;
         assert_eq!(requests[0].1[7], 7);
         assert_eq!(station.poll_scheduler.in_flight(), Some(7003));
         station.receive_at(&fc07_response(transaction_id, 1, 0x0022), 10).unwrap();
         assert_eq!(station.poll_scheduler.in_flight(), None);
         assert_eq!(station.exception_status_component(7003).unwrap().value.unwrap().data, 0x0022);
+    }
+
+    #[test]
+    fn tcp_exception_status_unsubscribe_cancels_only_its_transaction() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7005, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(station.session.pending_transactions(), 1);
+        station.unregister_scheduled_exception_status_poll(7005).unwrap();
+        assert_eq!(station.session.pending_transactions(), 0);
+        assert_eq!(station.poll_scheduler.pollable_count(), 0);
+        assert_eq!(station.session.runtime.phase, TransportPhase::Connected);
     }
 
     #[test]
