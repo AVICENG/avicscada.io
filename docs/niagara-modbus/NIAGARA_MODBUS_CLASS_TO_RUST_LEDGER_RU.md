@@ -494,3 +494,8 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 Методы TcpClientStationRuntime::unregister_scheduled_proxy_poll и AsyncSerialClientStationRuntime::unregister_scheduled_proxy_poll теперь выводят из эксплуатации уже выполняющийся индивидуальный ProxyExt poll до снятия подписки. TCP удаляет весь логический MBAP batch, очищает transaction-to-poll корреляции и отменяет все sibling transaction IDs; Station получает Fault. Serial помечает текущий RTU/ASCII запрос retired, сохраняет его до полного приёма кадра для защиты полудуплексного framing, не запускает следующие chunks и не публикует поздние данные в Point.
 
 Добавлены тесты unregister_tcp_proxy_poll_cancels_all_mbap_correlations и unregister_serial_proxy_poll_drains_current_frame_without_late_point_update. Проверки исходников и наличие тестов подтверждаются чтением файлов из ветки. Компиляция и исполнение cargo test не подтверждены: Rust toolchain в рабочей среде отсутствует.
+
+
+### Дополнение: fencing запоздавших Discover callbacks (28.12.2026)
+
+В `discovery.rs` исправлен порядок проверки положительного результата Host: если для Unit ID уже существует идентичное наблюдение, оно больше не позволяет принять запоздавший callback от другого Unit ID и обойти текущую in-flight lease. При активной lease результат обязан совпасть с ожидаемым Unit ID; несовпадение возвращает `ProbeResultUnitMismatch`, не меняя курсор, счётчик попыток и lease. Повтор идентичного результата после завершённой попытки остаётся идемпотентным. Добавлен тест `duplicate_evidence_cannot_acknowledge_or_bypass_another_unit_probe`. Это Station-side защита от stale Host callbacks; реальное выполнение TCP/Serial Discover probes и end-to-end Host acceptance остаются открытыми.
