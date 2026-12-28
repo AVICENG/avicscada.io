@@ -894,7 +894,7 @@ mod tests {
     fn decodes_modbus_exception_without_losing_original_function() {
         let request = ReadRequest::new(1, constants::READ_HOLDING_REGISTER, 0, 1);
         assert_eq!(decode_response_payload(&request, &[1, 0x83, 2]),
-            Err(WireError::ModbusException { function_code: 3, exception_code: 2 }));
+            Ok(DecodedResponse::Exception { function_code: 3, exception_code: 2 }));
     }
 
     #[test]
