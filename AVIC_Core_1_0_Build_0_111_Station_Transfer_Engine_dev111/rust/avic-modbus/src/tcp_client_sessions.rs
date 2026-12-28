@@ -441,14 +441,15 @@ impl TcpClientStationRuntime {
             self.transaction_to_poll.insert(*transaction_id, poll_id);
         }
         self.span_to_poll.insert(span_index, poll_id);
+        let response_buffer_bytes = plan.register_response_buffer_bytes.unwrap_or_else(|| {
+            plan.requests.iter().map(|chunk| {
+                chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
+            }).max().unwrap_or(0)
+        });
         self.pending_polls.insert(poll_id, PendingStationPoll {
             span_index,
             chunks: plan.requests,
-            response_buffer_bytes: plan.register_response_buffer_bytes.unwrap_or_else(|| {
-                plan.requests.iter().map(|chunk| {
-                    chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
-                }).max().unwrap_or(0)
-            }),
+            response_buffer_bytes,
             transaction_ids,
             responses: response_slots,
         });
@@ -545,7 +546,6 @@ impl TcpClientStationRuntime {
     pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
     pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
     pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
-    pub fn session(&self) -> &TcpClientSessionManager { &self.session }
     /// Completed write echoes/exceptions are handed back to the Station
     /// command executor for value/quality/audit completion.
     pub fn take_write_completions(&mut self) -> Vec<(u16, u8, DecodedResponse)> {
@@ -554,5 +554,4 @@ impl TcpClientStationRuntime {
     pub fn take_expired_write_transactions(&mut self) -> Vec<(u16, u8)> {
         std::mem::take(&mut self.expired_write_transactions)
     }
-    pub fn session(&self) -> &TcpClientSessionManager { &self.session }
 }
