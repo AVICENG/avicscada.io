@@ -226,6 +226,10 @@ impl DiscoveryJob {
                 if *function_code == strategy.function_code && strategy.function_code <= 2 => data.clone(),
             crate::protocol::DecodedResponse::ReadRegisters { function_code, data }
                 if *function_code == strategy.function_code && (3..=4).contains(function_code) => data.clone(),
+            crate::protocol::DecodedResponse::Exception { function_code, exception_code }
+                if *function_code == strategy.function_code => {
+                    vec![strategy.function_code | 0x80, *exception_code]
+                }
             _ => return Err(DiscoveryError::UnexpectedProbeResponse {
                 function_code: strategy.function_code,
             }),
@@ -456,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_exception_is_not_counted_as_a_discovered_device() {
+    fn valid_modbus_exception_is_positive_device_discovery_evidence() {
         let strategy = DiscoveryProbeStrategy {
             probe_id: "configured-coil-read".into(),
             function_code: 1,
@@ -468,12 +472,13 @@ mod tests {
         }).unwrap();
         job.start().unwrap();
         job.next_probe_request(&strategy).unwrap();
-        assert_eq!(job.record_probe_response(2, &strategy,
+        assert!(job.record_probe_response(2, &strategy,
             &crate::protocol::DecodedResponse::Exception {
                 function_code: 1, exception_code: 2,
-            }), Err(DiscoveryError::UnexpectedProbeResponse { function_code: 1 }));
-        assert_eq!(job.discovered_count(), 0);
-        assert_eq!(job.in_flight_unit_id(), Some(2));
+            }).unwrap());
+        assert_eq!(job.discovered_count(), 1);
+        assert_eq!(job.page(0).items[0].observations[0].response, vec![0x81, 2]);
+        assert_eq!(job.in_flight_unit_id(), None);
     }
 
     #[test]
