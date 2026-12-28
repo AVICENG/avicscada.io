@@ -19,6 +19,8 @@ pub const BACNET_MAX_SEQUENCE: u64 = u32::MAX as u64;
 pub const DEFAULT_MAX_RECORDS_PER_REQUEST: u16 = 10;
 pub const MAX_RECORDS_PER_REQUEST: u16 = 10_000;
 pub const MAX_STARTING_EVENTS_DEFAULT: u16 = 100;
+pub const MAX_HISTORY_IMPORT_PAGE_DIGESTS: usize = 8_192;
+pub const MAX_HISTORY_IMPORT_ID_BYTES: usize = 512;
 
 pub fn increment_sequence_number(sequence: u64) -> u64 {
     if sequence >= BACNET_MAX_SEQUENCE || sequence == 0 { 1 } else { sequence + 1 }
@@ -99,6 +101,8 @@ pub enum HistoryImportError {
     InvalidMultipleMapping,
     DuplicateHistoryTarget,
     SequenceOverflow,
+    InvalidBatch,
+    DigestCapacity,
 }
 
 impl HistoryImportConfig {
@@ -302,11 +306,47 @@ impl HistoryImportCursor {
         if batch.expected_last_sequence != self.config.last_sequence_processed {
             return Err(HistoryImportError::StaleCursor);
         }
-        if batch.rows.is_empty() || batch.response_digest.is_empty() {
-            return Err(HistoryImportError::InvalidPageShape);
+        if batch.rows.is_empty()
+            || batch.response_digest.is_empty()
+            || batch.response_digest.len() > 256
+            || batch.rows.len() > MAX_RECORDS_PER_REQUEST as usize
+            || self.seen_response_digests.contains(&batch.response_digest)
+        {
+            return Err(if self.seen_response_digests.contains(&batch.response_digest) {
+                HistoryImportError::DuplicatePage
+            } else {
+                HistoryImportError::InvalidBatch
+            });
         }
-        if self.seen_response_digests.contains(&batch.response_digest) {
-            return Err(HistoryImportError::DuplicatePage);
+        if self.seen_response_digests.len() >= MAX_HISTORY_IMPORT_PAGE_DIGESTS {
+            return Err(HistoryImportError::DigestCapacity);
+        }
+        let history_id = &batch.rows[0].history_id;
+        if history_id.is_empty() || history_id.len() > MAX_HISTORY_IMPORT_ID_BYTES {
+            return Err(HistoryImportError::InvalidBatch);
+        }
+        let mut expected_sequence = batch.rows[0].sequence_number;
+        if expected_sequence == 0 || expected_sequence > BACNET_MAX_SEQUENCE {
+            return Err(HistoryImportError::InvalidBatch);
+        }
+        for row in &batch.rows {
+            if row.history_id != *history_id
+                || row.sequence_number != expected_sequence
+                || row.timestamp.is_empty()
+                || row.timestamp.len() > 128
+                || row.value.len() > 65_536
+            {
+                return Err(HistoryImportError::InvalidBatch);
+            }
+            expected_sequence = increment_sequence_number(expected_sequence);
+        }
+        let last = batch.rows.last().ok_or(HistoryImportError::InvalidBatch)?;
+        if last.sequence_number != batch.next_last_sequence
+            || last.timestamp != batch.next_reference_time
+            || batch.next_reference_time.is_empty()
+            || batch.next_reference_time.len() > 128
+        {
+            return Err(HistoryImportError::InvalidBatch);
         }
         self.config.last_sequence_processed = batch.next_last_sequence;
         self.config.reference_time = Some(batch.next_reference_time.clone());
