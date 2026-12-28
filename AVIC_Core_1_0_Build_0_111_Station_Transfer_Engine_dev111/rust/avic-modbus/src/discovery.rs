@@ -139,6 +139,70 @@ pub fn plan_discovered_device_import(
     crate::device_manager::plan_device_creation_batch(manager, &requests)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveryImportMode {
+    /// Keep existing Station devices and append only the newly discovered set.
+    Append,
+    /// Replace devices owned by this manager subtree. Existing devices with
+    /// Point Manager children are rejected; callers must detach those proxies
+    /// explicitly before replacement can commit.
+    ReplaceExisting,
+}
+
+/// Commit a completed Discover result into the owning Niagara Device Manager.
+/// Both removal and creation are applied to a cloned Station tree, so any
+/// invalid ID, address, parent, or non-empty existing device leaves the live
+/// tree unchanged. Replace never cascades through Point Manager proxies.
+pub fn commit_discovered_device_import(
+    root: &mut crate::tree::ModbusTreeNode,
+    manager: crate::device_manager::DeviceManagerKind,
+    parent_kind: crate::tree::ModbusTreeKind,
+    parent_id: u64,
+    devices: &[DiscoveredDevice],
+    mode: DiscoveryImportMode,
+    mut component_id_for: impl FnMut(u8) -> u64,
+    mut name_for: impl FnMut(u8) -> String,
+) -> Result<Vec<u64>, crate::device_manager::DeviceManagerError> {
+    use crate::device_manager::{commit_device_creation_batch, commit_device_removal_batch};
+    use crate::tree::{is_legal_parent, ModbusTreeKind};
+
+    if !is_legal_parent(manager.device_kind(), parent_kind) {
+        return Err(crate::device_manager::DeviceManagerError::IllegalParent {
+            child: manager.device_kind(), parent: parent_kind,
+        });
+    }
+    let actual_parent = root.find(parent_id)
+        .ok_or(crate::device_manager::DeviceManagerError::UnknownParent(parent_id))?;
+    if actual_parent.kind != parent_kind {
+        return Err(crate::device_manager::DeviceManagerError::IllegalParent {
+            child: manager.device_kind(), parent: actual_parent.kind,
+        });
+    }
+
+    let mut candidate = root.clone();
+    if mode == DiscoveryImportMode::ReplaceExisting {
+        fn collect_devices(node: &crate::tree::ModbusTreeNode, kind: ModbusTreeKind, out: &mut Vec<u64>) {
+            for child in &node.children {
+                if child.kind == kind { out.push(child.id); }
+                collect_devices(child, kind, out);
+            }
+        }
+        let mut existing = Vec::new();
+        collect_devices(candidate.find(parent_id).expect("parent validated above"), manager.device_kind(), &mut existing);
+        if !existing.is_empty() {
+            commit_device_removal_batch(&mut candidate, manager, &existing)?;
+        }
+    }
+
+    let plans = plan_discovered_device_import(
+        manager, parent_kind, parent_id, devices,
+        &mut component_id_for, &mut name_for,
+    )?;
+    let created = commit_device_creation_batch(&mut candidate, &plans)?;
+    *root = candidate;
+    Ok(created)
+}
+
 impl DiscoveryRequest {
     pub fn validate(&self) -> Result<(), DiscoveryError> {
         if self.first_unit_id == 0 || self.last_unit_id > 247
@@ -517,6 +581,58 @@ mod tests {
             Err(DiscoveryError::InvalidProbeStrategy { .. })));
         assert_eq!(job.in_flight_unit_id(), None);
         assert_eq!(job.attempted_count(), 0);
+    }
+
+    #[test]
+    fn discovery_import_append_preserves_existing_devices() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, crate::tree::ModbusTreeKind::TcpClientNetwork);
+        root.add_child(crate::tree::ModbusTreeNode::new(90, crate::tree::ModbusTreeKind::TcpDevice)).unwrap();
+        let devices = [DiscoveredDevice { unit_id: 7, observations: vec![observation(7, "fc03", &[1, 2])] }];
+        let created = commit_discovered_device_import(
+            &mut root, crate::device_manager::DeviceManagerKind::TcpClient,
+            crate::tree::ModbusTreeKind::TcpClientNetwork, 10, &devices,
+            DiscoveryImportMode::Append, |unit| 100 + u64::from(unit),
+            |unit| format!("Learned {unit}"),
+        ).unwrap();
+        assert_eq!(created, vec![107]);
+        assert!(root.find(90).is_some());
+        assert!(root.find(107).is_some());
+    }
+
+    #[test]
+    fn discovery_import_replace_is_atomic_and_manager_scoped() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, crate::tree::ModbusTreeKind::TcpClientNetwork);
+        root.add_child(crate::tree::ModbusTreeNode::new(90, crate::tree::ModbusTreeKind::TcpDevice)).unwrap();
+        let devices = [DiscoveredDevice { unit_id: 7, observations: vec![observation(7, "fc03", &[1, 2])] }];
+        let created = commit_discovered_device_import(
+            &mut root, crate::device_manager::DeviceManagerKind::TcpClient,
+            crate::tree::ModbusTreeKind::TcpClientNetwork, 10, &devices,
+            DiscoveryImportMode::ReplaceExisting, |unit| 100 + u64::from(unit),
+            |unit| format!("Learned {unit}"),
+        ).unwrap();
+        assert_eq!(created, vec![107]);
+        assert!(root.find(90).is_none());
+        assert!(root.find(107).is_some());
+    }
+
+    #[test]
+    fn discovery_import_replace_refuses_to_delete_devices_with_point_extensions() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, crate::tree::ModbusTreeKind::TcpClientNetwork);
+        let mut existing = crate::tree::ModbusTreeNode::new(90, crate::tree::ModbusTreeKind::TcpDevice);
+        existing.add_child(crate::tree::ModbusTreeNode::new(91, crate::tree::ModbusTreeKind::ClientPointDeviceExt)).unwrap();
+        root.add_child(existing).unwrap();
+        let before = root.clone();
+        let devices = [DiscoveredDevice { unit_id: 7, observations: vec![observation(7, "fc03", &[1, 2])] }];
+        assert_eq!(
+            commit_discovered_device_import(
+                &mut root, crate::device_manager::DeviceManagerKind::TcpClient,
+                crate::tree::ModbusTreeKind::TcpClientNetwork, 10, &devices,
+                DiscoveryImportMode::ReplaceExisting, |unit| 100 + u64::from(unit),
+                |unit| format!("Learned {unit}"),
+            ),
+            Err(crate::device_manager::DeviceManagerError::DeviceHasChildren(90)),
+        );
+        assert_eq!(root, before, "failed Replace must leave the entire Station tree unchanged");
     }
 
     #[test]
