@@ -228,6 +228,39 @@ impl<P: Read + Write> SerialHostAdapter<P> {
         Ok(change)
     }
 
+    /// Apply Niagara BModbusAsyncNetwork serial properties through the
+    /// client Station and physical Host handle. Open the replacement UART
+    /// before committing the new Station config; failed opens leave both the
+    /// current config and old TX queue untouched.
+    pub fn apply_client_network_config<F>(
+        &mut self,
+        station: &mut crate::serial_client_sessions::AsyncSerialClientStationRuntime,
+        next: crate::profiles::AsyncSerialNetworkConfig,
+        open_port: F,
+    ) -> Result<crate::serial_client_sessions::AsyncSerialNetworkChange, SerialHostAdapterError>
+    where
+        F: FnOnce(&crate::profiles::SerialPortConfig) -> io::Result<P>,
+    {
+        let port_changed = station.session().config.serial_port_config != next.serial_port_config;
+        let replacement = if port_changed {
+            Some(open_port(&next.serial_port_config)
+                .map_err(|error| SerialHostAdapterError::Io(error.to_string()))?)
+        } else {
+            None
+        };
+
+        let change = station.apply_network_config(next);
+        if let Some(port) = replacement {
+            if !change.port_reopen_required {
+                return Err(SerialHostAdapterError::Io(
+                    "Async Serial Station did not report required UART reopen after port change".to_owned(),
+                ));
+            }
+            self.replace_port(port);
+        }
+        Ok(change)
+    }
+
     /// Drive the Niagara serial slave. Completed RTU/ASCII requests enter the
     /// Station Unit-ID registry and write-admission path; replies wait for the
     /// Station quiet-window gate and are flushed without losing partial writes.
@@ -359,6 +392,62 @@ mod tests {
             crate::profiles::SerialSlaveNetworkConfig::default(),
             crate::server_units::ServerUnitRegistry::default(),
         ).unwrap()
+    }
+
+    fn empty_async_serial_client_station() -> crate::serial_client_sessions::AsyncSerialClientStationRuntime {
+        crate::serial_client_sessions::AsyncSerialClientStationRuntime::new(
+            crate::profiles::AsyncSerialNetworkConfig::default(),
+            1,
+            1,
+            3,
+            crate::station_bridge::StationModbusBridge::new(&[]).unwrap(),
+        )
+    }
+
+    #[test]
+    fn host_reopens_async_client_uart_before_committing_niagara_network_properties() {
+        let mut station = empty_async_serial_client_station();
+        let mut host = SerialHostAdapter::new(FakeSerialPort::default());
+        host.enqueue_frame(&[1, 2, 3]).unwrap();
+        let mut next = crate::profiles::AsyncSerialNetworkConfig::default();
+        next.serial_port_config.properties.insert("port".to_owned(), "COM9".to_owned());
+        let mut opened_with = None;
+
+        let change = host.apply_client_network_config(
+            &mut station,
+            next.clone(),
+            |config| {
+                opened_with = Some(config.clone());
+                Ok(FakeSerialPort::default())
+            },
+        ).unwrap();
+
+        assert_eq!(opened_with, Some(next.serial_port_config.clone()));
+        assert!(change.port_reopen_required);
+        assert!(change.receiver_reset);
+        assert_eq!(station.session().config.serial_port_config, next.serial_port_config);
+        assert_eq!(host.pending_transmit_bytes(), 0);
+        assert!(host.port().outgoing.is_empty());
+    }
+
+    #[test]
+    fn failed_async_client_uart_reopen_preserves_station_and_old_tx_queue() {
+        let mut station = empty_async_serial_client_station();
+        let original = station.session().config.serial_port_config.clone();
+        let mut host = SerialHostAdapter::new(FakeSerialPort::default());
+        host.enqueue_frame(&[9, 8, 7]).unwrap();
+        let mut next = crate::profiles::AsyncSerialNetworkConfig::default();
+        next.serial_port_config.properties.insert("port".to_owned(), "COM10".to_owned());
+
+        let result = host.apply_client_network_config(
+            &mut station,
+            next,
+            |_config| Err(io::Error::new(io::ErrorKind::NotFound, "COM port unavailable")),
+        );
+
+        assert!(matches!(result, Err(SerialHostAdapterError::Io(_))));
+        assert_eq!(station.session().config.serial_port_config, original);
+        assert_eq!(host.pending_transmit_bytes(), 3);
     }
 
     #[test]
