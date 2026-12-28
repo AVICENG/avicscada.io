@@ -147,6 +147,7 @@ fn property_bitmask(
                 return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
             }
             let mask = bytes.first().copied().unwrap_or(0);
+            if mask & 0x1f != 0 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
             Ok(Some(mask >> 5))
         }
         _ => Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
@@ -325,6 +326,10 @@ fn decode_event_parameters(
         }
         (BacnetEventType::ChangeOfValue, 2) => {
             let criteria = field(1).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+            let criteria = match criteria {
+                BacnetCreatorNode::Constructed { children, .. } if children.len() == 1 => &children[0],
+                other => other,
+            };
             match criteria {
                 BacnetCreatorNode::Constructed { tag_number: 0, children } => {
                     let increment = children.iter().find_map(node_real)
