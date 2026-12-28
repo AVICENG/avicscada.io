@@ -1029,6 +1029,14 @@ impl AsyncSerialClientStationRuntime {
         let response = match result {
             Ok(response) => response,
             Err(error) => {
+                if let Some(device_id) = self.pending_exception_status.take() {
+                    if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                        match &error {
+                            SerialClientSessionError::Wire(wire) => component.fail_wire_error_at(wire, now_ms),
+                            _ => component.fail_timeout(now_ms),
+                        }
+                    }
+                }
                 match &error {
                     SerialClientSessionError::Wire(crate::protocol::WireError::InvalidCrc) => {
                         self.network_diagnostics.record_crc_error();
