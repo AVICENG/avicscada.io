@@ -237,6 +237,7 @@ pub struct AsyncSerialClientStationRuntime {
     expired_write_units: Vec<u8>,
     completed_write_responses: Vec<SerialClientResponse>,
     pending_ping: bool,
+    poll_chunk_waiting: bool,
 }
 impl AsyncSerialClientStationRuntime {
     pub fn new(
@@ -254,6 +255,7 @@ impl AsyncSerialClientStationRuntime {
             expired_write_units: Vec::new(),
             completed_write_responses: Vec::new(),
             pending_ping: false,
+            poll_chunk_waiting: false,
         }
     }
 
@@ -262,6 +264,7 @@ impl AsyncSerialClientStationRuntime {
     pub fn stop(&mut self) {
         self.fail_pending("serial client stopped");
         self.pending_ping = false;
+        self.poll_chunk_waiting = false;
         self.session.stop();
         self.device.stop_polling();
     }
@@ -326,6 +329,7 @@ impl AsyncSerialClientStationRuntime {
             }).max().unwrap_or(0)
         });
         let first = self.session.queue_read(plan.wire_requests[0], now_ms)?;
+        self.poll_chunk_waiting = false;
         self.pending_poll = Some(PendingSerialStationPoll {
             span_index,
             unit_id,
@@ -371,22 +375,8 @@ impl AsyncSerialClientStationRuntime {
         pending.responses.push(response.response);
         let plan_count = pending.chunks.len();
         if pending.next_chunk < plan_count {
-            let request = pending.chunks[pending.next_chunk];
-            let wire = crate::protocol::ReadRequest::new(
-                pending.unit_id,
-                request.function_code,
-                u16::try_from(request.start_address).map_err(|_| {
-                    SerialClientStationError::Poll(
-                        crate::poll_group::PollGroupTransportError::Protocol(
-                            crate::runtime::ClientReadError::AddressOverflow,
-                        ),
-                    )
-                })?,
-                request.quantity,
-            );
-            let next_frame = self.session.queue_read(wire, now_ms)?;
-            pending.next_chunk += 1;
-            return Ok(Some(next_frame));
+            self.poll_chunk_waiting = true;
+            return self.schedule_next_poll_chunk(now_ms);
         }
 
         let completed = self.pending_poll.take().ok_or(
@@ -395,6 +385,7 @@ impl AsyncSerialClientStationRuntime {
         if completed.responses.len() != completed.chunks.len() {
             return Err(SerialClientStationError::IncompleteResponseBatch);
         }
+        self.poll_chunk_waiting = false;
         self.bridge.complete_client_device_poll_responses(
             &mut self.device,
             completed.span_index,
@@ -409,6 +400,48 @@ impl AsyncSerialClientStationRuntime {
     /// incomplete frame without confusing it with the request-level timeout.
     pub fn on_idle(&mut self, now_ms: u64) -> bool {
         self.session.on_idle(now_ms)
+    }
+
+    /// Advance a split Niagara PollGroup only after the physical bus quiet
+    /// window has elapsed. A response never causes an immediate back-to-back
+    /// RTU/ASCII request while the receiver is still in its RX quiet period.
+    pub fn schedule_next_poll_chunk(
+        &mut self,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        if !self.poll_chunk_waiting {
+            return Ok(None);
+        }
+        let (unit_id, chunk) = {
+            let pending = self.pending_poll.as_ref().ok_or(
+                SerialClientStationError::IncompleteResponseBatch,
+            )?;
+            let chunk = *pending.chunks.get(pending.next_chunk).ok_or(
+                SerialClientStationError::IncompleteResponseBatch,
+            )?;
+            (pending.unit_id, chunk)
+        };
+        let start_address = u16::try_from(chunk.start_address).map_err(|_| {
+            SerialClientStationError::Poll(
+                crate::poll_group::PollGroupTransportError::Protocol(
+                    crate::runtime::ClientReadError::AddressOverflow,
+                ),
+            )
+        })?;
+        let request = ReadRequest::new(
+            unit_id, chunk.function_code, start_address, chunk.quantity,
+        );
+        let frame = match self.session.queue_read(request, now_ms) {
+            Ok(frame) => frame,
+            Err(SerialClientSessionError::WaitForQuietPeriod { .. }) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let pending = self.pending_poll.as_mut().ok_or(
+            SerialClientStationError::IncompleteResponseBatch,
+        )?;
+        pending.next_chunk += 1;
+        self.poll_chunk_waiting = false;
+        Ok(Some(frame))
     }
 
     /// Expire the one in-flight request. The entire logical PollGroup is failed,
@@ -433,6 +466,7 @@ impl AsyncSerialClientStationRuntime {
     }
 
     fn fail_pending(&mut self, reason: &str) {
+        self.poll_chunk_waiting = false;
         if let Some(pending) = self.pending_poll.take() {
             let _ = self.bridge.complete_client_device_poll(
                 &mut self.device, pending.span_index, Err(reason.to_owned()),
