@@ -6,7 +6,7 @@
 //! registration lifecycle and forwarding decisions. The BACnet/IP Worker owns
 //! BVLL encoding, UDP I/O and network transmission.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 
 pub const BACNET_BBMD_SCHEMA_VERSION: u16 = 1;
@@ -400,6 +400,43 @@ impl BacnetFdt {
         } else {
             Ok(false)
         }
+    }
+
+    /// Remove a set of foreign-device registrations as one Station edit.
+    /// The caller must present the FDT revision it inspected; duplicate or
+    /// invalid endpoints fail before mutation, and one successful batch bumps
+    /// the table revision exactly once.
+    pub fn unregister_many(
+        &mut self,
+        expected_revision: u64,
+        endpoints: &[BacnetIpEndpoint],
+    ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        if expected_revision != self.revision {
+            return Err(BacnetBbmdError::RevisionConflict);
+        }
+        let mut requested = BTreeSet::new();
+        for endpoint in endpoints {
+            endpoint.validate()?;
+            if !requested.insert(*endpoint) {
+                return Err(BacnetBbmdError::DuplicateFdtEndpoint);
+            }
+        }
+        let removed: Vec<_> = requested
+            .into_iter()
+            .filter(|endpoint| self.entries.contains_key(endpoint))
+            .collect();
+        if removed.is_empty() {
+            return Ok(removed);
+        }
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        for endpoint in &removed {
+            self.entries.remove(endpoint);
+        }
+        self.revision = next_revision;
+        Ok(removed)
     }
 
     /// Expire registrations at the exact expiry instant. Returns the removed
@@ -1145,6 +1182,40 @@ mod tests {
         assert_eq!(fdt.revision, 3);
         assert_eq!(fdt.entries.len(), 1);
         assert!(fdt.entries.contains_key(&second));
+        assert!(fdt.validate().is_ok());
+    }
+
+    #[test]
+    fn fdt_unregister_many_is_revision_fenced_atomic_and_single_bump() {
+        let mut fdt = BacnetFdt::default();
+        let first = endpoint(20);
+        let second = endpoint(21);
+        fdt.register(first, 120, 1_000).unwrap();
+        fdt.register(second, 120, 1_000).unwrap();
+        let before = fdt.clone();
+
+        assert_eq!(
+            fdt.unregister_many(1, &[first]),
+            Err(BacnetBbmdError::RevisionConflict)
+        );
+        assert_eq!(fdt, before);
+        assert_eq!(
+            fdt.unregister_many(3, &[first, first]),
+            Err(BacnetBbmdError::DuplicateFdtEndpoint)
+        );
+        assert_eq!(fdt, before);
+        assert_eq!(
+            fdt.unregister_many(3, &[first, endpoint(99)]).unwrap(),
+            vec![first, endpoint(99)]
+                .into_iter()
+                .filter(|candidate| *candidate == first)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(fdt.revision, 4);
+        assert_eq!(fdt.entries.len(), 1);
+        assert!(fdt.entries.contains_key(&second));
+        assert_eq!(fdt.unregister_many(4, &[endpoint(98)]).unwrap(), Vec::new());
+        assert_eq!(fdt.revision, 4);
         assert!(fdt.validate().is_ok());
     }
 
