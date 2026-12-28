@@ -355,7 +355,7 @@ impl TrendLogTypeResolution {
                 if let Some(asn_type) = crate::bacnet_niagara_property_catalog::niagara_property_asn_type(
                     u32::from(reference.object_type), reference.property_id,
                 ) {
-                    if let Some(kind) = value_kind_from_application_tag(asn_type as u32) {
+                    if let Some(kind) = i32::try_from(asn_type).ok().and_then(value_kind_from_application_tag) {
                         return Self { value_kind: kind, source: TrendLogTypeResolutionSource::LogDeviceObjectProperty, diagnostic_required: false };
                     }
                 }
@@ -371,7 +371,7 @@ impl TrendLogTypeResolution {
     }
 }
 
-fn value_kind_from_application_tag(tag: u32) -> Option<TrendLogValueKind> {
+fn value_kind_from_application_tag(tag: i32) -> Option<TrendLogValueKind> {
     Some(match tag {
         0 => TrendLogValueKind::Null,
         1 => TrendLogValueKind::Boolean,
