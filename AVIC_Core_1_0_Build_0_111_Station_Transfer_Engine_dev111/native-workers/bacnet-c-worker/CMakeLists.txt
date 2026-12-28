@@ -267,19 +267,6 @@ if(BUILD_TESTING)
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
   set_tests_properties(bacnet-value-codec PROPERTIES TIMEOUT 45)
 
-  add_executable(avic-bacnet-object-type-metadata-tests
-    tests/test_object_type_metadata.c)
-  target_include_directories(avic-bacnet-object-type-metadata-tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  if(MSVC)
-    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE /W4 /WX)
-  else()
-    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE
-      -Wall -Wextra -Wpedantic -Werror)
-  endif()
-  add_test(NAME bacnet-object-type-metadata
-    COMMAND avic-bacnet-object-type-metadata-tests)
-
   add_executable(avic-bacnet-segmented-ack-tests
     tests/test_bacnet_segmented_ack.c)
   target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE

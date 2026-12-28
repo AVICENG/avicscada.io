@@ -440,6 +440,8 @@ static BACNET_ADDRESS ows_target;
 static uint8_t ows_invoke_id;
 static int ows_state;
 static uint8_t ows_data[MAX_OWS_RESPONSE_BYTES];
+_Static_assert(sizeof(ows_data) >= UINT16_MAX,
+    "OWS ACK buffer must hold any unsegmented BACnet payload");
 static unsigned ows_data_length;
 static unsigned ows_error_class, ows_error_code, ows_abort_reason, ows_reject_reason;
 
@@ -953,7 +955,7 @@ static void ows_ack_handler(
     if (!meta || !src || !address_match(&ows_target, src)
         || meta->invoke_id != ows_invoke_id || ows_state != 0) return;
     if (meta->segmented_message || meta->more_follows
-        || len == 0u || len > sizeof(ows_data)) {
+        || len == 0u) {
         ows_state = -1;
         return;
     }
@@ -2082,20 +2084,6 @@ static json_t *read_discovery_property(
  * Every normal Learn object receives two properties: the type-specific one
  * below and Description (28). Unknown/default types use Present_Value (85). */
 
-
-/* Niagara response-aware next-group sizing: APDU budget divided by the
- * larger of the largest property payload and 3x average object payload. */
-static unsigned adaptive_rpm_group_size(
-    unsigned negotiated_max_apdu, int object_name_only)
-{
-    return avic_bacnet_rpm_adaptive_group_size(
-        negotiated_max_apdu,
-        rpm_last_response_data_bytes,
-        rpm_last_response_value_count,
-        rpm_last_max_response_value_bytes,
-        object_name_only ? 1u : 2u,
-        BACNET_RPM_MAX_SPECS);
-}
 
 /* Generic Niagara ReadAccessSpec builder. Normal Learn uses the exact
  * BBacnetDiscoverJob.getDiscoveryPropIds() two-property mapping; the first
