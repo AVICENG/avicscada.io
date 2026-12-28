@@ -873,6 +873,7 @@ impl BacnetDeviceTuningRuntime {
         device: &BacnetDeviceCapabilitySnapshot,
         worker: &BacnetDeviceCapabilitySnapshot,
     ) -> Result<BacnetEffectiveDeviceCapabilities, BacnetDeviceOverrideError> {
+        ordered.validate()?;
         if ordered.entries.is_empty() {
             overrides.effective(device, worker)
         } else {
