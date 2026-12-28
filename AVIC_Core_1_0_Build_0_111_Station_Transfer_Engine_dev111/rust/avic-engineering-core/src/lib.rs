@@ -24,6 +24,8 @@ pub mod bacnet_creator_decode;
 pub mod bacnet_device_id_job;
 /// Niagara BACnet Device Manager I-Am discovery and explicit Learn acceptance.
 pub mod bacnet_device_discovery;
+/// Niagara BACnet Device Override capability negotiation and safe service mask.
+pub mod bacnet_device_overrides;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 pub mod bacnet_management_jobs;
