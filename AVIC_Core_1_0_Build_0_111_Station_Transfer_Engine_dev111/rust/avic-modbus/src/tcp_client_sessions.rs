@@ -94,6 +94,32 @@ impl TcpClientSessionManager {
         self.pending.clear();
     }
 
+    /// Queue a complete Niagara poll-group read batch as one logical unit.
+    /// If any request cannot be encoded or allocated, all transaction IDs
+    /// allocated by this call are retired and no partial batch is returned.
+    /// The Station host remains responsible for writing the returned frames.
+    pub fn queue_read_batch_at(
+        &mut self, requests: &[ReadRequest], now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let mut queued = Vec::with_capacity(requests.len());
+        for request in requests {
+            match self.queue_read_at(*request, now_ms) {
+                Ok(frame) => queued.push(frame),
+                Err(error) => {
+                    for (transaction_id, _) in &queued {
+                        self.pending.remove(transaction_id);
+                        self.runtime.cancel_transaction(*transaction_id);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(queued)
+    }
+
     pub fn queue_read(&mut self, request: ReadRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
         self.queue_read_at(request, 0)
     }
