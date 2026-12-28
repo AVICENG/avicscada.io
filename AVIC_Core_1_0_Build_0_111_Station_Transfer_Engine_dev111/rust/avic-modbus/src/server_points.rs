@@ -30,7 +30,7 @@ pub enum ServerPointValue {
     Boolean(bool),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerPointError {
     Disabled,
     InvalidRegisterKind,
@@ -118,8 +118,15 @@ impl ServerPointBinding {
     pub fn encode_station_value(&self, value: &ServerPointValue) -> Result<Vec<u8>, ServerPointError> {
         self.validate()?;
         match (self.kind, value) {
-            (ServerPointKind::Numeric { data_type, .. }, ServerPointValue::Numeric(number)) =>
-                Ok(crate::point_data::encode_numeric(*number, data_type, self.byte_order)?),
+            (ServerPointKind::Numeric { data_type, .. }, ServerPointValue::Numeric(number)) => {
+                let value = match number {
+                    NumericValue::Signed(value) => *value as f64,
+                    NumericValue::Unsigned(value) => *value as f64,
+                    NumericValue::Float(value) => f64::from(*value),
+                };
+                let reverse = self.byte_order == DataByteOrder::Order3210;
+                Ok(crate::point_data::encode_numeric(value, data_type, reverse, reverse)?)
+            },
             (ServerPointKind::Boolean { .. } | ServerPointKind::RegisterBit { .. }, ServerPointValue::Boolean(bit)) =>
                 Ok(vec![u8::from(*bit)]),
             _ => Err(ServerPointError::InvalidRegisterKind),
