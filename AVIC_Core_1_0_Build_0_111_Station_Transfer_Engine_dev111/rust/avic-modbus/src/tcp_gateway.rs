@@ -5,11 +5,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::profiles::TcpGatewayConfig;
+use crate::profiles::{TcpGatewayConfig, TcpSocketStatus};
 use crate::exception_status::{ExceptionStatusError, ExceptionStatusRequest};
 use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
 use crate::tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager};
-use crate::transport_runtime::{TcpSocketStatus, TransportError};
+use crate::transport_runtime::TransportError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpGatewayError {
