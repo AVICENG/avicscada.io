@@ -290,6 +290,7 @@ pub enum ClientStringRecordManagerError {
     RecordBusy(u64),
     UnknownOperation(u64),
     Record(ClientStringRecordError),
+    IntentTargetMismatch(u64),
     StaleWrite { expected_revision: u64, actual_revision: u64 },
 }
 
@@ -370,12 +371,19 @@ impl ClientStringRecordManager {
         intent: ClientStringRecordWriteIntent,
     ) -> Result<FileRecordWriteRequest, ClientStringRecordManagerError> {
         self.ensure_operation_available(operation_id, record_id)?;
-        let current_revision = self.get(record_id)?.revision;
-        if current_revision != intent.revision {
+        let record = self.get(record_id)?;
+        if record.revision != intent.revision {
             return Err(ClientStringRecordManagerError::StaleWrite {
                 expected_revision: intent.revision,
-                actual_revision: current_revision,
+                actual_revision: record.revision,
             });
+        }
+        if intent.request.unit_id != record.unit_id
+            || intent.request.file_number != record.file_number
+            || intent.request.start_record != record.start_record
+            || intent.request.record_length != record.record_length
+        {
+            return Err(ClientStringRecordManagerError::IntentTargetMismatch(record_id));
         }
         let request = intent.request.clone();
         self.pending.insert(operation_id, PendingClientStringRecordOperation::Write { record_id, intent });
