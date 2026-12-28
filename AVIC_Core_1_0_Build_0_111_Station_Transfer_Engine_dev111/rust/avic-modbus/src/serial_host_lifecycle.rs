@@ -85,6 +85,8 @@ impl<P: Read + Write> SerialPortLifecycle<P> {
         generation: u64,
         config_revision: u64,
         now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
         open: impl FnOnce() -> Result<P, E>,
     ) -> Result<(), SerialPortLifecycleError<E>> {
         self.check_identity(generation, config_revision)?;
@@ -95,7 +97,16 @@ impl<P: Read + Write> SerialPortLifecycle<P> {
         if now_ms < retry_at_ms {
             return Err(SerialPortLifecycleError::RetryNotDue { retry_at_ms });
         }
-        self.try_open(open)
+        match self.try_open(open) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let delay = Self::backoff_delay(self.open_attempts, base_delay_ms, maximum_delay_ms);
+                self.retry_at_ms = Some(now_ms.saturating_add(delay));
+                self.phase = SerialPortLifecyclePhase::Backoff;
+                self.last_error = Some("serial port reopen failed".to_owned());
+                Err(error)
+            }
+        }
     }
 
     /// Drop the OS handle immediately after a read/write failure and schedule
@@ -226,14 +237,14 @@ mod tests {
         assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Backoff);
 
         assert_eq!(
-            lifecycle.retry(10, 4, 125, || Ok::<_, &'static str>(FakePort::default())),
+            lifecycle.retry(10, 4, 125, 25, 200, || Ok::<_, &'static str>(FakePort::default())),
             Err(SerialPortLifecycleError::StaleGeneration { expected: 11, actual: 10 })
         );
         assert_eq!(
-            lifecycle.retry(11, 4, 124, || Ok::<_, &'static str>(FakePort::default())),
+            lifecycle.retry(11, 4, 124, 25, 200, || Ok::<_, &'static str>(FakePort::default())),
             Err(SerialPortLifecycleError::RetryNotDue { retry_at_ms: 125 })
         );
-        lifecycle.retry(11, 4, 125, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        lifecycle.retry(11, 4, 125, 25, 200, || Ok::<_, &'static str>(FakePort::default())).unwrap();
         assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Open);
         assert_eq!(lifecycle.open_attempts(), 0);
     }
