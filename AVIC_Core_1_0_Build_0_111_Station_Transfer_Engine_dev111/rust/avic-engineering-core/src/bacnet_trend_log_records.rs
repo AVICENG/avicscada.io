@@ -348,7 +348,7 @@ impl TrendLogTypeResolution {
     pub fn resolve(
         reference: Option<&TrendLogMultipleReference>,
         sample_records: &[TrendLogTypedValue],
-        asn_fallback: Option<u32>,
+        asn_fallback: Option<i32>,
     ) -> Self {
         if let Some(reference) = reference {
             if reference.validate().is_ok() {
