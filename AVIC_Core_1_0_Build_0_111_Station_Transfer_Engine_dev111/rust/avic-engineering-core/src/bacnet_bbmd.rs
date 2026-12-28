@@ -385,6 +385,65 @@ impl BacnetForeignDeviceRegistrationRuntime {
         })
     }
 
+    /// Validate a deserialized runtime snapshot before Station resumes its
+    /// timer. This prevents corrupt/incompatible state from replaying stale
+    /// worker requests or silently losing an active foreign-device lease.
+    pub fn validate_snapshot(&self) -> Result<(), BacnetBbmdError> {
+        self.config.validate()?;
+        if self.generation == 0
+            || self.revision == 0
+            || self.next_request_id == 0
+            || self.retry_attempt > 16
+        {
+            return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
+        }
+
+        match (self.phase, self.pending.as_ref()) {
+            (BacnetForeignDevicePhase::InFlight, Some(action)) => {
+                if action.request_id == 0
+                    || action.request_id >= self.next_request_id
+                    || action.generation != self.generation
+                    || action.bbmd != self.config.bbmd
+                    || action.lifetime_seconds
+                        != (action.operation == BacnetForeignDeviceOperation::Register)
+                            .then_some(self.config.lifetime_seconds)
+                    || self.next_action_at_unix_seconds.is_some()
+                {
+                    return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
+                }
+            }
+            (BacnetForeignDevicePhase::InFlight, None)
+            | (_, Some(_)) => return Err(BacnetBbmdError::InvalidRuntimeSnapshot),
+            (BacnetForeignDevicePhase::Registered, None) => {
+                if !self.config.enabled
+                    || self.registered_at_unix_seconds.is_none()
+                    || self.next_action_at_unix_seconds.is_none()
+                {
+                    return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
+                }
+            }
+            (BacnetForeignDevicePhase::Disabled, None) => {
+                if self.config.enabled
+                    || self.registered_at_unix_seconds.is_some()
+                    || self.next_action_at_unix_seconds.is_some()
+                {
+                    return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
+                }
+            }
+            (BacnetForeignDevicePhase::Due | BacnetForeignDevicePhase::Backoff, None) => {
+                if self.next_action_at_unix_seconds.is_none()
+                    || (self.phase == BacnetForeignDevicePhase::Backoff
+                        && self.retry_attempt == 0)
+                    || (self.phase == BacnetForeignDevicePhase::Due
+                        && self.retry_attempt != 0)
+                {
+                    return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Change enablement only through a newer Station generation. If an
     /// earlier registration exists, disabling schedules an explicit BVLL
     /// Delete-Foreign-Device instead of silently forgetting the remote lease.
@@ -538,6 +597,7 @@ pub enum BacnetBbmdError {
     StaleGeneration,
     StaleResponse,
     NoPendingAction,
+    InvalidRuntimeSnapshot,
 }
 
 #[cfg(test)]
