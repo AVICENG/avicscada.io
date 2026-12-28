@@ -350,6 +350,55 @@ pub fn export_property_plan(
     Ok(properties)
 }
 
+/// One fully encoded property in Niagara ScheduleExport order. The payload is
+/// the BACnet application/constructed value bytes produced by the Rust codec;
+/// the C Worker is responsible only for wrapping it in the WriteProperty APDU.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NiagaraScheduleEncodedProperty {
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub encoded_value: Vec<u8>,
+}
+
+/// Build the complete typed write batch for BBacnetScheduleExport. Validation
+/// and all encoding happen before a job can submit any physical write, so a
+/// malformed Weekly/Exception schedule cannot leave a partially written
+/// remote object. The caller still must fence the job generation and persist
+/// each per-property ACK before advancing the job.
+pub fn encode_schedule_export_batch(
+    extension: &NiagaraScheduleExportExtension,
+    program: &crate::bacnet_server_schedule::BacnetScheduleWireProgram,
+) -> Result<Vec<NiagaraScheduleEncodedProperty>, ScheduleManagerError> {
+    extension.validate()?;
+    program.validate().map_err(|_| ScheduleManagerError::InvalidManagerState)?;
+    if extension.data_type != program.value_type {
+        return Err(ScheduleManagerError::InvalidProperty);
+    }
+    let mut encoded = Vec::with_capacity(3);
+    for property_id in export_property_plan(extension)? {
+        let encoded_value = match property_id {
+            174 => crate::bacnet_schedule_wire_encode::encode_schedule_scalar_property(
+                program, property_id,
+            ),
+            BACNET_PROP_WEEKLY_SCHEDULE => {
+                crate::bacnet_schedule_wire_encode::encode_weekly_schedule(program)
+            }
+            BACNET_PROP_EXCEPTION_SCHEDULE => {
+                crate::bacnet_schedule_wire_encode::encode_exception_schedule(program)
+            }
+            _ => return Err(ScheduleManagerError::InvalidProperty),
+        }
+        .map_err(|_| ScheduleManagerError::InvalidManagerState)?;
+        encoded.push(NiagaraScheduleEncodedProperty {
+            property_id,
+            array_index: None,
+            encoded_value,
+        });
+    }
+    Ok(encoded)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NiagaraScheduleTypeChangePlan {
