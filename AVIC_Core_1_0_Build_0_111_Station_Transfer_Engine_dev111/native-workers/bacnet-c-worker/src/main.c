@@ -3082,8 +3082,14 @@ static json_t *do_read_property_wire(
     if (!read_object_property_raw(entry, (uint32_t)object_type_value,
             (uint32_t)object_instance_value, (uint32_t)property_value,
             array_index, (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+        json_t *error = error_payload(
+            "READ_PROPERTY_FAILED", "BACnet ReadProperty did not return a value");
+        if (error) {
+            json_object_set_new(error, "error_class", json_integer(read_error_class));
+            json_object_set_new(error, "error_code", json_integer(read_error_code));
+        }
         *kind = "property_wire_read_error";
-        return error_payload("READ_PROPERTY_FAILED", "BACnet ReadProperty did not return a value");
+        return error;
     }
     json_t *result = attach_wire_hex(json_object(), raw, raw_length);
     if (!result) {
