@@ -1103,4 +1103,48 @@ mod niagara_individual_proxy_poll_station_tests {
         assert_eq!(image.quality, PointQuality::Fault);
         assert!(image.error.as_deref().unwrap_or_default().contains("timeout"));
     }
+    #[test]
+    fn station_scheduler_dispatches_tcp_proxy_poll_and_releases_on_response() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(120).unwrap();
+        let proxy = ClientProxyConfig {
+            point_id: "ai-120".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 12,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(20, 120, proxy).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(20, &mut device).unwrap();
+        bridge.subscribe_client_proxy(20, &device).unwrap();
+
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, bridge,
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+        station.register_scheduled_proxy_poll(
+            20, config.device_address, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+
+        let queued = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(20));
+        let transaction_id = u16::from_be_bytes([queued[0].1[0], queued[0].1[1]]);
+        let response = [
+            (transaction_id >> 8) as u8, transaction_id as u8,
+            0, 0, 0, 5, config.device_address, 3, 2, 0x56, 0x78,
+        ];
+        assert_eq!(station.receive_at(&response, 20).unwrap(), 1);
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.bridge().point_image(120).unwrap().value, Some(vec![0x56, 0x78]));
+        assert!(station.schedule_due_proxy_poll(1_000).unwrap().is_none());
+        assert!(station.schedule_due_proxy_poll(2_000).unwrap().is_some());
+    }
+
 }
