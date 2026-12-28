@@ -22,7 +22,6 @@ pub struct DiscoveryRequest {
     pub page_size: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 /// Explicit, operator-selected read probe used by the Host during Learn.
 /// No undocumented register address is guessed: the caller supplies the
 /// function/address/quantity and a stable strategy ID from Station config.
@@ -64,6 +63,7 @@ impl DiscoveryProbeStrategy {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveryObservation {
     pub unit_id: u8,
     /// Stable identifier for the probe strategy selected by the Host.
