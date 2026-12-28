@@ -1475,13 +1475,24 @@ fn trend_log_collect_references(
     Ok(())
 }
 
+fn trend_log_kind_for_object_type(
+    object_type: u16,
+) -> Result<BacnetTrendLogKind, BacnetCreatorInitialValueError> {
+    match object_type {
+        20 => Ok(BacnetTrendLogKind::TrendLog),
+        27 => Ok(BacnetTrendLogKind::TrendLogMultiple),
+        _ => Err(BacnetCreatorInitialValueError::UnsupportedCreator),
+    }
+}
+
 pub fn decode_trend_log_creator_initial_values(
     object_id: BacnetObjectId,
     encoded: &[(u32, Vec<u8>)],
 ) -> Result<BacnetTrendLogCreatorInitialValues, BacnetCreatorInitialValueError> {
-    if !matches!(object_id.object_type, 20 | 27) || object_id.instance > 4_194_302 {
+    if object_id.instance > 4_194_302 {
         return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
     }
+    let log_kind = trend_log_kind_for_object_type(object_id.object_type)?;
     let contract = creator_property_contract(object_id.object_type)
         .ok_or(BacnetCreatorInitialValueError::UnsupportedCreator)?;
     let properties = decode_creator_initial_properties(encoded, contract.supported_properties, &[132])?;
@@ -1510,7 +1521,7 @@ pub fn decode_trend_log_creator_initial_values(
     let initial_values = BacnetTrendLogCreatorInitialValues {
         object_name,
         description,
-        log_kind: BacnetTrendLogKind::TrendLog,
+        log_kind,
         log_device_object_properties: references,
         enable,
         stop_when_full,
@@ -1639,4 +1650,26 @@ pub fn create_station_object_from_initial_values(
     let plan = decode_station_object_create_plan(object_id, encoded, context)?;
     plan.apply(device, policy, Some(object_id.instance))
         .map_err(BacnetCreatorInitialValueError::Lifecycle)
+}
+
+
+#[cfg(test)]
+mod trend_log_creator_kind_tests {
+    use super::*;
+
+    #[test]
+    fn trend_log_object_identifier_preserves_single_and_multiple_kinds() {
+        assert_eq!(
+            trend_log_kind_for_object_type(20),
+            Ok(BacnetTrendLogKind::TrendLog)
+        );
+        assert_eq!(
+            trend_log_kind_for_object_type(27),
+            Ok(BacnetTrendLogKind::TrendLogMultiple)
+        );
+        assert_eq!(
+            trend_log_kind_for_object_type(8),
+            Err(BacnetCreatorInitialValueError::UnsupportedCreator)
+        );
+    }
 }
