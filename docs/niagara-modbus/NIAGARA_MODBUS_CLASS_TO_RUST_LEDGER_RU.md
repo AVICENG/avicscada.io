@@ -704,3 +704,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Source/bytecode inventory не означает, что весь Niagara функционал уже перенесён: UI Device/Point Manager и periodic PollFrequency scheduling остаются отдельными задачами. Rust toolchain в этой среде отсутствует; новые tests добавлены, но не исполнялись.
 - Коммиты FC07 Station integration: c8095822 (timeout state), 071cc4f0 / 18627fd6 / 673173e5 (TCP Station response/timeout/test), b1febc39 / d0be6ed9 / 9d759212 / cc1967f0 (Serial Station response/error/Host timeout/test).
 - Контрольный повтор после добавления в scan security.zip и трёх AVIC recovery/persistence ZIP: 181 containers, 91 Java entries, 87 distinct source paths; новых Java source и Modbus .java не появилось.
+
+
+### Дополнение: Niagara Preset Component — fail-closed расчёт абсолютного адреса (28.12.2026)
+
+- В `PresetAddressState::update` устранено опасное поведение: ошибочный Device Base Address больше не превращается в ноль через `unwrap_or(0)`, а переполнение `start + base` больше не заворачивается через `wrapping_add`.
+- При невалидном base/start или integer overflow компонент переводится в Fault, предыдущий абсолютный адрес не подменяется и `checked_start_address` запрещает запись. Валидное обновление пересчитывает адрес и снимает прежний address fault.
+- Добавлены три регрессионных теста: невалидная база, переполнение без wraparound и восстановление после валидной базы.
+- Коммит: `dd35de033199f4743a3a6faa7afd9f9891c68edb`.
+- Тесты добавлены, но не исполнены: Rust toolchain в текущей среде недоступен. Требуется Cargo CI на актуальном HEAD; успешная сборка не заявляется.
