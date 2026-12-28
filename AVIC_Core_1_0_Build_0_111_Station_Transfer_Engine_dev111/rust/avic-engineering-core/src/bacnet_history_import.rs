@@ -523,7 +523,7 @@ impl HistoryImportCursor {
                 || sample.sequence_number > BACNET_MAX_SEQUENCE
                 || sample.timestamp.is_empty()
                 || sample.timestamp.len() > 128
-                || sample.status_flags & !0x7f != 0
+                || sample.status_flags & !0x0f != 0
                 || sample.values.len() != targets.len()
                 || sample.values.iter().flatten().any(|value| value.len() > 65_536)
             {
@@ -691,9 +691,67 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].history_id, "h0");
     }
+
+    #[test]
+    fn trend_log_multiple_page_is_fanned_out_and_committed_atomically() {
+        let mut cursor = HistoryImportCursor::new(config()).unwrap();
+        let references = vec![
+            TrendLogMultipleReference {
+                object_type: 0, object_instance: 1, property_id: 85,
+                array_index: None, device_instance: None,
+            },
+            TrendLogMultipleReference {
+                object_type: 1, object_instance: 2, property_id: 85,
+                array_index: Some(1), device_instance: Some(100),
+            },
+        ];
+        let targets = vec![
+            TrendLogMultipleHistoryTarget {
+                reference: references[0].clone(),
+                history_id: "history-a".into(),
+                display_name: "Supply temperature".into(),
+            },
+            TrendLogMultipleHistoryTarget {
+                reference: references[1].clone(),
+                history_id: "history-b".into(),
+                display_name: "Supply humidity".into(),
+            },
+        ];
+        let samples = vec![
+            TrendLogMultipleSample {
+                sequence_number: 20,
+                timestamp: "2026-12-28T12:01:00Z".into(),
+                values: vec![Some(vec![1]), None],
+                status_flags: 0,
+            },
+            TrendLogMultipleSample {
+                sequence_number: 21,
+                timestamp: "2026-12-28T12:02:00Z".into(),
+                values: vec![Some(vec![2]), Some(vec![3])],
+                status_flags: 0,
+            },
+        ];
+        let batch = cursor.prepare_multiple_batch(&samples, &targets, 7, "multi-page-20-21").unwrap();
+        assert_eq!(batch.rows.len(), 3);
+        assert_eq!(batch.rows[0].history_id, "history-a");
+        assert_eq!(batch.rows[1].history_id, "history-a");
+        assert_eq!(batch.rows[2].history_id, "history-b");
+        assert_eq!(cursor.confirm_multiple_batch(&batch, &targets, false, 7),
+            Err(HistoryImportError::ArchiveNotCommitted));
+        let mut tampered = batch.clone();
+        tampered.rows[0].value = vec![99];
+        assert_eq!(cursor.confirm_multiple_batch(&tampered, &targets, true, 7),
+            Err(HistoryImportError::InvalidBatch));
+        assert_eq!(cursor.config.last_sequence_processed, 19);
+        cursor.confirm_multiple_batch(&batch, &targets, true, 7).unwrap();
+        assert_eq!(cursor.config.last_sequence_processed, 21);
+        assert_eq!(cursor.config.reference_time.as_deref(), Some("2026-12-28T12:02:00Z"));
+        assert_eq!(cursor.confirm_multiple_batch(&batch, &targets, true, 7),
+            Err(HistoryImportError::DuplicatePage));
+    }
 }
 
-
+ 
 /// Niagara history import's optional timezone correction. Java computes:
 /// source record UTC offset - configured device timezone UTC offset, applies
 /// that delta to the absolute timestamp, then labels the result in device TZ.
