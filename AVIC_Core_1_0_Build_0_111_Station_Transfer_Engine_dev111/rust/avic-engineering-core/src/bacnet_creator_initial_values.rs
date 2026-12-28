@@ -224,6 +224,7 @@ fn node_unsigned_list(node: &BacnetCreatorNode) -> Result<Vec<u32>, BacnetCreato
             BacnetCreatorNode::Value(Value::Unsigned(value)) =>
                 output.push(u32::try_from(*value).map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?),
             BacnetCreatorNode::Value(Value::Enumerated(value)) => output.push(*value),
+            BacnetCreatorNode::Value(Value::ContextPrimitive { bytes, .. }) => output.push(decode_unsigned(bytes).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?),
             BacnetCreatorNode::Constructed { children, .. } => {
                 for child in children { visit(child, output)?; }
             }
@@ -324,20 +325,24 @@ fn decode_event_parameters(
             let mut property_states = Vec::new();
             if let BacnetCreatorNode::Constructed { children, .. } = values {
                 for state in children {
-                    let BacnetCreatorNode::Constructed { tag_number, children } = state else { continue; };
-                    let value_node = children.first().ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-                    let value = match *tag_number {
+                    let (choice, value_node) = match state {
+                        BacnetCreatorNode::Constructed { tag_number, children } =>
+                            (*tag_number, children.first().ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?),
+                        BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number, .. }) => (*tag_number, state),
+                        _ => continue,
+                    };
+                    let value = match choice {
                         0 => BacnetEventPropertyStateValue::Boolean(
                             node_bool(value_node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?
                         ),
                         11 => BacnetEventPropertyStateValue::Unsigned(
                             u64::from(node_unsigned(value_node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?)
                         ),
-                        choice => BacnetEventPropertyStateValue::Enumerated(
+                        _ => BacnetEventPropertyStateValue::Enumerated(
                             node_unsigned(value_node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?
                         ),
                     };
-                    property_states.push(BacnetEventPropertyState { choice: *tag_number, value });
+                    property_states.push(BacnetEventPropertyState { choice, value });
                 }
             }
             BacnetEventParameters::ChangeOfState {
@@ -356,9 +361,7 @@ fn decode_event_parameters(
             let bitmask = node_bitstring(field(1).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?)?;
             let values = field(2).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
             let mut list = Vec::new();
-            if let BacnetCreatorNode::Constructed { children, .. } = values {
-                for value in children { list.push(node_bitstring(value)?); }
-            }
+            collect_bitstrings(values, &mut list)?;
             BacnetEventParameters::ChangeOfBitstring {
                 time_delay_seconds: delay,
                 bitmask_unused_bits: bitmask.unused_bits,
@@ -399,8 +402,28 @@ fn collect_character_strings(
         BacnetCreatorNode::Value(Value::CharacterString { encoding, bytes }) => {
             output.push(BacnetEventCharacterStringValue { encoding: *encoding, bytes: bytes.clone() });
         }
+        BacnetCreatorNode::Value(Value::ContextPrimitive { bytes, .. }) if !bytes.is_empty() => {
+            output.push(BacnetEventCharacterStringValue { encoding: bytes[0], bytes: bytes[1..].to_vec() });
+        }
         BacnetCreatorNode::Constructed { children, .. } => {
             for child in children { collect_character_strings(child, output)?; }
+        }
+        _ => {}
+    }
+    if output.len() > 256 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+    Ok(())
+}
+
+
+fn collect_bitstrings(
+    node: &BacnetCreatorNode,
+    output: &mut Vec<BacnetEventBitStringValue>,
+) -> Result<(), BacnetCreatorInitialValueError> {
+    match node {
+        BacnetCreatorNode::Value(Value::BitString { .. })
+        | BacnetCreatorNode::Value(Value::ContextPrimitive { .. }) => output.push(node_bitstring(node)?),
+        BacnetCreatorNode::Constructed { children, .. } => {
+            for child in children { collect_bitstrings(child, output)?; }
         }
         _ => {}
     }
