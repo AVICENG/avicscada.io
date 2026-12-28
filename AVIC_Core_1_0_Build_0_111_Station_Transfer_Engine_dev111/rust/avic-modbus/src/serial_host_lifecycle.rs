@@ -60,6 +60,14 @@ impl From<SerialPortLifecycleError<std::convert::Infallible>> for SerialPortPump
     fn from(value: SerialPortLifecycleError<std::convert::Infallible>) -> Self { Self::Lifecycle(value) }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SerialDiscoverPumpReport {
+    pub pump: crate::serial_host_adapter::SerialHostPumpReport,
+    pub queued_probe: bool,
+    pub applied_probes: usize,
+    pub completed: bool,
+}
+
 impl<P: Read + Write> SerialPortLifecycle<P> {
     pub fn phase(&self) -> SerialPortLifecyclePhase { self.phase }
     pub fn generation(&self) -> u64 { self.generation }
@@ -125,6 +133,75 @@ impl<P: Read + Write> SerialPortLifecycle<P> {
             )?;
         }
         result.map_err(SerialPortPumpError::Adapter)
+    }
+
+    /// Drive one complete Host-owned Niagara Discover iteration over the
+    /// single physical RTU/ASCII lane. It never queues a second request while
+    /// a prior TX frame is still draining from the Host adapter.
+    pub fn service_discovery(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        station: &mut crate::serial_client_sessions::AsyncSerialClientStationRuntime,
+        job: &mut crate::discovery::DiscoveryJob,
+        strategy: &crate::discovery::DiscoveryProbeStrategy,
+        now_ms: u64,
+        request_timeout_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+    ) -> Result<SerialDiscoverPumpReport, SerialPortPumpError> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != SerialPortLifecyclePhase::Open {
+            return Err(SerialPortPumpError::Lifecycle(SerialPortLifecycleError::NotRunning));
+        }
+        if job.phase() == crate::discovery::DiscoveryPhase::Queued {
+            job.start().map_err(|error| SerialPortPumpError::Adapter(
+                crate::serial_host_adapter::SerialHostAdapterError::Client(
+                    crate::serial_client_sessions::SerialClientStationError::Discovery(error)
+                )
+            ))?;
+        }
+        let mut report = SerialDiscoverPumpReport::default();
+        report.applied_probes += station.apply_discovery_completions(job)
+            .map_err(|error| SerialPortPumpError::Adapter(
+                crate::serial_host_adapter::SerialHostAdapterError::Client(
+                    crate::serial_client_sessions::SerialClientStationError::Discovery(error)
+                )
+            ))?;
+
+        let adapter = self.adapter.as_mut()
+            .ok_or(SerialPortPumpError::Lifecycle(SerialPortLifecycleError::NotRunning))?;
+        if job.in_flight_unit_id().is_none() && adapter.pending_transmit_bytes() == 0 {
+            if let Some(frame) = station.queue_discovery_probe(job, strategy, now_ms)
+                .map_err(|error| SerialPortPumpError::Adapter(
+                    crate::serial_host_adapter::SerialHostAdapterError::Client(error)
+                ))? {
+                // A Discover read request is bounded by the Modbus ADU limit;
+                // with an empty Host queue it fits the configured 4 KiB cap.
+                adapter.enqueue_frame(&frame).map_err(SerialPortPumpError::Adapter)?;
+                report.queued_probe = true;
+            }
+        }
+
+        report.pump = self.pump_client(
+            generation, config_revision, station, now_ms,
+            request_timeout_ms, base_delay_ms, maximum_delay_ms,
+        )?;
+        report.applied_probes += station.apply_discovery_completions(job)
+            .map_err(|error| SerialPortPumpError::Adapter(
+                crate::serial_host_adapter::SerialHostAdapterError::Client(
+                    crate::serial_client_sessions::SerialClientStationError::Discovery(error)
+                )
+            ))?;
+        if job.scan_exhausted() {
+            job.complete().map_err(|error| SerialPortPumpError::Adapter(
+                crate::serial_host_adapter::SerialHostAdapterError::Client(
+                    crate::serial_client_sessions::SerialClientStationError::Discovery(error)
+                )
+            ))?;
+            report.completed = true;
+        }
+        Ok(report)
     }
 
     /// Open or replace the physical handle for a new Station generation or
