@@ -529,10 +529,7 @@ fn notification_recipient(
     let to_time = schedule_node_time(
         find_context(node, 2).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
     )?;
-    if from_time.unspecified || to_time.unspecified
-        || from_time.second > 59 || to_time.second > 59
-        || from_time.hundredths > 99 || to_time.hundredths > 99
-    {
+    if from_time.unspecified || to_time.unspecified {
         return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
     }
     let value = BacnetNotificationRecipient {
@@ -540,7 +537,11 @@ fn notification_recipient(
         process_identifier,
         valid_days_mask,
         from_minutes: u16::from(from_time.hour) * 60 + u16::from(from_time.minute),
+        from_seconds: from_time.second,
+        from_hundredths: from_time.hundredths,
         to_minutes: u16::from(to_time.hour) * 60 + u16::from(to_time.minute),
+        to_seconds: to_time.second,
+        to_hundredths: to_time.hundredths,
         transitions_mask,
         issue_confirmed_notifications,
     };
