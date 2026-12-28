@@ -763,3 +763,5 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены тесты на последовательную постановку, сохранение cursor при занятой шине, завершение пакета и отказ от пустых/смешанных Unit ID.
 - Коммиты: `e4edcf76` (serial batch cursor), `c57b180e` (tests), `23ebff7c` (crate exports).
 - Тесты добавлены, но не исполнены: локальный Rust toolchain недоступен. Требуется Cargo CI на актуальном HEAD; компиляция/Clippy/rustfmt не заявляются.
+
+- Дополнительно `AsyncSerialClientStationRuntime::queue_preset_batch` подключает курсор к Station-owned session и учитывает каждый реально поставленный кадр в device diagnostics; API не отдаёт пачку кадров для одновременной отправки. Коммит: `c4e754ce`.
