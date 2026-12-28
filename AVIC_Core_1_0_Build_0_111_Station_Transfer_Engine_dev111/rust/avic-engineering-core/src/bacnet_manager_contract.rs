@@ -2719,17 +2719,12 @@ pub const fn niagara_point_learn_property_ids(object_type: u32) -> [u32; 2] {
     [first, 28]
 }
 
-pub fn point_facet_probe_property_ids(object_type: u32) -> &'static [u32] {
-    const ANALOG: &[u32] = &[106, 69, 65, 117];
-    const BINARY_AND_MULTI_STATE: &[u32] = &[4, 46];
-    const MULTI_STATE_OUTPUT: &[u32] = &[110];
-    const NONE: &[u32] = &[];
-    match object_type {
-        0 | 1 | 2 | 45 | 46 | 48 => ANALOG,
-        3..=5 => BINARY_AND_MULTI_STATE,
-        13 | 14 | 19 => MULTI_STATE_OUTPUT,
-        _ => NONE,
-    }
+pub fn point_facet_probe_property_ids(object_type: u32) -> Vec<u32> {
+    crate::bacnet_property_metadata_catalog::BACNET_NIAGARA_PROPERTY_CATALOG
+        .iter()
+        .filter(|property| property.object_type == object_type && property.facet)
+        .map(|property| property.property_id)
+        .collect()
 }
 
 pub const BACNET_PROPERTY_PRIORITY_ARRAY: u32 = 87;
@@ -2810,9 +2805,9 @@ mod niagara_point_discovery_contract_tests {
 
     #[test]
     fn facet_probe_matches_niagara_discovery_util_property_table() {
-        let analog = &[106, 69, 65, 117];
-        let binary = &[4, 46];
-        let multi_state = &[110];
+        let analog = vec![106, 69, 65, 117];
+        let binary = vec![4, 46];
+        let multi_state = vec![110];
         for object_type in [0, 1, 2, 45, 46, 48] {
             assert_eq!(point_facet_probe_property_ids(object_type), analog);
         }
