@@ -3950,11 +3950,13 @@ async fn read_bacnet_event_log_page(
             }
             expected = if expected == u32::MAX { 1 } else { expected + 1 };
         }
-        let digest = format!(
-            "sha256:{}",
-            hex::encode(Sha256::digest(serde_json::to_vec(worker_result)
-                .map_err(|_| ApiError::Internal)?))
+        let digest_bytes = Sha256::digest(
+            serde_json::to_vec(worker_result).map_err(|_| ApiError::Internal)?
         );
+        let digest_hex: String = digest_bytes.iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let digest = format!("sha256:{digest_hex}");
         let runtime_generation = result.get("runtime_generation")
             .and_then(serde_json::Value::as_u64)
             .filter(|generation| *generation > 0)
