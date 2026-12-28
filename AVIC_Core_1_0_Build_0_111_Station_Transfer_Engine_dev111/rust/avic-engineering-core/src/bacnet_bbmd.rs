@@ -359,6 +359,9 @@ impl BacnetBbmdTableSnapshot {
         fdt: &mut BacnetFdt,
         now_unix_seconds: u64,
     ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        if now_unix_seconds == 0 {
+            return Err(BacnetBbmdError::InvalidFdt);
+        }
         self.validate()?;
         let mut next_bdt = self.bdt.clone();
         let mut next_fdt = self.fdt.clone();
@@ -934,6 +937,21 @@ mod tests {
         assert_eq!(restored_bdt.entries, bdt.entries);
         assert!(restored_fdt.entries.contains_key(&endpoint(21)));
         assert!(!restored_fdt.entries.contains_key(&endpoint(20)));
+    }
+
+    #[test]
+    fn bbmd_table_snapshot_restore_rejects_zero_clock_without_mutation() {
+        let mut bdt = BacnetBdt::default();
+        let original_bdt = bdt.clone();
+        let mut fdt = BacnetFdt::default();
+        let original_fdt = fdt.clone();
+        let snapshot = BacnetBbmdTableSnapshot::capture(&bdt, &fdt).unwrap();
+        assert_eq!(
+            snapshot.restore(&mut bdt, &mut fdt, 0),
+            Err(BacnetBbmdError::InvalidFdt)
+        );
+        assert_eq!(bdt, original_bdt);
+        assert_eq!(fdt, original_fdt);
     }
 
     #[test]
