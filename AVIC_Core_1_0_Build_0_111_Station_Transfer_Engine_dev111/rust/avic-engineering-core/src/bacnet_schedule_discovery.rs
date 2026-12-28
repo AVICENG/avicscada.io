@@ -94,7 +94,7 @@ pub struct BacnetScheduleDiscoveryJob {
     pub station_generation: u64,
     pub protocol_revision: Option<u32>,
     pub phase: ScheduleDiscoveryPhase,
-    pub next_page: u32,
+    pub next_object_offset: u32,
     pub more_follows: bool,
     pub schedules: Vec<RemoteScheduleObjectId>,
     pub completed: BTreeMap<RemoteScheduleObjectId, BTreeMap<u32, Vec<u8>>>,
@@ -126,7 +126,7 @@ impl BacnetScheduleDiscoveryJob {
             station_generation,
             protocol_revision: None,
             phase: ScheduleDiscoveryPhase::Enumerating,
-            next_page: 0,
+            next_object_offset: 0,
             more_follows: true,
             schedules: Vec::new(),
             completed: BTreeMap::new(),
@@ -145,26 +145,15 @@ impl BacnetScheduleDiscoveryJob {
         if !(100..=30_000).contains(&timeout_ms) {
             return Err(ScheduleDiscoveryError::InvalidTimeout);
         }
-        Ok(vec![
-            ScheduleDiscoveryReadRequest {
-                object: RemoteScheduleObjectId {
-                    object_type: BACNET_DEVICE_OBJECT_TYPE,
-                    instance: self.device_instance,
-                },
-                property_id: BACNET_PROPERTY_PROTOCOL_REVISION,
-                array_index: None,
-                timeout_ms,
+        Ok(vec![ScheduleDiscoveryReadRequest {
+            object: RemoteScheduleObjectId {
+                object_type: BACNET_DEVICE_OBJECT_TYPE,
+                instance: self.device_instance,
             },
-            ScheduleDiscoveryReadRequest {
-                object: RemoteScheduleObjectId {
-                    object_type: BACNET_DEVICE_OBJECT_TYPE,
-                    instance: self.device_instance,
-                },
-                property_id: BACNET_PROPERTY_OBJECT_LIST,
-                array_index: Some(0),
-                timeout_ms,
-            },
-        ])
+            property_id: BACNET_PROPERTY_PROTOCOL_REVISION,
+            array_index: None,
+            timeout_ms,
+        }])
     }
 
     /// The decoded Device.Protocol_Revision (139) selects Niagara's ordered
@@ -183,21 +172,22 @@ impl BacnetScheduleDiscoveryJob {
     /// The C Worker reads only this bounded BACnet Object_List page.
     pub fn object_list_page_request(
         &self,
-        offset: u32,
         limit: u32,
         timeout_ms: u32,
     ) -> Result<ObjectListPageRequest, ScheduleDiscoveryError> {
         if self.phase != ScheduleDiscoveryPhase::Enumerating
             || limit == 0
             || limit > 32
-            || offset > 4096
-            || !(100..=30_000).contains(&timeout_ms)
+            || self.next_object_offset > 4096
         {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(ScheduleDiscoveryError::InvalidTimeout);
+        }
         Ok(ObjectListPageRequest {
             device_instance: self.device_instance,
-            offset,
+            offset: self.next_object_offset,
             limit,
             timeout_ms,
         })
@@ -205,14 +195,17 @@ impl BacnetScheduleDiscoveryJob {
 
     pub fn accept_object_page(
         &mut self,
-        page_index: u32,
+        offset: u32,
         object_ids: &[RemoteScheduleObjectId],
-        more_follows: bool,
+        complete: bool,
     ) -> Result<(), ScheduleDiscoveryError> {
         if self.phase != ScheduleDiscoveryPhase::Enumerating || !self.more_follows {
             return Err(ScheduleDiscoveryError::WrongPhase);
         }
-        if page_index != self.next_page {
+        if offset != self.next_object_offset || object_ids.len() > 32 {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        if !complete && object_ids.is_empty() {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
         for object in object_ids {
@@ -229,10 +222,14 @@ impl BacnetScheduleDiscoveryJob {
                 self.schedules.push(*object);
             }
         }
-        self.next_page = self.next_page.checked_add(1)
+        self.next_object_offset = self.next_object_offset
+            .checked_add(object_ids.len() as u32)
             .ok_or(ScheduleDiscoveryError::InvalidPage)?;
-        self.more_follows = more_follows;
-        if !more_follows {
+        if self.next_object_offset > 4096 {
+            return Err(ScheduleDiscoveryError::TooManyObjects);
+        }
+        self.more_follows = !complete;
+        if complete {
             self.phase = if self.schedules.is_empty() {
                 ScheduleDiscoveryPhase::Ready
             } else {
