@@ -14,6 +14,59 @@ pub enum PointManagerKind {
     Server,
 }
 
+/// Niagara BModbusPointManager table columns, kept in source order.
+/// Client and server managers intentionally expose different schemas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointManagerColumn {
+    Path, Name, Type, Value, Enabled, Tuning, AbsoluteAddress, FaultCause,
+    PollFrequency, DataAddress, RegisterType, DataType, StatusType, BitNumber,
+    BeginningBit, NumberOfBits, DataSource, NumberOfRegisters, DeviceFacets,
+    PointFacets, Conversion, DeviceValue, ExecutionResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointManagerModel {
+    pub manager: PointManagerKind,
+    pub columns: Vec<PointManagerColumn>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AddPointDefaults {
+    pub count: u16,
+    pub address_format: AddressFormat,
+    pub data_type: DataType,
+}
+
+impl Default for AddPointDefaults {
+    /// BModbusPointManager Add Point dialog bytecode defaults.
+    fn default() -> Self {
+        Self { count: 1, address_format: AddressFormat::Modbus, data_type: DataType::Integer }
+    }
+}
+
+impl PointManagerKind {
+    /// Exact client/slave column sets built by Niagara's Workbench model.
+    pub fn model(self) -> PointManagerModel {
+        use PointManagerColumn::*;
+        let columns = match self {
+            Self::Client => vec![
+                Path, Name, Type, Value, Enabled, Tuning, AbsoluteAddress,
+                FaultCause, PollFrequency, DataAddress, RegisterType, DataType,
+                StatusType, BitNumber, BeginningBit, NumberOfBits, DataSource,
+                NumberOfRegisters, DeviceFacets, PointFacets, Conversion,
+                DeviceValue, ExecutionResult,
+            ],
+            Self::Server => vec![
+                Path, Name, Type, Value, Enabled, Tuning, PollFrequency,
+                DataAddress, FaultCause, RegisterType, DataType, StatusType,
+                BitNumber, BeginningBit, NumberOfBits, DeviceFacets, PointFacets,
+                Conversion, DeviceValue, ExecutionResult,
+            ],
+        };
+        PointManagerModel { manager: self, columns }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPointKind {
     Boolean,
@@ -354,6 +407,31 @@ pub fn plan_point_creation_batch(
 mod tests {
     use super::*;
     use crate::enums::AddressFormat;
+
+    #[test]
+    fn niagara_point_manager_models_preserve_distinct_ordered_column_sets() {
+        let client = PointManagerKind::Client.model();
+        let server = PointManagerKind::Server.model();
+        assert_eq!(client.columns.len(), 23);
+        assert_eq!(server.columns.len(), 20);
+        assert_eq!(client.columns[6], PointManagerColumn::AbsoluteAddress);
+        assert_eq!(client.columns[16], PointManagerColumn::DataSource);
+        assert_eq!(client.columns[17], PointManagerColumn::NumberOfRegisters);
+        assert_eq!(server.columns[6], PointManagerColumn::PollFrequency);
+        assert_eq!(server.columns[7], PointManagerColumn::DataAddress);
+        assert!(!server.columns.contains(&PointManagerColumn::AbsoluteAddress));
+        assert!(!server.columns.contains(&PointManagerColumn::DataSource));
+        assert!(!server.columns.contains(&PointManagerColumn::NumberOfRegisters));
+    }
+
+    #[test]
+    fn niagara_add_point_dialog_defaults_are_preserved() {
+        assert_eq!(AddPointDefaults::default(), AddPointDefaults {
+            count: 1,
+            address_format: AddressFormat::Modbus,
+            data_type: DataType::Integer,
+        });
+    }
 
     fn request(kind: ManagedPointKind, address: &str, register_kind: RegisterKind) -> PointCreateRequest {
         PointCreateRequest {
