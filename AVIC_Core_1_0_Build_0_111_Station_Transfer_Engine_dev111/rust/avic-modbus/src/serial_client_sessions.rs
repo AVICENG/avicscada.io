@@ -1857,6 +1857,30 @@ mod niagara_individual_proxy_serial_poll_tests {
     }
 
     #[test]
+    fn device_poll_config_change_rebuilds_all_child_proxy_subscriptions() {
+        let (mut station, _) = station_with_proxy(79, 779);
+        assert_eq!(
+            station.bridge_mut().client_proxy_mut(79).unwrap().data_source,
+            crate::runtime::ProxyDataSource::PointPoll,
+        );
+        let rebuilt = station.set_device_poll_spans_and_rebuild_proxy_subscriptions(vec![
+            crate::runtime::PollSpan {
+                start_address: 5,
+                consecutive_points: 1,
+                read_group_size: 1,
+                register_kind: PollRegisterKind::HoldingRegister,
+                active: true,
+                response_bytes: Vec::new(),
+                last_error: None,
+            },
+        ]).unwrap();
+        assert_eq!(rebuilt, 1);
+        let proxy = station.bridge_mut().client_proxy_mut(79).unwrap();
+        assert_eq!(proxy.data_source, crate::runtime::ProxyDataSource::DevicePoll);
+        assert_eq!(proxy.last_poll_span, Some(0));
+    }
+
+    #[test]
     fn serial_discovery_timeout_advances_scan_without_creating_device() {
         use crate::discovery::{DiscoveryJob, DiscoveryProbeStrategy, DiscoveryRequest};
         let (mut station, _) = station_with_proxy(32, 132);
