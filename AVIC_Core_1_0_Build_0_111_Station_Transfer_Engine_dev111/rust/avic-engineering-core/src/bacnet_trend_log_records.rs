@@ -125,22 +125,28 @@ pub enum TrendLogValueKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TrendLogTimestamp {
-    pub date: [u8; 4],
-    pub time: [u8; 4],
+#[serde(rename_all = "snake_case")]
+pub enum TrendLogTimestamp {
+    Time { time: [u8; 4] },
+    SequenceNumber(u16),
+    DateTime { date: [u8; 4], time: [u8; 4] },
 }
 
 impl TrendLogTimestamp {
     pub fn validate(&self) -> Result<(), TrendLogRecordError> {
-        let date = crate::bacnet_server_calendar::BacnetCalendarDate {
-            year: self.date[0], month: self.date[1], day: self.date[2], weekday: self.date[3],
-        };
-        let time = crate::bacnet_server_calendar::BacnetTime {
-            hour: self.time[0], minute: self.time[1], second: self.time[2], hundredths: self.time[3],
-        };
-        date.validate().map_err(|_| TrendLogRecordError::InvalidTimestamp)?;
-        time.validate().map_err(|_| TrendLogRecordError::InvalidTimestamp)
+        if let Self::Time { time } | Self::DateTime { time, .. } = self {
+            let value = crate::bacnet_server_calendar::BacnetTime {
+                hour: time[0], minute: time[1], second: time[2], hundredths: time[3],
+            };
+            value.validate().map_err(|_| TrendLogRecordError::InvalidTimestamp)?;
+        }
+        if let Self::DateTime { date, .. } = self {
+            let value = crate::bacnet_server_calendar::BacnetCalendarDate {
+                year: date[0], month: date[1], day: date[2], weekday: date[3],
+            };
+            value.validate().map_err(|_| TrendLogRecordError::InvalidTimestamp)?;
+        }
+        Ok(())
     }
 }
 
@@ -315,4 +321,70 @@ impl BacnetLocalTrendLogBuffer {
 
 pub fn next_sequence(sequence: u32) -> u32 {
     if sequence == BACNET_MAX_TREND_LOG_SEQUENCE { 1 } else { sequence + 1 }
+}
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrendLogTypeResolutionSource {
+    LogDeviceObjectProperty,
+    ExistingRecord,
+    AsnFallback,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrendLogTypeResolution {
+    pub value_kind: TrendLogValueKind,
+    pub source: TrendLogTypeResolutionSource,
+    pub diagnostic_required: bool,
+}
+
+impl TrendLogTypeResolution {
+    /// Niagara order: resolve Log_DeviceObjectProperty through object/property
+    /// metadata; inspect existing typed records; fall back to referenced ASN
+    /// type; otherwise preserve Unknown and require a visible diagnostic.
+    pub fn resolve(
+        reference: Option<&TrendLogMultipleReference>,
+        sample_records: &[TrendLogTypedValue],
+        asn_fallback: Option<u32>,
+    ) -> Self {
+        if let Some(reference) = reference {
+            if reference.validate().is_ok() {
+                if let Some(asn_type) = crate::bacnet_niagara_property_catalog::niagara_property_asn_type(
+                    u32::from(reference.object_type), reference.property_id,
+                ) {
+                    if let Some(kind) = value_kind_from_application_tag(asn_type as u32) {
+                        return Self { value_kind: kind, source: TrendLogTypeResolutionSource::LogDeviceObjectProperty, diagnostic_required: false };
+                    }
+                }
+            }
+        }
+        if let Some(record) = sample_records.iter().find(|value| !matches!(value, TrendLogTypedValue::Null | TrendLogTypedValue::Unsupported { .. })) {
+            return Self { value_kind: record.value_kind(), source: TrendLogTypeResolutionSource::ExistingRecord, diagnostic_required: false };
+        }
+        if let Some(kind) = asn_fallback.and_then(value_kind_from_application_tag) {
+            return Self { value_kind: kind, source: TrendLogTypeResolutionSource::AsnFallback, diagnostic_required: false };
+        }
+        Self { value_kind: TrendLogValueKind::Unknown, source: TrendLogTypeResolutionSource::Unknown, diagnostic_required: true }
+    }
+}
+
+fn value_kind_from_application_tag(tag: u32) -> Option<TrendLogValueKind> {
+    Some(match tag {
+        0 => TrendLogValueKind::Null,
+        1 => TrendLogValueKind::Boolean,
+        2 => TrendLogValueKind::Unsigned,
+        3 => TrendLogValueKind::Signed,
+        4 | 5 => TrendLogValueKind::Numeric,
+        6 => TrendLogValueKind::OctetString,
+        7 => TrendLogValueKind::String,
+        8 => TrendLogValueKind::BitString,
+        9 => TrendLogValueKind::Enumerated,
+        10 => TrendLogValueKind::Date,
+        11 => TrendLogValueKind::Time,
+        12 => TrendLogValueKind::ObjectIdentifier,
+        _ => return None,
+    })
 }
