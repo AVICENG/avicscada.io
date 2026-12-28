@@ -1930,7 +1930,7 @@ async function loadDriverInterface(node,host,note) {
         functionSelect.addEventListener("change",()=>{countInput.max=(functionSelect.value==="1"||functionSelect.value==="2")?"2000":"125";});
         countInput.max="2000";
         functionLabel.append(functionSelect);addressLabel.append(addressInput);countLabel.append(countInput);
-        strategy.append(functionLabel,addressLabel,addressInput,countLabel,countInput);
+        strategy.append(functionLabel,addressLabel,countLabel);
         host.append(strategy);
         modbusProbe=()=>{
           const functionCode=Number(functionSelect.value),address=Number(addressInput.value),count=Number(countInput.value);
