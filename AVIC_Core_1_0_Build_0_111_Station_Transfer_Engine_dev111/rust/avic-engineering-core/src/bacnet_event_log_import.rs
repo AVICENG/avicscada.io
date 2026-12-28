@@ -181,7 +181,7 @@ impl EventLogReadRangeRequest {
                 }
             }
             BACNET_EVENT_LOG_BUFFER_PROPERTY => {
-                if self.range_by_sequence == Some(0) || self.reference_time.is_some() {
+                if self.range_by_sequence.is_none_or(|sequence| sequence == 0) {
                     return Err(EventLogImportError::InvalidSequence);
                 }
             }
