@@ -150,6 +150,19 @@ impl BacnetAverageLatency {
         Ok(())
     }
 
+    /// Validate persisted metrics before restoring them after a Station restart.
+    pub fn validate_snapshot(&self) -> Result<(), BacnetDiagnosticsError> {
+        self.validate()?;
+        match (self.count, self.min_ms, self.max_ms) {
+            (0, None, None) if self.average_ms == 0.0 => Ok(()),
+            (0, _, _) => Err(BacnetDiagnosticsError::InvalidLatencySnapshot),
+            (_, Some(minimum), Some(maximum)) if minimum <= maximum
+                && self.average_ms >= minimum as f64
+                && self.average_ms <= maximum as f64 => Ok(()),
+            _ => Err(BacnetDiagnosticsError::InvalidLatencySnapshot),
+        }
+    }
+
     pub fn reset(&mut self) {
         self.min_ms = None;
         self.max_ms = None;
@@ -178,6 +191,20 @@ pub struct BacnetWiretapConfig {
 }
 
 impl BacnetWiretapConfig {
+    /// Apply Niagara wiretap direction and forwarded-message filters before
+    /// retaining a frame. The Worker still performs the actual frame capture.
+    pub fn captures(&self, direction: BacnetWiretapDirection, forwarded: bool) -> bool {
+        if !self.enabled || (forwarded && !self.include_forwarded_npdu) {
+            return false;
+        }
+        matches!(
+            (self.direction, direction),
+            (BacnetWiretapDirection::Both, BacnetWiretapDirection::Incoming | BacnetWiretapDirection::Outgoing)
+                | (BacnetWiretapDirection::Incoming, BacnetWiretapDirection::Incoming)
+                | (BacnetWiretapDirection::Outgoing, BacnetWiretapDirection::Outgoing)
+        )
+    }
+
     pub fn validate(&self) -> Result<(), BacnetDiagnosticsError> {
         if self.port == 0 || self.generation == 0 {
             return Err(BacnetDiagnosticsError::InvalidWiretapConfig);
@@ -256,4 +283,59 @@ pub enum BacnetDiagnosticsError {
     InvalidWiretapDestination,
     InvalidWiretapFrame,
     InvalidBufferCapacity,
+    InvalidLatencySnapshot,
+}
+ 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn wiretap_applies_enabled_direction_and_forwarded_filters() {
+        let config = BacnetWiretapConfig {
+            enabled: true,
+            destination: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)),
+            port: 47809,
+            direction: BacnetWiretapDirection::Incoming,
+            include_forwarded_npdu: false,
+            generation: 1,
+        };
+        assert!(config.captures(BacnetWiretapDirection::Incoming, false));
+        assert!(!config.captures(BacnetWiretapDirection::Outgoing, false));
+        assert!(!config.captures(BacnetWiretapDirection::Incoming, true));
+    }
+
+    #[test]
+    fn latency_snapshot_rejects_inconsistent_aggregates() {
+        let valid = BacnetAverageLatency {
+            alpha: 0.5,
+            min_ms: Some(10),
+            max_ms: Some(40),
+            count: 3,
+            average_ms: 20.0,
+        };
+        assert!(valid.validate_snapshot().is_ok());
+        let invalid = BacnetAverageLatency { average_ms: 50.0, ..valid };
+        assert_eq!(invalid.validate_snapshot(), Err(BacnetDiagnosticsError::InvalidLatencySnapshot));
+    }
+
+    #[test]
+    fn wiretap_buffer_counts_evicted_frames() {
+        let mut buffer = BacnetWiretapBuffer::new(1).unwrap();
+        let frame = |sequence| BacnetWiretapFrame {
+            sequence,
+            monotonic_time_ms: sequence,
+            port_id: "bacnet-ip-0".to_string(),
+            direction: BacnetWiretapDirection::Incoming,
+            source: None,
+            destination: None,
+            forwarded: false,
+            frame: vec![1, 2, 3],
+        };
+        buffer.push(frame(1)).unwrap();
+        buffer.push(frame(2)).unwrap();
+        assert_eq!(buffer.dropped_frames, 1);
+        assert_eq!(buffer.drain(1)[0].sequence, 2);
+    }
 }
