@@ -93,7 +93,7 @@
 | `com.tridium.modbusCore.server.BModbusServerNetwork` | server.rs / server runtime | Rust server network lifecycle/address registry transferred; host listener integration pending |
 | `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry` | server.rs / register ranges and persistence | Rust range validation/persistence transferred; acceptance pending |
 | `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable` | server.rs / register ranges and persistence | Rust range table/default/offset validation transferred; acceptance pending |
-| `com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord` | server.rs / register ranges and persistence | Rust fixed-length file record model/padding transferred; acceptance pending |
+| `com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord` | server.rs / server_dispatch.rs | FC20 first-match lookup by file number and complete record range; FC21 stages all subrequests on cloned ServerDeviceMemory, validates each against file/start/recordLength, runs Station admission + audit, then commits the entire image atomically; acceptance pending |
 | `com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest` | server.rs / server runtime | Rust FC20 parser/response builder transferred; acceptance pending |
 | `com.tridium.modbusCore.server.messages.ModbusServerReadFileResponse` | server.rs / server runtime | Rust FC20 response builder transferred; acceptance pending |
 | `com.tridium.modbusCore.server.messages.ModbusServerReadRequest` | server.rs / server runtime | Rust FC01–04 server read dispatch transferred; acceptance pending |
@@ -194,7 +194,7 @@
 ### Дополнение: server dispatcher FC23 (2026-12-27)
 
 - `server_dispatch.rs`: добавлен FC23 (Write Multiple Registers / Read Holding Registers). Парсер проверяет длину PDU, ненулевые read/write quantities и соответствие byte-count количеству записываемых регистров. Запись проходит через `StationModbusBridge::admit_server_write(FC16,...)`, чтение выполняется из holding-register image, ответ возвращает только считанные регистры с byte-count.
-- Уточнение: FC20/FC21 обработаны на уровне server dispatcher и `ServerDeviceMemory`; FC21 обновляет File Record store и возвращает echo request data. Для полного Niagara parity ещё требуется сверить точные ограничения/ошибки malformed multi-subrequest и persistence lifecycle на bytecode.
+- Уточнение: FC20/FC21 обработаны на уровне server dispatcher и `ServerDeviceMemory`; FC21 теперь действительно обновляет File Record store после успешной Station admission и возвращает echo request data. Bytecode `BModbusServerDevice.getFileRecordData/setFileRecordData` и `BModbusServerStringRecord.containsRecords/getBytes/setBytes` сверены: читается/пишется только целый диапазон одной записи; поиск идёт по вложенным server components в порядке обхода.
 - Проверки по-прежнему отложены до окончания крупного Java→Rust переноса, как потребовано. Новые участки пока не объявляются проверенными.
 
 
