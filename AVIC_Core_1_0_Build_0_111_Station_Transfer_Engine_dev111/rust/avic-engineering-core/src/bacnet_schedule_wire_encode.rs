@@ -473,10 +473,10 @@ mod tests {
         ];
         let encoded = encode_calendar_date_list(&entries).unwrap();
         assert_eq!(&encoded[..5], &[0x04, 126, 12, 24, 4]);
-        assert_eq!(&encoded[5..16], &[
+        assert_eq!(&encoded[5..17], &[
             0x1e, 0xa4, 126, 12, 24, 255, 0xa4, 126, 12, 26, 255, 0x1f
         ]);
-        assert_eq!(&encoded[16..], &[0x23, 12, 3, 5]);
+        assert_eq!(&encoded[17..], &[0x23, 12, 3, 5]);
     }
 
     #[test]
