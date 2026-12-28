@@ -205,6 +205,7 @@ pub enum SerialClientStationError {
     Bridge(crate::station_bridge::BridgeError),
     InvalidSpan(usize),
     PollAlreadyPending(usize),
+    WireModeMismatch,
     IncompleteResponseBatch,
 }
 impl From<SerialClientSessionError> for SerialClientStationError {
@@ -282,6 +283,12 @@ impl AsyncSerialClientStationRuntime {
         if span_index >= self.device.poll_spans.len() {
             return Err(SerialClientStationError::InvalidSpan(span_index));
         }
+        let mode_matches = matches!(
+            (self.session.config.data_mode, wire_mode),
+            (ModbusDataMode::Rtu, crate::runtime::ClientWireMode::TcpOrRtu)
+                | (ModbusDataMode::Ascii, crate::runtime::ClientWireMode::Ascii)
+        );
+        if !mode_matches { return Err(SerialClientStationError::WireModeMismatch); }
         let plan = crate::poll_group::plan_poll_group_transport(item, wire_mode, unit_id)?;
         if plan.wire_requests.is_empty() {
             if plan.actions.iter().any(|action| matches!(action, crate::poll_group::PollGroupAction::EmptyDevicePoll { .. })) {
