@@ -13,6 +13,19 @@ use crate::transport_runtime::{
     TransportError, TransportPhase,
 };
 
+/// Niagara BModbusTcpNetwork/BModbusTcpDevice property-change result.
+/// Endpoint or transaction identity changes require the Host to close and
+/// reopen the socket; socket-option-only changes can be applied in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientConfigChange {
+    Unchanged,
+    SocketOptionsChanged,
+    ReconnectRequired {
+        previous_endpoint: String,
+        next_endpoint: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpClientSessionError {
     Request(TcpClientRequestError),
@@ -81,6 +94,49 @@ impl TcpClientSessionManager {
             decoder: TcpClientFrameDecoder::new(maximum_buffer_bytes),
             pending: BTreeMap::new(),
             diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
+        }
+    }
+
+    /// Port Niagara's changed() handling for the direct TCP Client profile.
+    /// Pending ADUs are retired before an endpoint/Unit-ID/transaction-policy
+    /// change is exposed to the Host. The Host owns closing the old socket and
+    /// starts a new connect only after observing ReconnectRequired.
+    pub fn apply_device_config_change(
+        &mut self,
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+    ) -> TcpClientConfigChange {
+        let previous_endpoint = format!("{}:{}", self.runtime.endpoint, self.runtime.port);
+        let endpoint_changed =
+            self.runtime.endpoint != config.ip_address || self.runtime.port != config.port;
+        let transaction_policy_changed =
+            self.runtime.default_unit_id != Some(config.device_address)
+            || self.runtime.disable_transaction_id_check != config.disable_transaction_id_check
+            || self.runtime.max_transaction_id != config.max_transaction_id;
+        let socket_options_changed =
+            self.runtime.socket_option_timeout_ms != network.socket_option_timeout_ms;
+
+        if endpoint_changed || transaction_policy_changed {
+            self.runtime.stop();
+            self.decoder.reset();
+            self.pending.clear();
+            self.runtime.endpoint = config.ip_address.clone();
+            self.runtime.port = config.port;
+            self.runtime.default_unit_id = Some(config.device_address);
+            self.runtime.disable_transaction_id_check = config.disable_transaction_id_check;
+            self.runtime.max_transaction_id = config.max_transaction_id;
+            self.runtime.socket_option_timeout_ms = network.socket_option_timeout_ms;
+            return TcpClientConfigChange::ReconnectRequired {
+                previous_endpoint,
+                next_endpoint: format!("{}:{}", config.ip_address, config.port),
+            };
+        }
+
+        self.runtime.socket_option_timeout_ms = network.socket_option_timeout_ms;
+        if socket_options_changed {
+            TcpClientConfigChange::SocketOptionsChanged
+        } else {
+            TcpClientConfigChange::Unchanged
         }
     }
 
@@ -704,5 +760,62 @@ impl TcpClientStationRuntime {
     }
     pub fn take_expired_write_transactions(&mut self) -> Vec<(u16, u8)> {
         std::mem::take(&mut self.expired_write_transactions)
+    }
+}
+
+
+#[cfg(test)]
+mod tcp_client_config_change_tests {
+    use super::*;
+    use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+
+    #[test]
+    fn endpoint_change_retires_pending_transactions_and_requires_host_reconnect() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut session = TcpClientSessionManager::from_config(&config, 4096);
+        session.begin_connect(true).unwrap();
+        session.connected();
+        session.queue_read(ReadRequest::new(1, 3, 0, 1)).unwrap();
+        assert_eq!(session.pending_transactions(), 1);
+
+        let mut changed = config.clone();
+        changed.ip_address = "192.0.2.10".to_owned();
+        assert_eq!(
+            session.apply_device_config_change(&changed, &network),
+            TcpClientConfigChange::ReconnectRequired {
+                previous_endpoint: "127.0.0.1:502".to_owned(),
+                next_endpoint: "192.0.2.10:502".to_owned(),
+            }
+        );
+        assert_eq!(session.pending_transactions(), 0);
+        assert_eq!(session.runtime.phase, TransportPhase::Stopped);
+        assert_eq!(session.runtime.endpoint, "192.0.2.10");
+        config = changed;
+        assert_eq!(
+            session.apply_device_config_change(&config, &network),
+            TcpClientConfigChange::Unchanged
+        );
+    }
+
+    #[test]
+    fn socket_timeout_change_does_not_drop_healthy_tcp_session() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let mut network = TcpClientNetworkConfig::default();
+        let mut session = TcpClientSessionManager::from_config(&config, 4096);
+        session.begin_connect(true).unwrap();
+        session.connected();
+        session.queue_read(ReadRequest::new(1, 3, 0, 1)).unwrap();
+        network.socket_option_timeout_ms += 1000;
+
+        assert_eq!(
+            session.apply_device_config_change(&config, &network),
+            TcpClientConfigChange::SocketOptionsChanged
+        );
+        assert_eq!(session.pending_transactions(), 1);
+        assert_eq!(session.runtime.phase, TransportPhase::Connected);
+        assert_eq!(session.runtime.socket_option_timeout_ms, network.socket_option_timeout_ms);
     }
 }
