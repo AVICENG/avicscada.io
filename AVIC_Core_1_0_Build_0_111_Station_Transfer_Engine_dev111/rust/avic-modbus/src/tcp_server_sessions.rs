@@ -51,6 +51,7 @@ impl TcpServerSessionManager {
     pub fn new(config: TcpServerSessionConfig) -> Self { Self { config, sessions: BTreeMap::new(), diagnostics: crate::diagnostics::NetworkCommunicationCounters::default() } }
     pub fn active_count(&self) -> usize { self.sessions.len() }
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
+    pub fn spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.diagnostics.spy_snapshot() }
     pub fn peers(&self) -> impl Iterator<Item = (u64, &str)> {
         self.sessions.iter().map(|(id, session)| (*id, session.peer.as_str()))
     }
@@ -275,6 +276,7 @@ impl TcpServerStationRuntime {
     pub fn current_connections(&self) -> u16 { self.runtime.current_connections }
     pub fn active_sessions(&self) -> usize { self.sessions.active_count() }
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.sessions.diagnostics() }
+    pub fn network_spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.sessions.spy_snapshot() }
     pub fn is_comm_active(
         &self, base_active: bool, disabled: bool, down: bool, faulted: bool,
     ) -> bool {
