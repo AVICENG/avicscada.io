@@ -855,6 +855,9 @@ pub enum BacnetBbmdError {
     StaleResponse,
     NoPendingAction,
     InvalidRuntimeSnapshot,
+    InvalidSnapshot,
+    RevisionConflict,
+    UnexpectedBbmdResponse,
 }
 
 #[cfg(test)]
