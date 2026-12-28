@@ -761,6 +761,25 @@ impl Default for BacnetNotificationClassTable {
 }
 
 impl BacnetNotificationClassTable {
+    /// Atomically replace the complete Niagara NotificationClass projection.
+    /// The candidate table is validated in isolation; the live table remains
+    /// unchanged if any descriptor, object key, or name is invalid.
+    pub fn replace_all(
+        &mut self,
+        descriptors: Vec<BacnetNotificationClassDescriptor>,
+    ) -> Result<(), BacnetEventError> {
+        let mut candidate = Self {
+            schema_version: BACNET_EVENT_SCHEMA_VERSION,
+            descriptors: BTreeMap::new(),
+        };
+        for descriptor in descriptors {
+            candidate.insert(descriptor)?;
+        }
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+
     pub fn insert(
         &mut self,
         descriptor: BacnetNotificationClassDescriptor,
@@ -822,6 +841,27 @@ impl Default for BacnetEventEnrollmentTable {
 }
 
 impl BacnetEventEnrollmentTable {
+    /// Atomically replace EventEnrollment objects against one validated
+    /// NotificationClass snapshot. This is the Station-side batch import path
+    /// used by Niagara-style creators and bulk engineering transfers.
+    pub fn replace_all(
+        &mut self,
+        descriptors: Vec<BacnetEventEnrollmentDescriptor>,
+        notification_classes: &BacnetNotificationClassTable,
+    ) -> Result<(), BacnetEventError> {
+        notification_classes.validate()?;
+        let mut candidate = Self {
+            schema_version: BACNET_EVENT_SCHEMA_VERSION,
+            descriptors: BTreeMap::new(),
+        };
+        for descriptor in descriptors {
+            candidate.insert(descriptor, notification_classes)?;
+        }
+        candidate.validate(notification_classes)?;
+        *self = candidate;
+        Ok(())
+    }
+
     pub fn insert(
         &mut self,
         descriptor: BacnetEventEnrollmentDescriptor,
