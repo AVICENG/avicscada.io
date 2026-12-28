@@ -783,3 +783,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Snapshot экспортирован из crate. Добавлены unit test на unread/валидное значение и TCP/Serial Station tests на передачу значений и inherited flags.
 - Коммиты: `db584e7d` (snapshot model), `ed113781` (TCP Station API), `206bd523` (Serial Station API), `beaf5861` (crate export), `4ae3c788` / `ce78fbb4` (Station tests).
 - Тесты добавлены, но не исполнены: на текущий HEAD workflow run не создан; локальный Rust toolchain недоступен. Компиляция и CI не заявляются.
+
+### BModbusClientProxyExt — changed(dataAddress), started/subscribed/stopped (28.12.2026)
+
+- `StationModbusBridge::update_client_proxy_config()` портирует Niagara address-change lifecycle: снимает прежнее writable ownership, заменяет каноническую конфигурацию, заново валидирует адрес/коллизию, восстанавливает прежнее состояние подписки и пересчитывает PollGroup key. `readReset()`-эквивалент применяется только при валидной новой конфигурации.
+- При duplicate writable address новая ProxyExt переводится в Fault/configFault, прежний владелец регистра остаётся единственным владельцем, last-good value сохраняется; после изменения на свободный адрес proxy может восстановиться и зарегистрировать новый writable owner.
+- TCP и Async Serial Station получили явные `start_client_proxy`, `subscribe_client_proxy`, `stop_client_proxy`, `update_client_proxy_config`; wrappers используют именно Station-owned `ClientDeviceRuntime.writable_addresses`, а не отдельный временный runtime.
+- Исправлен `ProxyRuntime.start`: при повторном старте пересчитываются `config_fault` и `writable_collision`, поэтому исправление адреса снимает старую ошибку, а новая коллизия обнаруживается заново.
+- TCP и Serial regression tests проверяют старый writable address release, конфликт с соседним proxy, сохранение last-good point value в Fault и восстановление на новом свободном адресе.
