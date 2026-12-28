@@ -762,8 +762,8 @@ impl BacnetScheduleDetailsAccumulator {
         })
     }
 
-    /// Consume one exact C Worker read_schedule_details response page.
-    /// Weekly_Schedule is repeated on each page; it must remain identical.
+    /// Consume a Rust-assembled Schedule import page built from generic raw
+    /// ReadProperty results. Weekly_Schedule is repeated on each page and must match.
     pub fn push_worker_page(&mut self, payload: &Value) -> Result<bool, CalendarEntryError> {
         if payload.get("device_instance").and_then(Value::as_u64)
             != Some(u64::from(self.binding.device_instance))
