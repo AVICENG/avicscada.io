@@ -207,6 +207,7 @@ pub enum SerialClientStationError {
     PollAlreadyPending(usize),
     WireModeMismatch,
     IncompleteResponseBatch,
+    Ping(crate::config::PingRequestError),
 }
 impl From<SerialClientSessionError> for SerialClientStationError {
     fn from(value: SerialClientSessionError) -> Self { Self::Session(value) }
@@ -238,6 +239,7 @@ pub struct AsyncSerialClientStationRuntime {
     pending_poll: Option<PendingSerialStationPoll>,
     expired_write_units: Vec<u8>,
     completed_write_responses: Vec<SerialClientResponse>,
+    pending_ping: bool,
 }
 impl AsyncSerialClientStationRuntime {
     pub fn new(
@@ -254,6 +256,7 @@ impl AsyncSerialClientStationRuntime {
             pending_poll: None,
             expired_write_units: Vec::new(),
             completed_write_responses: Vec::new(),
+            pending_ping: false,
         }
     }
 
@@ -261,8 +264,28 @@ impl AsyncSerialClientStationRuntime {
     pub fn start(&mut self) { self.device.start_polling(); }
     pub fn stop(&mut self) {
         self.fail_pending("serial client stopped");
+        self.pending_ping = false;
         self.session.stop();
         self.device.stop_polling();
+    }
+
+    /// Queue the Niagara status-monitor request on the same half-duplex
+    /// serial transaction lane as polls and writes.
+    pub fn queue_ping(
+        &mut self,
+        config: &crate::config::ClientDeviceConfig,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientStationError> {
+        if self.pending_ping {
+            return Err(SerialClientStationError::Session(
+                SerialClientSessionError::RequestAlreadyPending,
+            ));
+        }
+        let request = crate::config::build_ping_request(config)
+            .map_err(SerialClientStationError::Ping)?;
+        let frame = self.session.queue_read(request, now_ms)?;
+        self.pending_ping = true;
+        Ok(frame)
     }
 
     /// Queue the first request of a Niagara PollGroup. Subsequent requests are
@@ -328,10 +351,19 @@ impl AsyncSerialClientStationRuntime {
         let response = match result {
             Ok(response) => response,
             Err(error) => {
+                if self.pending_ping {
+                    self.pending_ping = false;
+                    self.device.record_ping_response(None);
+                }
                 self.fail_pending("serial response decode failed");
                 return Err(SerialClientStationError::Session(error));
             }
         };
+        if self.pending_ping {
+            self.pending_ping = false;
+            self.device.record_ping_response(Some(&response.response));
+            return Ok(None);
+        }
         let Some(pending) = self.pending_poll.as_mut() else {
             self.completed_write_responses.push(SerialClientResponse {
                 unit_id: response.unit_id,
@@ -392,7 +424,10 @@ impl AsyncSerialClientStationRuntime {
         let Some(unit_id) = self.session.expire_timeout(now_ms, timeout_ms) else {
             return Ok(false);
         };
-        if self.pending_poll.is_some() {
+        if self.pending_ping {
+            self.pending_ping = false;
+            self.device.record_ping_response(None);
+        } else if self.pending_poll.is_some() {
             self.fail_pending("serial poll request timeout");
         } else {
             self.expired_write_units.push(unit_id);
