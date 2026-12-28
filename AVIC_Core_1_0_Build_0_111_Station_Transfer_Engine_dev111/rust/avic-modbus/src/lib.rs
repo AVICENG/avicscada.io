@@ -67,7 +67,7 @@ pub use config::{build_ping_request, PingRequestError, effective_client_data_ord
     PollConfigError, PollConfigTable, PollConfigTransportError, PollFrequency,
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
-pub use protocol::{decode_ascii_response, decode_ascii_write_response, decode_response_payload, decode_rtu_response, decode_rtu_write_response, decode_tcp_response, decode_write_response_payload, DecodedResponse, ReadRequest, TransportMode, WireError, WriteReadRequest, WriteRequest};
+pub use protocol::{decode_ascii_response, decode_ascii_write_response, decode_response_payload, decode_rtu_response, decode_rtu_write_response, decode_tcp_response, decode_write_response_payload, DecodedResponse, FileRecordReadRequest, FileRecordWriteRequest, ReadRequest, TransportMode, WireError, WriteReadRequest, WriteRequest};
 pub use point_data::{decode_boolean, decode_float, decode_numeric, decode_register_bit, decode_register_dword, decode_register_word, encode_numeric, update_register_bit, register_bit_write_function, encode_string_bytes, pad_string_bytes, extract_numeric_bits, numeric_bits_mask, merge_numeric_bits, merge_enum_bits, normalize_numeric_bits_width, validate_enum_ordinal, NiagaraDataType, NumericValue, PointDataError};
 pub use profiles::{
     AsyncSerialDeviceConfig, AsyncSerialNetworkConfig, DeviceDataMode, ModbusDataMode,
