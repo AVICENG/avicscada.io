@@ -144,12 +144,16 @@ struct FileLearnNodeBuilder {
     candidate: Option<BacnetFileExportCandidate>,
 }
 
-fn file_ord_segments(file_ord: &str) -> Result<(String, bool, Vec<String>), BacnetFileManagerError> {
+fn file_ord_segments(
+    file_ord: &str,
+) -> Result<(String, bool, Vec<String>), BacnetFileManagerError> {
     let (scheme, raw_path) = file_ord
         .split_once(':')
         .ok_or(BacnetFileManagerError::InvalidFileOrd)?;
     if scheme.is_empty()
-        || !scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        || !scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
         || raw_path.contains('\\')
     {
         return Err(BacnetFileManagerError::InvalidFileOrd);
@@ -160,10 +164,7 @@ fn file_ord_segments(file_ord: &str) -> Result<(String, bool, Vec<String>), Bacn
     } else {
         raw_path.trim_start_matches('/')
     };
-    let segments = path
-        .split('/')
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let segments = path.split('/').map(str::to_owned).collect::<Vec<_>>();
     if segments.is_empty()
         || segments.iter().any(|segment| {
             segment.is_empty()
@@ -238,11 +239,13 @@ pub fn build_file_export_learn_tree(
             // Keep distinct Niagara Ord schemes/rooting domains separate
             // even when their visible path segments happen to match.
             let node_key = format!("{scheme}\\0{rooted}\\0{segment}");
-            let node = current.entry(node_key).or_insert_with(|| FileLearnNodeBuilder {
-                ord: compose_file_ord(&scheme, rooted, &prefix),
-                name: segment.clone(),
-                ..FileLearnNodeBuilder::default()
-            });
+            let node = current
+                .entry(node_key)
+                .or_insert_with(|| FileLearnNodeBuilder {
+                    ord: compose_file_ord(&scheme, rooted, &prefix),
+                    name: segment.clone(),
+                    ..FileLearnNodeBuilder::default()
+                });
             if index + 1 == segments.len() {
                 if node.candidate.is_some() || !node.children.is_empty() {
                     return Err(BacnetFileManagerError::FileOrdCollision);
@@ -256,12 +259,8 @@ pub fn build_file_export_learn_tree(
             }
         }
     }
-    roots
-        .into_values()
-        .map(finish_file_learn_node)
-        .collect()
+    roots.into_values().map(finish_file_learn_node).collect()
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetFileManagerError {
@@ -1004,7 +1003,11 @@ mod tests {
         assert_eq!(candidates[2].default_object_name, "file,0");
     }
 
-    fn learn_candidate(file_id: &str, file_ord: &str, file_name: &str) -> BacnetFileExportCandidate {
+    fn learn_candidate(
+        file_id: &str,
+        file_ord: &str,
+        file_name: &str,
+    ) -> BacnetFileExportCandidate {
         BacnetFileExportCandidate {
             binding: BacnetServerFileBinding {
                 station_id: "station-1".into(),
@@ -1018,7 +1021,10 @@ mod tests {
             last_modified_unix_ms: None,
             read_only: true,
             exported_object: None,
-            suggested_object: BacnetObjectId { object_type: 10, instance: 0 },
+            suggested_object: BacnetObjectId {
+                object_type: 10,
+                instance: 0,
+            },
             default_object_name: "file,0".into(),
         }
     }
@@ -1026,10 +1032,19 @@ mod tests {
     #[test]
     fn file_export_learn_tree_groups_nested_station_directories() {
         let tree = build_file_export_learn_tree(&[
-            learn_candidate("a", "station:files/backups/controller-a.bin", "controller-a.bin"),
-            learn_candidate("b", "station:files/backups/nested/controller-b.bin", "controller-b.bin"),
+            learn_candidate(
+                "a",
+                "station:files/backups/controller-a.bin",
+                "controller-a.bin",
+            ),
+            learn_candidate(
+                "b",
+                "station:files/backups/nested/controller-b.bin",
+                "controller-b.bin",
+            ),
             learn_candidate("c", "station:files/logs/today.log", "today.log"),
-        ]).unwrap();
+        ])
+        .unwrap();
         assert_eq!(tree.len(), 1);
         match &tree[0] {
             BacnetFileExportLearnNode::Directory { name, children, .. } => {
@@ -1039,8 +1054,14 @@ mod tests {
                     BacnetFileExportLearnNode::Directory { name, children, .. } => {
                         assert_eq!(name, "backups");
                         assert_eq!(children.len(), 2);
-                        assert!(matches!(&children[0], BacnetFileExportLearnNode::File { .. }));
-                        assert!(matches!(&children[1], BacnetFileExportLearnNode::Directory { .. }));
+                        assert!(matches!(
+                            &children[0],
+                            BacnetFileExportLearnNode::File { .. }
+                        ));
+                        assert!(matches!(
+                            &children[1],
+                            BacnetFileExportLearnNode::Directory { .. }
+                        ));
                     }
                     other => panic!("expected backups directory, got {other:?}"),
                 }
@@ -1052,9 +1073,11 @@ mod tests {
     #[test]
     fn file_export_learn_tree_rejects_traversal_and_file_directory_collisions() {
         assert_eq!(
-            build_file_export_learn_tree(&[
-                learn_candidate("bad", "station:files/../secret", "secret")
-            ]),
+            build_file_export_learn_tree(&[learn_candidate(
+                "bad",
+                "station:files/../secret",
+                "secret"
+            )]),
             Err(BacnetFileManagerError::InvalidFileOrd)
         );
         assert_eq!(
