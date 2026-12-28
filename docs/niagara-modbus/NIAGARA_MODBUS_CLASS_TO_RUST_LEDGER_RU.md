@@ -328,3 +328,13 @@ Bytecode BModbusClientDevice.doPing/getPingRequest сверено непосре
 - A non-null response is considered reachable except Modbus gateway exceptions 10 and 11. No response and these two gateway exceptions increment pingsFailed; Niagara declares the device down only when the count is strictly greater than maxFailsUntilDeviceDown, then resets the count on a reachable response.
 
 Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression cases were added but intentionally not run before completion of the bulk port.
+
+
+### Дополнение: Host serial handle lifecycle и восстановление
+
+- Добавлен `serial_host_lifecycle.rs`: единый Rust Host supervisor владеет жизненным циклом уже сконфигурированного физического COM/tty handle через `SerialHostAdapter`.
+- Открытие выполняется Host-supplied opener; после I/O failure handle немедленно закрывается, восстановление идёт с bounded exponential backoff.
+- Повторное открытие защищено одновременно Station Generation и revision конфигурации порта: устаревший runtime не может поднять старый порт после redeploy/reconfigure.
+- `stop` освобождает handle и отменяет запланированный retry. Состояния Stopped/Open/Backoff/Faulted доступны Station Host.
+- Граница остаётся явной: OS-specific COM/tty open, baud/parity/data bits/stop bits и RS-485 DE/RTS должны быть реализованы Host opener из проверенной Host-конфигурации. Этот модуль не подменяет эти платформенные операции и не объявляет физический порт открытым без успешного opener.
+- Добавлены unit tests для open/stop, I/O failure, backoff, retry deadline и Generation fencing. CI запускается после этого переноса.
