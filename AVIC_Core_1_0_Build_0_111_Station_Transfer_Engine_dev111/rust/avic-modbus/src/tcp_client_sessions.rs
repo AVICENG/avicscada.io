@@ -542,6 +542,28 @@ impl TcpClientStationRuntime {
         &mut self.poll_scheduler
     }
 
+    /// Atomically restore all persisted ProxyExt poll subscriptions after a
+    /// Station load/restart. Duplicate IDs or stale ProxyExt bindings leave
+    /// the currently active scheduler untouched.
+    pub fn restore_scheduled_proxy_polls(
+        &mut self, registrations: &[(u64, u8, crate::poll_scheduler::PollRate)],
+        now_ms: u64,
+    ) -> Result<(), TcpClientStationError> {
+        let mut next = crate::poll_scheduler::StationPollScheduler::new(
+            self.poll_scheduler.config(),
+        ).map_err(TcpClientStationError::Scheduler)?;
+        let mut unit_ids = BTreeMap::new();
+        for (proxy_id, unit_id, rate) in registrations {
+            self.bridge.client_proxy_poll_config(*proxy_id)?;
+            next.subscribe(*proxy_id, *rate, now_ms)
+                .map_err(TcpClientStationError::Scheduler)?;
+            unit_ids.insert(*proxy_id, *unit_id);
+        }
+        self.poll_scheduler = next;
+        self.scheduled_proxy_unit_ids = unit_ids;
+        Ok(())
+    }
+
     /// Host pump calls this on each scheduler tick. The selected ProxyExt is
     /// queued through the same Station MBAP transaction manager as manual polls.
     pub fn schedule_due_proxy_poll(
