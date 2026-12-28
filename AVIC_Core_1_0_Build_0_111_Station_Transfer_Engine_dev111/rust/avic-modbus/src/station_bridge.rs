@@ -312,10 +312,8 @@ impl StationModbusBridge {
 
         let mut delivered = 0usize;
         for (point_id, value, error) in updates {
-            let image = self.point_images.entry(point_id).or_insert(StationPointImage {
-                point_id, value: None, quality: PointQuality::Stale,
-                revision: 0, source: PointValueSource::ModbusClient, error: None,
-            });
+            let image = self.point_images.get_mut(&point_id)
+                .ok_or(BridgeError::UnknownPoint(point_id))?;
             if let Some(value) = value {
                 self.revision = self.revision.saturating_add(1);
                 image.value = Some(value);
@@ -343,9 +341,16 @@ impl StationModbusBridge {
         responses: &[crate::protocol::DecodedResponse],
         response_buffer_bytes: usize,
     ) -> Result<usize, BridgeError> {
-        let buffer = crate::runtime::assemble_poll_read_responses(
+        let buffer = match crate::runtime::assemble_poll_read_responses(
             chunks, responses, response_buffer_bytes,
-        ).map_err(|error| BridgeError::ProxyReadFailed(error.to_string()))?;
+        ) {
+            Ok(buffer) => buffer,
+            Err(error) => {
+                return self.complete_client_device_poll(
+                    device, span_index, Err(error.to_string()),
+                );
+            }
+        };
         self.complete_client_device_poll(device, span_index, Ok(buffer))
     }
 
