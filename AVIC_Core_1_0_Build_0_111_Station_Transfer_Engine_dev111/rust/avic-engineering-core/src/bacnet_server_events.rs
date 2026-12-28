@@ -1384,6 +1384,24 @@ impl BacnetEventRuntimeState {
             .unwrap_or_default()
     }
 
+    /// End-to-end Station-side observation path: evaluate the Niagara
+    /// condition from a typed point snapshot, apply Event_Detection_Enable and
+    /// timeDelay, then produce a transition intent only when Event_Enable and
+    /// NotificationClass policy permit it.
+    pub fn observe_point(
+        &mut self,
+        enrollment: &BacnetEventEnrollmentDescriptor,
+        notification_classes: &BacnetNotificationClassTable,
+        observation: &BacnetEventObservation,
+        now_monotonic_ms: u64,
+    ) -> Result<Option<BacnetEventTransitionIntent>, BacnetEventError> {
+        let desired = enrollment.evaluate_observation(
+            observation,
+            self.state(enrollment.id.instance),
+        )?;
+        self.observe(enrollment, notification_classes, desired, now_monotonic_ms)
+    }
+
     pub fn observe(
         &mut self,
         enrollment: &BacnetEventEnrollmentDescriptor,
