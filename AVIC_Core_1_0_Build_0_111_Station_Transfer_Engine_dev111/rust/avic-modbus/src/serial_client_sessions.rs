@@ -1673,3 +1673,90 @@ mod niagara_individual_proxy_serial_poll_tests {
     }
 
 }
+
+ 
+#[cfg(test)]
+mod niagara_serial_file_record_session_tests {
+    use super::*;
+
+    fn ascii_frame(payload: &[u8]) -> Vec<u8> {
+        let mut bytes = payload.to_vec();
+        bytes.push(crate::protocol::calc_lrc(&bytes));
+        let mut frame = vec![b':'];
+        for byte in bytes {
+            frame.extend_from_slice(format!("{byte:02X}").as_bytes());
+        }
+        frame.extend_from_slice(b"\r\n");
+        frame
+    }
+
+    fn feed_frame(
+        session: &mut AsyncSerialClientSession,
+        frame: &[u8],
+        start_ms: u64,
+    ) -> Option<Result<SerialClientResponse, SerialClientSessionError>> {
+        let mut result = None;
+        for (index, byte) in frame.iter().copied().enumerate() {
+            if let Some(decoded) = session.feed_byte(byte, start_ms + index as u64) {
+                result = Some(decoded);
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn fc20_file_read_uses_serial_rtu_receiver_and_crc_decoder() {
+        let mut session = AsyncSerialClientSession::new(
+            AsyncSerialNetworkConfig::default(), 1, 21,
+        );
+        let request = FileRecordReadRequest {
+            unit_id: 1, file_number: 4, start_record: 12, record_length: 2,
+        };
+        let request_frame = session.queue_file_record_read(request, 0).unwrap();
+        assert_eq!(request_frame[1], 20);
+        let mut response = vec![1, 20, 6, 6, 4, 0x12, 0x34, 0x56, 0x78];
+        let crc = crate::protocol::niagara_crc_value(&response);
+        response.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+        let decoded = feed_frame(&mut session, &response, 10).unwrap().unwrap();
+        assert_eq!(decoded.response,
+            DecodedResponse::FileRecord { function_code: 20, data: vec![0x12, 0x34, 0x56, 0x78] });
+        assert_eq!(session.pending_unit_id(), None);
+    }
+
+    #[test]
+    fn fc21_file_write_uses_serial_ascii_and_requires_full_echo() {
+        let mut config = AsyncSerialNetworkConfig::default();
+        config.data_mode = ModbusDataMode::Ascii;
+        let mut session = AsyncSerialClientSession::new(config, 1, 22);
+        let request = FileRecordWriteRequest {
+            unit_id: 1, file_number: 4, start_record: 12, record_length: 2,
+            data: vec![0x11, 0x22, 0x33, 0x44],
+        };
+        let request_frame = session.queue_file_record_write(request.clone(), 0).unwrap();
+        assert_eq!(request_frame[0], b':');
+        let response = ascii_frame(&request.encode_payload().unwrap());
+        let decoded = feed_frame(&mut session, &response, 10).unwrap().unwrap();
+        assert_eq!(decoded.response,
+            DecodedResponse::FileRecord { function_code: 21, data: request.encode_payload().unwrap()[3..].to_vec() });
+        assert_eq!(session.pending_unit_id(), None);
+    }
+
+    #[test]
+    fn serial_fc20_crc_failure_is_reported_and_pending_request_is_retired() {
+        let mut session = AsyncSerialClientSession::new(
+            AsyncSerialNetworkConfig::default(), 1, 23,
+        );
+        let request = FileRecordReadRequest {
+            unit_id: 1, file_number: 1, start_record: 0, record_length: 1,
+        };
+        session.queue_file_record_read(request, 0).unwrap();
+        let mut response = vec![1, 20, 4, 6, 2, 0xaa, 0xbb];
+        let crc = crate::protocol::niagara_crc_value(&response);
+        response.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+        *response.last_mut().unwrap() ^= 1;
+        let decoded = feed_frame(&mut session, &response, 10).unwrap();
+        assert_eq!(decoded, Err(SerialClientSessionError::Wire(WireError::InvalidCrc)));
+        assert_eq!(session.pending_unit_id(), None);
+    }
+}
+
