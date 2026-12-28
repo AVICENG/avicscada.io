@@ -3,6 +3,7 @@
 
 use crate::enums::RegisterKind;
 use crate::runtime::{build_register_read_plan_with_buffer, build_status_read_plan, ClientReadError, ClientWireMode, ReadChunk};
+use crate::protocol::ReadRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePollWork {
@@ -94,6 +95,8 @@ pub fn plan_poll_failure() -> PollGroupAction { PollGroupAction::LogDeviceTimeou
 pub struct PollGroupTransportPlan {
     pub actions: Vec<PollGroupAction>,
     pub requests: Vec<ReadChunk>,
+    /// Ready-to-queue Modbus PDUs for TCP or serial client sessions.
+    pub wire_requests: Vec<ReadRequest>,
     pub register_response_buffer_bytes: Option<usize>,
 }
 
@@ -111,10 +114,10 @@ impl From<ClientReadError> for PollGroupTransportError {
 }
 
 /// Join BModbusClientPollGroup.poll() with BModbusClientDevice.readRegisters()
-/// / readStatusRegisters(). No transport socket is opened here: Station host
-/// takes the ordered chunks and queues them through its TCP or serial session.
+/// / readStatusRegisters(). It emits ready-to-queue ReadRequest PDUs for the
+/// TCP/serial session; no OS socket or COM handle is opened in this crate.
 pub fn plan_poll_group_transport(
-    item: &PollGroupItem, mode: ClientWireMode,
+    item: &PollGroupItem, mode: ClientWireMode, unit_id: u8,
 ) -> Result<PollGroupTransportPlan, PollGroupTransportError> {
     let actions = plan_poll_group(item)?;
     let mut requests = Vec::new();
@@ -140,5 +143,9 @@ pub fn plan_poll_group_transport(
             _ => {}
         }
     }
-    Ok(PollGroupTransportPlan { actions, requests, register_response_buffer_bytes })
+    let wire_requests = requests.iter().map(|chunk| {
+        let address = u16::try_from(chunk.start_address).map_err(|_| ClientReadError::AddressOverflow)?;
+        Ok(ReadRequest::new(unit_id, chunk.function_code, address, chunk.quantity))
+    }).collect::<Result<Vec<_>, ClientReadError>>()?;
+    Ok(PollGroupTransportPlan { actions, requests, wire_requests, register_response_buffer_bytes })
 }
