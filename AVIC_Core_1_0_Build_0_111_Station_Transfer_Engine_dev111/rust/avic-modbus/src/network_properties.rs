@@ -229,8 +229,7 @@ mod tests {
 
     #[test]
     fn tcp_slave_editor_preserves_live_connection_count() {
-        let mut original = TcpSlaveNetworkConfig::default();
-        original.current_connections = 3;
+        let original = TcpSlaveNetworkConfig { current_connections: 3, ..TcpSlaveNetworkConfig::default() };
         let config = NetworkPropertyConfig::TcpSlave(original);
         let draft = NetworkPropertyDraft::TcpSlave {
             port: 1502, socket_timeout_ms: 10_000,
