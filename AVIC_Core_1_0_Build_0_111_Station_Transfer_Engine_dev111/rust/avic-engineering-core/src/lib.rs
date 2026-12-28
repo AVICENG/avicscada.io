@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod bacnet_object_type_catalog;
+pub mod bacnet_point_discovery;
 
 pub mod ai_assistant;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
