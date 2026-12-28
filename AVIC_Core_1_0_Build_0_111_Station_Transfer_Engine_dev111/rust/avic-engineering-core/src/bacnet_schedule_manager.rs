@@ -223,6 +223,44 @@ impl NiagaraScheduleJob {
         self.transition(ScheduleJobPhase::Created, ScheduleJobPhase::WritingScheduleDefault)
     }
 
+    /// Start a Niagara ScheduleExport using its complete property policy.
+    /// Properties disabled by SkipWrites are recorded as explicit skipped
+    /// outcomes and advance the same ordered state machine without Worker I/O.
+    pub fn begin_export_with_policy(
+        &mut self,
+        active_generation: u64,
+        extension: &NiagaraScheduleExportExtension,
+    ) -> Result<(), ScheduleManagerError> {
+        self.fence_generation(active_generation)?;
+        extension.validate()?;
+        if self.object_type != extension.object_type
+            || self.object_instance != extension.object_instance
+        {
+            return Err(ScheduleManagerError::InvalidObject);
+        }
+        self.begin_export()?;
+        for property_id in [
+            174,
+            BACNET_PROP_WEEKLY_SCHEDULE,
+            BACNET_PROP_EXCEPTION_SCHEDULE,
+        ] {
+            if extension.should_skip_write(property_id) {
+                self.settle_export_property(
+                    active_generation,
+                    SchedulePropertyResult {
+                        property_id,
+                        acknowledged: false,
+                        error_class: None,
+                        error_code: None,
+                        skipped: true,
+                    },
+                    extension.skip_writes_on_error,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn advance_export(&mut self, next: ScheduleJobPhase) -> Result<(), ScheduleManagerError> {
         let valid = matches!(
             (self.phase, next),
