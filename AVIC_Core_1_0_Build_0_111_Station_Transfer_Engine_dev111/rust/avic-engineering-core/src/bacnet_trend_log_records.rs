@@ -388,3 +388,331 @@ fn value_kind_from_application_tag(tag: i32) -> Option<TrendLogValueKind> {
         _ => return None,
     })
 }
+
+
+pub const BACNET_TREND_LOG_DISCOVERY_MAX_OBJECTS: usize = 4_096;
+pub const BACNET_TREND_LOG_DISCOVERY_MAX_PROPERTY_BYTES: usize = 65_536;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrendLogObjectId {
+    pub object_type: u16,
+    pub instance: u32,
+}
+
+impl TrendLogObjectId {
+    pub fn validate(self) -> Result<(), TrendLogDiscoveryError> {
+        if !matches!(self.object_type, BACNET_TREND_LOG_OBJECT_TYPE | BACNET_TREND_LOG_MULTIPLE_OBJECT_TYPE)
+            || self.instance > 4_194_302
+        {
+            return Err(TrendLogDiscoveryError::InvalidObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrendLogDiscoveryPhase {
+    Enumerating,
+    ReadingProperties,
+    Ready,
+    Partial,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrendLogDiscoveryReadRequest {
+    pub object: TrendLogObjectId,
+    pub property_id: u32,
+    pub timeout_ms: u32,
+}
+
+impl TrendLogDiscoveryReadRequest {
+    pub fn worker_payload(&self, device_instance: u32) -> serde_json::Value {
+        serde_json::json!({
+            "device_instance": device_instance,
+            "object_type": self.object.object_type,
+            "object_instance": self.object.instance,
+            "property_id": self.property_id,
+            "timeout_ms": self.timeout_ms
+        })
+    }
+
+    pub const fn worker_command(&self) -> &'static str { "read_property_wire" }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrendLogObjectListPageRequest {
+    pub device_instance: u32,
+    pub offset: u32,
+    pub limit: u32,
+    pub timeout_ms: u32,
+}
+
+impl TrendLogObjectListPageRequest {
+    pub fn worker_payload(&self) -> serde_json::Value {
+        serde_json::json!({
+            "device_instance": self.device_instance,
+            "offset": self.offset,
+            "limit": self.limit,
+            "timeout_ms": self.timeout_ms
+        })
+    }
+
+    pub const fn worker_command(&self) -> &'static str { "read_object_list_page" }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrendLogDiscoveryProposal {
+    pub object: TrendLogObjectId,
+    pub object_name: Option<String>,
+    pub description: Option<String>,
+    pub log_device_object_property_wire: Option<Vec<u8>>,
+    pub resolution: TrendLogTypeResolution,
+    pub diagnostic: Option<String>,
+}
+
+impl TrendLogDiscoveryProposal {
+    pub fn resolve_type(
+        &mut self,
+        reference: Option<&TrendLogMultipleReference>,
+        samples: &[TrendLogTypedValue],
+        asn_fallback: Option<i32>,
+    ) {
+        self.resolution = TrendLogTypeResolution::resolve(reference, samples, asn_fallback);
+        self.diagnostic = self.resolution.diagnostic_required.then(|| "trend_log_value_type_unknown".to_owned());
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrendLogDiscoveryError {
+    InvalidDevice,
+    InvalidGeneration,
+    InvalidTimeout,
+    InvalidPage,
+    InvalidObject,
+    TooManyObjects,
+    WrongPhase,
+    UnknownObject,
+    UnsupportedProperty,
+    EmptyProperty,
+    PropertyTooLarge,
+    DuplicateProperty,
+    InvalidWireResponse,
+    StaleGeneration,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTrendLogDiscoveryJob {
+    pub job_id: String,
+    pub device_instance: u32,
+    pub station_generation: u64,
+    pub phase: TrendLogDiscoveryPhase,
+    pub next_object_offset: u32,
+    pub more_follows: bool,
+    pub objects: Vec<TrendLogObjectId>,
+    pub completed: BTreeMap<TrendLogObjectId, BTreeMap<u32, Vec<u8>>>,
+    pub failed: Vec<TrendLogObjectId>,
+}
+
+impl BacnetTrendLogDiscoveryJob {
+    pub fn new(job_id: impl Into<String>, device_instance: u32, station_generation: u64) -> Result<Self, TrendLogDiscoveryError> {
+        let job_id = job_id.into();
+        if job_id.trim().is_empty() || job_id.len() > 128 { return Err(TrendLogDiscoveryError::InvalidDevice); }
+        if device_instance > 4_194_302 { return Err(TrendLogDiscoveryError::InvalidDevice); }
+        if station_generation == 0 { return Err(TrendLogDiscoveryError::InvalidGeneration); }
+        Ok(Self {
+            job_id, device_instance, station_generation, phase: TrendLogDiscoveryPhase::Enumerating,
+            next_object_offset: 0, more_follows: true, objects: Vec::new(),
+            completed: BTreeMap::new(), failed: Vec::new(),
+        })
+    }
+
+    pub fn object_list_page_request(&self, limit: u32, timeout_ms: u32) -> Result<TrendLogObjectListPageRequest, TrendLogDiscoveryError> {
+        if self.phase != TrendLogDiscoveryPhase::Enumerating || !self.more_follows
+            || limit == 0 || limit > 32 || self.next_object_offset > 16_384
+        {
+            return Err(TrendLogDiscoveryError::InvalidPage);
+        }
+        if !(100..=30_000).contains(&timeout_ms) { return Err(TrendLogDiscoveryError::InvalidTimeout); }
+        Ok(TrendLogObjectListPageRequest {
+            device_instance: self.device_instance, offset: self.next_object_offset, limit, timeout_ms,
+        })
+    }
+
+    pub fn accept_object_list_page_response(&mut self, active_generation: u64, payload: &serde_json::Value) -> Result<(), TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        if self.phase != TrendLogDiscoveryPhase::Enumerating
+            || payload.get("device_instance").and_then(serde_json::Value::as_u64) != Some(u64::from(self.device_instance))
+        {
+            return Err(TrendLogDiscoveryError::InvalidWireResponse);
+        }
+        let offset = payload.get("page_offset").and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok()).ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        let complete = payload.get("complete").and_then(serde_json::Value::as_bool)
+            .ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        let values = payload.get("objects").and_then(serde_json::Value::as_array)
+            .ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        if offset != self.next_object_offset || values.len() > 32 || (!complete && values.is_empty()) {
+            return Err(TrendLogDiscoveryError::InvalidPage);
+        }
+        let next_offset = self.next_object_offset.checked_add(values.len() as u32)
+            .filter(|v| *v <= 16_384).ok_or(TrendLogDiscoveryError::TooManyObjects)?;
+        let mut staged = Vec::new();
+        for value in values {
+            let object_type = value.get("object_type").and_then(serde_json::Value::as_u64)
+                .and_then(|v| u16::try_from(v).ok()).ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+            let instance = value.get("instance").and_then(serde_json::Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok()).ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+            let object = TrendLogObjectId { object_type, instance };
+            if matches!(object_type, BACNET_TREND_LOG_OBJECT_TYPE | BACNET_TREND_LOG_MULTIPLE_OBJECT_TYPE) {
+                object.validate()?;
+                if !self.objects.contains(&object) && !staged.contains(&object) { staged.push(object); }
+            }
+        }
+        if self.objects.len().saturating_add(staged.len()) > BACNET_TREND_LOG_DISCOVERY_MAX_OBJECTS {
+            return Err(TrendLogDiscoveryError::TooManyObjects);
+        }
+        self.objects.extend(staged);
+        self.next_object_offset = next_offset;
+        self.more_follows = !complete;
+        if complete {
+            self.phase = if self.objects.is_empty() { TrendLogDiscoveryPhase::Ready } else { TrendLogDiscoveryPhase::ReadingProperties };
+        }
+        Ok(())
+    }
+
+    pub fn pending_reads(&self, active_generation: u64, timeout_ms: u32) -> Result<Vec<TrendLogDiscoveryReadRequest>, TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        if self.phase != TrendLogDiscoveryPhase::ReadingProperties { return Err(TrendLogDiscoveryError::WrongPhase); }
+        if !(100..=30_000).contains(&timeout_ms) { return Err(TrendLogDiscoveryError::InvalidTimeout); }
+        let mut requests = Vec::new();
+        for object in &self.objects {
+            if self.failed.contains(object) { continue; }
+            let properties = self.completed.get(object);
+            for property_id in [77, PROP_LOG_DEVICE_OBJECT_PROPERTY, 28] {
+                if !properties.is_some_and(|map| map.contains_key(&property_id)) {
+                    requests.push(TrendLogDiscoveryReadRequest { object: *object, property_id, timeout_ms });
+                }
+            }
+        }
+        Ok(requests)
+    }
+
+    pub fn record_property_wire_response(&mut self, active_generation: u64, object: TrendLogObjectId, payload: &serde_json::Value) -> Result<bool, TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        if payload.get("device_instance").and_then(serde_json::Value::as_u64) != Some(u64::from(self.device_instance))
+            || payload.get("object_type").and_then(serde_json::Value::as_u64) != Some(u64::from(object.object_type))
+            || payload.get("object_instance").and_then(serde_json::Value::as_u64) != Some(u64::from(object.instance))
+        {
+            return Err(TrendLogDiscoveryError::InvalidWireResponse);
+        }
+        let property_id = payload.get("property_id").and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok()).ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        let wire_hex = payload.get("wire_hex").and_then(serde_json::Value::as_str)
+            .ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        let bytes = decode_hex(wire_hex)?;
+        self.record_property(active_generation, object, property_id, bytes)
+    }
+
+    pub fn record_property(&mut self, active_generation: u64, object: TrendLogObjectId, property_id: u32, bytes: Vec<u8>) -> Result<bool, TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        if self.phase != TrendLogDiscoveryPhase::ReadingProperties { return Err(TrendLogDiscoveryError::WrongPhase); }
+        if !self.objects.contains(&object) { return Err(TrendLogDiscoveryError::UnknownObject); }
+        if !matches!(property_id, 77 | PROP_LOG_DEVICE_OBJECT_PROPERTY | 28) {
+            return Err(TrendLogDiscoveryError::UnsupportedProperty);
+        }
+        if bytes.is_empty() { return Err(TrendLogDiscoveryError::EmptyProperty); }
+        if bytes.len() > BACNET_TREND_LOG_DISCOVERY_MAX_PROPERTY_BYTES { return Err(TrendLogDiscoveryError::PropertyTooLarge); }
+        let properties = self.completed.entry(object).or_default();
+        if properties.contains_key(&property_id) { return Err(TrendLogDiscoveryError::DuplicateProperty); }
+        properties.insert(property_id, bytes);
+        self.refresh_phase();
+        Ok(matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial))
+    }
+
+    pub fn record_failure(&mut self, active_generation: u64, object: TrendLogObjectId) -> Result<bool, TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        if self.phase != TrendLogDiscoveryPhase::ReadingProperties || !self.objects.contains(&object) {
+            return Err(TrendLogDiscoveryError::WrongPhase);
+        }
+        self.completed.remove(&object);
+        if !self.failed.contains(&object) { self.failed.push(object); }
+        self.refresh_phase();
+        Ok(matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial))
+    }
+
+    pub fn proposals(&self, active_generation: u64) -> Result<Vec<TrendLogDiscoveryProposal>, TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        if !matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial) {
+            return Err(TrendLogDiscoveryError::WrongPhase);
+        }
+        let mut proposals = Vec::new();
+        for object in &self.objects {
+            let Some(properties) = self.completed.get(object) else { continue; };
+            let object_name = properties.get(&77).and_then(|bytes| decode_character_string(bytes));
+            let description = properties.get(&28).and_then(|bytes| decode_character_string(bytes));
+            let raw_reference = properties.get(&PROP_LOG_DEVICE_OBJECT_PROPERTY).cloned();
+            let resolution = TrendLogTypeResolution::resolve(None, &[], None);
+            proposals.push(TrendLogDiscoveryProposal {
+                object: *object, object_name, description,
+                log_device_object_property_wire: raw_reference,
+                resolution,
+                diagnostic: Some("trend_log_type_resolution_pending".to_owned()),
+            });
+        }
+        Ok(proposals)
+    }
+
+    pub fn cancel(&mut self, active_generation: u64) -> Result<(), TrendLogDiscoveryError> {
+        self.check_generation(active_generation)?;
+        if matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial | TrendLogDiscoveryPhase::Cancelled) {
+            return Err(TrendLogDiscoveryError::WrongPhase);
+        }
+        self.phase = TrendLogDiscoveryPhase::Cancelled;
+        self.more_follows = false;
+        Ok(())
+    }
+
+    fn refresh_phase(&mut self) {
+        let all_terminal = self.objects.iter().all(|object| {
+            self.failed.contains(object) || self.completed.get(object).is_some_and(|properties| {
+                [77, PROP_LOG_DEVICE_OBJECT_PROPERTY, 28].iter().all(|id| properties.contains_key(id))
+            })
+        });
+        if all_terminal {
+            self.phase = if self.failed.is_empty() { TrendLogDiscoveryPhase::Ready } else { TrendLogDiscoveryPhase::Partial };
+        }
+    }
+
+    fn check_generation(&self, active_generation: u64) -> Result<(), TrendLogDiscoveryError> {
+        if self.station_generation != active_generation { Err(TrendLogDiscoveryError::StaleGeneration) } else { Ok(()) }
+    }
+}
+
+fn decode_hex(value: &str) -> Result<Vec<u8>, TrendLogDiscoveryError> {
+    if value.is_empty() || value.len() % 2 != 0 { return Err(TrendLogDiscoveryError::InvalidWireResponse); }
+    let mut bytes = Vec::with_capacity(value.len() / 2);
+    for pair in value.as_bytes().chunks_exact(2) {
+        let digit = |b: u8| -> Option<u8> {
+            match b { b'0'..=b'9' => Some(b - b'0'), b'a'..=b'f' => Some(b - b'a' + 10), b'A'..=b'F' => Some(b - b'A' + 10), _ => None }
+        };
+        let high = digit(pair[0]).ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        let low = digit(pair[1]).ok_or(TrendLogDiscoveryError::InvalidWireResponse)?;
+        bytes.push((high << 4) | low);
+    }
+    Ok(bytes)
+}
+
+fn decode_character_string(wire: &[u8]) -> Option<String> {
+    use crate::bacnet_application_value::BacnetApplicationValue;
+    match crate::bacnet_application_value::decode_application_values(wire).ok()?.as_slice() {
+        [BacnetApplicationValue::CharacterString { encoding: 0, bytes }] => String::from_utf8(bytes.clone()).ok(),
+        _ => None,
+    }
+}
