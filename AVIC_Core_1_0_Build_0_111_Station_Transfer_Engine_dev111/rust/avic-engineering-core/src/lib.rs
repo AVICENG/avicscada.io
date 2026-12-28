@@ -12,6 +12,7 @@ pub mod bacnet_bbmd;
 pub mod bacnet_object_type_catalog;
 pub mod bacnet_property_metadata_catalog;
 pub mod bacnet_point_discovery;
+pub mod bacnet_point_manager;
 
 pub mod ai_assistant;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
