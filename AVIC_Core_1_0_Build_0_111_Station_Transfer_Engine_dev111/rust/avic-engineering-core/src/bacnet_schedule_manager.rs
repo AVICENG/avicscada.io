@@ -619,6 +619,29 @@ impl NiagaraScheduleTypeChangePlan {
             Ok(())
         } else { Err(ScheduleManagerError::ReadbackIncomplete) }
     }
+
+    /// Confirm a Niagara ScheduleTypeChange against independently decoded
+    /// BACnet ReadProperty values. Property presence alone is insufficient:
+    /// each value must byte-match the canonical Rust encoding that was ACKed.
+    /// The caller obtains these values through a fresh Worker read, not by
+    /// echoing the submitted command payload.
+    pub fn confirm_readback_values(
+        &self,
+        expected: &[NiagaraScheduleEncodedProperty],
+        actual: &BTreeMap<u32, Vec<u8>>,
+    ) -> Result<(), ScheduleManagerError> {
+        for property_id in &self.properties_to_read_back {
+            let expected_value = expected.iter()
+                .find(|property| property.property_id == *property_id)
+                .ok_or(ScheduleManagerError::MissingPropertyResult)?;
+            let actual_value = actual.get(property_id)
+                .ok_or(ScheduleManagerError::ReadbackIncomplete)?;
+            if expected_value.encoded_value != *actual_value {
+                return Err(ScheduleManagerError::ReadbackMismatch(*property_id));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Niagara sorts SpecialEvents by priority before presenting/writing them.
@@ -729,6 +752,7 @@ pub enum ScheduleManagerError {
     DuplicatePropertyResult,
     MissingPropertyResult,
     ReadbackIncomplete,
+    ReadbackMismatch(u32),
     RemoteWriteFailed(u32),
     NoTypeChange,
     StaleGeneration,
