@@ -5,6 +5,9 @@
 //! BGetEventInfoConfig/BGetEventInformationJob, including the Niagara
 //! GetEventInformation -> GetAlarmSummary capability fallback.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const BACNET_OWS_MAX_EVENT_SUMMARIES: usize = 4_096;
 
 pub const BACNET_OWS_GET_ALARM_SUMMARY_SERVICE_CHOICE: u8 = 3;
 pub const BACNET_OWS_GET_EVENT_INFORMATION_SERVICE_CHOICE: u8 = 29;
@@ -212,4 +215,231 @@ pub enum BacnetOwsError {
     InvalidRecipientProcess,
     InvalidNetworkConfig,
     LicenseRequired,
+    StaleGeneration,
+    WrongPhase,
+    InvalidEventSummary,
+    DuplicateEventSummary,
+    EventCapacityExceeded,
+    InvalidContinuation,
+}
+
+
+/// Typed Station representation of BACnet NEventSummary returned by
+/// GetEventInformation or GetAlarmSummary. Event timestamps and ACK state are
+/// preserved; OWS does not manufacture EventNotification messages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetOwsEventSummary {
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub event_state: BacnetOwsEventStateFilter,
+    /// BACnet Acked_Transitions bit string, three transition bits.
+    pub acknowledged_transitions: u8,
+    pub notify_type: u8,
+    pub event_enable: u8,
+    pub priority: [u8; 3],
+    pub event_timestamps: Vec<crate::bacnet_event_processor::AlarmEventTimestamp>,
+    pub notification_class: Option<u32>,
+}
+
+impl BacnetOwsEventSummary {
+    pub fn validate(&self) -> Result<(), BacnetOwsError> {
+        if self.object_type > 1_023 || self.object_instance > 4_194_302
+            || self.acknowledged_transitions & !0x07 != 0
+            || self.notify_type > 2 || self.event_enable & !0x07 != 0
+            || self.priority.iter().any(|p| !(1..=16).contains(p))
+            || self.event_timestamps.len() > 3
+            || self.notification_class.is_some_and(|v| v > 4_194_302)
+        {
+            return Err(BacnetOwsError::InvalidEventSummary);
+        }
+        for timestamp in &self.event_timestamps {
+            timestamp.validate().map_err(|_| BacnetOwsError::InvalidEventSummary)?;
+        }
+        Ok(())
+    }
+
+    pub fn is_acknowledged(&self) -> bool {
+        self.acknowledged_transitions & 0x07 == 0x07
+    }
+
+    pub fn matches_filters(
+        &self,
+        acknowledgement: BacnetOwsAcknowledgementFilter,
+        state: Option<BacnetOwsEventStateFilter>,
+        priority: Option<BacnetOwsPriorityFilter>,
+    ) -> bool {
+        let ack_match = match acknowledgement {
+            BacnetOwsAcknowledgementFilter::All => true,
+            BacnetOwsAcknowledgementFilter::Acknowledged => self.is_acknowledged(),
+            BacnetOwsAcknowledgementFilter::Unacknowledged => !self.is_acknowledged(),
+        };
+        let state_match = state.is_none_or(|value| value == BacnetOwsEventStateFilter::All || value == self.event_state);
+        let priority_match = priority.is_none_or(|range| self.priority.iter().any(|p| {
+            (range.min_priority..=range.max_priority).contains(p)
+        }));
+        ack_match && state_match && priority_match
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetOwsEventQueryPhase {
+    Ready,
+    Reading,
+    Complete,
+    Unsupported,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetOwsGetEventInformationRequest {
+    pub remote_device_id: String,
+    pub last_received_object_identifier: Option<(u16, u32)>,
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetOwsEventQuery {
+    pub plan: BacnetOwsEventInformationPlan,
+    pub generation: u64,
+    pub phase: BacnetOwsEventQueryPhase,
+    pub last_received_object_identifier: Option<(u16, u32)>,
+    pub summaries: BTreeMap<(u16, u32), BacnetOwsEventSummary>,
+    pub more_events: bool,
+    pub page_count: u32,
+}
+
+impl BacnetOwsEventQuery {
+    pub fn new(plan: BacnetOwsEventInformationPlan, generation: u64) -> Result<Self, BacnetOwsError> {
+        if generation == 0 { return Err(BacnetOwsError::InvalidNetworkConfig); }
+        let phase = if plan.mode == BacnetOwsEventInformationMode::Unsupported {
+            BacnetOwsEventQueryPhase::Unsupported
+        } else {
+            BacnetOwsEventQueryPhase::Ready
+        };
+        Ok(Self {
+            plan, generation, phase, last_received_object_identifier: None,
+            summaries: BTreeMap::new(), more_events: true, page_count: 0,
+        })
+    }
+
+    /// Construct the next confirmed-service request. The continuation
+    /// identifier is the last object returned by the previous page.
+    pub fn next_request(&mut self, active_generation: u64) -> Result<BacnetOwsGetEventInformationRequest, BacnetOwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetOwsEventQueryPhase::Ready && self.phase != BacnetOwsEventQueryPhase::Reading {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        if self.plan.mode != BacnetOwsEventInformationMode::GetEventInformation {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        if !self.more_events && self.page_count > 0 {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        self.phase = BacnetOwsEventQueryPhase::Reading;
+        Ok(BacnetOwsGetEventInformationRequest {
+            remote_device_id: self.plan.remote_device_id.clone(),
+            last_received_object_identifier: self.last_received_object_identifier,
+            generation: self.generation,
+        })
+    }
+
+    pub fn accept_event_information_page(
+        &mut self,
+        active_generation: u64,
+        summaries: &[BacnetOwsEventSummary],
+        more_events: bool,
+    ) -> Result<bool, BacnetOwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetOwsEventQueryPhase::Reading
+            || self.plan.mode != BacnetOwsEventInformationMode::GetEventInformation
+            || summaries.len() > 256
+            || (more_events && summaries.is_empty())
+        {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        let mut previous = self.last_received_object_identifier;
+        let mut staged = Vec::with_capacity(summaries.len());
+        for summary in summaries {
+            summary.validate()?;
+            let id = (summary.object_type, summary.object_instance);
+            if previous.is_some_and(|last| id <= last) {
+                return Err(BacnetOwsError::InvalidContinuation);
+            }
+            previous = Some(id);
+            staged.push((id, summary.clone()));
+        }
+        let additional = staged.iter().filter(|(id, _)| !self.summaries.contains_key(id)).count();
+        if self.summaries.len().saturating_add(additional) > BACNET_OWS_MAX_EVENT_SUMMARIES {
+            return Err(BacnetOwsError::EventCapacityExceeded);
+        }
+        for (id, summary) in staged {
+            if self.summaries.insert(id, summary).is_some() {
+                return Err(BacnetOwsError::DuplicateEventSummary);
+            }
+        }
+        if let Some((id, _)) = self.summaries.iter().next_back() {
+            self.last_received_object_identifier = Some(*id);
+        }
+        self.page_count = self.page_count.checked_add(1).ok_or(BacnetOwsError::EventCapacityExceeded)?;
+        self.more_events = more_events;
+        self.phase = if more_events { BacnetOwsEventQueryPhase::Ready } else { BacnetOwsEventQueryPhase::Complete };
+        Ok(!more_events)
+    }
+
+    /// GetAlarmSummary is a single fallback service in Niagara's OWS path.
+    pub fn accept_alarm_summary(
+        &mut self,
+        active_generation: u64,
+        summaries: &[BacnetOwsEventSummary],
+    ) -> Result<(), BacnetOwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetOwsEventQueryPhase::Ready
+            || self.plan.mode != BacnetOwsEventInformationMode::GetAlarmSummaryFallback
+            || summaries.len() > BACNET_OWS_MAX_EVENT_SUMMARIES
+        {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        let mut staged = BTreeMap::new();
+        for summary in summaries {
+            summary.validate()?;
+            let id = (summary.object_type, summary.object_instance);
+            if staged.insert(id, summary.clone()).is_some() {
+                return Err(BacnetOwsError::DuplicateEventSummary);
+            }
+        }
+        self.summaries = staged;
+        self.more_events = false;
+        self.page_count = 1;
+        self.phase = BacnetOwsEventQueryPhase::Complete;
+        Ok(())
+    }
+
+    pub fn filtered_summaries(
+        &self,
+        acknowledgement: BacnetOwsAcknowledgementFilter,
+        state: Option<BacnetOwsEventStateFilter>,
+        priority: Option<BacnetOwsPriorityFilter>,
+    ) -> Vec<&BacnetOwsEventSummary> {
+        self.summaries.values().filter(|summary| {
+            summary.matches_filters(acknowledgement, state, priority)
+        }).collect()
+    }
+
+    pub fn cancel(&mut self, active_generation: u64) -> Result<(), BacnetOwsError> {
+        self.check_generation(active_generation)?;
+        if matches!(self.phase, BacnetOwsEventQueryPhase::Complete | BacnetOwsEventQueryPhase::Unsupported | BacnetOwsEventQueryPhase::Cancelled) {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        self.phase = BacnetOwsEventQueryPhase::Cancelled;
+        self.more_events = false;
+        Ok(())
+    }
+
+    fn check_generation(&self, active_generation: u64) -> Result<(), BacnetOwsError> {
+        if self.generation != active_generation { Err(BacnetOwsError::StaleGeneration) } else { Ok(()) }
+    }
 }
