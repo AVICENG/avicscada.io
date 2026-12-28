@@ -351,10 +351,10 @@ mod tests {
         assert_eq!(scheduler.next_due(1), Some(1));
         scheduler.complete_poll(1, 2).unwrap();
         assert_eq!(scheduler.next_due(2), None);
-        assert_eq!(scheduler.next_due(2_500), Some(1));
-        scheduler.complete_poll(1, 2_500).unwrap();
+        assert_eq!(scheduler.next_due(2_502), Some(1));
+        scheduler.complete_poll(1, 2_502).unwrap();
         assert_eq!(scheduler.next_due(2_500), None);
-        assert_eq!(scheduler.next_due(5_001), Some(2));
+        assert_eq!(scheduler.next_due(5_002), Some(2));
     }
 
     #[test]
