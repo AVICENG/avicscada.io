@@ -1204,13 +1204,7 @@ mod tests {
             Err(BacnetBbmdError::DuplicateFdtEndpoint)
         );
         assert_eq!(fdt, before);
-        assert_eq!(
-            fdt.unregister_many(3, &[first, endpoint(99)]).unwrap(),
-            vec![first, endpoint(99)]
-                .into_iter()
-                .filter(|candidate| *candidate == first)
-                .collect::<Vec<_>>()
-        );
+        assert_eq!(fdt.unregister_many(3, &[first, endpoint(99)]).unwrap(), vec![first]);
         assert_eq!(fdt.revision, 4);
         assert_eq!(fdt.entries.len(), 1);
         assert!(fdt.entries.contains_key(&second));
