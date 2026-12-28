@@ -62,6 +62,7 @@ pub enum StationHistoryError {
     RevisionConflict,
     CounterOverflow,
     HistoryInUse,
+    AmbiguousPointHistory,
     DuplicateTrendLog,
 }
 
@@ -179,6 +180,25 @@ impl StationHistoryManager {
 
     /// Resolve only identities that exist in this exact Station generation.
     /// The returned bindings are safe to put into a TrendLog Creator descriptor.
+    /// Resolve the unique enabled History attached to a Station Point.
+    /// A TrendLog cannot silently choose between multiple histories on one point.
+    pub fn resolve_point_history(
+        &self,
+        point_id: &str,
+    ) -> Result<BacnetHistoryBinding, StationHistoryError> {
+        if !valid_history_id(point_id) {
+            return Err(StationHistoryError::InvalidIdentity);
+        }
+        let mut matches = self.histories.values()
+            .filter(|history| history.point_id == point_id && history.enabled);
+        let history = matches.next().ok_or(StationHistoryError::HistoryNotFound)?;
+        if matches.next().is_some() {
+            return Err(StationHistoryError::AmbiguousPointHistory);
+        }
+        let bindings = self.resolve_bindings(std::slice::from_ref(&history.history_id))?;
+        bindings.into_iter().next().ok_or(StationHistoryError::HistoryNotFound)
+    }
+
     pub fn resolve_bindings(
         &self,
         history_ids: &[String],
