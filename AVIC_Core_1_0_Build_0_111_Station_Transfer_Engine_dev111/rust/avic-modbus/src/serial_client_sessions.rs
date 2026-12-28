@@ -356,7 +356,7 @@ impl AsyncSerialClientStationRuntime {
         let response = match result {
             Ok(response) => response,
             Err(error) => {
-                match error {
+                match &error {
                     SerialClientSessionError::Wire(crate::protocol::WireError::InvalidCrc) => {
                         self.network_diagnostics.record_crc_error();
                     }
