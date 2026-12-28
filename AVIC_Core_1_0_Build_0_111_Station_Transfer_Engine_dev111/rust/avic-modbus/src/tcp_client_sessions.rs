@@ -606,6 +606,16 @@ impl TcpClientStationRuntime {
     pub fn unregister_scheduled_device_poll_group(
         &mut self, scheduler_id: u64,
     ) -> Result<(), TcpClientStationError> {
+        // Niagara unregister/changed must retire every outstanding member read
+        // before the scheduler identity disappears. Otherwise a late MBAP
+        // response could still publish a value for a detached/removed group.
+        if let Some(proxy_ids) = self.scheduled_fallback_proxy_ids.get(&scheduler_id).cloned() {
+            self.rollback_detached_proxy_polls(
+                &proxy_ids,
+                "detached PollGroup unregistered; pending ProxyExt read retired",
+            );
+            self.scheduled_fallback_proxy_ids.remove(&scheduler_id);
+        }
         self.poll_scheduler.unsubscribe(scheduler_id)
             .map_err(TcpClientStationError::Scheduler)?;
         self.scheduled_device_groups.remove(&scheduler_id);
