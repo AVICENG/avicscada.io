@@ -33,6 +33,13 @@ int avic_bacnet_network_link_send(
     const uint8_t *npdu,
     uint16_t npdu_length);
 
+/* Send BVLC Register-Foreign-Device to the configured BBMD. The caller
+ * owns retry/renewal scheduling and generation fencing in Station. */
+int avic_bacnet_network_link_register_foreign_device(
+    avic_bacnet_network_link *link,
+    const BACNET_IP_ADDRESS *bbmd,
+    uint16_t lifetime_seconds);
+
 /* Non-blocking receive. Returns an NPDU length, or zero when no frame exists. */
 uint16_t avic_bacnet_network_link_receive(
     avic_bacnet_network_link *link,
