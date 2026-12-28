@@ -66,6 +66,7 @@ pub enum StationBacnetFileStoreError {
     InvalidCommit,
     RevisionExhausted,
     CorruptStore(String),
+    Manager(String),
     Io(String),
 }
 
@@ -168,6 +169,43 @@ impl StationBacnetFileStore {
             ));
         }
         Ok(envelope)
+    }
+
+    /// Niagara File Export Manager Learn source: enumerate the canonical
+    /// Station file namespace in Ord order and project each resource into a
+    /// BACnet Learn candidate. No local filesystem path is exposed to BACnet;
+    /// identity, generation, MIME type, size and access policy come from the
+    /// Station resource store. Modification time remains unknown until the
+    /// Station resource schema carries an authoritative timestamp.
+    pub fn discover_file_export_candidates(
+        &self,
+        resources: &avic_engineering_core::station_file_resource::StationFileResourceStore,
+        station_id: &str,
+        station_generation: u64,
+        device: &BacnetServerDevice,
+    ) -> Result<
+        Vec<avic_engineering_core::bacnet_file_manager::BacnetFileExportCandidate>,
+        StationBacnetFileStoreError,
+    > {
+        let inventory = resources
+            .list(station_id, station_generation)
+            .map_err(|error| StationBacnetFileStoreError::Manager(format!(
+                "Station file inventory unavailable: {error:?}"
+            )))?;
+        let metadata = inventory
+            .iter()
+            .map(avic_engineering_core::bacnet_file_manager::BacnetFileExportMetadata::from_station_resource)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| StationBacnetFileStoreError::Manager(format!(
+                "Station file Learn metadata invalid: {error:?}"
+            )))?;
+        avic_engineering_core::bacnet_file_manager::discover_file_export_candidates(
+            device,
+            &metadata,
+        )
+        .map_err(|error| StationBacnetFileStoreError::Manager(format!(
+            "BACnet File Export Manager Learn projection failed: {error:?}"
+        )))
     }
 
     /// Materialize a BACnet stream-file projection from the canonical Station
