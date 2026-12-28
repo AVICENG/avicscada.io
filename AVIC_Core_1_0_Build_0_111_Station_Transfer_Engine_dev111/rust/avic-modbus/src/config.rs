@@ -123,6 +123,35 @@ impl Default for ClientDeviceConfig {
     }
 }
 
+/// Failure while constructing Niagara BModbusClientDevice's status-monitor read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PingRequestError {
+    InvalidAddress(crate::AddressError),
+    AddressOutOfRange(i32),
+}
+
+/// Build the exact read request used by Niagara BModbusClientDevice.doPing().
+/// Long and Float occupy two registers; Integer, SignedInteger and
+/// UnsignedLong occupy one. The configured monitor register family selects
+/// FC03 (holding) or FC04 (input).
+pub fn build_ping_request(config: &ClientDeviceConfig) -> Result<crate::protocol::ReadRequest, PingRequestError> {
+    let address = config.ping_address.data_address()
+        .map_err(PingRequestError::InvalidAddress)?;
+    let start_address = u16::try_from(address)
+        .map_err(|_| PingRequestError::AddressOutOfRange(address))?;
+    let quantity = match config.ping_address_data_type {
+        DataType::Long | DataType::Float => 2,
+        DataType::Integer | DataType::SignedInteger | DataType::UnsignedLong => 1,
+    };
+    let function_code = match config.ping_address_register_type {
+        PingRegisterType::Holding => 3,
+        PingRegisterType::Input => 4,
+    };
+    Ok(crate::protocol::ReadRequest::new(
+        config.device_address, function_code, start_address, quantity,
+    ))
+}
+
 impl ClientDeviceConfig {
     /// Mirrors getRegisterBaseAddressFromType().
     pub fn register_base_address(&self, kind: RegisterKind) -> Result<i32, crate::AddressError> {
