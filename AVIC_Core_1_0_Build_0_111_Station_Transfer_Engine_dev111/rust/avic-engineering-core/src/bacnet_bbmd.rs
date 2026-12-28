@@ -302,11 +302,12 @@ impl BacnetForeignDeviceRegistrationConfig {
 
     /// Niagara registration ticket is renewed before TTL expiry. The exact
     /// transport retry policy remains owned by the Station/Worker supervisor.
-    pub fn renewal_due_at(&self, registered_at_unix_seconds: u64) -> Result<u64, BacnetBbmdError> {
+    pub fn renewal_due_at(&self, registered_at_unix_seconds: u64) -> Result<Option<u64>, BacnetBbmdError> {
         self.validate()?;
+        if !self.enabled { return Ok(None); }
         let ttl = u64::from(self.lifetime_seconds);
         registered_at_unix_seconds.checked_add(ttl.saturating_sub(u64::from(BACNET_FDT_RENEW_OVERLAP_SECONDS)).max(30))
-            .ok_or(BacnetBbmdError::TimeOverflow)
+            .map(Some).ok_or(BacnetBbmdError::TimeOverflow)
     }
 }
 
@@ -368,6 +369,8 @@ mod tests {
     #[test]
     fn foreign_device_renewal_precedes_expiry() {
         let cfg = BacnetForeignDeviceRegistrationConfig { enabled: true, bbmd: endpoint(1), lifetime_seconds: 300 };
-        assert_eq!(cfg.renewal_due_at(1_000).unwrap(), 1_270);
+        assert_eq!(cfg.renewal_due_at(1_000).unwrap(), Some(1_270));
+        let disabled = BacnetForeignDeviceRegistrationConfig { enabled: false, ..cfg };
+        assert_eq!(disabled.renewal_due_at(1_000).unwrap(), None);
     }
 }
