@@ -352,6 +352,7 @@ impl TrendLogRemoteRuntime {
         self.check_generation(generation)?;
         if self.phase == TrendLogPhase::Stopped { return Err(TrendLogError::WrongPhase); }
         self.phase = TrendLogPhase::Failed;
+        self.acquisition = None;
         self.subscription = None;
         self.last_poll_due_at_ms = None;
         let reason = reason.into();
