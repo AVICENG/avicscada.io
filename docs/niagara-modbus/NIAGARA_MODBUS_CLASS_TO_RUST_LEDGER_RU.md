@@ -350,3 +350,10 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - connect/reconnect, DNS, endpoint retry и OS socket creation остаются Host lifecycle responsibility; модуль не изображает подключение успешным до фактического connected stream.
 
 Добавлены тесты на порядок partial writes, bounded TX queue, bounded RX chunk и EOF detection. Экспортировано из `avic-modbus::lib`. Полный CI запускается после завершения этого переноса.
+
+### Дополнение: TCP Client Host socket и reconnect lifecycle (2026-12-28)
+
+- `tcp_client_host_adapter.rs`: Host-side bounded adapter для уже подключённого nonblocking TCP stream. MBAP ADU TX queue ограничена; partial writes сохраняются; bounded RX передаётся в `TcpClientStationRuntime`; timeout/EOF обрабатываются в том же Station session.
+- `tcp_client_host_lifecycle.rs`: Host-supplied DNS/connect opener, владение socket adapter, bounded exponential reconnect backoff, немедленное освобождение старого stream при I/O failure, Generation + endpoint config revision fencing и stop.
+- Host обязан передать stream только после успешного реального connect; Rust Modbus не объявляет socket connected по факту запуска retry.
+- Тесты добавлены для bounded queue/RX, partial writes, EOF, connect ownership, reconnect, stale Generation/revision и stop. Проверки выполняются после завершения переноса.
