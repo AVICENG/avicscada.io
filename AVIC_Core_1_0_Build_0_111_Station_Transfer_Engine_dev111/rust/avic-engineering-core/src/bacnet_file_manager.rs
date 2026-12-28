@@ -386,7 +386,6 @@ pub fn reconcile_file_export_metadata(
     Ok(next)
 }
 
-
 /// Niagara File Export Manager Remove: delete the BACnet projection only.
 /// The authoritative Station file resource is deliberately retained.
 pub fn remove_file_export_descriptors(
@@ -405,14 +404,20 @@ pub fn remove_file_export_descriptors(
         if !requested.insert((binding.station_id.as_str(), binding.file_id.as_str())) {
             return Err(BacnetFileManagerError::DuplicateMetadata);
         }
-        let descriptor = device.file_descriptors.objects.values()
-            .find(|descriptor| descriptor.file.station_id == binding.station_id
-                && descriptor.file.file_id == binding.file_id)
+        let descriptor = device
+            .file_descriptors
+            .objects
+            .values()
+            .find(|descriptor| {
+                descriptor.file.station_id == binding.station_id
+                    && descriptor.file.file_id == binding.file_id
+            })
             .ok_or(BacnetFileManagerError::UnknownExport)?;
         if descriptor.file.generation != binding.generation {
             return Err(BacnetFileManagerError::StaleMetadata);
         }
-        descriptor.validate()
+        descriptor
+            .validate()
             .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
         targets.push(descriptor.id);
     }
@@ -420,10 +425,14 @@ pub fn remove_file_export_descriptors(
     let mut next = device.clone();
     let mut removed = Vec::with_capacity(targets.len());
     for id in targets {
-        removed.push(next.file_descriptors.remove(id)
-            .map_err(|_| BacnetFileManagerError::UnknownExport)?);
+        removed.push(
+            next.file_descriptors
+                .remove(id)
+                .map_err(|_| BacnetFileManagerError::UnknownExport)?,
+        );
     }
-    next.file_descriptors.validate()
+    next.file_descriptors
+        .validate()
         .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
     Ok((next, removed))
 }
@@ -919,7 +928,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn removes_selected_file_exports_without_deleting_station_files() {
         let original = device();
@@ -928,26 +936,37 @@ mod tests {
             file_id: "backup-a".into(),
             generation: 7,
         };
-        let (updated, removed) =
-            remove_file_export_descriptors(&original, &[binding]).unwrap();
+        let (updated, removed) = remove_file_export_descriptors(&original, &[binding]).unwrap();
         assert_eq!(removed.len(), 1);
         assert_eq!(removed[0].id.instance, 2);
-        assert!(updated.file_descriptors.get(BacnetObjectId {
-            object_type: BACNET_FILE_OBJECT_TYPE, instance: 2,
-        }).is_err());
-        assert!(original.file_descriptors.get(BacnetObjectId {
-            object_type: BACNET_FILE_OBJECT_TYPE, instance: 2,
-        }).is_ok());
+        assert!(updated
+            .file_descriptors
+            .get(BacnetObjectId {
+                object_type: BACNET_FILE_OBJECT_TYPE,
+                instance: 2,
+            })
+            .is_err());
+        assert!(original
+            .file_descriptors
+            .get(BacnetObjectId {
+                object_type: BACNET_FILE_OBJECT_TYPE,
+                instance: 2,
+            })
+            .is_ok());
     }
 
     #[test]
     fn file_export_remove_is_atomic_for_unknown_or_stale_bindings() {
         let original = device();
         let stale = BacnetServerFileBinding {
-            station_id: "station-1".into(), file_id: "backup-a".into(), generation: 6,
+            station_id: "station-1".into(),
+            file_id: "backup-a".into(),
+            generation: 6,
         };
         let missing = BacnetServerFileBinding {
-            station_id: "station-1".into(), file_id: "missing".into(), generation: 7,
+            station_id: "station-1".into(),
+            file_id: "missing".into(),
+            generation: 7,
         };
         assert_eq!(
             remove_file_export_descriptors(&original, &[stale]),
