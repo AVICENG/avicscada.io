@@ -900,3 +900,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Небольшое намеренное отличие от Niagara: вместо `null` + последующего transport timeout Rust возвращает явную ошибку `SnifferModeActive` до учёта/постановки запроса. Это не создаёт ложные timeout/tx статистики и позволяет UI показать, почему передача запрещена.
 - Проверено статически: все низкоуровневые queue методы сводятся к общему admission gate; Station wrappers используют эти queue методы. Cargo/rustfmt/Clippy и CI для новых тестов ещё не запускались.
 - Коммиты: `57c19e9d`, `ff39079d`.
+
+
+### BModbusAsyncNetwork.reopenPort() — Host UART lifecycle для async client (28.12.2026)
+
+- В дополнение к server Host path добавлен `SerialHostAdapter::apply_client_network_config()`: принимает Station `AsyncSerialClientStationRuntime`, его `ClientStringRecordManager`, новую `AsyncSerialNetworkConfig` и платформенный `open_port` callback.
+- При смене физического порта новый handle открывается до изменения Station; после `apply_network_config_with_managed_client_string_records()` Host меняет handle и отбрасывает TX очередь старой линии. При ошибке открытия старая конфигурация/handle/очередь сохраняются.
+- Обязательный `ClientStringRecordManager` нужен для корректной отмены pending FC20/FC21 operation token при сбросе receiver; Host не оставляет компонент в вечном busy после смены порта.
+- Добавлены `host_reopens_async_client_uart_before_committing_niagara_network_properties` и `failed_async_client_uart_reopen_preserves_station_and_old_tx_queue`.
+- Это Rust-эквивалент lifecycle `BModbusAsyncNetwork.reopenPort()` / `restartSerialNetwork()` с безопасным порядком Host open → Station reconfigure → handle swap. Реальное открытие и настройка COM/TTY остаются обязанностью переданного платформенного callback.
+- Коммит: `691af9d8` (Host API/tests), `127c35e5` (String Record lifecycle fencing). Cargo/rustfmt/Clippy и физический UART acceptance не запускались.
