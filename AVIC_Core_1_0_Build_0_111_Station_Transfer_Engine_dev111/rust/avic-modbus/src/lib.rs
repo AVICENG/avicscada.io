@@ -30,7 +30,7 @@ pub use tcp_server_host_adapter::{AcceptedTcpPeer, TcpPeerRead, TcpServerHostAda
 pub mod tcp_server_sessions;
 pub mod tcp_client_sessions;
 pub mod tcp_client_host_adapter;
-pub use tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, TcpClientHostPumpReport};
+pub use tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, TcpClientSocketRead};
 pub mod tcp_client_host_lifecycle;
 pub use tcp_client_host_lifecycle::{TcpClientHostLifecycle, TcpClientLifecycleError, TcpClientLifecyclePhase};
 pub mod tcp_gateway;
