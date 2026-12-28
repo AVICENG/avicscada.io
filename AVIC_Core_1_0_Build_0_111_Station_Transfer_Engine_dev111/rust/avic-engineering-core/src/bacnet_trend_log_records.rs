@@ -874,7 +874,7 @@ impl BacnetTrendLogDiscoveryJob {
             }
         }
         if matches!(self.phase, TrendLogDiscoveryPhase::Ready | TrendLogDiscoveryPhase::Partial)
-            && (self.more_follows || self.objects.iter().any(|object| {
+            && (self.more_follows || !self.in_flight_reads.is_empty() || self.objects.iter().any(|object| {
                 !failed_set.contains(object) && !self.completed.get(object).is_some_and(|map| {
                     [77, PROP_LOG_DEVICE_OBJECT_PROPERTY, 28].iter().all(|id| map.contains_key(id))
                 })
@@ -892,6 +892,7 @@ impl BacnetTrendLogDiscoveryJob {
         }
         self.phase = TrendLogDiscoveryPhase::Cancelled;
         self.more_follows = false;
+        self.in_flight_reads.clear();
         Ok(())
     }
 
