@@ -151,6 +151,32 @@ fn dispatch_inner(
             bridge.admit_server_write(function, address32, quantity_or_value, data, admission)?;
             Ok(ServerDispatchResult::WriteEcho { function_code: function, address, value_or_quantity: quantity_or_value })
         }
+        // FC23 Read/Write Multiple Registers. The Station adapter must
+        // commit the write and return the read range from one atomic transaction;
+        // the dispatcher never fabricates readback from a stale memory mirror.
+        constants::WRITE_READ_REGISTER => {
+            if request.len() < 11 { return Err(ServerDispatchError::MalformedRequest); }
+            let read_address = u32::from(u16::from_be_bytes([request[2], request[3]]));
+            let read_quantity = u16::from_be_bytes([request[4], request[5]]);
+            let write_address = u32::from(u16::from_be_bytes([request[6], request[7]]));
+            let write_quantity = u16::from_be_bytes([request[8], request[9]]);
+            let byte_count = usize::from(request[10]);
+            if read_quantity == 0 || read_quantity > 125
+                || write_quantity == 0 || write_quantity > 121
+                || byte_count != usize::from(write_quantity) * 2
+                || request.len() != 11 + byte_count
+            {
+                return Err(ServerDispatchError::MalformedRequest);
+            }
+            let readback = bridge.admit_server_write_read(
+                write_address, write_quantity, &request[11..],
+                read_address, read_quantity, admission,
+            )?;
+            Ok(ServerDispatchResult::Read {
+                function_code: function,
+                data: readback,
+            })
+        }
         // FC22 Mask Write Register. Read the current Station-backed image,
         // apply the Modbus AND/OR mask formula, then submit one Station write.
         // The response echoes the two masks, not the merged register value.
@@ -241,6 +267,7 @@ mod tests {
     struct RecordingAdmission {
         commands: Vec<(u64, Vec<u8>)>,
         fail: bool,
+        write_readback: Vec<u8>,
     }
 
     impl StationCommandAdmission for RecordingAdmission {
@@ -254,6 +281,17 @@ mod tests {
             if self.fail { return Err("rejected".into()); }
             self.commands.extend_from_slice(commands);
             Ok(())
+        }
+
+        fn admit_write_read_batch(
+            &mut self,
+            commands: &[(u64, Vec<u8>)],
+            _read_address: u32,
+            _read_quantity: u16,
+        ) -> Result<Vec<u8>, String> {
+            if self.fail { return Err("rejected".into()); }
+            self.commands.extend_from_slice(commands);
+            Ok(self.write_readback.clone())
         }
     }
 
@@ -279,6 +317,58 @@ mod tests {
             byte_order: DataByteOrder::Order1032,
             enabled: true,
         }]).unwrap()
+    }
+
+    #[test]
+    fn fc23_uses_atomic_station_write_and_readback_contract() {
+        let mut memory = one_register_memory();
+        memory.write_holding_registers(0, &0x1234u16.to_be_bytes()).unwrap();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission {
+            write_readback: vec![0xca, 0xfe],
+            ..RecordingAdmission::default()
+        };
+        let request = [1, 23, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0x56, 0x78];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Read {
+            function_code: 23,
+            data: vec![0xca, 0xfe],
+        });
+        assert_eq!(admission.commands, vec![(77, vec![0x56, 0x78])]);
+        // FC23 readback is returned by the atomic Station transaction, not the
+        // stale server memory image.
+        assert_eq!(memory.read_holding_registers(0, 1).unwrap(), [0x12, 0x34]);
+    }
+
+    #[test]
+    fn fc23_station_rejection_never_returns_a_successful_readback() {
+        let mut memory = one_register_memory();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission { fail: true, ..RecordingAdmission::default() };
+        let request = [1, 23, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0x56, 0x78];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception {
+            function_code: 23,
+            exception_code: 4,
+        });
+        assert!(admission.commands.is_empty());
+    }
+
+    #[test]
+    fn fc23_rejects_bad_byte_count_before_station_admission() {
+        let mut memory = one_register_memory();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        let request = [1, 23, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0x56];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception {
+            function_code: 23,
+            exception_code: 3,
+        });
+        assert!(admission.commands.is_empty());
     }
 
     #[test]
