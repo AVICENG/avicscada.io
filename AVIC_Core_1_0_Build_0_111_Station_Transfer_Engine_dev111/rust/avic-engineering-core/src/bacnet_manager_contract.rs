@@ -396,7 +396,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::ChangeDeviceIds => None,
         BacnetDiscoveryJob::TimeSynchronize => Some("time_synchronize"),
         BacnetDiscoveryJob::WhoHas => Some("who_has"),
-        BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
+        BacnetDiscoveryJob::PointLearn => Some("read_object_list_page"),
         BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
         BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
         BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
@@ -2497,7 +2497,7 @@ mod tests {
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::LearnPoints),
-            Some("enumerate_point_objects")
+            Some("read_object_list_page")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPoints),
