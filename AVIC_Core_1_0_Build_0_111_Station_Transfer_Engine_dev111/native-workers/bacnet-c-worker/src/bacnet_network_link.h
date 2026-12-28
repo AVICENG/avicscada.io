@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "bacnet/bacdef.h"
+#include "bacnet/datalink/bip.h"
 #include "mstp_dlmstp_port.h"
 
 #ifdef __cplusplus
