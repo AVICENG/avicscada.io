@@ -290,6 +290,283 @@ impl BacnetPointDiscoverPlan {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PriorityArraySupport {
+    Present,
+    Absent,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveredFacetProperty {
+    pub property_id: u32,
+    pub name: String,
+    pub wire_value: Vec<u8>,
+    pub metadata: Option<crate::bacnet_manager_contract::BacnetPropertyInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetPointFacetPlan {
+    pub device_instance: u32,
+    pub object: BacnetLearnObjectId,
+    pub values: BTreeMap<u32, Vec<u8>>,
+    pub priority_array_support: Option<PriorityArraySupport>,
+}
+
+impl BacnetPointFacetPlan {
+    pub fn new(
+        device_instance: u32,
+        object: BacnetLearnObjectId,
+    ) -> Result<Self, PointDiscoverError> {
+        if device_instance > 4_194_302
+            || u32::from(object.object_type) >= 1024
+            || object.instance > 4_194_302
+        {
+            return Err(PointDiscoverError::InvalidIdentity);
+        }
+        Ok(Self {
+            device_instance,
+            object,
+            values: BTreeMap::new(),
+            priority_array_support: None,
+        })
+    }
+
+    pub fn pending_reads(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Vec<BacnetLearnReadRequest>, PointDiscoverError> {
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(PointDiscoverError::InvalidTimeout);
+        }
+        let mut properties = crate::bacnet_manager_contract::point_facet_probe_property_ids(
+            u32::from(self.object.object_type),
+        ).to_vec();
+        if matches!(self.object.object_type, 2 | 5 | 19) {
+            properties.push(87);
+        }
+        Ok(properties.into_iter().filter(|property_id| {
+            !self.values.contains_key(property_id)
+        }).map(|property_id| BacnetLearnReadRequest {
+            device_instance: self.device_instance,
+            object: self.object,
+            property_id,
+            timeout_ms,
+        }).collect())
+    }
+
+    pub fn record_wire_response(
+        &mut self,
+        payload: &serde_json::Value,
+    ) -> Result<(), PointDiscoverError> {
+        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(self.device_instance))
+            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.object_type))
+            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.instance))
+        {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        let property_id = payload.get("property_id")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(PointDiscoverError::InvalidResponse)?;
+        let allowed = crate::bacnet_manager_contract::point_facet_probe_property_ids(
+            u32::from(self.object.object_type),
+        );
+        if !allowed.contains(&property_id) && property_id != 87 {
+            return Err(PointDiscoverError::UnsupportedProperty);
+        }
+        let wire_hex = payload.get("wire_hex")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(PointDiscoverError::InvalidResponse)?;
+        let bytes = decode_wire_hex(wire_hex).map_err(|_| PointDiscoverError::WireDecodeFailed)?;
+        if bytes.is_empty() || self.values.contains_key(&property_id) {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        self.values.insert(property_id, bytes);
+        Ok(())
+    }
+
+    /// The Niagara facet manager derives decimal precision from Resolution (106).
+    pub fn derived_precision(&self) -> Option<u8> {
+        let bytes = self.values.get(&106)?;
+        let values = crate::bacnet_application_value::decode_application_values(bytes).ok()?;
+        let resolution = match values.as_slice() {
+            [crate::bacnet_application_value::BacnetApplicationValue::Real(value)] => f64::from(*value),
+            [crate::bacnet_application_value::BacnetApplicationValue::Double(value)] => *value,
+            _ => return None,
+        };
+        if !resolution.is_finite() || resolution <= 0.0 {
+            return None;
+        }
+        let precision = (-resolution.log10() - 1.0e-6).ceil().clamp(0.0, 7.0);
+        Some(precision as u8)
+    }
+
+    /// Niagara considers Priority_Array absent only on the explicit
+    /// PROPERTY/UNKNOWN_PROPERTY BACnet error. Every other failure is unknown.
+    pub fn record_priority_array_probe(
+        &mut self,
+        payload: &serde_json::Value,
+        unknown_property_error_class: u32,
+        unknown_property_error_code: u32,
+    ) -> Result<PriorityArraySupport, PointDiscoverError> {
+        let result = if payload.get("wire_hex").and_then(serde_json::Value::as_str).is_some() {
+            PriorityArraySupport::Present
+        } else {
+            let error_class = payload.get("error_class").and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok());
+            let error_code = payload.get("error_code").and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok());
+            if error_class == Some(unknown_property_error_class)
+                && error_code == Some(unknown_property_error_code)
+            {
+                PriorityArraySupport::Absent
+            } else {
+                PriorityArraySupport::Unknown
+            }
+        };
+        self.priority_array_support = Some(result);
+        Ok(result)
+    }
+
+    pub fn discovered_facets(&self) -> Vec<DiscoveredFacetProperty> {
+        self.values.iter().map(|(property_id, wire_value)| {
+            let metadata = crate::bacnet_property_metadata_catalog::find(
+                u32::from(self.object.object_type),
+                *property_id,
+            );
+            DiscoveredFacetProperty {
+                property_id: *property_id,
+                name: metadata.map(|item| item.name.to_owned())
+                    .unwrap_or_else(|| format!("property_{property_id}")),
+                wire_value: wire_value.clone(),
+                metadata: metadata.map(|item| item.to_property_info(8)),
+            }
+        }).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetArrayExpansionPlan {
+    pub device_instance: u32,
+    pub object: BacnetLearnObjectId,
+    pub property_id: u32,
+    pub fixed_array_size: Option<u32>,
+    pub element_count: Option<u32>,
+    pub next_offset: u32,
+    pub complete: bool,
+}
+
+impl BacnetArrayExpansionPlan {
+    pub fn new(
+        device_instance: u32,
+        object: BacnetLearnObjectId,
+        property_id: u32,
+    ) -> Result<Self, PointDiscoverError> {
+        if device_instance > 4_194_302
+            || u32::from(object.object_type) >= 1024
+            || object.instance > 4_194_302
+        {
+            return Err(PointDiscoverError::InvalidIdentity);
+        }
+        let metadata = crate::bacnet_property_metadata_catalog::find(
+            u32::from(object.object_type),
+            property_id,
+        ).ok_or(PointDiscoverError::UnsupportedProperty)?;
+        if metadata.asn_type != -2 {
+            return Err(PointDiscoverError::UnsupportedProperty);
+        }
+        Ok(Self {
+            device_instance,
+            object,
+            property_id,
+            fixed_array_size: metadata.fixed_array_size,
+            element_count: None,
+            next_offset: 0,
+            complete: false,
+        })
+    }
+
+    pub fn count_read(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<BacnetLearnReadRequest, PointDiscoverError> {
+        if self.complete || !(100..=30_000).contains(&timeout_ms) {
+            return Err(PointDiscoverError::InvalidTimeout);
+        }
+        Ok(BacnetLearnReadRequest {
+            device_instance: self.device_instance,
+            object: self.object,
+            property_id: self.property_id,
+            timeout_ms,
+        })
+    }
+
+    pub fn set_count_wire_hex(&mut self, wire_hex: &str) -> Result<(), PointDiscoverError> {
+        if self.element_count.is_some() {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        let values = crate::bacnet_application_value::decode_application_values_hex(wire_hex)
+            .map_err(|_| PointDiscoverError::WireDecodeFailed)?;
+        let count = match values.as_slice() {
+            [crate::bacnet_application_value::BacnetApplicationValue::Unsigned(value)] => {
+                u32::try_from(*value).map_err(|_| PointDiscoverError::InvalidResponse)?
+            }
+            _ => return Err(PointDiscoverError::InvalidResponse),
+        };
+        if count > 1024 || self.fixed_array_size.is_some_and(|fixed| fixed != count) {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        self.element_count = Some(count);
+        self.complete = count == 0;
+        Ok(())
+    }
+
+    pub fn next_element_reads(
+        &self,
+        limit: u32,
+        timeout_ms: u32,
+    ) -> Result<Vec<BacnetLearnReadRequest>, PointDiscoverError> {
+        let count = self.element_count.ok_or(PointDiscoverError::InvalidResponse)?;
+        if self.complete || limit == 0 || limit > 32 {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(PointDiscoverError::InvalidTimeout);
+        }
+        let end = self.next_offset.saturating_add(limit).min(count);
+        Ok(((self.next_offset + 1)..=end).map(|index| BacnetLearnReadRequest {
+            device_instance: self.device_instance,
+            object: self.object,
+            property_id: self.property_id,
+            timeout_ms,
+        }).collect())
+    }
+
+    pub fn accept_element_page(
+        &mut self,
+        offset: u32,
+        item_count: u32,
+    ) -> Result<bool, PointDiscoverError> {
+        let count = self.element_count.ok_or(PointDiscoverError::InvalidResponse)?;
+        if self.complete || offset != self.next_offset || item_count == 0
+            || item_count > 32 || offset.saturating_add(item_count) > count
+        {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        self.next_offset += item_count;
+        self.complete = self.next_offset == count;
+        Ok(self.complete)
+    }
+}
+
 fn niagara_learn_property_ids(object_type: u16) -> [u32; 3] {
     let discovery = crate::bacnet_manager_contract::niagara_point_learn_property_ids(
         u32::from(object_type),
