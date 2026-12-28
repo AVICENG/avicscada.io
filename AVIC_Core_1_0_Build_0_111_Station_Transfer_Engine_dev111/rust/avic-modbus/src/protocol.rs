@@ -135,7 +135,7 @@ impl ReadRequest {
     pub fn rtu_response_size(self) -> usize {
         match self.function_code {
             constants::READ_COIL_STATUS | constants::READ_INPUT_STATUS =>
-                5 + (usize::from(self.quantity) + 7) / 8,
+                5 + usize::from(self.quantity).div_ceil(8),
             constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER | constants::WRITE_READ_REGISTER =>
                 5 + usize::from(self.quantity) * 2,
             constants::READ_EXCEPTION_STATUS => 4 + usize::from(self.quantity),
@@ -679,7 +679,7 @@ pub fn decode_ascii_frame(frame: &[u8]) -> Result<Vec<u8>, WireError> {
         return Err(WireError::InvalidAsciiFrame);
     }
     let mut decoded = Vec::with_capacity(encoded.len() / 2);
-    for pair in encoded.chunks_exact(2) {
+    for pair in encoded.as_chunks::<2>().0 {
         let high = hex_digit(pair[0])?;
         let low = hex_digit(pair[1])?;
         decoded.push((high << 4) | low);
@@ -704,7 +704,7 @@ fn hex_digit(byte: u8) -> Result<u8, WireError> {
 pub fn response_message_size(function_code: u8, quantity: u16) -> usize {
     use constants::*;
     match function_code {
-        READ_COIL_STATUS | READ_INPUT_STATUS => 5 + (usize::from(quantity) + 7) / 8,
+        READ_COIL_STATUS | READ_INPUT_STATUS => 5 + usize::from(quantity).div_ceil(8),
         READ_HOLDING_REGISTER | READ_INPUT_REGISTER | WRITE_READ_REGISTER => 5 + usize::from(quantity) * 2,
         FORCE_SINGLE_COIL
         | PRESET_SINGLE_REGISTER
