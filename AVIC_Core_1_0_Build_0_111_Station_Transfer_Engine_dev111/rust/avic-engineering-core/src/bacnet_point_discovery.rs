@@ -102,6 +102,40 @@ pub struct BacnetLearnCandidateRow {
     pub descriptor: crate::bacnet_point_manager::BacnetLearnPropertyDescriptor,
     pub candidates: Vec<crate::bacnet_point_manager::BacnetLearnCandidate>,
 }
+impl BacnetLearnCandidateRow {
+    /// Build the Niagara UX proposal input for the user's selected candidate.
+    /// Selection is constrained to the candidate list computed from the actual
+    /// BACnet wire value; final Station import still performs its own revision,
+    /// identity and write-ownership validation.
+    pub fn proposal_input(
+        &self,
+        device_instance: u32,
+        selected_type: crate::bacnet_point_manager::BacnetLearnPointType,
+        device_facets: Option<serde_json::Value>,
+        property_facets: Option<serde_json::Value>,
+        priority_array_state: crate::bacnet_point_manager::BacnetPriorityArrayState,
+    ) -> Result<crate::bacnet_point_manager::BacnetLearnProposalInput, PointDiscoverError> {
+        if device_instance > 4_194_302
+            || !self.candidates.iter().any(|candidate| candidate.point_type == selected_type)
+        {
+            return Err(PointDiscoverError::InvalidIdentity);
+        }
+        Ok(crate::bacnet_point_manager::BacnetLearnProposalInput {
+            device_instance,
+            object_type: self.object.object_type,
+            object_instance: self.object.instance,
+            object_name: self.object_name.clone(),
+            property_id: self.property_id,
+            array_index: self.descriptor.array_index,
+            asn_type: Some(self.descriptor.asn_type),
+            selected_type,
+            device_facets,
+            property_facets,
+            priority_array_state,
+        })
+    }
+}
+
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BacnetLearnError {
