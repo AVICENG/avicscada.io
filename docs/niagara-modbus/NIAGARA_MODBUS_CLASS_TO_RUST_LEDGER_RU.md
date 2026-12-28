@@ -133,7 +133,7 @@
 | `com.tridium.modbusSlave.BModbusSlaveDeviceFolder` | serial_slave.rs / Serial Slave profile | Rust tree.rs parent validation transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.BModbusSlaveNetwork` | serial_slave.rs / Serial Slave profile | Rust serial server runtime/inter-message delay transferred; COM host adapter pending |
 | `com.tridium.modbusSlave.comm.ModbusSlaveRxDriver` | serial_slave.rs / Serial Slave profile | Rust RTU/ASCII serial stream framing transferred; acceptance pending |
-| `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_slave.rs / Serial Slave profile | Rust serial server frame dispatcher/transmit response codec transferred; COM host adapter pending |
+| `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_server_runtime.rs / SerialServerStationRuntime | Rust incremental RTU/ASCII receive lifecycle, RTU quiet-gap framing, ASCII LF framing, Unit ID routing and shared Station write admission are joined; physical COM pump/transmit adapter and device acceptance pending |
 | `com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive` | serial_slave.rs / Serial Slave profile | Rust FC01–06/15–16/20–21 server dispatcher and Unit ID routing transferred; acceptance pending |
 | `com.tridium.modbusSlave.comm.UnsolicitedMessageElement` | serial_slave.rs / Serial Slave profile | Rust serial server frame queue/order handling transferred; acceptance pending |
 | `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
