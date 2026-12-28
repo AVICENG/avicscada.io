@@ -1039,8 +1039,8 @@ mod tests {
                     BacnetFileExportLearnNode::Directory { name, children, .. } => {
                         assert_eq!(name, "backups");
                         assert_eq!(children.len(), 2);
-                        assert!(matches!(children[0], BacnetFileExportLearnNode::File { .. }));
-                        assert!(matches!(children[1], BacnetFileExportLearnNode::Directory { .. }));
+                        assert!(matches!(&children[0], BacnetFileExportLearnNode::File { .. }));
+                        assert!(matches!(&children[1], BacnetFileExportLearnNode::Directory { .. }));
                     }
                     other => panic!("expected backups directory, got {other:?}"),
                 }
