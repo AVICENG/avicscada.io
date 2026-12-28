@@ -146,6 +146,7 @@ pub struct TrendLogRemoteRuntime {
     pub last_committed_sequence: Option<u64>,
     pub last_poll_due_at_ms: Option<u64>,
     pub accepted_record_digests: BTreeSet<String>,
+    pub pending_record_digests: BTreeSet<String>,
     pub failure: Option<String>,
 }
 
@@ -187,6 +188,7 @@ impl TrendLogRemoteRuntime {
         self.failure = None;
         self.subscription = None;
         self.accepted_record_digests.clear();
+        self.pending_record_digests.clear();
         let acquisition = if self.config.cov_supported { TrendLogAcquisition::Cov } else { TrendLogAcquisition::Polling };
         self.acquisition = Some(acquisition);
         self.phase = TrendLogPhase::Starting;
@@ -293,7 +295,7 @@ impl TrendLogRemoteRuntime {
         record.validate()?;
         self.check_generation(record.generation)?;
         if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
-        if self.accepted_record_digests.contains(&record.digest) {
+        if self.accepted_record_digests.contains(&record.digest) || self.pending_record_digests.contains(&record.digest) {
             return Err(TrendLogError::DuplicateRecord);
         }
         if self.accepted_record_digests.len() >= MAX_TREND_LOG_RECORD_DIGESTS {
@@ -302,15 +304,26 @@ impl TrendLogRemoteRuntime {
         if let (Some(last), Some(next)) = (self.last_committed_sequence, record.sequence_number) {
             if next != next_sequence(last) { return Err(TrendLogError::InvalidRecord); }
         }
-        self.accepted_record_digests.insert(record.digest.clone());
+        self.pending_record_digests.insert(record.digest.clone());
         Ok(())
     }
 
-    /// Call only after durable archive append succeeds.
-    pub fn confirm_record_committed(&mut self, generation: u64, sequence: Option<u64>) -> Result<(), TrendLogError> {
+    /// Call only after durable archive append succeeds. A failed append leaves
+    /// the digest pending; the caller can explicitly release it for retry.
+    pub fn confirm_record_committed(&mut self, generation: u64, digest: &str, sequence: Option<u64>) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
         if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
+        if !self.pending_record_digests.remove(digest) { return Err(TrendLogError::DuplicateRecord); }
+        if self.accepted_record_digests.len() >= MAX_TREND_LOG_RECORD_DIGESTS { return Err(TrendLogError::DigestCapacity); }
+        self.accepted_record_digests.insert(digest.to_owned());
         if let Some(value) = sequence { self.last_committed_sequence = Some(value); }
+        Ok(())
+    }
+
+    pub fn release_uncommitted_record(&mut self, generation: u64, digest: &str) -> Result<(), TrendLogError> {
+        self.check_generation(generation)?;
+        if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
+        if !self.pending_record_digests.remove(digest) { return Err(TrendLogError::DuplicateRecord); }
         Ok(())
     }
 
@@ -319,13 +332,14 @@ impl TrendLogRemoteRuntime {
     pub fn stop(&mut self, expected_revision: u64) -> Result<u64, TrendLogError> {
         self.check_revision(expected_revision)?;
         if self.phase == TrendLogPhase::Stopped { return Ok(self.lifecycle_revision); }
+        let next_generation = self.generation.checked_add(1).ok_or(TrendLogError::CounterOverflow)?;
         self.bump_revision()?;
         self.phase = TrendLogPhase::Stopping;
         self.subscription = None;
         self.last_poll_due_at_ms = None;
         self.acquisition = None;
-        self.generation = self.generation.checked_add(1).ok_or(TrendLogError::CounterOverflow)?;
-        self.config.station_generation = self.generation;
+        self.generation = next_generation;
+        self.config.station_generation = next_generation;
         self.phase = TrendLogPhase::Stopped;
         Ok(self.lifecycle_revision)
     }
