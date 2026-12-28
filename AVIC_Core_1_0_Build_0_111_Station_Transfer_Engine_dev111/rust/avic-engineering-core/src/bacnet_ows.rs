@@ -188,6 +188,16 @@ pub struct BacnetOwsEventInformationPlan {
     pub process_event_summaries_into_station: bool,
 }
 
+impl BacnetOwsEventInformationPlan {
+    pub const fn worker_command(&self) -> Option<&'static str> {
+        match self.mode {
+            BacnetOwsEventInformationMode::GetEventInformation => Some("ows_get_event_information"),
+            BacnetOwsEventInformationMode::GetAlarmSummaryFallback => Some("ows_get_alarm_summary"),
+            BacnetOwsEventInformationMode::Unsupported => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetOwsNetworkConfig {
