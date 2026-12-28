@@ -177,6 +177,19 @@ impl DiscoveryJob {
             return Err(DiscoveryError::EmptyProbeId);
         }
 
+        // A delayed callback from an earlier Unit ID must never be accepted
+        // merely because its evidence is already present. Duplicate evidence is
+        // idempotent only when it belongs to the currently leased probe, or
+        // when no probe is in flight (a caller replaying a completed result).
+        if let Some(expected) = self.in_flight_unit_id {
+            if expected != unit_id {
+                return Err(DiscoveryError::ProbeResultUnitMismatch {
+                    expected,
+                    actual: unit_id,
+                });
+            }
+        }
+
         if let Some(existing) = self.devices.get(&unit_id)
             .and_then(|items| items.iter().find(|item| item.probe_id == observation.probe_id))
         {
@@ -396,6 +409,32 @@ mod tests {
         );
         assert_eq!(job.attempted_count(), 1);
         assert_eq!(job.page(0).items[0].observations.len(), 1);
+    }
+
+    #[test]
+    fn duplicate_evidence_cannot_acknowledge_or_bypass_another_unit_probe() {
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 1,
+            last_unit_id: 2,
+            page_size: 10,
+        }).unwrap();
+        job.start().unwrap();
+
+        assert_eq!(job.next_probe_unit_id().unwrap(), Some(1));
+        job.record(observation(1, "read-holding-register", &[0, 7])).unwrap();
+
+        assert_eq!(job.next_probe_unit_id().unwrap(), Some(2));
+        assert_eq!(
+            job.record(observation(1, "read-holding-register", &[0, 7])),
+            Err(DiscoveryError::ProbeResultUnitMismatch { expected: 2, actual: 1 }),
+        );
+        assert_eq!(job.in_flight_unit_id(), Some(2));
+        assert_eq!(job.attempted_count(), 1);
+
+        job.record_no_response(2).unwrap();
+        assert_eq!(job.attempted_count(), 2);
+        // Replaying the completed observation remains idempotent.
+        assert!(!job.record(observation(1, "read-holding-register", &[0, 7])).unwrap());
     }
 
     #[test]
