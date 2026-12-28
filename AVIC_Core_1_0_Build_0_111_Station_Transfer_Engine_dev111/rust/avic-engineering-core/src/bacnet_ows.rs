@@ -259,8 +259,28 @@ impl BacnetOwsEventSummary {
         Ok(())
     }
 
+    fn current_transition_bit(&self) -> u8 {
+        match self.event_state {
+            BacnetOwsEventStateFilter::Offnormal => 0x01,
+            BacnetOwsEventStateFilter::Fault => 0x02,
+            BacnetOwsEventStateFilter::Normal => 0x04,
+            BacnetOwsEventStateFilter::All => 0,
+        }
+    }
+
     pub fn is_acknowledged(&self) -> bool {
-        self.acknowledged_transitions & 0x07 == 0x07
+        let bit = self.current_transition_bit();
+        bit != 0 && self.acknowledged_transitions & bit != 0
+    }
+
+    fn current_priority(&self) -> Option<u8> {
+        let index = match self.event_state {
+            BacnetOwsEventStateFilter::Offnormal => 0,
+            BacnetOwsEventStateFilter::Fault => 1,
+            BacnetOwsEventStateFilter::Normal => 2,
+            BacnetOwsEventStateFilter::All => return None,
+        };
+        self.priority.get(index).copied()
     }
 
     pub fn matches_filters(
@@ -274,9 +294,9 @@ impl BacnetOwsEventSummary {
             BacnetOwsAcknowledgementFilter::Acknowledged => self.is_acknowledged(),
             BacnetOwsAcknowledgementFilter::Unacknowledged => !self.is_acknowledged(),
         };
-        let state_match = state.is_none_or(|value| value == BacnetOwsEventStateFilter::All || value == self.event_state);
-        let priority_match = priority.is_none_or(|range| self.priority.iter().any(|p| {
-            (range.min_priority..=range.max_priority).contains(p)
+        let state_match = state.map_or(true, |value| value == BacnetOwsEventStateFilter::All || value == self.event_state);
+        let priority_match = priority.map_or(true, |range| self.current_priority().is_some_and(|p| {
+            (range.min_priority..=range.max_priority).contains(&p)
         }));
         ack_match && state_match && priority_match
     }
@@ -361,6 +381,7 @@ impl BacnetOwsEventQuery {
         {
             return Err(BacnetOwsError::WrongPhase);
         }
+        let next_page_count = self.page_count.checked_add(1).ok_or(BacnetOwsError::EventCapacityExceeded)?;
         let mut previous = self.last_received_object_identifier;
         let mut staged = Vec::with_capacity(summaries.len());
         for summary in summaries {
@@ -384,7 +405,7 @@ impl BacnetOwsEventQuery {
         if let Some((id, _)) = self.summaries.iter().next_back() {
             self.last_received_object_identifier = Some(*id);
         }
-        self.page_count = self.page_count.checked_add(1).ok_or(BacnetOwsError::EventCapacityExceeded)?;
+        self.page_count = next_page_count;
         self.more_events = more_events;
         self.phase = if more_events { BacnetOwsEventQueryPhase::Ready } else { BacnetOwsEventQueryPhase::Complete };
         Ok(!more_events)
@@ -425,7 +446,8 @@ impl BacnetOwsEventQuery {
         priority: Option<BacnetOwsPriorityFilter>,
     ) -> Vec<&BacnetOwsEventSummary> {
         self.summaries.values().filter(|summary| {
-            summary.matches_filters(acknowledgement, state, priority)
+            let selected_object = self.plan.object_identifier.map_or(true, |id| id == (summary.object_type, summary.object_instance));
+            selected_object && summary.matches_filters(acknowledgement, state, priority)
         }).collect()
     }
 
