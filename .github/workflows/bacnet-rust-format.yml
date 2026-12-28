@@ -1,6 +1,12 @@
 name: BACnet Rust formatting repair
 
 on:
+  pull_request:
+    branches:
+      - work/bacnet-manager-contracts
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/**/*.rs"
+      - ".github/workflows/bacnet-rust-format.yml"
   push:
     branches:
       - work/bacnet-single-line-2026-12-20
@@ -18,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ github.head_ref || github.ref_name }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -40,4 +46,5 @@ jobs:
             exit 0
           fi
           git commit -m "Apply rustfmt to BACnet Niagara port"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          git push origin "HEAD:$branch"
