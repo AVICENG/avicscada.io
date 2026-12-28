@@ -467,6 +467,16 @@ impl AsyncSerialClientStationRuntime {
     pub fn unregister_scheduled_proxy_poll(
         &mut self, proxy_id: u64,
     ) -> Result<(), SerialClientStationError> {
+        if let Some(pending) = self.pending_point_poll.as_mut() {
+            if pending.proxy_id == proxy_id {
+                // Keep the current RTU/ASCII frame on the half-duplex lane
+                // until it drains, but fence all late data from Station state.
+                pending.retired = true;
+                let _ = self.bridge.complete_client_point_poll(
+                    proxy_id, Err("ProxyExt poll unregistered; serial response retired".to_owned()),
+                );
+            }
+        }
         self.poll_scheduler.unsubscribe(proxy_id)
             .map_err(SerialClientStationError::Scheduler)?;
         self.scheduled_proxy_unit_ids.remove(&proxy_id);
