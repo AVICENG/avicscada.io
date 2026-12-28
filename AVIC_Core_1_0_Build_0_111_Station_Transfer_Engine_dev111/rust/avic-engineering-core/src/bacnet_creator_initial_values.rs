@@ -92,8 +92,8 @@ fn property_bool(
 ) -> Result<Option<bool>, BacnetCreatorInitialValueError> {
     let Some(values) = property_values(encoded, property_id)? else { return Ok(None); };
     if values.len() != 1 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
-    match values[0] {
-        Value::Boolean(value) => Ok(Some(value)),
+    match &values[0] {
+        Value::Boolean(value) => Ok(Some(*value)),
         _ => Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
     }
 }
@@ -119,7 +119,7 @@ fn property_bitmask(
     let Some(values) = property_values(encoded, property_id)? else { return Ok(None); };
     if values.len() != 1 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
     match &values[0] {
-        Value::BitString { unused_bits, bytes } if *unused_bits <= 7 && bytes.len() <= 1 => {
+        Value::BitString { unused_bits, bytes } if *unused_bits == 5 && bytes.len() == 1 => {
             if bytes.is_empty() && *unused_bits != 0 {
                 return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
             }
@@ -241,8 +241,8 @@ fn node_bitstring(node: &BacnetCreatorNode) -> Result<BacnetEventBitStringValue,
     match node {
         BacnetCreatorNode::Value(Value::BitString { unused_bits, bytes }) if *unused_bits <= 7 && bytes.len() <= 32 =>
             Ok(BacnetEventBitStringValue { unused_bits: *unused_bits, bytes: bytes.clone() }),
-        BacnetCreatorNode::Value(Value::ContextPrimitive { bytes, .. }) if !bytes.is_empty() && bytes.len() <= 32 =>
-            Ok(BacnetEventBitStringValue { unused_bits: 0, bytes: bytes.clone() }),
+        BacnetCreatorNode::Value(Value::ContextPrimitive { bytes, .. }) if !bytes.is_empty() && bytes.len() <= 33 && bytes[0] <= 7 =>
+            Ok(BacnetEventBitStringValue { unused_bits: bytes[0], bytes: bytes[1..].to_vec() }),
         _ => Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
     }
 }
@@ -251,8 +251,8 @@ fn decode_event_parameters(
     event_type: BacnetEventType,
     node: &BacnetCreatorNode,
 ) -> Result<BacnetEventParameters, BacnetCreatorInitialValueError> {
-    let (choice, children) = match node {
-        BacnetCreatorNode::Constructed { tag_number, children } => (*tag_number, children),
+    let choice = match node {
+        BacnetCreatorNode::Constructed { tag_number, .. } => *tag_number,
         _ => return Err(BacnetCreatorInitialValueError::UnsupportedEventParameter),
     };
     let delay = find_context(node, 0).and_then(node_unsigned).unwrap_or(0);
@@ -387,7 +387,6 @@ fn decode_event_parameters(
         }
         _ => return Err(BacnetCreatorInitialValueError::UnsupportedEventParameter),
     };
-    let _ = children;
     result.validate_for(event_type).map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
     Ok(result)
 }
@@ -461,6 +460,9 @@ pub fn decode_event_enrollment_initial_values(
     let monitored_reference_node = properties.get(&78)
         .ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?;
     let monitored_reference = decode_object_property_reference(monitored_reference_node)?;
+    if monitored_reference.device_instance.is_some() {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference);
+    }
     let notification_class_instance = property_u32(encoded, 17)?
         .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
     if notification_class_instance > 4_194_302 {
