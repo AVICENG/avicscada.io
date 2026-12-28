@@ -101,6 +101,214 @@ pub struct BacnetScheduleDiscoveryJob {
     pub failed: Vec<RemoteScheduleObjectId>,
 }
 
+
+/// Niagara BBacnetScheduleImportManager expands one selected Schedule after
+/// the discovery table is populated. The C Worker receives only these generic
+/// ReadProperty requests; Rust owns count paging and import lifecycle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleProgramReadPlan {
+    pub device_instance: u32,
+    pub object: RemoteScheduleObjectId,
+    pub next_exception_offset: u32,
+    pub exception_count: Option<u32>,
+    pub complete: bool,
+}
+
+impl ScheduleProgramReadPlan {
+    pub fn new(
+        device_instance: u32,
+        object: RemoteScheduleObjectId,
+    ) -> Result<Self, ScheduleDiscoveryError> {
+        if device_instance > 4_194_302
+            || object.object_type != BACNET_SCHEDULE_OBJECT_TYPE
+            || object.instance > 4_194_302
+        {
+            return Err(ScheduleDiscoveryError::InvalidScheduleIdentity);
+        }
+        Ok(Self {
+            device_instance,
+            object,
+            next_exception_offset: 0,
+            exception_count: None,
+            complete: false,
+        })
+    }
+
+    /// Weekly_Schedule (123), Effective_Period (32), then the
+    /// Exception_Schedule array count (38[0]).
+    pub fn initial_reads(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Vec<ScheduleDiscoveryReadRequest>, ScheduleDiscoveryError> {
+        if self.complete {
+            return Err(ScheduleDiscoveryError::WrongPhase);
+        }
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(ScheduleDiscoveryError::InvalidTimeout);
+        }
+        Ok([
+            (123, None),
+            (32, None),
+            (38, Some(0)),
+        ].into_iter().map(|(property_id, array_index)| ScheduleDiscoveryReadRequest {
+            object: self.object,
+            property_id,
+            array_index,
+            timeout_ms,
+        }).collect())
+    }
+
+    pub fn set_exception_count(&mut self, count: u32) -> Result<(), ScheduleDiscoveryError> {
+        if self.complete || self.exception_count.is_some() || count > 256 {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        self.exception_count = Some(count);
+        if count == 0 {
+            self.complete = true;
+        }
+        Ok(())
+    }
+
+    /// Return the next bounded indexed Exception_Schedule page. BACnet array
+    /// index zero is the count; event entries begin at index one.
+    pub fn next_exception_page(
+        &self,
+        limit: u32,
+        timeout_ms: u32,
+    ) -> Result<Vec<ScheduleDiscoveryReadRequest>, ScheduleDiscoveryError> {
+        let count = self.exception_count.ok_or(ScheduleDiscoveryError::WrongPhase)?;
+        if self.complete || limit == 0 || limit > 16 {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(ScheduleDiscoveryError::InvalidTimeout);
+        }
+        let end = self.next_exception_offset.saturating_add(limit).min(count);
+        Ok(((self.next_exception_offset + 1)..=end).map(|index| {
+            ScheduleDiscoveryReadRequest {
+                object: self.object,
+                property_id: 38,
+                array_index: Some(index),
+                timeout_ms,
+            }
+        }).collect())
+    }
+
+    pub fn accept_exception_page(
+        &mut self,
+        offset: u32,
+        item_count: u32,
+    ) -> Result<bool, ScheduleDiscoveryError> {
+        let count = self.exception_count.ok_or(ScheduleDiscoveryError::WrongPhase)?;
+        if self.complete
+            || offset != self.next_exception_offset
+            || item_count == 0
+            || item_count > 16
+            || offset.saturating_add(item_count) > count
+        {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        self.next_exception_offset += item_count;
+        self.complete = self.next_exception_offset == count;
+        Ok(self.complete)
+    }
+}
+
+/// Niagara Calendar Import reads Date_List array count and then bounded,
+/// one-based CalendarEntry values. Calendar decoding remains Rust-owned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarDateListReadPlan {
+    pub device_instance: u32,
+    pub object: RemoteScheduleObjectId,
+    pub entry_count: Option<u32>,
+    pub next_offset: u32,
+    pub complete: bool,
+}
+
+impl CalendarDateListReadPlan {
+    pub fn new(
+        device_instance: u32,
+        object: RemoteScheduleObjectId,
+    ) -> Result<Self, ScheduleDiscoveryError> {
+        if device_instance > 4_194_302
+            || object.object_type != 6
+            || object.instance > 4_194_302
+        {
+            return Err(ScheduleDiscoveryError::InvalidScheduleIdentity);
+        }
+        Ok(Self {
+            device_instance,
+            object,
+            entry_count: None,
+            next_offset: 0,
+            complete: false,
+        })
+    }
+
+    pub fn count_read(&self, timeout_ms: u32) -> Result<ScheduleDiscoveryReadRequest, ScheduleDiscoveryError> {
+        if self.complete || !(100..=30_000).contains(&timeout_ms) {
+            return Err(ScheduleDiscoveryError::InvalidTimeout);
+        }
+        Ok(ScheduleDiscoveryReadRequest {
+            object: self.object,
+            property_id: 23,
+            array_index: Some(0),
+            timeout_ms,
+        })
+    }
+
+    pub fn set_entry_count(&mut self, count: u32) -> Result<(), ScheduleDiscoveryError> {
+        if self.entry_count.is_some() || count > 512 {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        self.entry_count = Some(count);
+        self.complete = count == 0;
+        Ok(())
+    }
+
+    pub fn next_page(
+        &self,
+        limit: u32,
+        timeout_ms: u32,
+    ) -> Result<Vec<ScheduleDiscoveryReadRequest>, ScheduleDiscoveryError> {
+        let count = self.entry_count.ok_or(ScheduleDiscoveryError::WrongPhase)?;
+        if self.complete || limit == 0 || limit > 32 {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(ScheduleDiscoveryError::InvalidTimeout);
+        }
+        let end = self.next_offset.saturating_add(limit).min(count);
+        Ok(((self.next_offset + 1)..=end).map(|index| ScheduleDiscoveryReadRequest {
+            object: self.object,
+            property_id: 23,
+            array_index: Some(index),
+            timeout_ms,
+        }).collect())
+    }
+
+    pub fn accept_page(
+        &mut self,
+        offset: u32,
+        item_count: u32,
+    ) -> Result<bool, ScheduleDiscoveryError> {
+        let count = self.entry_count.ok_or(ScheduleDiscoveryError::WrongPhase)?;
+        if self.complete
+            || offset != self.next_offset
+            || item_count == 0
+            || item_count > 32
+            || offset.saturating_add(item_count) > count
+        {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        self.next_offset += item_count;
+        self.complete = self.next_offset == count;
+        Ok(self.complete)
+    }
+}
+
 impl BacnetScheduleDiscoveryJob {
     pub fn new(
         job_id: impl Into<String>,
