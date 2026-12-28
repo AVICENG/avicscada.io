@@ -102,6 +102,65 @@ impl StationFileManager {
         Ok(())
     }
 
+    /// Replace String Record properties as one Station transaction. Existing
+    /// output bytes are preserved up to the new capacity; new tail bytes use
+    /// the configured repeating padding pattern (or zero when absent).
+    pub fn replace_string_record(
+        memory: &mut ServerDeviceMemory,
+        file_number: u16,
+        old_start_record: u16,
+        new_start_record: u16,
+        new_record_length: u16,
+        padding: Option<Vec<u8>>,
+        write_on_input_change: bool,
+    ) -> Result<FileRecordDescriptor, FileManagerError> {
+        Self::validate_replacement(
+            memory, file_number, old_start_record, new_start_record, new_record_length,
+        )?;
+        let old_index = memory.string_records.iter().position(|record|
+            record.file_number == file_number && record.start_record == old_start_record
+        ).ok_or(FileManagerError::UnknownRecord {
+            file_number, start_record: old_start_record,
+        })?;
+        let old = &memory.string_records[old_index];
+        let old_input = old.input.clone();
+        let old_output = old.output_bytes().to_vec();
+        let old_revision = old.revision;
+        let old_write_successful = old.write_successful;
+
+        let mut staged = memory.clone();
+        let mut replacement = ServerStringRecordState::new(
+            file_number, new_start_record, new_record_length, padding.clone(),
+        )?;
+        replacement.input = old_input;
+        replacement.write_on_input_change = write_on_input_change;
+        let capacity = usize::from(new_record_length) * 2;
+        let mut bytes = vec![0; capacity];
+        let copied = old_output.len().min(capacity);
+        bytes[..copied].copy_from_slice(&old_output[..copied]);
+        if copied < capacity {
+            if let Some(pattern) = padding.as_deref().filter(|pattern| !pattern.is_empty()) {
+                for (index, slot) in bytes[copied..].iter_mut().enumerate() {
+                    *slot = pattern[index % pattern.len()];
+                }
+            }
+        }
+        replacement.complete_write(&bytes)?;
+        replacement.revision = old_revision.wrapping_add(1);
+        replacement.write_successful = old_write_successful;
+
+        staged.string_records[old_index] = replacement;
+        staged.file_records.retain(|record|
+            !(record.file_number == file_number && record.start_record == old_start_record)
+        );
+        staged.file_records.push(staged.string_records[old_index].file_record());
+        let descriptor = Self::list(&staged).into_iter()
+            .find(|item| item.file_number == file_number && item.start_record == new_start_record)
+            .expect("replacement String Record is present");
+        *memory = staged;
+        Ok(descriptor)
+    }
+
     /// Update the engineering input. When writeOnInputChange is enabled,
     /// return the exact fixed-size bytes to submit through Station admission.
     pub fn set_input(
@@ -210,6 +269,7 @@ impl StationFileManager {
         }
         if memory.file_records.iter().any(|record|
             record.file_number == file_number && record.start_record == start_record
+                && except != Some((record.file_number, record.start_record))
         ) {
             return Err(FileManagerError::DuplicateRecord { file_number, start_record });
         }
@@ -277,6 +337,25 @@ mod tests {
         );
         assert!(matches!(result, Err(FileManagerError::OverlappingRecordRange { .. })));
         assert_eq!(memory, before);
+    }
+
+    #[test]
+    fn replacing_string_record_properties_preserves_data_and_moves_file_image_atomically() {
+        let mut memory = ServerDeviceMemory::default();
+        StationFileManager::create_string_record(&mut memory, 4, 1, 2, None, true).unwrap();
+        StationFileManager::apply_remote_write(
+            &mut memory, 4, 1, 2, &[0x41, 0x42, 0x43, 0x44],
+        ).unwrap();
+        let descriptor = StationFileManager::replace_string_record(
+            &mut memory, 4, 1, 5, 3, Some(vec![0xee]), false,
+        ).unwrap();
+        assert_eq!(descriptor.start_record, 5);
+        assert_eq!(descriptor.record_length, 3);
+        assert_eq!(memory.read_file_records(4, 5, 3).unwrap(), [0x41, 0x42, 0x43, 0x44, 0xee, 0xee]);
+        assert!(matches!(
+            memory.read_file_records(4, 1, 1),
+            Err(ServerMemoryError::FileRecordUnavailable { .. })
+        ));
     }
 
     #[test]
