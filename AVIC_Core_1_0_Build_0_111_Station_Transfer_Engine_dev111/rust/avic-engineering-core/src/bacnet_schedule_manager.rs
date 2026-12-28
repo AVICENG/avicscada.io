@@ -210,6 +210,7 @@ impl NiagaraScheduleJob {
             | (ScheduleJobPhase::ReadingScheduleDefault, ScheduleJobPhase::ReadingWeeklySchedule)
             | (ScheduleJobPhase::ReadingWeeklySchedule, ScheduleJobPhase::ReadingExceptionSchedule)
             | (ScheduleJobPhase::ReadingExceptionSchedule, ScheduleJobPhase::ResolvingCalendarReferences)
+            | (ScheduleJobPhase::ReadingExceptionSchedule, ScheduleJobPhase::Validating)
             | (ScheduleJobPhase::ResolvingCalendarReferences, ScheduleJobPhase::Validating)
             | (ScheduleJobPhase::Validating, ScheduleJobPhase::ReadyToCommit)
             | (ScheduleJobPhase::ReadyToCommit, ScheduleJobPhase::Committed)
@@ -226,7 +227,10 @@ impl NiagaraScheduleJob {
         let valid = matches!(
             (self.phase, next),
             (ScheduleJobPhase::WritingScheduleDefault, ScheduleJobPhase::WritingWeeklySchedule)
+            | (ScheduleJobPhase::WritingScheduleDefault, ScheduleJobPhase::WritingExceptionSchedule)
+            | (ScheduleJobPhase::WritingScheduleDefault, ScheduleJobPhase::VerifyingReadback)
             | (ScheduleJobPhase::WritingWeeklySchedule, ScheduleJobPhase::WritingExceptionSchedule)
+            | (ScheduleJobPhase::WritingWeeklySchedule, ScheduleJobPhase::VerifyingReadback)
             | (ScheduleJobPhase::WritingExceptionSchedule, ScheduleJobPhase::VerifyingReadback)
             | (ScheduleJobPhase::VerifyingReadback, ScheduleJobPhase::Committed)
         );
@@ -286,6 +290,29 @@ impl NiagaraScheduleJob {
         Ok(())
     }
 
+    pub fn validate(&self) -> Result<(), ScheduleManagerError> {
+        valid_id(&self.job_id)?;
+        valid_id(&self.station_id)?;
+        validate_object(self.object_type, self.object_instance)?;
+        if self.generation == 0 || self.revision == 0 || self.property_results.len() > 64
+            || self.candidate_digest.as_ref().is_some_and(|value| value.is_empty() || value.len() > 256)
+            || self.failure.as_ref().is_some_and(|value| value.is_empty() || value.len() > 1024)
+            || (self.phase == ScheduleJobPhase::Failed) != self.failure.is_some()
+        {
+            return Err(ScheduleManagerError::InvalidManagerState);
+        }
+        let mut properties = BTreeSet::new();
+        for result in &self.property_results {
+            if result.property_id > 4_194_303 || !properties.insert(result.property_id)
+                || (result.acknowledged && (result.error_class.is_some() || result.error_code.is_some()))
+                || (result.error_class.is_some() != result.error_code.is_some())
+            {
+                return Err(ScheduleManagerError::InvalidManagerState);
+            }
+        }
+        Ok(())
+    }
+
     pub fn fence_generation(&self, active_generation: u64) -> Result<(), ScheduleManagerError> {
         if self.generation != active_generation { Err(ScheduleManagerError::StaleGeneration) } else { Ok(()) }
     }
@@ -306,10 +333,6 @@ impl NiagaraScheduleJob {
         self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)
     }
 
-    fn bump(&mut self) -> Result<(), ScheduleManagerError> {
-        self.revision = self.next_revision()?;
-        Ok(())
-    }
 }
 
 /// The ordered BACnet property write plan produced by Niagara's ScheduleExport.
@@ -459,6 +482,7 @@ impl NiagaraScheduleManagerState {
     }
 
     pub fn insert_job(&mut self, job: NiagaraScheduleJob) -> Result<(), ScheduleManagerError> {
+        job.validate()?;
         if self.jobs.contains_key(&job.job_id) { return Err(ScheduleManagerError::DuplicateJob); }
         let next = self.next_revision()?;
         self.jobs.insert(job.job_id.clone(), job);
@@ -622,9 +646,10 @@ impl NiagaraScheduleManagerState {
             valid_id(&job.job_id)?;
             valid_id(&job.station_id)?;
             validate_object(job.object_type, job.object_instance)?;
-            if id != &job.job_id || job.generation == 0 || job.revision == 0 {
+            if id != &job.job_id {
                 return Err(ScheduleManagerError::InvalidManagerState);
             }
+            job.validate()?;
         }
         Ok(())
     }
