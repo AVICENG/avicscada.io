@@ -1797,14 +1797,14 @@ mod tests {
     }
 
     #[test]
-    fn schedule_import_routes_to_the_niagara_schedule_discovery_worker_command() {
+    fn schedule_import_routes_to_the_rust_orchestrated_object_list_worker_command() {
         assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverSchedules),
             Some(BacnetDiscoveryJob::Schedules)
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverSchedules),
-            Some("discover_schedules")
+            Some("read_object_list_page")
         );
         let schedule_manager = BACNET_MANAGER_CATALOG
             .iter()
