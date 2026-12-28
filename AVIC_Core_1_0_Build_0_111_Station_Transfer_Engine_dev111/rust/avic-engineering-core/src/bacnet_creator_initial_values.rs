@@ -690,7 +690,7 @@ fn schedule_collect_time_values(
         if direct_times > 1 {
             let mut index = 0usize;
             while index < children.len() {
-                if matches!(children[index], BacnetCreatorNode::Value(Value::Time(_))) {
+                if matches!(&children[index], BacnetCreatorNode::Value(Value::Time(_))) {
                     let time = schedule_node_time(&children[index])?;
                     index += 1;
                     let value_node = children.get(index).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
