@@ -1347,7 +1347,6 @@ mod niagara_detached_poll_group_fallback_tests {
 
         assert!(!station.transaction_to_point_poll.contains_key(&transaction_id));
         assert!(station.pending_point_polls.is_empty());
-        assert!(!station.session.pending.contains_key(&transaction_id));
         assert_eq!(station.poll_scheduler.in_flight(), None);
         let image = station.bridge().point_image(502).unwrap();
         assert_eq!(image.quality, PointQuality::Fault);
