@@ -72,6 +72,30 @@ pub struct DiscoveryJob {
     responsive_count: usize,
 }
 
+/// Convert a Learn/Discover result page into Niagara Device Manager creation
+/// plans. Component identity/name allocation stays with Station, while the
+/// discovered Unit ID becomes the device address and manager validation remains
+/// the single authority for legal network/device relationships.
+pub fn plan_discovered_device_import(
+    manager: crate::device_manager::DeviceManagerKind,
+    parent_kind: crate::tree::ModbusTreeKind,
+    parent_id: u64,
+    devices: &[DiscoveredDevice],
+    mut component_id_for: impl FnMut(u8) -> u64,
+    mut name_for: impl FnMut(u8) -> String,
+) -> Result<Vec<crate::device_manager::DeviceCreatePlan>, crate::device_manager::DeviceManagerError> {
+    let requests: Vec<_> = devices.iter().map(|device| {
+        crate::device_manager::DeviceCreateRequest {
+            component_id: component_id_for(device.unit_id),
+            name: name_for(device.unit_id),
+            parent_kind,
+            parent_id,
+            device_address: u16::from(device.unit_id),
+        }
+    }).collect();
+    crate::device_manager::plan_device_creation_batch(manager, &requests)
+}
+
 impl DiscoveryRequest {
     pub fn validate(&self) -> Result<(), DiscoveryError> {
         if self.first_unit_id == 0 || self.last_unit_id > 247
@@ -277,6 +301,57 @@ mod tests {
             probe_id: probe_id.to_owned(),
             response: response.to_vec(),
         }
+    }
+
+    #[test]
+    fn discovery_results_flow_into_niagara_device_manager_plans() {
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 1, last_unit_id: 5, page_size: 10,
+        }).unwrap();
+        job.start().unwrap();
+        job.next_probe_unit_id().unwrap();
+        job.record(DiscoveryObservation {
+            unit_id: 1, probe_id: "probe".into(), response: vec![1],
+        }).unwrap();
+        job.next_probe_unit_id().unwrap();
+        job.record_no_response(2).unwrap();
+        job.next_probe_unit_id().unwrap();
+        job.record(DiscoveryObservation {
+            unit_id: 3, probe_id: "probe".into(), response: vec![3],
+        }).unwrap();
+        let page = job.page(0);
+        let plans = plan_discovered_device_import(
+            crate::device_manager::DeviceManagerKind::TcpClient,
+            crate::tree::ModbusTreeKind::TcpClientNetwork,
+            10,
+            &page.items,
+            |unit_id| 100 + u64::from(unit_id),
+            |unit_id| format!("Discovered {unit_id}"),
+        ).unwrap();
+        assert_eq!(plans.len(), 2);
+        assert_eq!(plans[0].component_id, 101);
+        assert_eq!(plans[0].device_address, 1);
+        assert_eq!(plans[1].component_id, 103);
+        assert_eq!(plans[1].device_address, 3);
+    }
+
+    #[test]
+    fn discovery_import_reuses_device_manager_parent_and_unit_id_validation() {
+        let device = DiscoveredDevice {
+            unit_id: 8,
+            observations: vec![observation(8, "probe", &[8])],
+        };
+        assert!(matches!(
+            plan_discovered_device_import(
+                crate::device_manager::DeviceManagerKind::TcpClient,
+                crate::tree::ModbusTreeKind::ServerNetwork,
+                10,
+                &[device],
+                |_| 88,
+                |_| "Wrong network".to_owned(),
+            ),
+            Err(crate::device_manager::DeviceManagerError::IllegalParent { .. })
+        ));
     }
 
     #[test]
