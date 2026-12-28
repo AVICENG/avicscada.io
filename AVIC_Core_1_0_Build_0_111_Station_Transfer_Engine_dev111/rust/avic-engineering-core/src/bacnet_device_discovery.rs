@@ -412,7 +412,7 @@ impl BacnetDiscoveryMetadataRead {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum BacnetDiscoveryMetadataValue {
-    CharacterString(String),
+    CharacterString { text: String, encoding: u8 },
     Unsigned(u32),
     BitString { bytes: Vec<u8>, unused_bits: u8 },
 }
@@ -472,7 +472,7 @@ impl BacnetDeviceMetadataEnrichment {
                     | BacnetDiscoveryMetadataProperty::ModelName
                     | BacnetDiscoveryMetadataProperty::FirmwareRevision
                     | BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
-                    BacnetDiscoveryMetadataValue::CharacterString(text)) => text.len() <= 1024,
+                    BacnetDiscoveryMetadataValue::CharacterString { text, encoding }) => text.len() <= 1024 && *encoding <= 5,
                 (BacnetDiscoveryMetadataProperty::ObjectListCount,
                     BacnetDiscoveryMetadataValue::Unsigned(count)) => *count <= 1_000_000,
                 (BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
@@ -504,13 +504,13 @@ impl BacnetDeviceMetadataEnrichment {
             let BacnetDiscoveryMetadataResult::Success { value } = result else { continue };
             match (property, value) {
                 (BacnetDiscoveryMetadataProperty::ObjectName,
-                    BacnetDiscoveryMetadataValue::CharacterString(value)) => {
+                    BacnetDiscoveryMetadataValue::CharacterString { text, encoding }) => {
                     // A Niagara component name is never taken verbatim from an
                     // untrusted remote device name; unsafe names remain unknown.
-                    if valid_discovered_component_name(value) {
-                        device.device_name = Some(value.clone());
+                    if valid_discovered_component_name(text) {
+                        device.device_name = Some(text.clone());
                     }
-                    device.character_set_encoding = Some(0);
+                    device.character_set_encoding = Some(*encoding);
                 }
                 (BacnetDiscoveryMetadataProperty::ObjectListCount,
                     BacnetDiscoveryMetadataValue::Unsigned(value)) =>
@@ -519,17 +519,17 @@ impl BacnetDeviceMetadataEnrichment {
                     BacnetDiscoveryMetadataValue::BitString { bytes, .. }) =>
                     device.services_supported = bytes.clone(),
                 (BacnetDiscoveryMetadataProperty::VendorName,
-                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
-                    device.vendor_name = Some(value.clone()),
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
+                    device.vendor_name = Some(text.clone()),
                 (BacnetDiscoveryMetadataProperty::ModelName,
-                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
-                    device.model_name = Some(value.clone()),
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
+                    device.model_name = Some(text.clone()),
                 (BacnetDiscoveryMetadataProperty::FirmwareRevision,
-                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
-                    device.firmware_revision = Some(value.clone()),
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
+                    device.firmware_revision = Some(text.clone()),
                 (BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
-                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
-                    device.application_software_version = Some(value.clone()),
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
+                    device.application_software_version = Some(text.clone()),
                 _ => return Err(BacnetDeviceDiscoveryError::InvalidMetadataValue),
             }
         }
