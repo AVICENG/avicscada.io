@@ -1,0 +1,250 @@
+//! Generation-fenced Host lifecycle for a Niagara Modbus TCP Client.
+//!
+//! The lifecycle owns the socket adapter and reconnect backoff. The Station
+//! owns Modbus transactions, point polling, quality and command completion.
+use std::time::Duration;
+
+use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+use crate::tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, TcpClientSocketRead};
+use crate::tcp_client_sessions::{TcpClientConfigChange, TcpClientStationRuntime};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TcpClientLifecyclePhase { Stopped, Connected, Backoff, Faulted }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientLifecycleError {
+    StaleGeneration { expected: u64, actual: u64 },
+    StaleConfigRevision { expected: u64, actual: u64 },
+    NotRunning,
+    RetryNotDue { retry_at_ms: u64 },
+    Socket(TcpClientHostIoError),
+    Station(String),
+}
+impl From<TcpClientHostIoError> for TcpClientLifecycleError {
+    fn from(value: TcpClientHostIoError) -> Self { Self::Socket(value) }
+}
+
+#[derive(Debug)]
+pub struct TcpClientHostLifecycle {
+    adapter: Option<TcpClientHostAdapter>,
+    phase: TcpClientLifecyclePhase,
+    generation: u64,
+    config_revision: u64,
+    open_attempts: u32,
+    retry_at_ms: Option<u64>,
+    last_error: Option<String>,
+}
+impl Default for TcpClientHostLifecycle {
+    fn default() -> Self {
+        Self {
+            adapter: None, phase: TcpClientLifecyclePhase::Stopped,
+            generation: 0, config_revision: 0, open_attempts: 0,
+            retry_at_ms: None, last_error: None,
+        }
+    }
+}
+impl TcpClientHostLifecycle {
+    pub fn phase(&self) -> TcpClientLifecyclePhase { self.phase }
+    pub fn generation(&self) -> u64 { self.generation }
+    pub fn config_revision(&self) -> u64 { self.config_revision }
+    pub fn retry_at_ms(&self) -> Option<u64> { self.retry_at_ms }
+    pub fn last_error(&self) -> Option<&str> { self.last_error.as_deref() }
+    pub fn adapter(&self) -> Option<&TcpClientHostAdapter> { self.adapter.as_ref() }
+    pub fn adapter_mut(&mut self) -> Option<&mut TcpClientHostAdapter> { self.adapter.as_mut() }
+
+    pub fn activate(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        config: &TcpClientDeviceConfig,
+        network: &TcpClientNetworkConfig,
+        station: &mut TcpClientStationRuntime,
+    ) -> Result<(), TcpClientLifecycleError> {
+        self.adapter = None;
+        self.phase = TcpClientLifecyclePhase::Stopped;
+        self.generation = generation;
+        self.config_revision = config_revision;
+        self.open_attempts = 0;
+        self.retry_at_ms = None;
+        self.last_error = None;
+        station.begin_connect(true).map_err(|e| TcpClientLifecycleError::Station(format!("{e:?}")))?;
+        match Self::open(config, network) {
+            Ok(adapter) => {
+                self.adapter = Some(adapter);
+                station.connected();
+                self.phase = TcpClientLifecyclePhase::Connected;
+                Ok(())
+            }
+            Err(error) => {
+                station.connect_failed(format!("{error:?}"));
+                self.phase = TcpClientLifecyclePhase::Faulted;
+                self.open_attempts = 1;
+                self.last_error = Some(format!("{error:?}"));
+                Err(error.into())
+            }
+        }
+    }
+
+    pub fn apply_config_change(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        config: &TcpClientDeviceConfig,
+        network: &TcpClientNetworkConfig,
+        station: &mut TcpClientStationRuntime,
+    ) -> Result<TcpClientConfigChange, TcpClientLifecycleError> {
+        self.check_identity(generation, config_revision)?;
+        let change = station.apply_device_config_change(config, network);
+        if matches!(change, TcpClientConfigChange::ReconnectRequired { .. }) {
+            self.adapter = None;
+            self.phase = TcpClientLifecyclePhase::Backoff;
+            self.retry_at_ms = Some(0);
+        }
+        Ok(change)
+    }
+
+    pub fn retry(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        config: &TcpClientDeviceConfig,
+        network: &TcpClientNetworkConfig,
+        station: &mut TcpClientStationRuntime,
+    ) -> Result<(), TcpClientLifecycleError> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != TcpClientLifecyclePhase::Backoff
+            && self.phase != TcpClientLifecyclePhase::Faulted {
+            return Err(TcpClientLifecycleError::NotRunning);
+        }
+        let retry_at = self.retry_at_ms.unwrap_or(u64::MAX);
+        if now_ms < retry_at { return Err(TcpClientLifecycleError::RetryNotDue { retry_at_ms: retry_at }); }
+        station.begin_connect(true).map_err(|e| TcpClientLifecycleError::Station(format!("{e:?}")))?;
+        match Self::open(config, network) {
+            Ok(adapter) => {
+                self.adapter = Some(adapter);
+                station.connected();
+                self.phase = TcpClientLifecyclePhase::Connected;
+                self.open_attempts = 0;
+                self.retry_at_ms = None;
+                self.last_error = None;
+                Ok(())
+            }
+            Err(error) => {
+                station.connect_failed(format!("{error:?}"));
+                self.open_attempts = self.open_attempts.saturating_add(1);
+                let delay = Self::backoff_delay(self.open_attempts, base_delay_ms, maximum_delay_ms);
+                self.retry_at_ms = Some(now_ms.saturating_add(delay));
+                self.phase = TcpClientLifecyclePhase::Backoff;
+                self.last_error = Some(format!("{error:?}"));
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Pump one socket read into the Station's single MBAP/session path.
+    pub fn pump_read(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        station: &mut TcpClientStationRuntime,
+    ) -> Result<Option<usize>, TcpClientLifecycleError> {
+        self.check_identity(generation, config_revision)?;
+        let adapter = self.adapter.as_mut().ok_or(TcpClientLifecycleError::NotRunning)?;
+        match adapter.read_ready()? {
+            TcpClientSocketRead::Data(bytes) => station.receive(&bytes)
+                .map(Some).map_err(|e| TcpClientLifecycleError::Station(format!("{e:?}"))),
+            TcpClientSocketRead::WouldBlock => Ok(None),
+            TcpClientSocketRead::Closed => {
+                self.adapter = None;
+                station.disconnected();
+                self.phase = TcpClientLifecyclePhase::Backoff;
+                Ok(None)
+            }
+        }
+    }
+
+    pub fn queue_frame(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        frame: &[u8],
+    ) -> Result<(), TcpClientLifecycleError> {
+        self.check_identity(generation, config_revision)?;
+        self.adapter.as_mut().ok_or(TcpClientLifecycleError::NotRunning)?
+            .queue_write(frame).map_err(Into::into)
+    }
+
+    pub fn flush(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+    ) -> Result<usize, TcpClientLifecycleError> {
+        self.check_identity(generation, config_revision)?;
+        self.adapter.as_mut().ok_or(TcpClientLifecycleError::NotRunning)?
+            .flush_writable().map_err(Into::into)
+    }
+
+    pub fn stop(
+        &mut self,
+        generation: u64,
+        station: &mut TcpClientStationRuntime,
+    ) -> Result<(), TcpClientLifecycleError> {
+        if generation != self.generation {
+            return Err(TcpClientLifecycleError::StaleGeneration {
+                expected: self.generation, actual: generation,
+            });
+        }
+        self.adapter = None;
+        station.stop();
+        self.phase = TcpClientLifecyclePhase::Stopped;
+        self.retry_at_ms = None;
+        self.last_error = None;
+        Ok(())
+    }
+
+    fn open(
+        config: &TcpClientDeviceConfig,
+        network: &TcpClientNetworkConfig,
+    ) -> Result<TcpClientHostAdapter, TcpClientHostIoError> {
+        let timeout = Duration::from_millis(network.socket_option_timeout_ms.max(1));
+        TcpClientHostAdapter::connect_timeout((config.ip_address.as_str(), config.port), timeout)
+    }
+
+    fn check_identity(&self, generation: u64, config_revision: u64) -> Result<(), TcpClientLifecycleError> {
+        if generation != self.generation {
+            return Err(TcpClientLifecycleError::StaleGeneration { expected: self.generation, actual: generation });
+        }
+        if config_revision != self.config_revision {
+            return Err(TcpClientLifecycleError::StaleConfigRevision { expected: self.config_revision, actual: config_revision });
+        }
+        Ok(())
+    }
+
+    pub fn backoff_delay(attempt: u32, base_delay_ms: u64, maximum_delay_ms: u64) -> u64 {
+        if base_delay_ms == 0 || maximum_delay_ms == 0 { return 0; }
+        let shift = attempt.saturating_sub(1).min(63);
+        base_delay_ms.saturating_mul(1_u64 << shift).min(maximum_delay_ms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_backoff_is_bounded_and_saturating() {
+        assert_eq!(TcpClientHostLifecycle::backoff_delay(1, 100, 500), 100);
+        assert_eq!(TcpClientHostLifecycle::backoff_delay(3, 100, 500), 400);
+        assert_eq!(TcpClientHostLifecycle::backoff_delay(4, 100, 500), 500);
+    }
+
+    #[test]
+    fn stale_generation_and_config_revision_are_rejected() {
+        let lifecycle = TcpClientHostLifecycle { generation: 8, config_revision: 3, ..Default::default() };
+        assert_eq!(lifecycle.check_identity(7, 3), Err(TcpClientLifecycleError::StaleGeneration { expected: 8, actual: 7 }));
+        assert_eq!(lifecycle.check_identity(8, 2), Err(TcpClientLifecycleError::StaleConfigRevision { expected: 3, actual: 2 }));
+    }
+}
