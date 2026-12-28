@@ -600,3 +600,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены тесты поиска descriptor, чтения точного FC20 диапазона и отказа чтения вне backing range.
 - Существующие прямые протокольные методы `read_file_records/write_file_records` на `ServerDeviceMemory` остаются частью серверного FC20/FC21 dispatcher; удалён именно небезопасный обход component input ACK lifecycle.
 - Тесты добавлены, но не исполнены: локальный Rust toolchain недоступен; CI для нового HEAD должен быть проверен отдельно.
+
+
+### Дополнение: Niagara Point Manager Replace Existing — защита границ устройства (28.12.2026)
+
+- Перенесено и закреплено правило владения: `BModbusPointManager` может заменять только ProxyExt дочерние элементы своего Point Device Extension, а не одноимённые proxy в соседнем устройстве той же сети.
+- `commit_point_learn` теперь перед удалением проверяет, что каждый удаляемый proxy — непосредственный child `parent_id` из Learn plan. Ошибка `WrongProxyParent` прерывает транзакцию до мутации.
+- Добавлен регрессионный тест `niagara_learn_replace_cannot_delete_proxy_from_another_device`: попытка передать proxy соседнего устройства отклоняется, дерево остаётся идентичным исходному.
+- Это закрывает опасный сценарий Replace Existing, когда глобальный поиск ID мог удалить ProxyExt из другого устройства. Append и успешный Replace сохраняют прежнюю семантику.
+- Проверки после переноса пока не исполнены: Rust toolchain в рабочей среде недоступен; ожидается GitHub Actions для PR #288.
