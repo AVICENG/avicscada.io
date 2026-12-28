@@ -972,6 +972,24 @@ mod tests {
     }
 
     #[test]
+    fn file_record_ascii_frames_keep_niagara_crlf_and_lrc_envelope() {
+        let read = FileRecordReadRequest {
+            unit_id: 7, file_number: 0x1234, start_record: 0x0102, record_length: 1,
+        };
+        let frame = read.encode_ascii().unwrap();
+        assert_eq!(&frame[..1], b":");
+        assert_eq!(&frame[frame.len() - 2..], b"\r\n");
+        assert_eq!(decode_ascii_frame(&frame).unwrap(), read.encode_payload().unwrap());
+
+        let write = FileRecordWriteRequest {
+            unit_id: 7, file_number: 0x1234, start_record: 0x0102,
+            record_length: 1, data: vec![0xaa, 0x55],
+        };
+        let frame = write.encode_ascii().unwrap();
+        assert_eq!(decode_ascii_frame(&frame).unwrap(), write.encode_payload().unwrap());
+    }
+
+    #[test]
     fn file_record_requests_reject_invalid_lengths_and_write_payload_sizes() {
         let read = FileRecordReadRequest { unit_id: 1, file_number: 1, start_record: 0, record_length: 0 };
         assert!(matches!(read.encode_payload(), Err(WireError::InvalidFileRecordLength { .. })));
