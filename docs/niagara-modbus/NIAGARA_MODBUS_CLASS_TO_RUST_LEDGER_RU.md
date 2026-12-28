@@ -573,7 +573,7 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 
 ### Дополнение: Niagara client File Record FC20/FC21 в TCP session (28.12.2026)
 
-- `TcpClientSessionManager` получил отдельные pending-типы FC20 Read File Record и FC21 Write File Record; оба используют общий MBAP transaction allocator и общую таблицу pending requests; до выделения ID проверяется Unit ID устройства.
+- `TcpClientSessionManager` получил отдельные pending-типы FC20 Read File Record и FC21 Write File Record; оба используют общий MBAP transaction allocator и общую таблицу pending requests; до выделения ID проверяется Unit ID устройства, а после успешной проверки ответа ID снимается и из session pending, и из общего transport allocator.
 - FC20 ответ проверяется по исходному запросу: transaction ID, protocol ID, MBAP length, Unit ID, function code, reference type 6, внешний и внутренний byte count и точная длина record data.
 - FC21 считается завершённой только после полного эха исходного file/reference/range/data payload. Некорректный запрос снимает выделенный transaction ID и не оставляет pending-запись.
 - Добавлены session regression tests: успешная FC20 корреляция/ответ, FC21 full-echo, отсутствие утечки transaction при invalid request, отказ чужого Unit ID и совместимость с Niagara `disableTransactionIdCheck`.
