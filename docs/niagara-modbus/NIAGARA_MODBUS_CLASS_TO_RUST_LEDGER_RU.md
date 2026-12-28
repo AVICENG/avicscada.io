@@ -643,3 +643,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Коммиты: `a3b057c36fe0810393c86c3c36eedd5878a0036b` (TCP), `aab42b3e2f63083846c917db711d1d4b7a3bc6ae` (Async Serial).
 - Ограничение проверки: новые методы закоммичены, но тесты/сборка/rustfmt/Clippy не запускались; локальный Rust toolchain недоступен. Не заявляется E2E приёмка на физическом контроллере.
 - Следующий незакрытый участок: привязать FC20/FC21 decoded completion и timeout retirement к конкретному экземпляру String Record в каноническом Station manager, включая остановку/перезапуск и отмену устаревших pending операций.
+
+### Дополнение: Niagara Client String Record — Station operation manager (28.12.2026)
+
+- Добавлен `ClientStringRecordManager`: единый Station registry записей и in-flight FC20/FC21 операций поверх TCP MBAP и serial RTU/ASCII transport.
+- `begin_read/begin_write` связывают уникальный Station operation token с точным компонентом; `complete` направляет decoded response обратно именно этой записи, а `fail` фиксирует раздельный read/write communication status и failed timestamp.
+- На одну запись разрешена только одна незавершённая операция; удаление занятой записи запрещено. Дубли operation token и неизвестные record IDs отклоняются.
+- FC21 intent дополнительно сверяется с revision и Unit ID / File Number / Start Record / Record Length компонента, поэтому публичный intent нельзя перенаправить на чужой файл или устройство.
+- Полученный ответ или timeout/failure удаляет pending token даже при ошибке проверки/устаревшей revision: consumed response не оставляет ложную in-flight операцию. `cancel/cancel_all` дают безопасное снятие pending при Stop, удалении устройства или смене generation без ложного ACK.
+- Добавлены 4 manager tests: адресная доставка FC20, revision fence FC21, timeout + Stop cancellation, блокировка параллельной операции/удаления занятой записи.
+- Модуль экспортирован из crate `lib.rs`. Это транспортно-независимый Station lifecycle contract; автоматическая подписка manager на callbacks конкретного TCP/serial Host и реальный timeout scheduler ещё требуют интеграции. Тесты пока не запускались: локальный Rust toolchain недоступен, CI нового HEAD не подтверждён.
