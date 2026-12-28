@@ -79,7 +79,7 @@ impl BacnetDeviceDiscoveryConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDiscoveryLinkLayer {
     Ip,
@@ -143,7 +143,6 @@ impl BacnetDiscoveredDevice {
             || !matches!(self.max_apdu_length_accepted, 50 | 128 | 206 | 480 | 1024 | 1476)
             || self.vendor_id > 4_095
             || self.object_list_size.is_some_and(|size| size > 1_000_000)
-            || self.character_set_encoding.is_some_and(|encoding| encoding > 255)
             || self.services_supported.len() > 512
         {
             return Err(BacnetDeviceDiscoveryError::InvalidIAm);
