@@ -391,6 +391,31 @@ impl BacnetBbmdTableSnapshot {
         Ok(snapshot)
     }
 
+    /// Apply BDT and FDT engineering edits as one Station transaction.
+    /// Both table revisions are checked before either live table is replaced;
+    /// validation/revision exhaustion in either candidate leaves both intact.
+    pub fn replace_tables(
+        bdt: &mut BacnetBdt,
+        fdt: &mut BacnetFdt,
+        expected_bdt_revision: u64,
+        bdt_entries: Vec<BacnetBdtEntry>,
+        expected_fdt_revision: u64,
+        fdt_entries: Vec<BacnetFdtEntry>,
+    ) -> Result<(), BacnetBbmdError> {
+        if bdt.revision != expected_bdt_revision || fdt.revision != expected_fdt_revision {
+            return Err(BacnetBbmdError::RevisionConflict);
+        }
+        let mut next_bdt = bdt.clone();
+        let mut next_fdt = fdt.clone();
+        next_bdt.replace_entries(expected_bdt_revision, bdt_entries)?;
+        next_fdt.replace_entries(expected_fdt_revision, fdt_entries)?;
+        next_bdt.validate()?;
+        next_fdt.validate()?;
+        *bdt = next_bdt;
+        *fdt = next_fdt;
+        Ok(())
+    }
+
     pub fn restore(
         &self,
         bdt: &mut BacnetBdt,
@@ -957,6 +982,53 @@ mod tests {
         assert_eq!(fdt.entries.len(), 1);
         assert!(fdt.entries.contains_key(&second));
         assert!(fdt.validate().is_ok());
+    }
+
+    #[test]
+    fn bbmd_table_edit_is_atomic_across_bdt_and_fdt() {
+        let mut bdt = BacnetBdt::default();
+        let mut fdt = BacnetFdt::default();
+        let peer = BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        let foreign = BacnetFdtEntry {
+            endpoint: endpoint(20),
+            time_to_live_seconds: 120,
+            expires_at_unix_seconds: 2_000,
+        };
+        let before_bdt = bdt.clone();
+        let before_fdt = fdt.clone();
+
+        assert_eq!(
+            BacnetBbmdTableSnapshot::replace_tables(
+                &mut bdt, &mut fdt, 1, vec![peer], 99, vec![foreign.clone()]
+            ),
+            Err(BacnetBbmdError::RevisionConflict)
+        );
+        assert_eq!(bdt, before_bdt);
+        assert_eq!(fdt, before_fdt);
+
+        assert_eq!(
+            BacnetBbmdTableSnapshot::replace_tables(
+                &mut bdt, &mut fdt, 1, vec![peer], 1,
+                vec![BacnetFdtEntry {
+                    time_to_live_seconds: 0,
+                    ..foreign.clone()
+                }]
+            ),
+            Err(BacnetBbmdError::InvalidFdtEntry)
+        );
+        assert_eq!(bdt, before_bdt);
+        assert_eq!(fdt, before_fdt);
+
+        BacnetBbmdTableSnapshot::replace_tables(
+            &mut bdt, &mut fdt, 1, vec![peer], 1, vec![foreign]
+        ).unwrap();
+        assert_eq!(bdt.revision, 2);
+        assert_eq!(fdt.revision, 2);
+        assert_eq!(bdt.entries, vec![peer]);
+        assert_eq!(fdt.entries.len(), 1);
     }
 
     #[test]
