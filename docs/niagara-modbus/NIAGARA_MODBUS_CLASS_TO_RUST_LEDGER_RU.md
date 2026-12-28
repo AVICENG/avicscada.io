@@ -660,3 +660,10 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Если queue не принимает запрос (не подключён TCP, serial занят, ошибка кодирования), Station manager token немедленно отменяется — зависшая in-flight запись не остаётся.
 - Ошибки manager проброшены в `TcpClientStationError` и `SerialClientStationError`. После ответа Host вызывает `ClientStringRecordManager::complete(operation_token, decoded_response, now_ms)`; timeout/Stop закрываются `fail/cancel/cancel_all` с тем же token.
 - Это уже связанный Station queue → transport request → Station operation token → component completion contract для обоих транспортов. Автоматический callback dispatch из Host receive loop и реальная приёмка на контроллере ещё не подтверждены; тесты не запускались.
+### Дополнение: точная маршрутизация FC20/FC21 transport callbacks (28.12.2026)
+
+- В `ClientStringRecordManager` добавлен `ClientStringRecordTransportKey`: TCP correlates by MBAP Transaction ID, serial by active Unit ID (одна физическая half-duplex операция).
+- TCP/serial Station queue теперь сразу связывает принятый запрос с operation token; при отказе bind/queue token снимается, TCP transaction дополнительно отменяется в allocator.
+- `complete_tcp/complete_serial` маршрутизируют ответ к точному String Record; `fail_transport` закрывает timeout/transport failure; `cancel/cancel_all` удаляют transport mapping вместе с pending operation.
+- Добавлен тест точной доставки TCP и serial completion в один Station manager. Менеджер остаётся единственным владельцем component state; Host должен вызывать эти методы при drain соответствующих completion queues/timeout notifications. Автоматический drain callbacks в Host lifecycle пока не подтверждён.
+- Проверены исходники и наличие методов/экспортов через GitHub fetch. Cargo tests, Clippy, rustfmt и hardware acceptance не запускались; CI на новом HEAD проверяется отдельно.
