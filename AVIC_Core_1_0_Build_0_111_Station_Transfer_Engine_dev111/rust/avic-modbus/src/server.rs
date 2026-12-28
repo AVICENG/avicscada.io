@@ -144,6 +144,7 @@ pub enum ServerMemoryError {
     OverlappingPersistedFileRecords { first: usize, second: usize },
     MissingStringRecordImage { file_number: u16, start_record: u16 },
     StringRecordImageMismatch { file_number: u16, start_record: u16 },
+    RevisionExhausted,
 }
 
 impl ServerMemoryError {
@@ -170,6 +171,7 @@ impl core::fmt::Display for ServerMemoryError {
             Self::MissingStringRecordImage { file_number, start_record } =>
                 write!(f, "persisted String Record has no file image: file {file_number}, record {start_record}"),
             Self::StringRecordImageMismatch { file_number, start_record } =>
+                write!(f, "String Record revision counter exhausted"),
                 write!(f, "persisted String Record image mismatch: file {file_number}, record {start_record}"),
         }
     }
@@ -254,10 +256,11 @@ impl ServerStringRecordState {
         if bytes.len() != expected {
             return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: bytes.len() });
         }
+        let next_revision = self.revision.checked_add(1).ok_or(ServerMemoryError::RevisionExhausted)?;
         self.bytes.copy_from_slice(bytes);
         self.output = String::from_utf8_lossy(bytes).trim().to_owned();
         self.write_successful = true;
-        self.revision = self.revision.wrapping_add(1);
+        self.revision = next_revision;
         Ok(())
     }
 
@@ -268,10 +271,11 @@ impl ServerStringRecordState {
         if start != self.start_record || bytes.len() != expected {
             return Err(ServerMemoryError::FileRecordLengthMismatch { expected, actual: bytes.len() });
         }
+        let next_revision = self.revision.checked_add(1).ok_or(ServerMemoryError::RevisionExhausted)?;
         self.bytes.copy_from_slice(bytes);
         self.output = String::from_utf8_lossy(bytes).trim().to_owned();
         self.write_successful = false;
-        self.revision = self.revision.wrapping_add(1);
+        self.revision = next_revision;
         Ok(())
     }
 
@@ -636,19 +640,26 @@ impl ServerDeviceMemory {
     }
 
     pub fn write_file_records(&mut self, file: u16, start: u16, count: u16, data: &[u8]) -> Result<Vec<u8>, ServerMemoryError> {
+        let component_index = self.string_records.iter().position(|r| r.file_number == file
+            && start >= r.start_record
+            && usize::from(start - r.start_record) + usize::from(count) <= usize::from(r.record_length));
+        let next_revision = match component_index {
+            Some(index) => Some(self.string_records[index].revision.checked_add(1)
+                .ok_or(ServerMemoryError::RevisionExhausted)?),
+            None => None,
+        };
         let Some(record) = self.file_records.iter_mut().find(|r| r.file_number == file && r.contains(start, count)) else {
             return Err(ServerMemoryError::FileRecordUnavailable { file_number: file, start_record: start, record_count: count });
         };
         let echoed = record.write(start, count, data)?;
-        if let Some(component) = self.string_records.iter_mut().find(|r| r.file_number == file
-            && start >= r.start_record
-            && usize::from(start - r.start_record) + usize::from(count) <= usize::from(r.record_length)) {
+        if let (Some(index), Some(revision)) = (component_index, next_revision) {
+            let component = &mut self.string_records[index];
             let offset = usize::from(start - component.start_record) * 2;
             let end = offset + data.len();
             component.bytes[offset..end].copy_from_slice(data);
             component.output = String::from_utf8_lossy(&component.bytes).trim().to_owned();
             component.write_successful = false;
-            component.revision = component.revision.wrapping_add(1);
+            component.revision = revision;
         }
         Ok(echoed)
     }
