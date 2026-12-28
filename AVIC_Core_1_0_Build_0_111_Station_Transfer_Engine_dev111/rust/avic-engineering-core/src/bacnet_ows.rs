@@ -325,6 +325,27 @@ pub struct BacnetOwsGetEventInformationRequest {
     pub remote_device_id: String,
     pub last_received_object_identifier: Option<(u16, u32)>,
     pub generation: u64,
+    pub device_instance: u32,
+    pub timeout_ms: u32,
+}
+
+impl BacnetOwsGetEventInformationRequest {
+    pub fn worker_payload(&self) -> Result<serde_json::Value, BacnetOwsError> {
+        if self.device_instance > 4_194_302 || !(100..=30_000).contains(&self.timeout_ms) {
+            return Err(BacnetOwsError::InvalidConfig);
+        }
+        let mut payload = serde_json::json!({
+            "device_instance": self.device_instance,
+            "timeout_ms": self.timeout_ms,
+        });
+        if let Some((object_type, instance)) = self.last_received_object_identifier {
+            payload["last_received_object_identifier"] = serde_json::json!({
+                "object_type": object_type,
+                "instance": instance,
+            });
+        }
+        Ok(payload)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,7 +376,7 @@ impl BacnetOwsEventQuery {
 
     /// Construct the next confirmed-service request. The continuation
     /// identifier is the last object returned by the previous page.
-    pub fn next_request(&mut self, active_generation: u64) -> Result<BacnetOwsGetEventInformationRequest, BacnetOwsError> {
+    pub fn next_request(&mut self, active_generation: u64, device_instance: u32, timeout_ms: u32) -> Result<BacnetOwsGetEventInformationRequest, BacnetOwsError> {
         self.check_generation(active_generation)?;
         if self.phase != BacnetOwsEventQueryPhase::Ready && self.phase != BacnetOwsEventQueryPhase::Reading {
             return Err(BacnetOwsError::WrongPhase);
@@ -366,11 +387,16 @@ impl BacnetOwsEventQuery {
         if !self.more_events && self.page_count > 0 {
             return Err(BacnetOwsError::WrongPhase);
         }
+        if device_instance > 4_194_302 || !(100..=30_000).contains(&timeout_ms) {
+            return Err(BacnetOwsError::InvalidConfig);
+        }
         self.phase = BacnetOwsEventQueryPhase::Reading;
         Ok(BacnetOwsGetEventInformationRequest {
             remote_device_id: self.plan.remote_device_id.clone(),
             last_received_object_identifier: self.last_received_object_identifier,
             generation: self.generation,
+            device_instance,
+            timeout_ms,
         })
     }
 
@@ -419,13 +445,34 @@ impl BacnetOwsEventQuery {
     }
 
     /// GetAlarmSummary is a single fallback service in Niagara's OWS path.
+    pub fn next_alarm_summary_worker_payload(
+        &mut self,
+        active_generation: u64,
+        device_instance: u32,
+        timeout_ms: u32,
+    ) -> Result<serde_json::Value, BacnetOwsError> {
+        self.check_generation(active_generation)?;
+        if self.phase != BacnetOwsEventQueryPhase::Ready
+            || self.plan.mode != BacnetOwsEventInformationMode::GetAlarmSummaryFallback
+            || device_instance > 4_194_302
+            || !(100..=30_000).contains(&timeout_ms)
+        {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        self.phase = BacnetOwsEventQueryPhase::Reading;
+        Ok(serde_json::json!({
+            "device_instance": device_instance,
+            "timeout_ms": timeout_ms,
+        }))
+    }
+
     pub fn accept_alarm_summary(
         &mut self,
         active_generation: u64,
         summaries: &[BacnetOwsEventSummary],
     ) -> Result<(), BacnetOwsError> {
         self.check_generation(active_generation)?;
-        if self.phase != BacnetOwsEventQueryPhase::Ready
+        if !matches!(self.phase, BacnetOwsEventQueryPhase::Ready | BacnetOwsEventQueryPhase::Reading)
             || self.plan.mode != BacnetOwsEventInformationMode::GetAlarmSummaryFallback
             || summaries.len() > BACNET_OWS_MAX_EVENT_SUMMARIES
         {
