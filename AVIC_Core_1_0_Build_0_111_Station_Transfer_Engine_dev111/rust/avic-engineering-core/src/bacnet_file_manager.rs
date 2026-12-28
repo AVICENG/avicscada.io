@@ -8,7 +8,8 @@
 //! Station metadata.
 
 use crate::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerDevice, BacnetServerFileBinding, BACNET_MAX_OBJECT_INSTANCE,
+    BacnetObjectId, BacnetServerDevice, BacnetServerFileAccessMethod,
+    BacnetServerFileBinding, BacnetServerFileDescriptor, BACNET_MAX_OBJECT_INSTANCE,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
