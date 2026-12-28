@@ -254,17 +254,23 @@ impl NiagaraScheduleJob {
         result: SchedulePropertyResult,
         skip_write_on_error: bool,
     ) -> Result<bool, ScheduleManagerError> {
-        if result.acknowledged || result.skipped {
+        if result.acknowledged || result.skipped || skip_write_on_error {
             self.record_property_result(result)?;
             return Ok(true);
         }
-        let property_id = result.property_id;
-        self.record_property_result(result)?;
-        if skip_write_on_error { Ok(true) }
-        else {
-            self.fail(format!("BACnet schedule property {property_id} write failed"))?;
-            Ok(false)
+        if self.phase == ScheduleJobPhase::Committed || self.phase == ScheduleJobPhase::Failed {
+            return Err(ScheduleManagerError::TerminalJob);
         }
+        if self.property_results.iter().any(|existing| existing.property_id == result.property_id) {
+            return Err(ScheduleManagerError::DuplicatePropertyResult);
+        }
+        let next_revision = self.revision.checked_add(2).ok_or(ScheduleManagerError::CounterOverflow)?;
+        let property_id = result.property_id;
+        self.property_results.push(result);
+        self.failure = Some(format!("BACnet schedule property {property_id} write failed"));
+        self.phase = ScheduleJobPhase::Failed;
+        self.revision = next_revision;
+        Ok(false)
     }
 
     pub fn fail(&mut self, reason: impl Into<String>) -> Result<(), ScheduleManagerError> {
