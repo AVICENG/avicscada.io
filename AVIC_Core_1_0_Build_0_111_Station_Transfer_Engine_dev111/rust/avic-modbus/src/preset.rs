@@ -106,6 +106,7 @@ pub fn build_coil_preset_requests_for_device(
 
 /// Niagara ModbusWriteFloatRequest serializes a numeric value with the
 /// configured data type and byte order, then uses the device's FC06/FC16 mode.
+#[allow(clippy::too_many_arguments)]
 pub fn build_float_preset_requests_for_device(
     unit_id: u8,
     start_address: u16,
@@ -163,7 +164,7 @@ fn build_coil_preset_requests_with_mode(
         let offset = chunk_index.checked_mul(1968).ok_or(PresetPlanError::AddressOverflow)?;
         let address = start_address.checked_add(u16::try_from(offset).map_err(|_| PresetPlanError::AddressOverflow)?)
             .ok_or(PresetPlanError::AddressOverflow)?;
-        let mut packed = vec![0u8; (chunk.len() + 7) / 8];
+        let mut packed = vec![0u8; chunk.len().div_ceil(8)];
         for (bit_index, value) in chunk.iter().enumerate() {
             if *value { packed[bit_index / 8] |= 1 << (bit_index % 8); }
         }
