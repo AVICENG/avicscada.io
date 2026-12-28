@@ -1651,6 +1651,27 @@ mod managed_client_string_record_tcp_dispatch_tests {
     }
 
     #[test]
+    fn managed_fc21_tcp_echo_updates_exact_station_record_automatically() {
+        let (mut station, mut manager) = station_and_manager();
+        let intent = manager.set_input(9001, "WRITE").unwrap().unwrap();
+        let (_, transaction_id, frame) = station.queue_managed_client_string_record_write(
+            &mut manager, 103, 9001, intent, 40,
+        ).unwrap();
+        let mut adu = Vec::with_capacity(frame.len());
+        adu.extend_from_slice(&transaction_id.to_be_bytes());
+        adu.extend_from_slice(&[0, 0]);
+        adu.extend_from_slice(&((frame.len() - 6) as u16).to_be_bytes());
+        adu.extend_from_slice(&frame[6..]);
+        station.receive_with_managed_client_string_records(
+            &adu, &mut manager, 55,
+        ).unwrap();
+        let record = manager.get(9001).unwrap();
+        assert_eq!(record.output, "WRITE");
+        assert_eq!(record.last_successful_write_ms, Some(55));
+        assert_eq!(manager.pending_operations(), 0);
+    }
+
+    #[test]
     fn managed_fc20_tcp_timeout_updates_failure_and_retires_station_operation() {
         let (mut station, mut manager) = station_and_manager();
         station.queue_managed_client_string_record_read(
