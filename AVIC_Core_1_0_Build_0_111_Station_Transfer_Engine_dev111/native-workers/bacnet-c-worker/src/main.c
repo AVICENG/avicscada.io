@@ -429,7 +429,6 @@ static int ows_state;
 static uint8_t ows_data[MAX_OWS_RESPONSE_BYTES];
 static unsigned ows_data_length;
 static unsigned ows_error_class, ows_error_code, ows_abort_reason, ows_reject_reason;
-static uint8_t ows_service_choice;
 
 #define BACNET_RPM_MAX_SPECS 4096u
 #define BACNET_RPM_MAX_VALUES 8192u
@@ -3540,19 +3539,11 @@ static json_t *do_ows_event_query(
         return error_payload("DEVICE_NOT_UNIQUE", "OWS query requires a discovered unambiguous BACnet device");
     }
 
-    if (service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION)
-        request_length = getevent_encode_apdu(request_apdu, 1u, last_object_ptr);
-    else if (service_choice == SERVICE_CONFIRMED_GET_ALARM_SUMMARY)
-        request_length = get_alarm_summary_encode_apdu(request_apdu, 1u);
-    else {
+    if (service_choice != SERVICE_CONFIRMED_GET_EVENT_INFORMATION
+        && service_choice != SERVICE_CONFIRMED_GET_ALARM_SUMMARY) {
         *kind = "ows_query_error";
         return error_payload("UNSUPPORTED_OWS_SERVICE", "Unsupported OWS service choice");
     }
-    if (request_length <= 0 || (size_t)request_length > sizeof(request_apdu)) {
-        *kind = "ows_query_error";
-        return error_payload("OWS_REQUEST_ENCODE_FAILED", "Unable to encode BACnet OWS request");
-    }
-
     address_add(entry->device_instance,
         entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
     address_set_device_TTL(entry->device_instance, 0u, true);
@@ -3561,11 +3552,15 @@ static json_t *do_ows_event_query(
         *kind = "ows_query_error";
         return error_payload("NO_INVOKE_ID", "No BACnet transaction identifier is available");
     }
-    /* Re-encode with the allocated invoke ID. */
     if (service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION)
         request_length = getevent_encode_apdu(request_apdu, invoke_id, last_object_ptr);
     else
         request_length = get_alarm_summary_encode_apdu(request_apdu, invoke_id);
+    if (request_length <= 0 || (size_t)request_length > sizeof(request_apdu)) {
+        tsm_free_invoke_id(invoke_id);
+        *kind = "ows_query_error";
+        return error_payload("OWS_REQUEST_ENCODE_FAILED", "Unable to encode BACnet OWS request");
+    }
 
     datalink_get_my_address(&local_address);
     npdu_encode_npdu_data(&npdu_data, true, MESSAGE_PRIORITY_NORMAL);
@@ -3581,7 +3576,6 @@ static json_t *do_ows_event_query(
     ows_state = 0;
     ows_data_length = 0u;
     ows_error_class = ows_error_code = ows_abort_reason = ows_reject_reason = 0u;
-    ows_service_choice = service_choice;
     tsm_set_confirmed_unsegmented_transaction(
         invoke_id, (BACNET_ADDRESS *)&entry->source, &npdu_data,
         packet, (uint16_t)(npdu_length + request_length));
@@ -5765,6 +5759,16 @@ static int process(worker_t *w,json_t *r) {
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_object_list_page(w,p,&out_kind);
+    } else if(!strcmp(kind,"ows_get_event_information")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_ows_get_event_information(w,p,&out_kind);
+    } else if(!strcmp(kind,"ows_get_alarm_summary")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_ows_get_alarm_summary(w,p,&out_kind);
     } else if(!strcmp(kind,"cov_subscription")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
