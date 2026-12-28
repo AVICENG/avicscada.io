@@ -14,7 +14,6 @@ pub const BACNET_PROP_OBJECT_NAME: u32 = 77;
 pub const BACNET_PROP_PRESENT_VALUE: u32 = 85;
 pub const BACNET_PROP_WEEKLY_SCHEDULE: u32 = 123;
 pub const BACNET_PROP_EXCEPTION_SCHEDULE: u32 = 38;
-pub const BACNET_PROP_PRIORITY_FOR_WRITING: u32 = 87;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -302,7 +301,7 @@ pub fn export_property_plan(
 ) -> Result<Vec<u32>, ScheduleManagerError> {
     extension.validate()?;
     let mut properties = vec![
-        crate::bacnet_server_schedule::BACNET_SCHEDULE_DEFAULT_PROPERTY,
+        174,
         BACNET_PROP_WEEKLY_SCHEDULE,
         BACNET_PROP_EXCEPTION_SCHEDULE,
     ];
@@ -334,7 +333,7 @@ impl NiagaraScheduleTypeChangePlan {
         Ok(Self {
             old_type, new_type,
             properties_to_write: vec![
-                crate::bacnet_server_schedule::BACNET_SCHEDULE_DEFAULT_PROPERTY,
+                174,
                 BACNET_PROP_WEEKLY_SCHEDULE,
                 BACNET_PROP_EXCEPTION_SCHEDULE,
             ],
@@ -386,11 +385,8 @@ pub fn assign_special_event_priorities<T>(
     events: &mut [T],
     mut set_priority: impl FnMut(&mut T, u8),
 ) -> Result<(), ScheduleManagerError> {
-    if events.len() > usize::from(BACNET_SCHEDULE_PRIORITY_MAX) {
-        return Err(ScheduleManagerError::TooManySpecialEvents);
-    }
     for (index, event) in events.iter_mut().enumerate() {
-        set_priority(event, (index + 1) as u8);
+        set_priority(((index + 1).min(usize::from(BACNET_SCHEDULE_PRIORITY_MAX))) as u8);
     }
     Ok(())
 }
@@ -476,7 +472,6 @@ pub enum ScheduleManagerError {
     ReadbackIncomplete,
     RemoteWriteFailed(u32),
     NoTypeChange,
-    TooManySpecialEvents,
     StaleGeneration,
     CounterOverflow,
 }
