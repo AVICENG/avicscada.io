@@ -440,3 +440,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлен отдельный доступ к канонической ProxyExt-конфигурации для detached PollGroup fallback: он допускает DevicePoll ProxyExt только при совпадении last_poll_span, активной подписке, Running state, валидном адресе и ненулевой ширине.
 - Обычный client_proxy_poll_config() по-прежнему запрещает индивидуальный опрос точек, назначенных активной Device PollGroup; новый accessor не ослабляет этот контракт.
 - Это закрывает Station-side enumeration/validation для Niagara ReadAllUnsubscribedProxies. Исполнение очереди fallback-запросов в TCP/Async Serial и сквозные тесты остаются следующим транспортным шагом; завершённым перенос не объявляется.
+
+
+## Дополнение: исполнение ReadAllUnsubscribedProxies в TCP Station (28.12.2026)
+
+- Для активной строки Device Poll Config с device_attached=false TCP scheduler больше не пытается отправить обычный групповой запрос с отсутствующим устройством.
+- Station Bridge перечисляет подписанные ProxyExt, назначенные точному span_index, и проверяет каждый через отдельный detached-only accessor. Адрес, регистровый тип и ширина берутся только из канонической Station ProxyExt-конфигурации.
+- TCP Station формирует индивидуальные FC01–FC04 read batches для всех подходящих ProxyExt и отправляет их через общий MBAP transaction manager. Ответы могут приходить в произвольном порядке; каждый результат проходит обычный ProxyExt decode → Station Point quality/value path.
+- Scheduler сохраняет один in-flight Device PollGroup ID на всю fallback-группу и освобождает его только после завершения всех индивидуальных ответов. Timeout одной точки retire-ит только её batch; остальные продолжают обрабатываться. При ошибке подготовки/очереди уже созданные batches отменяются rollback.
+- Добавлен TCP Station test: detached Device Poll Config → индивидуальный MBAP read → decoded response → Station Point с Good quality → освобождение group scheduler slot.
+- Ограничение: эквивалентное последовательное исполнение на Async Serial ещё не перенесено. Для RS-485 оно должно сохранять единственную half-duplex lane и RX quiet-window между отдельными ProxyExt. HTML5 Modbus Device/Point Manager и реальные TCP/RTU controller acceptance также остаются открытыми.
+- Проверка компиляции и тестов не заявляется: в рабочей среде нет cargo/rustc; CI проверяется по новому commit SHA.
