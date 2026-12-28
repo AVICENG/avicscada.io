@@ -171,7 +171,7 @@ impl TcpClientSessionManager {
         }
         let mut queued = Vec::with_capacity(requests.len());
         for request in requests {
-            match self.queue_write_at(*request, now_ms) {
+            match self.queue_write_at(request.clone(), now_ms) {
                 Ok(frame) => queued.push(frame),
                 Err(error) => {
                     for (transaction_id, _) in &queued {
