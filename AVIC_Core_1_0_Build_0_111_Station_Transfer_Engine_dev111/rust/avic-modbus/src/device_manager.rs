@@ -56,6 +56,10 @@ pub enum DeviceManagerError {
     InvalidTcpPort(u16),
     UnknownParent(u64),
     ExistingComponentId(u64),
+    UnknownDevice(u64),
+    WrongDeviceKind { device_id: u64, expected: ModbusTreeKind, actual: ModbusTreeKind },
+    DeviceHasChildren(u64),
+    DuplicateDeviceRemoval(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +207,46 @@ pub fn commit_device_creation_batch(
     Ok(created)
 }
 
+/// Remove devices through the owning Niagara Device Manager only. All targets
+/// are validated on a cloned Station tree before any live mutation is applied.
+/// A device must have had its Point Manager proxies detached first; this keeps
+/// device deletion from silently orphaning Station points or proxy extensions.
+pub fn commit_device_removal_batch(
+    root: &mut crate::tree::ModbusTreeNode,
+    manager: DeviceManagerKind,
+    device_ids: &[u64],
+) -> Result<Vec<u64>, DeviceManagerError> {
+    let expected = manager.device_kind();
+    let mut unique = std::collections::BTreeSet::new();
+    let mut candidate = root.clone();
+
+    for &device_id in device_ids {
+        if !unique.insert(device_id) {
+            return Err(DeviceManagerError::DuplicateDeviceRemoval(device_id));
+        }
+        let node = candidate.find(device_id)
+            .ok_or(DeviceManagerError::UnknownDevice(device_id))?;
+        if node.kind != expected {
+            return Err(DeviceManagerError::WrongDeviceKind {
+                device_id,
+                expected,
+                actual: node.kind,
+            });
+        }
+        if !node.children.is_empty() {
+            return Err(DeviceManagerError::DeviceHasChildren(device_id));
+        }
+    }
+
+    for &device_id in device_ids {
+        if candidate.remove_descendant(device_id).is_none() {
+            return Err(DeviceManagerError::UnknownDevice(device_id));
+        }
+    }
+    *root = candidate;
+    Ok(device_ids.to_vec())
+}
+
 /// Validate all rows before Station writes any component to its canonical tree.
 pub fn plan_device_creation_batch(
     manager: DeviceManagerKind,
@@ -265,6 +309,48 @@ mod tests {
         assert_eq!(root, before, "failed batch must not partially mutate Station tree");
         assert_eq!(commit_device_creation_batch(&mut root, &[good]), Ok(vec![20]));
         assert_eq!(root.find(20).unwrap().kind, ModbusTreeKind::TcpDevice);
+    }
+
+    #[test]
+    fn device_removal_is_atomic_manager_scoped_and_requires_detached_points() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork);
+        let mut device = crate::tree::ModbusTreeNode::new(20, ModbusTreeKind::TcpDevice);
+        device.add_child(crate::tree::ModbusTreeNode::new(21, ModbusTreeKind::ClientPointDeviceExt)).unwrap();
+        root.add_child(device).unwrap();
+        root.add_child(crate::tree::ModbusTreeNode::new(30, ModbusTreeKind::TcpDevice)).unwrap();
+
+        let before = root.clone();
+        assert_eq!(
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[20, 30]),
+            Err(DeviceManagerError::DeviceHasChildren(20))
+        );
+        assert_eq!(root, before, "failed deletion must not partially remove another device");
+
+        assert_eq!(
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpGateway, &[30]),
+            Err(DeviceManagerError::WrongDeviceKind {
+                device_id: 30,
+                expected: ModbusTreeKind::TcpGatewayDevice,
+                actual: ModbusTreeKind::TcpDevice,
+            })
+        );
+        assert_eq!(commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[30]), Ok(vec![30]));
+        assert!(root.find(30).is_none());
+        assert!(root.find(20).is_some());
+    }
+
+    #[test]
+    fn device_removal_rejects_unknown_and_duplicate_ids() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork);
+        root.add_child(crate::tree::ModbusTreeNode::new(20, ModbusTreeKind::TcpDevice)).unwrap();
+        assert_eq!(
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[20, 20]),
+            Err(DeviceManagerError::DuplicateDeviceRemoval(20))
+        );
+        assert_eq!(
+            commit_device_removal_batch(&mut root, DeviceManagerKind::TcpClient, &[99]),
+            Err(DeviceManagerError::UnknownDevice(99))
+        );
     }
 
     #[test]
