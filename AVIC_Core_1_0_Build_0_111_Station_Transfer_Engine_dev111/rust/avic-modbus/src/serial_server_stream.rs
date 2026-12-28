@@ -56,7 +56,7 @@ impl SerialServerStream {
         // Never transmit while a frame is still arriving or queued. rxPriority
         // controls the receiver thread scheduling level, not this gate.
         if self.last_byte_ms.is_some() || !self.ready.is_empty() { return false; }
-        self.last_receive_ms.map_or(true, |last| tick_ms.saturating_sub(last) >= self.config.inter_message_delay_ms)
+        self.last_receive_ms.is_none_or(|last| tick_ms.saturating_sub(last) >= self.config.inter_message_delay_ms)
     }
     pub fn pop_ready(&mut self) -> Option<Vec<u8>> { self.ready.pop_front() }
 
@@ -89,8 +89,7 @@ impl SerialServerStream {
                 }
             }
             TransportMode::Rtu => {
-                if self.frame.is_empty() { self.frame.push(byte); }
-                else { self.frame.push(byte); }
+                self.frame.push(byte);
                 if self.frame.len() > self.config.maximum_frame_bytes {
                     self.frame.clear(); self.last_byte_ms = None;
                     return Err(SerialStreamError::FrameTooLarge { maximum: self.config.maximum_frame_bytes });
