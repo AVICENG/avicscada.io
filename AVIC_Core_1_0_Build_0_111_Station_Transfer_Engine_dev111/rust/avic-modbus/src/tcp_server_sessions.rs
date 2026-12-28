@@ -156,6 +156,20 @@ impl TcpServerSessionManager {
 }
 
 
+/// Result of Niagara BModbusTcpSlaveNetwork.changed() processing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpServerNetworkChange {
+    /// A property change did not affect listener/session transport settings.
+    Unchanged,
+    /// Listener-affecting properties changed. Host must close these socket IDs
+    /// before binding the new configured port.
+    RestartListener {
+        closed_connections: Vec<u64>,
+        previous_port: u16,
+        new_port: u16,
+    },
+}
+
 /// Station-owned Niagara TCP Slave aggregate. It joins the network lifecycle,
 /// accepted-socket table, per-socket MBAP decoders and the shared Unit ID
 /// registry. The Host still owns the OS listener and socket handles; it calls
@@ -251,6 +265,29 @@ impl TcpServerStationRuntime {
         self.sessions.shutdown_with_runtime(&mut self.runtime)
     }
 
+    /// Port Niagara's property-change behavior without needlessly dropping
+    /// healthy TCP peers. Listener-affecting properties trigger an explicit
+    /// restart; data-order-only edits preserve the existing socket sessions.
+    pub fn apply_network_property_change(
+        &mut self,
+        config: &crate::profiles::TcpSlaveNetworkConfig,
+    ) -> TcpServerNetworkChange {
+        let listener_changed =
+            self.runtime.port != config.port
+            || self.runtime.socket_timeout_ms != config.socket_timeout_ms
+            || self.runtime.maximum_connections != config.maximum_connections;
+        if !listener_changed {
+            return TcpServerNetworkChange::Unchanged;
+        }
+        let previous_port = self.runtime.port;
+        let closed_connections = self.reconfigure_network(config);
+        TcpServerNetworkChange::RestartListener {
+            closed_connections,
+            previous_port,
+            new_port: config.port,
+        }
+    }
+
     /// Apply a Niagara network property change as a lifecycle boundary.
     /// The caller must close every returned OS socket before starting the
     /// replacement listener. Device objects and their Station point images
@@ -290,5 +327,55 @@ impl TcpServerStationRuntime {
         &self, base_active: bool, disabled: bool, down: bool, faulted: bool,
     ) -> bool {
         self.runtime.is_comm_active(base_active, disabled, down, faulted)
+    }
+}
+
+
+#[cfg(test)]
+mod network_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn data_order_property_change_keeps_tcp_slave_sessions_alive() {
+        let config = crate::profiles::TcpSlaveNetworkConfig::default();
+        let mut station = TcpServerStationRuntime::from_config(&config);
+        station.begin_start(true, false, false).unwrap();
+        station.listener_opened().unwrap();
+        station.accept(7, "127.0.0.1:50000", 1).unwrap();
+
+        let mut data_order_only = config.clone();
+        data_order_only.data_order.long_byte_order = crate::DataByteOrder::Order1032;
+        assert_eq!(
+            station.apply_network_property_change(&data_order_only),
+            TcpServerNetworkChange::Unchanged
+        );
+        assert_eq!(station.active_sessions(), 1);
+        assert_eq!(station.current_connections(), 1);
+        assert_eq!(station.phase(), crate::tcp_server_runtime::TcpServerPhase::Listening);
+    }
+
+    #[test]
+    fn listener_property_change_returns_socket_ids_for_host_cleanup() {
+        let config = crate::profiles::TcpSlaveNetworkConfig::default();
+        let mut station = TcpServerStationRuntime::from_config(&config);
+        station.begin_start(true, false, false).unwrap();
+        station.listener_opened().unwrap();
+        station.accept(11, "127.0.0.1:50001", 1).unwrap();
+        station.accept(12, "127.0.0.1:50002", 2).unwrap();
+
+        let mut changed = config.clone();
+        changed.port = 1502;
+        assert_eq!(
+            station.apply_network_property_change(&changed),
+            TcpServerNetworkChange::RestartListener {
+                closed_connections: vec![11, 12],
+                previous_port: 502,
+                new_port: 1502,
+            }
+        );
+        assert_eq!(station.active_sessions(), 0);
+        assert_eq!(station.current_connections(), 0);
+        assert_eq!(station.port(), 1502);
+        assert_eq!(station.phase(), crate::tcp_server_runtime::TcpServerPhase::Stopped);
     }
 }
