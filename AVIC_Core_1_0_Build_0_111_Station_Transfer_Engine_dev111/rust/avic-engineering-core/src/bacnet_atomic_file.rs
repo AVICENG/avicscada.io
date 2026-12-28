@@ -63,7 +63,6 @@ pub struct BacnetReadFileConfig {
 pub struct BacnetWriteFileConfig {
     pub file: BacnetRemoteFileId,
     pub access: BacnetAtomicFileAccess,
-    pub expected_remote_revision: Option<u64>,
     pub maximum_total_octets: u64,
 }
 
@@ -125,7 +124,6 @@ pub enum BacnetAtomicFileError {
     AckExceedsRequestedChunk,
     EmptyNonFinalAck,
     TransferLimitExceeded,
-    InvalidRecord,
     OffsetOverflow,
 }
 
