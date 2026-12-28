@@ -571,6 +571,7 @@ pub struct TcpClientStationRuntime {
     /// Niagara BModbusClientExceptionStatus components keyed by Station device ID.
     exception_statuses: BTreeMap<u64, crate::exception_status::ExceptionStatusRuntime>,
     exception_status_transactions: BTreeMap<u16, u64>,
+    scheduled_exception_status_units: BTreeMap<u64, u8>,
     completed_exception_status_responses: Vec<(u64, DecodedResponse)>,
     expired_write_transactions: Vec<(u16, u8)>,
     pending_discovery_transactions: BTreeMap<u16, (u8, crate::discovery::DiscoveryProbeStrategy)>,
@@ -647,6 +648,7 @@ impl TcpClientStationRuntime {
             managed_client_string_record_operations: BTreeMap::new(),
             exception_statuses: BTreeMap::new(),
             exception_status_transactions: BTreeMap::new(),
+            scheduled_exception_status_units: BTreeMap::new(),
             completed_exception_status_responses: Vec::new(),
             expired_write_transactions: Vec::new(),
             pending_discovery_transactions: BTreeMap::new(),
@@ -670,6 +672,53 @@ impl TcpClientStationRuntime {
         self.poll_scheduler.subscribe(proxy_id, rate, now_ms)
             .map_err(TcpClientStationError::Scheduler)?;
         self.scheduled_proxy_unit_ids.insert(proxy_id, unit_id);
+        Ok(())
+    }
+
+    /// Register a Niagara BModbusClientExceptionStatus.poll() in the shared
+    /// Station PollScheduler. Its pollable ID is the Station device/component ID.
+    pub fn register_scheduled_exception_status_poll(
+        &mut self,
+        device_id: u64,
+        unit_id: u8,
+        rate: crate::poll_scheduler::PollRate,
+        now_ms: u64,
+    ) -> Result<(), TcpClientStationError> {
+        if self.scheduled_proxy_unit_ids.contains_key(&device_id)
+            || self.scheduled_device_groups.contains_key(&device_id)
+            || self.scheduled_exception_status_units.contains_key(&device_id)
+        {
+            return Err(TcpClientStationError::Scheduler(
+                crate::poll_scheduler::PollSchedulerError::DuplicatePollable(device_id),
+            ));
+        }
+        self.poll_scheduler.subscribe(device_id, rate, now_ms)
+            .map_err(TcpClientStationError::Scheduler)?;
+        self.exception_statuses.entry(device_id).or_default();
+        self.scheduled_exception_status_units.insert(device_id, unit_id);
+        Ok(())
+    }
+
+    pub fn unregister_scheduled_exception_status_poll(
+        &mut self,
+        device_id: u64,
+    ) -> Result<(), TcpClientStationError> {
+        self.scheduled_exception_status_units.remove(&device_id)
+            .ok_or(TcpClientStationError::Scheduler(
+                crate::poll_scheduler::PollSchedulerError::UnknownPollable(device_id),
+            ))?;
+        if self.poll_scheduler.in_flight() == Some(device_id) {
+            if let Some(transaction_id) = self.exception_status_transactions.iter()
+                .find_map(|(transaction_id, owner)| (*owner == device_id).then_some(*transaction_id))
+            {
+                self.session.cancel_transaction(transaction_id);
+                self.exception_status_transactions.remove(&transaction_id);
+            }
+            self.completed_exception_status_responses.retain(|(owner, _)| *owner != device_id);
+            let _ = self.poll_scheduler.retry_poll(device_id);
+        }
+        self.poll_scheduler.unsubscribe(device_id)
+            .map_err(TcpClientStationError::Scheduler)?;
         Ok(())
     }
 
@@ -825,8 +874,21 @@ impl TcpClientStationRuntime {
     pub fn schedule_due_proxy_poll(
         &mut self, now_ms: u64,
     ) -> Result<Option<Vec<(u16, Vec<u8>)>>, TcpClientStationError> {
-        if !self.pending_point_polls.is_empty() || !self.pending_polls.is_empty() { return Ok(None); }
+        if !self.pending_point_polls.is_empty() || !self.pending_polls.is_empty()
+            || !self.exception_status_transactions.is_empty()
+        {
+            return Ok(None);
+        }
         let Some(pollable_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
+        if let Some(unit_id) = self.scheduled_exception_status_units.get(&pollable_id).copied() {
+            return match self.queue_exception_status(pollable_id, unit_id, now_ms) {
+                Ok((transaction_id, frame)) => Ok(Some(vec![(transaction_id, frame)])),
+                Err(error) => {
+                    let _ = self.poll_scheduler.retry_poll(pollable_id);
+                    Err(error)
+                }
+            };
+        }
         if let Some(group) = self.scheduled_device_groups.get(&pollable_id).cloned() {
             if let crate::poll_group::PollGroupItem::Device(work) = &group.item {
                 if work.enabled && !work.device_attached {
@@ -1329,6 +1391,10 @@ impl TcpClientStationRuntime {
             if let Some(device_id) = self.exception_status_transactions.remove(&transaction_id) {
                 if let Some(component) = self.exception_statuses.get_mut(&device_id) {
                     component.fail_timeout(now_ms);
+                }
+                if self.poll_scheduler.in_flight() == Some(device_id) {
+                    self.poll_scheduler.complete_poll(device_id, now_ms)
+                        .map_err(TcpClientStationError::Scheduler)?;
                 }
                 continue;
             }
