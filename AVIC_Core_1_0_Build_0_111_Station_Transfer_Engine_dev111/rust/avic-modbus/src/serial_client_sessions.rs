@@ -1311,6 +1311,31 @@ impl AsyncSerialClientStationRuntime {
     pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
     pub fn session(&self) -> &AsyncSerialClientSession { &self.session }
     pub fn session_mut(&mut self) -> &mut AsyncSerialClientSession { &mut self.session }
+    /// Receiver/port reconfiguration retires the in-flight serial operation;
+    /// cancel its matching Station token at the same lifecycle boundary.
+    pub fn apply_network_config_with_managed_client_string_records(
+        &mut self,
+        next: AsyncSerialNetworkConfig,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) -> AsyncSerialNetworkChange {
+        let change = self.apply_network_config(next);
+        if change.receiver_reset {
+            self.cancel_managed_client_string_record_operation(manager);
+        }
+        change
+    }
+
+    /// Stop the serial Station session and cancel its managed component token.
+    pub fn stop_with_managed_client_string_records(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) {
+        self.cancel_managed_client_string_record_operation(manager);
+        self.session.stop();
+        self.fail_pending("serial station stopped");
+        self.device.stop_polling();
+    }
+
     /// Dispatch managed FC20/FC21 responses and timeout notifications to
     /// their exact Station Client String Record. Unmanaged write callbacks
     /// remain available to the existing command executor.
