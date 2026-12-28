@@ -175,9 +175,11 @@ impl TcpServerStationRuntime {
     pub fn listener_opened(&mut self) -> Result<(), TcpServerRuntimeError> {
         self.runtime.listener_opened()
     }
-    pub fn listener_failed(&mut self, error: impl Into<String>) {
+    /// Return all active socket IDs so the Host can close the OS handles
+    /// after a bind/listener failure invalidates the Station network.
+    pub fn listener_failed(&mut self, error: impl Into<String>) -> Vec<u64> {
         self.runtime.listener_failed(error);
-        self.sessions.shutdown();
+        self.sessions.shutdown()
     }
 
     pub fn register_device(
