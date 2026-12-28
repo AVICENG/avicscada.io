@@ -840,3 +840,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `SerialServerStream::set_rx_priority()` обновляет scheduling-only property без изменения framing.
 - Коммиты: `1a3c7d91` (profile/defaults), `c02dd5a0` (stream property), `97f56828` (Station wiring + test).
 - Тест добавлен и сверён по исходнику; Cargo test, rustfmt и Clippy ещё не исполнены в этой среде.
+
+
+### BModbusSerialSlaveNetwork — Niagara Property Sheet → Station runtime без потери настроек (28.12.2026)
+
+- Закрыт пропуск, обнаруженный после первичного переноса RX timing: `NetworkPropertyDraft::SerialSlave` ранее не содержал `max_rx_inter_character_delay_ms` и `rx_priority`, поэтому редактирование/сохранение Property Sheet теряло эти значения и не могло управлять RX runtime.
+- Поля добавлены в draft; `load()` переносит их из live config, `save()` сохраняет обратно без подмены значений.
+- Добавлен round-trip test `serial_slave_editor_roundtrip_persists_rx_timing_and_priority`, проверяющий inter-message delay, inter-character timeout, priority и сохранение остальных сетевых параметров.
+- Коммит: `5865283a`. Тест добавлен, но Cargo test/rustfmt/Clippy не исполнены.
