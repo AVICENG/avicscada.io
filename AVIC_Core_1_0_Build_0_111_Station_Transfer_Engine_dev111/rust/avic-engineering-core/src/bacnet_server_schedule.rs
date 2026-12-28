@@ -830,6 +830,7 @@ impl ScheduleDateRange {
 pub enum ScheduleExceptionDate {
     CalendarEntry { entry: BacnetCalendarEntry },
     CalendarReference { instance: u32 },
+    DateRange { range: ScheduleDateRange },
 }
 
 impl ScheduleExceptionDate {
@@ -844,6 +845,7 @@ impl ScheduleExceptionDate {
                 }
                 Ok(())
             }
+            Self::DateRange { range } => range.validate(),
         }
     }
 }
