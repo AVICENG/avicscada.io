@@ -89,11 +89,11 @@ int avic_bacnet_network_link_register_foreign_device(
     uint8_t bvlc[6];
     int header_length;
 
-    /* Foreign-device registration is BACnet/IP only. A zero TTL is not
-     * accepted here: Station must use an explicit, protocol-defined
-     * unregister operation rather than accidentally renewing with TTL=0. */
+    /* Foreign-device registration is BACnet/IP only. Annex J permits a
+     * zero-TTL Register-Foreign-Device request as a one-shot removal/expiry
+     * operation; Station owns when that action is issued. */
     if (link == NULL || link->transport != AVIC_BACNET_LINK_IP ||
-        bbmd == NULL || bbmd->port == 0u || lifetime_seconds == 0u) {
+        bbmd == NULL || bbmd->port == 0u) {
         return 0;
     }
 
