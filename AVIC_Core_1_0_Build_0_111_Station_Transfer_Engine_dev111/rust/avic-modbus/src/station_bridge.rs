@@ -230,6 +230,25 @@ impl StationModbusBridge {
         Ok(())
     }
 
+    /// Read-only canonical ProxyExt configuration for individual point polling.
+    /// The transport cannot substitute a caller-provided address or poll a proxy
+    /// that belongs to a configured device PollGroup.
+    pub fn client_proxy_poll_config(
+        &self, proxy_id: u64,
+    ) -> Result<ClientProxyConfig, BridgeError> {
+        let proxy = &self.client_proxies.get(&proxy_id)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))?.proxy;
+        if proxy.state != crate::runtime::ProxyRunState::Running {
+            return Err(BridgeError::ProxyNotRunning);
+        }
+        if proxy.data_source != crate::runtime::ProxyDataSource::PointPoll {
+            return Err(BridgeError::ProxyReadFailed(
+                "ProxyExt is assigned to a device PollGroup".to_owned(),
+            ));
+        }
+        Ok(proxy.config.clone())
+    }
+
     pub fn client_proxy_mut(&mut self, proxy_id: u64) -> Result<&mut ProxyRuntime, BridgeError> {
         self.client_proxies.get_mut(&proxy_id).map(|entry| &mut entry.proxy)
             .ok_or(BridgeError::UnknownProxy(proxy_id))
