@@ -264,6 +264,14 @@ pub struct BacnetManagerDescriptor {
     pub operations: &'static [BacnetManagerOperation],
 }
 
+/// Station permission required to expose/execute a Niagara manager command.
+/// This is metadata for the Station authorization boundary, not a UI-only hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetManagerPermission {
+    Write,
+}
+
 impl BacnetManagerDescriptor {
     pub fn is_attached_to(&self, owner: BacnetManagerOwner) -> bool {
         self.owners.contains(&owner)
@@ -271,6 +279,21 @@ impl BacnetManagerDescriptor {
 
     pub fn supports(&self, operation: BacnetManagerOperation) -> bool {
         self.operations.contains(&operation)
+    }
+
+    /// Mirrors the Niagara bacnet-wb module's agent requiredPermissions="W"
+    /// declarations. Keep this keyed to the exact registered manager class:
+    /// unrelated managers must not inherit write access by folder proximity.
+    pub fn required_permission(&self) -> Option<BacnetManagerPermission> {
+        match self.niagara_reference_class {
+            "BBacnetPointManager"
+            | "BBacnetHistoryImportManager"
+            | "BBacnetScheduleExportManager"
+            | "BBacnetScheduleImportManager"
+            | "BBdtManager"
+            | "BFdtManager" => Some(BacnetManagerPermission::Write),
+            _ => None,
+        }
     }
 }
 
@@ -6263,5 +6286,42 @@ mod niagara_device_manager_job_contract_tests {
             }))
             .is_err()
         );
+    }
+}
+
+
+#[cfg(test)]
+mod niagara_manager_permission_parity_tests {
+    use super::*;
+
+    #[test]
+    fn write_permissions_match_bacnet_wb_agent_descriptors() {
+        for class_name in [
+            "BBacnetPointManager",
+            "BBacnetHistoryImportManager",
+            "BBacnetScheduleExportManager",
+            "BBacnetScheduleImportManager",
+            "BBdtManager",
+            "BFdtManager",
+        ] {
+            let descriptor = BACNET_MANAGER_CATALOG
+                .iter()
+                .find(|entry| entry.niagara_reference_class == class_name)
+                .expect("Niagara manager descriptor must be registered");
+            assert_eq!(
+                descriptor.required_permission(),
+                Some(BacnetManagerPermission::Write),
+                "{class_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn managers_without_niagara_write_declaration_do_not_gain_it() {
+        let descriptor = BACNET_MANAGER_CATALOG
+            .iter()
+            .find(|entry| entry.niagara_reference_class == "BBacnetDeviceManager")
+            .expect("device manager descriptor must be registered");
+        assert_eq!(descriptor.required_permission(), None);
     }
 }
