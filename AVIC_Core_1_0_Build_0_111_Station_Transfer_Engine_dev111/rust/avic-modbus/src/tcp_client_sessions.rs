@@ -606,9 +606,24 @@ impl TcpClientStationRuntime {
     pub fn unregister_scheduled_device_poll_group(
         &mut self, scheduler_id: u64,
     ) -> Result<(), TcpClientStationError> {
-        // Niagara unregister/changed must retire every outstanding member read
-        // before the scheduler identity disappears. Otherwise a late MBAP
-        // response could still publish a value for a detached/removed group.
+        // Niagara unregister/changed retires both normal grouped reads and
+        // detached per-ProxyExt fallback reads before removing the scheduler
+        // identity. Cancel MBAP correlation so late frames cannot publish.
+        if let Some(group) = self.scheduled_device_groups.get(&scheduler_id).cloned() {
+            if let Some(poll_id) = self.span_to_poll.remove(&group.span_index) {
+                if let Some(batch) = self.pending_polls.remove(&poll_id) {
+                    for transaction_id in batch.transaction_ids {
+                        self.transaction_to_poll.remove(&transaction_id);
+                        self.session.cancel_transaction(transaction_id);
+                    }
+                    let _ = self.bridge.complete_client_device_poll(
+                        &mut self.device,
+                        batch.span_index,
+                        Err("Device PollGroup unregistered; pending read retired".to_owned()),
+                    );
+                }
+            }
+        }
         if let Some(proxy_ids) = self.scheduled_fallback_proxy_ids.get(&scheduler_id).cloned() {
             self.rollback_detached_proxy_polls(
                 &proxy_ids,
