@@ -45,6 +45,7 @@ pub use serial_host_lifecycle::{SerialPortLifecycle, SerialPortLifecycleError, S
 pub use serial_host_adapter::{SerialHostAdapter, SerialHostAdapterError, SerialHostPumpReport};
 pub mod server_queue;
 pub mod tree;
+pub mod point_manager;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{build_ping_request, PingRequestError, effective_client_data_order, MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
@@ -101,3 +102,5 @@ pub use serial_server_runtime::{dispatch_serial_server_frame, dispatch_serial_se
 pub use serial_server_stream::{dispatch_next_serial_frame, dispatch_next_serial_frame_for_units, SerialServerStream, SerialServerStreamConfig, SerialStreamError};
 
 pub use tcp_server_sessions::{TcpServerSessionConfig, TcpServerSessionManager, TcpServerStationRuntime, TcpSessionError};
+
+pub use point_manager::{plan_point_creation_batch, ManagedPointKind, PointCreatePlan, PointCreateRequest, PointManagerError, PointManagerKind};
