@@ -220,7 +220,7 @@ impl DiscoveryJob {
 
     /// Convert a decoded transport response into durable discovery evidence.
     /// The caller invokes this only for the matching TCP transaction or serial
-    /// response; exceptions are not treated as positive device observations.
+    /// response; a valid matching Modbus exception is positive device evidence.
     pub fn record_probe_response(
         &mut self,
         unit_id: u8,
@@ -486,6 +486,21 @@ mod tests {
         assert_eq!(job.discovered_count(), 1);
         assert_eq!(job.page(0).items[0].observations[0].response, vec![0x81, 2]);
         assert_eq!(job.in_flight_unit_id(), None);
+    }
+
+    #[test]
+    fn scan_exhaustion_requires_last_probe_to_be_acknowledged() {
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 9, last_unit_id: 9, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        assert!(!job.scan_exhausted());
+        job.next_probe_unit_id().unwrap();
+        assert!(!job.scan_exhausted());
+        job.record_no_response(9).unwrap();
+        assert!(job.scan_exhausted());
+        job.complete().unwrap();
+        assert!(!job.scan_exhausted());
     }
 
     #[test]
