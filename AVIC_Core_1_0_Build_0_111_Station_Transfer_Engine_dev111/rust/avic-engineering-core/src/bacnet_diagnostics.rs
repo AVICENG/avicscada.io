@@ -11,6 +11,86 @@ use std::net::IpAddr;
 pub const BACNET_DIAGNOSTIC_SAMPLE_CAPACITY: usize = 4_096;
 pub const BACNET_WIRETAP_MAX_FRAME_BYTES: usize = 1_600;
 
+/// Value type for Niagara BTokens' optional parseAllMetrics properties.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
+pub enum BacnetMstpMetricValue {
+    Number(f64),
+    Text(String),
+}
+
+/// Parsed MS/TP driver metrics file. Niagara reads one line per "name:value"
+/// pair; receivedTokens/generatedTokens are always consumed, while other
+/// keys are exposed only when parseAllMetrics is enabled.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetMstpMetricsSnapshot {
+    pub received_tokens: u64,
+    pub generated_tokens: u64,
+    pub additional_metrics: std::collections::BTreeMap<String, BacnetMstpMetricValue>,
+}
+
+impl BacnetMstpMetricsSnapshot {
+    pub fn parse(
+        input: &str,
+        parse_all_metrics: bool,
+    ) -> Result<Self, BacnetDiagnosticsError> {
+        let mut snapshot = Self::default();
+        for line in input.lines() {
+            // Niagara BTokens.isLineValid(): blank lines and lines beginning
+            // with the five-dash separator are ignored without trimming first.
+            if line.is_empty() || line.starts_with("-----") {
+                continue;
+            }
+            // Java String.split(":") discards trailing empty fields and then
+            // uses only fields zero and one, even if a value contains colons.
+            let mut fields = line.split(':').collect::<Vec<_>>();
+            while fields.last().is_some_and(|field| field.is_empty()) {
+                fields.pop();
+            }
+            if fields.len() < 2 {
+                continue;
+            }
+            let mut key = fields[0].trim().to_lowercase();
+            if key.is_empty() {
+                continue;
+            }
+            if key.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                key.insert(0, 'n');
+            }
+            let value = fields[1].trim();
+            if key.eq_ignore_ascii_case("receivedtokens") {
+                snapshot.received_tokens = value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|value| *value >= 0)
+                    .ok_or(BacnetDiagnosticsError::InvalidMstpMetric)? as u64;
+            } else if key.eq_ignore_ascii_case("generatedtokens") {
+                snapshot.generated_tokens = value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|value| *value >= 0)
+                    .ok_or(BacnetDiagnosticsError::InvalidMstpMetric)? as u64;
+            } else if parse_all_metrics {
+                let metric = match value.parse::<f64>() {
+                    Ok(number) if number.is_finite() => BacnetMstpMetricValue::Number(number),
+                    Ok(_) => return Err(BacnetDiagnosticsError::InvalidMstpMetric),
+                    Err(_) => BacnetMstpMetricValue::Text(value.to_owned()),
+                };
+                snapshot.additional_metrics.insert(key, metric);
+            }
+        }
+        Ok(snapshot)
+    }
+
+    /// Replace the MS/TP token counters from one authoritative driver sample.
+    /// The caller must fence the sample by Station generation before applying it.
+    pub fn apply_to_counters(&self, counters: &mut BacnetTrafficCounters) {
+        counters.received_tokens = self.received_tokens;
+        counters.generated_tokens = self.generated_tokens;
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetTrafficCounters {
@@ -466,12 +546,57 @@ pub enum BacnetDiagnosticsError {
     StaleWiretapGeneration,
     NonMonotonicWiretapFrame,
     InvalidWiretapSnapshot,
+    InvalidMstpMetric,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn mstp_metrics_parser_matches_niagara_token_and_optional_metric_rules() {
+        let parsed = BacnetMstpMetricsSnapshot::parse(
+            "----- MS/TP metrics -----\nreceivedTokens: 12\ngeneratedTokens: 7\nFrame Errors: 3.5\n2nd Metric: active\ninvalid-line\n",
+            true,
+        ).unwrap();
+        assert_eq!(parsed.received_tokens, 12);
+        assert_eq!(parsed.generated_tokens, 7);
+        assert_eq!(
+            parsed.additional_metrics.get("frame errors"),
+            Some(&BacnetMstpMetricValue::Number(3.5))
+        );
+        assert_eq!(
+            parsed.additional_metrics.get("n2nd metric"),
+            Some(&BacnetMstpMetricValue::Text("active".into()))
+        );
+        let mut counters = BacnetTrafficCounters::default();
+        parsed.apply_to_counters(&mut counters);
+        assert_eq!(counters.received_tokens, 12);
+        assert_eq!(counters.generated_tokens, 7);
+    }
+
+    #[test]
+    fn mstp_metrics_parser_skips_unknown_keys_unless_parse_all_is_enabled() {
+        let parsed = BacnetMstpMetricsSnapshot::parse(
+            "receivedTokens: 5\nOther: 2.5\n",
+            false,
+        ).unwrap();
+        assert_eq!(parsed.received_tokens, 5);
+        assert!(parsed.additional_metrics.is_empty());
+    }
+
+    #[test]
+    fn mstp_metrics_parser_rejects_negative_or_non_finite_token_and_numeric_values() {
+        assert_eq!(
+            BacnetMstpMetricsSnapshot::parse("receivedTokens: -1\n", false),
+            Err(BacnetDiagnosticsError::InvalidMstpMetric)
+        );
+        assert_eq!(
+            BacnetMstpMetricsSnapshot::parse("Other: NaN\n", true),
+            Err(BacnetDiagnosticsError::InvalidMstpMetric)
+        );
+    }
 
     #[test]
     fn wiretap_applies_enabled_direction_and_forwarded_filters() {
