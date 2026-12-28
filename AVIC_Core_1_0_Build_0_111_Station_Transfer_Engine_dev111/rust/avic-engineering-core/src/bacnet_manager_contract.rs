@@ -123,6 +123,7 @@ pub enum BacnetDiscoveryJob {
     PointPoll,
     Configuration,
     Schedules,
+    SchedulePropertyRead,
     TrendLogs,
 }
 
@@ -403,6 +404,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
         BacnetDiscoveryJob::Schedules => Some("read_object_list_page"),
+        BacnetDiscoveryJob::SchedulePropertyRead => Some("read_property_wire"),
         BacnetDiscoveryJob::Configuration => None,
     }
 }
@@ -424,6 +426,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::PollPoints => Some(BacnetDiscoveryJob::PointPoll),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
         BacnetManagerOperation::DiscoverSchedules => Some(BacnetDiscoveryJob::Schedules),
+        BacnetManagerOperation::ImportSchedules => Some(BacnetDiscoveryJob::SchedulePropertyRead),
         _ => None,
     }
 }
@@ -1814,6 +1817,18 @@ mod tests {
             })
             .unwrap();
         assert!(schedule_manager.supports(BacnetManagerOperation::DiscoverSchedules));
+    }
+
+    #[test]
+    fn schedule_import_uses_generic_raw_property_worker_command() {
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::ImportSchedules),
+            Some(BacnetDiscoveryJob::SchedulePropertyRead)
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::ImportSchedules),
+            Some("read_property_wire")
+        );
     }
 
     #[test]
