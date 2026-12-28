@@ -1681,127 +1681,6 @@ impl TcpClientStationRuntime {
     }
 
 
-#[cfg(test)]
-mod managed_client_string_record_tcp_dispatch_tests {
-    use super::*;
-    use crate::client_string_record::{ClientStringRecordManager, ClientStringRecordRuntime};
-
-    fn station_and_manager() -> (TcpClientStationRuntime, ClientStringRecordManager) {
-        let config = TcpClientDeviceConfig::default();
-        let network = TcpClientNetworkConfig::default();
-        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
-        let mut station = TcpClientStationRuntime::from_config(&config, &network, 4096, 3, bridge);
-        station.begin_connect(true).unwrap();
-        station.connected();
-        let mut manager = ClientStringRecordManager::default();
-        manager.insert(
-            9001,
-            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
-        ).unwrap();
-        (station, manager)
-    }
-
-    fn file_record_read_response(transaction_id: u16, text: [u8; 3]) -> Vec<u8> {
-        let payload = [1, 20, 8, 8, 4, text[0], text[1], text[2], 0, 0, 0];
-        let mut adu = Vec::with_capacity(6 + payload.len());
-        adu.extend_from_slice(&transaction_id.to_be_bytes());
-        adu.extend_from_slice(&[0, 0]);
-        adu.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        adu.extend_from_slice(&payload);
-        adu
-    }
-
-    #[test]
-    fn managed_fc20_tcp_receive_updates_exact_station_record_automatically() {
-        let (mut station, mut manager) = station_and_manager();
-        let (_, transaction_id, _frame) = station.queue_managed_client_string_record_read(
-            &mut manager, 101, 9001, 10,
-        ).unwrap();
-        assert_eq!(manager.pending_operations(), 1);
-        let delivered = station.receive_with_managed_client_string_records(
-            &file_record_read_response(transaction_id, *b"ABC"), &mut manager, 25,
-        ).unwrap();
-        assert_eq!(delivered, 0);
-        assert_eq!(manager.pending_operations(), 0);
-        let record = manager.get(9001).unwrap();
-        assert_eq!(record.output, "ABC");
-        assert_eq!(record.last_successful_read_ms, Some(25));
-    }
-
-    #[test]
-    fn identical_mbap_ids_on_two_tcp_sessions_route_to_distinct_records() {
-        let (mut first_station, mut manager) = station_and_manager();
-        manager.insert(
-            9004,
-            ClientStringRecordRuntime::new(1, 5, 20, 3, None, false).unwrap(),
-        ).unwrap();
-        let config = TcpClientDeviceConfig::default();
-        let network = TcpClientNetworkConfig::default();
-        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
-        let mut second_station = TcpClientStationRuntime::from_config(&config, &network, 4096, 3, bridge);
-        second_station.begin_connect(true).unwrap();
-        second_station.connected();
-
-        let (_, first_id, _) = first_station.queue_managed_client_string_record_read(
-            &mut manager, 301, 9001, 10,
-        ).unwrap();
-        let (_, second_id, _) = second_station.queue_managed_client_string_record_read(
-            &mut manager, 302, 9004, 10,
-        ).unwrap();
-        assert_eq!(first_id, second_id, "separate sockets may allocate the same MBAP ID");
-
-        first_station.receive_with_managed_client_string_records(
-            &file_record_read_response(first_id, *b"ONE"), &mut manager, 20,
-        ).unwrap();
-        second_station.receive_with_managed_client_string_records(
-            &file_record_read_response(second_id, *b"TWO"), &mut manager, 21,
-        ).unwrap();
-        assert_eq!(manager.get(9001).unwrap().output, "ONE");
-        assert_eq!(manager.get(9004).unwrap().output, "TWO");
-        assert_eq!(manager.pending_operations(), 0);
-    }
-
-    #[test]
-    fn managed_fc21_tcp_echo_updates_exact_station_record_automatically() {
-        let (mut station, mut manager) = station_and_manager();
-        let intent = manager.set_input(9001, "WRITE").unwrap().unwrap();
-        let (_, transaction_id, frame) = station.queue_managed_client_string_record_write(
-            &mut manager, 103, 9001, intent, 40,
-        ).unwrap();
-        let mut adu = Vec::with_capacity(frame.len());
-        adu.extend_from_slice(&transaction_id.to_be_bytes());
-        adu.extend_from_slice(&[0, 0]);
-        adu.extend_from_slice(&((frame.len() - 6) as u16).to_be_bytes());
-        adu.extend_from_slice(&frame[6..]);
-        station.receive_with_managed_client_string_records(
-            &adu, &mut manager, 55,
-        ).unwrap();
-        let record = manager.get(9001).unwrap();
-        assert_eq!(record.output, "WRITE");
-        assert_eq!(record.last_successful_write_ms, Some(55));
-        assert_eq!(manager.pending_operations(), 0);
-    }
-
-    #[test]
-    fn managed_fc20_tcp_timeout_updates_failure_and_retires_station_operation() {
-        let (mut station, mut manager) = station_and_manager();
-        station.queue_managed_client_string_record_read(
-            &mut manager, 102, 9001, 100,
-        ).unwrap();
-        let failed_polls = station.expire_timeouts_with_managed_client_string_records(
-            &mut manager, 150, 50,
-        ).unwrap();
-        assert!(failed_polls.is_empty());
-        assert_eq!(manager.pending_operations(), 0);
-        let record = manager.get(9001).unwrap();
-        assert_eq!(record.last_failed_read_ms, Some(150));
-        assert_eq!(
-            record.read_status.description,
-            crate::comm_status::CommStatusKind::DeviceTimeout,
-        );
-    }
-}
-
     /// Completed write echoes/exceptions are handed back to the Station
     /// command executor for value/quality/audit completion.
     pub fn take_write_completions(&mut self) -> Vec<(u16, u8, DecodedResponse)> {
@@ -2416,3 +2295,124 @@ mod niagara_tcp_file_record_session_tests {
     }
 }
 
+#[cfg(test)]
+mod managed_client_string_record_tcp_dispatch_tests {
+    use super::*;
+    use crate::client_string_record::{ClientStringRecordManager, ClientStringRecordRuntime};
+    use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+
+    fn station_and_manager() -> (TcpClientStationRuntime, ClientStringRecordManager) {
+        let config = TcpClientDeviceConfig::default();
+        let network = TcpClientNetworkConfig::default();
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = TcpClientStationRuntime::from_config(&config, &network, 4096, 3, bridge);
+        station.begin_connect(true).unwrap();
+        station.connected();
+        let mut manager = ClientStringRecordManager::default();
+        manager.insert(
+            9001,
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+        ).unwrap();
+        (station, manager)
+    }
+
+    fn file_record_read_response(transaction_id: u16, text: [u8; 3]) -> Vec<u8> {
+        let payload = [1, 20, 8, 8, 4, text[0], text[1], text[2], 0, 0, 0];
+        let mut adu = Vec::with_capacity(6 + payload.len());
+        adu.extend_from_slice(&transaction_id.to_be_bytes());
+        adu.extend_from_slice(&[0, 0]);
+        adu.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        adu.extend_from_slice(&payload);
+        adu
+    }
+
+    #[test]
+    fn managed_fc20_tcp_receive_updates_exact_station_record_automatically() {
+        let (mut station, mut manager) = station_and_manager();
+        let (_, transaction_id, _frame) = station.queue_managed_client_string_record_read(
+            &mut manager, 101, 9001, 10,
+        ).unwrap();
+        assert_eq!(manager.pending_operations(), 1);
+        let delivered = station.receive_with_managed_client_string_records(
+            &file_record_read_response(transaction_id, *b"ABC"), &mut manager, 25,
+        ).unwrap();
+        assert_eq!(delivered, 0);
+        assert_eq!(manager.pending_operations(), 0);
+        let record = manager.get(9001).unwrap();
+        assert_eq!(record.output, "ABC");
+        assert_eq!(record.last_successful_read_ms, Some(25));
+    }
+
+    #[test]
+    fn identical_mbap_ids_on_two_tcp_sessions_route_to_distinct_records() {
+        let (mut first_station, mut manager) = station_and_manager();
+        manager.insert(
+            9004,
+            ClientStringRecordRuntime::new(1, 5, 20, 3, None, false).unwrap(),
+        ).unwrap();
+        let config = TcpClientDeviceConfig::default();
+        let network = TcpClientNetworkConfig::default();
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut second_station = TcpClientStationRuntime::from_config(&config, &network, 4096, 3, bridge);
+        second_station.begin_connect(true).unwrap();
+        second_station.connected();
+
+        let (_, first_id, _) = first_station.queue_managed_client_string_record_read(
+            &mut manager, 301, 9001, 10,
+        ).unwrap();
+        let (_, second_id, _) = second_station.queue_managed_client_string_record_read(
+            &mut manager, 302, 9004, 10,
+        ).unwrap();
+        assert_eq!(first_id, second_id, "separate sockets may allocate the same MBAP ID");
+
+        first_station.receive_with_managed_client_string_records(
+            &file_record_read_response(first_id, *b"ONE"), &mut manager, 20,
+        ).unwrap();
+        second_station.receive_with_managed_client_string_records(
+            &file_record_read_response(second_id, *b"TWO"), &mut manager, 21,
+        ).unwrap();
+        assert_eq!(manager.get(9001).unwrap().output, "ONE");
+        assert_eq!(manager.get(9004).unwrap().output, "TWO");
+        assert_eq!(manager.pending_operations(), 0);
+    }
+
+    #[test]
+    fn managed_fc21_tcp_echo_updates_exact_station_record_automatically() {
+        let (mut station, mut manager) = station_and_manager();
+        let intent = manager.set_input(9001, "WRITE").unwrap().unwrap();
+        let (_, transaction_id, frame) = station.queue_managed_client_string_record_write(
+            &mut manager, 103, 9001, intent, 40,
+        ).unwrap();
+        let mut adu = Vec::with_capacity(frame.len());
+        adu.extend_from_slice(&transaction_id.to_be_bytes());
+        adu.extend_from_slice(&[0, 0]);
+        adu.extend_from_slice(&((frame.len() - 6) as u16).to_be_bytes());
+        adu.extend_from_slice(&frame[6..]);
+        station.receive_with_managed_client_string_records(
+            &adu, &mut manager, 55,
+        ).unwrap();
+        let record = manager.get(9001).unwrap();
+        assert_eq!(record.output, "WRITE");
+        assert_eq!(record.last_successful_write_ms, Some(55));
+        assert_eq!(manager.pending_operations(), 0);
+    }
+
+    #[test]
+    fn managed_fc20_tcp_timeout_updates_failure_and_retires_station_operation() {
+        let (mut station, mut manager) = station_and_manager();
+        station.queue_managed_client_string_record_read(
+            &mut manager, 102, 9001, 100,
+        ).unwrap();
+        let failed_polls = station.expire_timeouts_with_managed_client_string_records(
+            &mut manager, 150, 50,
+        ).unwrap();
+        assert!(failed_polls.is_empty());
+        assert_eq!(manager.pending_operations(), 0);
+        let record = manager.get(9001).unwrap();
+        assert_eq!(record.last_failed_read_ms, Some(150));
+        assert_eq!(
+            record.read_status.description,
+            crate::comm_status::CommStatusKind::DeviceTimeout,
+        );
+    }
+}
