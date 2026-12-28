@@ -801,3 +801,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлен regression test `tcp_slave_editor_preserves_zero_socket_timeout_as_never_expire`.
 - Коммит: `1700a14c`. Тест добавлен, но не исполнен: локальный Cargo toolchain недоступен, CI run для нового HEAD ещё не подтверждён.
 - Дополнительный lifecycle regression: переход `socket_timeout_ms: 10_000 → 0` через `apply_network_property_change` возвращает все старые connection IDs, сбрасывает счётчик, требует повторного listener start и после старта сохраняет новый peer даже при `now_ms = u64::MAX`. Тест `zero_socket_timeout_property_change_restarts_listener_and_disables_idle_expiry`; коммит `23f1619a`.
+
+
+### BModbusTcpGateway — fail-closed перенос endpoint changed()/getInetAddr() (28.12.2026)
+
+- Сверено с Niagara bytecode inventory: `BModbusTcpGateway` содержит `getIpAddress/setIpAddress`, `getPort/setPort`, `getInetAddr`, `changed(Property, Context)`, `sendSync` и socket status. Существующий Rust `TcpGatewayRuntime` уже обслуживает один shared TCP session для нескольких Unit ID и перезапускает соединение при смене endpoint.
+- Закрыл пропуск в property-change path: добавлен `TcpGatewayEndpointError` и `try_update_endpoint`. До закрытия старого socket/session и изменения live config проверяются адрес и порт; пустой/невалидный hostname и port 0 отклоняются атомарно.
+- Поддержаны IPv4, IPv6 и DNS hostname; hostname проверяется по длине DNS label, запрещены пробелы, пустые label и дефисы на краях label. Placeholder Niagara `###.###.###.###` корректно не принимается как готовый endpoint.
+- `TcpGatewayStationRuntime::try_update_endpoint` теперь возвращает типизированную ошибку и сбрасывает in-flight poll только после валидного изменения endpoint. Старые bool wrappers сохранены для совместимости и при invalid draft не меняют live endpoint.
+- `TcpGatewayEndpointError` экспортирован из crate. Добавлены tests: invalid endpoint не меняет IP/port; IPv4/IPv6/DNS принимаются, malformed hostname отклоняется. Коммиты: `a1a6b758` (runtime + tests), `f7033c91` (crate export).
+- Тесты пока только добавлены и проверены чтением исходника; Cargo/rustfmt/Clippy не исполнены. На текущем HEAD CI run отдельно не подтверждён.
