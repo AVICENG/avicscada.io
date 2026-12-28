@@ -437,6 +437,52 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> { Ok(()) }
     }
 
+    #[derive(Debug, Default)]
+    struct SilentPort;
+    impl Read for SilentPort {
+        fn read(&mut self, _out: &mut [u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+    }
+    impl Write for SilentPort {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> { Ok(bytes.len()) }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn host_service_discovery_retires_serial_silence_and_finishes_scan() {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = crate::serial_client_sessions::AsyncSerialClientStationRuntime::new(
+            crate::profiles::AsyncSerialNetworkConfig::default(), 0x3a, 92, 3, bridge,
+        );
+        station.start();
+        let mut host = SerialPortLifecycle::default();
+        host.activate(92, 5, || Ok::<_, &'static str>(SilentPort)).unwrap();
+        let mut job = crate::discovery::DiscoveryJob::new(crate::discovery::DiscoveryRequest {
+            first_unit_id: 8, last_unit_id: 8, page_size: 1,
+        }).unwrap();
+        let strategy = crate::discovery::DiscoveryProbeStrategy {
+            probe_id: "host-rtu-fc03-register-zero".into(),
+            function_code: 3, start_address: 0, quantity: 1,
+        };
+        let queued = host.service_discovery(
+            92, 5, &mut station, &mut job, &strategy, 1000, 100, 100, 1000,
+        ).unwrap();
+        assert!(queued.queued_probe);
+        assert!(!queued.completed);
+        let timed_out = host.service_discovery(
+            92, 5, &mut station, &mut job, &strategy, 1101, 100, 100, 1000,
+        ).unwrap();
+        assert!(timed_out.completed);
+        assert_eq!(timed_out.applied_probes, 1);
+        assert_eq!(job.phase(), crate::discovery::DiscoveryPhase::Completed);
+        assert_eq!(job.attempted_count(), 1);
+        assert_eq!(job.discovered_count(), 0);
+        assert_eq!(job.in_flight_unit_id(), None);
+        host.stop(92).unwrap();
+        station.stop();
+    }
+
     #[test]
     fn host_service_discovery_drives_serial_learn_to_completion() {
         let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
