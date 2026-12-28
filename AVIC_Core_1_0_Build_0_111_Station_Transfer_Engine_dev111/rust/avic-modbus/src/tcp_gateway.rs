@@ -32,8 +32,9 @@ impl std::error::Error for TcpGatewayEndpointError {}
 
 fn validate_gateway_endpoint(address: &str, port: u16) -> Result<(), TcpGatewayEndpointError> {
     if port == 0 { return Err(TcpGatewayEndpointError::InvalidPort); }
-    let address = address.trim();
     if address.is_empty() { return Err(TcpGatewayEndpointError::EmptyAddress); }
+    // Do not silently normalize a property draft: Niagara persists exactly the
+    // configured endpoint, so whitespace must fail before touching live state.
     if address != address.trim() || address.chars().any(char::is_whitespace) {
         return Err(TcpGatewayEndpointError::InvalidAddress(address.to_owned()));
     }
@@ -679,6 +680,33 @@ mod tcp_gateway_lifecycle_tests {
         assert_eq!(gateway.try_update_endpoint("", 502), Err(TcpGatewayEndpointError::EmptyAddress));
         assert_eq!(gateway.config.ip_address, "192.0.2.10");
         assert_eq!(gateway.config.port, 502);
+    }
+
+    #[test]
+    fn gateway_endpoint_rejects_leading_trailing_and_embedded_whitespace() {
+        for address in [" gateway.example.net", "gateway.example.net ", "gateway .example.net"] {
+            assert!(matches!(
+                validate_gateway_endpoint(address, 502),
+                Err(TcpGatewayEndpointError::InvalidAddress(_)),
+            ));
+        }
+    }
+
+    #[test]
+    fn invalid_whitespace_draft_does_not_close_or_replace_open_gateway_session() {
+        let mut gateway = TcpGatewayRuntime::new(TcpGatewayConfig {
+            ip_address: "192.0.2.10".to_owned(), port: 502,
+            ..TcpGatewayConfig::default()
+        }, 0xffff, 4096);
+        gateway.begin_connect(true).unwrap();
+        gateway.connected();
+        assert_eq!(
+            gateway.try_update_endpoint(" gateway.example.net", 1502),
+            Err(TcpGatewayEndpointError::InvalidAddress(" gateway.example.net".to_owned())),
+        );
+        assert_eq!(gateway.config.ip_address, "192.0.2.10");
+        assert_eq!(gateway.config.port, 502);
+        assert_eq!(gateway.socket_status(), TcpSocketStatus::Opened);
     }
 
     #[test]
