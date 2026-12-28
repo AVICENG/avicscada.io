@@ -10,6 +10,7 @@ pub enum PresetPlanError {
     Empty,
     RegisterDataNotWordAligned(usize),
     AddressOverflow,
+    Numeric(crate::point_data::PointDataError),
 }
 
 /// Niagara BModbusClientPresetComponent address/status subscriber state.
@@ -89,6 +90,26 @@ pub fn build_coil_preset_requests_for_device(
 ) -> Result<Vec<WriteRequest>, PresetPlanError> {
     build_coil_preset_requests_with_mode(
         unit_id, start_address, values, PresetWriteMode::resolve(device, network).force_multiple_coils,
+    )
+}
+
+/// Niagara ModbusWriteFloatRequest serializes a numeric value with the
+/// configured data type and byte order, then uses the device's FC06/FC16 mode.
+pub fn build_float_preset_requests_for_device(
+    unit_id: u8,
+    start_address: u16,
+    value: f64,
+    data_type: crate::point_data::NiagaraDataType,
+    float_3210_order: bool,
+    long_3210_order: bool,
+    device: ModbusClientConfig,
+    network: &TcpClientNetworkConfig,
+) -> Result<Vec<WriteRequest>, PresetPlanError> {
+    let bytes = crate::point_data::encode_numeric(
+        value, data_type, float_3210_order, long_3210_order,
+    ).map_err(PresetPlanError::Numeric)?;
+    build_register_preset_requests_for_device(
+        unit_id, start_address, &bytes, device, network,
     )
 }
 
