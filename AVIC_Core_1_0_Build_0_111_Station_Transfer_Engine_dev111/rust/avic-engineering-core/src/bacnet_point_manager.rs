@@ -733,8 +733,8 @@ impl BacnetLearnProposalInput {
         enum_range: Option<Value>,
     ) -> Result<BacnetLearnPointProposal, BacnetPointManagerError> {
         let mut proposal = self.propose()?;
-        let mut selected = default_point_facets
-            .unwrap_or_else(|| Value::Object(Default::default()));
+        let mut selected =
+            default_point_facets.unwrap_or_else(|| Value::Object(Default::default()));
         let mut discovered = self.property_facets.clone();
 
         if property_info.is_some_and(|info| {
@@ -753,7 +753,8 @@ impl BacnetLearnProposalInput {
         if let Some(info) = property_info {
             match info.facet_control.as_str() {
                 "all" => {
-                    selected = discovered.clone()
+                    selected = discovered
+                        .clone()
                         .unwrap_or_else(|| Value::Object(Default::default()));
                 }
                 "units" => {
@@ -770,7 +771,8 @@ impl BacnetLearnProposalInput {
                 "no" => {}
                 _ if discovered.as_ref().is_some_and(|facets| {
                     facets.as_object().is_some_and(|object| !object.is_empty())
-                }) => {
+                }) =>
+                {
                     selected = discovered.clone().unwrap_or(Value::Null);
                 }
                 _ => {}
@@ -1191,7 +1193,6 @@ mod niagara_point_learn_tests {
     }
 }
 
-
 #[cfg(test)]
 mod niagara_facet_projection_tests {
     use super::*;
@@ -1241,7 +1242,8 @@ mod niagara_facet_projection_tests {
                 Some(serde_json::json!({"precision": 1})),
                 Some(&info("all", 4)),
                 None,
-            ).unwrap();
+            )
+            .unwrap();
         assert_eq!(proposal.device_facets, Some(discovered));
         assert_eq!(
             proposal.facets,
@@ -1261,15 +1263,23 @@ mod niagara_facet_projection_tests {
                 Some(serde_json::json!({"precision": 1})),
                 Some(&info("units", 4)),
                 None,
-            ).unwrap();
-        assert_eq!(units.device_facets, Some(serde_json::json!({"units":"kilowatts"})));
+            )
+            .unwrap();
+        assert_eq!(
+            units.device_facets,
+            Some(serde_json::json!({"units":"kilowatts"}))
+        );
         let defaults = input(Some(discovered))
             .propose_with_niagara_facets(
                 Some(serde_json::json!({"precision": 1, "priPV": true})),
                 Some(&info("no", 4)),
                 None,
-            ).unwrap();
-        assert_eq!(defaults.device_facets, Some(serde_json::json!({"precision":1,"priPV":true})));
+            )
+            .unwrap();
+        assert_eq!(
+            defaults.device_facets,
+            Some(serde_json::json!({"precision":1,"priPV":true}))
+        );
         assert_eq!(defaults.facets, Some(serde_json::json!({"precision":1})));
     }
 
@@ -1282,7 +1292,8 @@ mod niagara_facet_projection_tests {
                 Some(serde_json::json!({})),
                 Some(&property_info),
                 Some(range.clone()),
-            ).unwrap();
+            )
+            .unwrap();
         assert_eq!(
             proposal.device_facets,
             Some(serde_json::json!({"units":"none","range":range}))
