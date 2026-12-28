@@ -140,6 +140,10 @@ pub enum ServerMemoryError {
     FileRecordUnavailable { file_number: u16, start_record: u16, record_count: u16 },
     FileRecordLengthMismatch { expected: usize, actual: usize },
     PersistedDataLengthMismatch { expected: usize, actual: usize },
+    InvalidPersistedFileRecord { index: usize },
+    OverlappingPersistedFileRecords { first: usize, second: usize },
+    MissingStringRecordImage { file_number: u16, start_record: u16 },
+    StringRecordImageMismatch { file_number: u16, start_record: u16 },
 }
 
 impl ServerMemoryError {
@@ -159,6 +163,14 @@ impl core::fmt::Display for ServerMemoryError {
                 write!(f, "file record data length mismatch: expected {expected}, got {actual}"),
             Self::PersistedDataLengthMismatch { expected, actual } =>
                 write!(f, "persisted Modbus range data length mismatch: expected {expected}, got {actual}"),
+            Self::InvalidPersistedFileRecord { index } =>
+                write!(f, "invalid persisted Modbus file record at index {index}"),
+            Self::OverlappingPersistedFileRecords { first, second } =>
+                write!(f, "persisted Modbus file records {first} and {second} overlap"),
+            Self::MissingStringRecordImage { file_number, start_record } =>
+                write!(f, "persisted String Record has no file image: file {file_number}, record {start_record}"),
+            Self::StringRecordImageMismatch { file_number, start_record } =>
+                write!(f, "persisted String Record image mismatch: file {file_number}, record {start_record}"),
         }
     }
 }
@@ -388,9 +400,64 @@ impl ServerDeviceMemory {
         Self::restore_range_bytes(&memory.valid_coils, &mut memory.coils, &persisted.coils, false)?;
         Self::restore_range_bytes(&memory.valid_holding_registers, &mut memory.holding_register_bytes, &persisted.holding_registers, true)?;
         Self::restore_range_bytes(&memory.valid_input_registers, &mut memory.input_register_bytes, &persisted.input_registers, true)?;
+        Self::validate_persisted_file_records(persisted)?;
         memory.file_records = persisted.file_records.clone();
         memory.string_records = persisted.string_records.clone();
         Ok(memory)
+    }
+
+    /// Validate the File Manager portion before restoring it into the live
+    /// Station device. A corrupt snapshot must not publish overlapping ranges,
+    /// truncated records, or String Record components detached from FC20/21 data.
+    fn validate_persisted_file_records(
+        persisted: &ServerPersistedImage,
+    ) -> Result<(), ServerMemoryError> {
+        for (index, record) in persisted.file_records.iter().enumerate() {
+            if record.bytes.is_empty() || record.bytes.len() % 2 != 0
+                || record.record_count() == 0
+                || usize::from(record.start_record) + record.record_count() > usize::from(u16::MAX) + 1
+            {
+                return Err(ServerMemoryError::InvalidPersistedFileRecord { index });
+            }
+            for (other_index, other) in persisted.file_records.iter().enumerate().take(index) {
+                if record.file_number != other.file_number { continue; }
+                let start = usize::from(record.start_record);
+                let end = start + record.record_count();
+                let other_start = usize::from(other.start_record);
+                let other_end = other_start + other.record_count();
+                if start < other_end && other_start < end {
+                    return Err(ServerMemoryError::OverlappingPersistedFileRecords {
+                        first: other_index, second: index,
+                    });
+                }
+            }
+        }
+
+        for component in &persisted.string_records {
+            if component.record_length == 0
+                || usize::from(component.start_record) + usize::from(component.record_length)
+                    > usize::from(u16::MAX) + 1
+            {
+                return Err(ServerMemoryError::InvalidPersistedFileRecord {
+                    index: persisted.file_records.len(),
+                });
+            }
+            let Some(image) = persisted.file_records.iter().find(|record|
+                record.file_number == component.file_number
+                    && record.start_record == component.start_record
+            ) else {
+                return Err(ServerMemoryError::MissingStringRecordImage {
+                    file_number: component.file_number, start_record: component.start_record,
+                });
+            };
+            let expected = component.file_record();
+            if image != &expected {
+                return Err(ServerMemoryError::StringRecordImageMismatch {
+                    file_number: component.file_number, start_record: component.start_record,
+                });
+            }
+        }
+        Ok(())
     }
 
     fn restore_range_bytes<V: PersistedByteValue>(
@@ -635,6 +702,81 @@ impl ServerDeviceMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persisted_file_manager_image_restores_only_when_ranges_and_components_match() {
+        let mut memory = ServerDeviceMemory::default();
+        let mut ranges = RegisterRangeTable::default();
+        ranges.add_range(RegisterRangeEntry { starting_address_offset: 1, size: 2, ..RegisterRangeEntry::default() });
+        let descriptor = crate::file_manager::StationFileManager::create_string_record(
+            &mut memory, 7, 10, 2, Some(vec![0xee]), true,
+        ).unwrap();
+        assert_eq!(descriptor.start_record, 10);
+        let snapshot = memory.persisted_snapshot();
+        let restored = ServerDeviceMemory::from_ranges_with_persisted(
+            ranges.clone(), RegisterRangeTable::default(), RegisterRangeTable::default(),
+            RegisterRangeTable::default(), &snapshot,
+        ).unwrap();
+        assert_eq!(restored.file_records, memory.file_records);
+        assert_eq!(restored.string_records, memory.string_records);
+    }
+
+    #[test]
+    fn persisted_file_manager_rejects_odd_or_empty_record_payloads() {
+        let mut snapshot = ServerPersistedImage::default();
+        snapshot.file_records.push(ServerFileRecord {
+            file_number: 1, start_record: 0, bytes: vec![1, 2, 3],
+        });
+        let result = ServerDeviceMemory::from_ranges_with_persisted(
+            RegisterRangeTable::default(), RegisterRangeTable::default(),
+            RegisterRangeTable::default(), RegisterRangeTable::default(), &snapshot,
+        );
+        assert!(matches!(result, Err(ServerMemoryError::InvalidPersistedFileRecord { index: 0 })));
+    }
+
+    #[test]
+    fn persisted_file_manager_rejects_overlapping_ranges_for_same_file() {
+        let mut snapshot = ServerPersistedImage::default();
+        snapshot.file_records.extend([
+            ServerFileRecord { file_number: 1, start_record: 4, bytes: vec![0; 8] },
+            ServerFileRecord { file_number: 1, start_record: 7, bytes: vec![0; 4] },
+        ]);
+        let result = ServerDeviceMemory::from_ranges_with_persisted(
+            RegisterRangeTable::default(), RegisterRangeTable::default(),
+            RegisterRangeTable::default(), RegisterRangeTable::default(), &snapshot,
+        );
+        assert!(matches!(result, Err(ServerMemoryError::OverlappingPersistedFileRecords { first: 0, second: 1 })));
+    }
+
+    #[test]
+    fn persisted_string_record_requires_matching_file_record_image() {
+        let mut memory = ServerDeviceMemory::default();
+        crate::file_manager::StationFileManager::create_string_record(
+            &mut memory, 2, 8, 2, None, false,
+        ).unwrap();
+        let mut snapshot = memory.persisted_snapshot();
+        snapshot.file_records.clear();
+        let result = ServerDeviceMemory::from_ranges_with_persisted(
+            RegisterRangeTable::default(), RegisterRangeTable::default(),
+            RegisterRangeTable::default(), RegisterRangeTable::default(), &snapshot,
+        );
+        assert!(matches!(result, Err(ServerMemoryError::MissingStringRecordImage { file_number: 2, start_record: 8 })));
+    }
+
+    #[test]
+    fn persisted_string_record_rejects_stale_file_image_bytes() {
+        let mut memory = ServerDeviceMemory::default();
+        crate::file_manager::StationFileManager::create_string_record(
+            &mut memory, 2, 8, 2, None, false,
+        ).unwrap();
+        let mut snapshot = memory.persisted_snapshot();
+        snapshot.file_records[0].bytes[0] = 0xff;
+        let result = ServerDeviceMemory::from_ranges_with_persisted(
+            RegisterRangeTable::default(), RegisterRangeTable::default(),
+            RegisterRangeTable::default(), RegisterRangeTable::default(), &snapshot,
+        );
+        assert!(matches!(result, Err(ServerMemoryError::StringRecordImageMismatch { file_number: 2, start_record: 8 })));
+    }
 
     #[test]
     fn range_defaults_match_niagara() {
