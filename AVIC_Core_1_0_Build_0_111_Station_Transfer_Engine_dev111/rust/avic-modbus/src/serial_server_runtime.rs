@@ -148,7 +148,7 @@ impl SerialServerStationRuntime {
         &mut self.devices
     }
     pub fn data_mode(&self) -> crate::profiles::ModbusDataMode { self.config.data_mode }
-    pub fn buffered_bytes(&self) -> usize { self.stream.queued_frames() }
+    pub fn buffered_bytes(&self) -> usize { self.stream.buffered_len() }
     pub fn can_transmit(&self, now_ms: u64) -> bool { self.stream.can_transmit(now_ms) }
     pub fn receiver_thread_priority(&self) -> u8 { self.stream.receiver_thread_priority() }
 
@@ -158,7 +158,7 @@ impl SerialServerStationRuntime {
         now_ms: u64,
         admission: &mut impl StationCommandAdmission,
     ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
-        let frame = self.stream.feed_byte(byte, now_ms)?;
+        let frame = self.stream.feed_byte(byte, now_ms)?.or_else(|| self.stream.pop_ready());
         match frame {
             Some(frame) => self.dispatch_frame(&frame, admission),
             None => Ok(None),
@@ -170,7 +170,7 @@ impl SerialServerStationRuntime {
         now_ms: u64,
         admission: &mut impl StationCommandAdmission,
     ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
-        let frame = self.stream.on_idle(now_ms)?;
+        let frame = self.stream.on_idle(now_ms)?.or_else(|| self.stream.pop_ready());
         match frame {
             Some(frame) => self.dispatch_frame(&frame, admission),
             None => Ok(None),
