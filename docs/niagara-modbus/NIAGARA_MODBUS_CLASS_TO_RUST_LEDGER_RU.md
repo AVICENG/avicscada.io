@@ -773,3 +773,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Rust `StationModbusBridge::rebuild_all_client_proxy_subscriptions()` теперь делает такой же проход по всем зарегистрированным child ProxyExt и повторно вычисляет PollGroup assignment через канонические Station PollSpans.
 - TCP и Async Serial Station получили `set_device_poll_spans_and_rebuild_proxy_subscriptions()`. Изменение spans отклоняется, если старые point/device read batches ещё in-flight; иначе spans применяются и все ProxyExt assignments пересчитываются одной Station операцией.
 - Добавлены TCP и Serial tests: точка изначально individual PointPoll, после изменения PollSpans становится членом DevicePollGroup с корректным span index. Обновление не смешивает протоколы и не затрагивает BACnet.
+
+
+### Дополнение: BModbusClientExceptionStatus — Station child-property snapshot для HTML bindings (28.12.2026)
+
+- Добавлен `ExceptionStatusChildrenSnapshot`: согласованный снимок Niagara `Out` + `Bit0..Bit15`, родительских `Down/Fault/Disabled` flags и `bytesReturned`.
+- `Option` для Out и массива битов сохраняет различие между «FC07 ещё ни разу не прочитан» и валидным нулевым словом; ранее UI мог бы принять отсутствие данных за 0.
+- TCP и Async Serial Station runtime получили `exception_status_children(device_id)` — read-only API для привязки дерева/Property Sheet/HTML без доступа к внутреннему состоянию компонента.
+- Snapshot экспортирован из crate. Добавлены unit test на unread/валидное значение и TCP/Serial Station tests на передачу значений и inherited flags.
+- Коммиты: `db584e7d` (snapshot model), `ed113781` (TCP Station API), `206bd523` (Serial Station API), `beaf5861` (crate export), `4ae3c788` / `ce78fbb4` (Station tests).
+- Тесты добавлены, но не исполнены: на текущий HEAD workflow run не создан; локальный Rust toolchain недоступен. Компиляция и CI не заявляются.
