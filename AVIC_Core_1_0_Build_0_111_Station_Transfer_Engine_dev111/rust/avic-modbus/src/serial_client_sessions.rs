@@ -2270,6 +2270,35 @@ mod niagara_exception_status_serial_station_tests {
     }
 
     #[test]
+    fn serial_exception_status_poll_frequency_uses_station_scheduler_and_releases_on_response() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7103, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        let request = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(request[1], 7);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(7103));
+        for (index, byte) in fc07_rtu_response(1, 0x0022).into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.exception_status_component(7103).unwrap().value.unwrap().data, 0x0022);
+    }
+
+    #[test]
+    fn serial_exception_status_poll_timeout_releases_scheduler_for_next_cycle() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7104, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), Some(7104));
+        station.expire_timeout(25, 20).unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.exception_status_component(7104).unwrap().status.error_code, 9);
+    }
+
+    #[test]
     fn serial_fc07_timeout_preserves_last_good_status_bits() {
         let mut station = station();
         let mut component = crate::exception_status::ExceptionStatusRuntime::default();
