@@ -517,11 +517,21 @@ impl PollConfigTable {
         start_address: i32,
         number_of_points: u16,
     ) -> Option<&PollConfigEntry> {
-        let active = self.active_entries(register_kind);
-        Self::find_covering_entry(&active.into_iter().cloned().collect::<Vec<_>>(), start_address, number_of_points)
-            .map(|entry| {
-                self.entries.iter().find(|candidate| std::ptr::eq(candidate, entry)).expect("entry came from this table")
-            })
+        let requested_end = start_address
+            .checked_add(i32::from(number_of_points))?
+            .checked_sub(1)?;
+        self.entries.iter().find(|entry| {
+            if !entry.enabled || entry.register_kind != register_kind {
+                return false;
+            }
+            let Ok(entry_start) = entry.start_address.data_address() else {
+                return false;
+            };
+            let Some(entry_end) = entry.end_address_inclusive() else {
+                return false;
+            };
+            start_address >= entry_start && requested_end <= entry_end
+        })
     }
 
     pub fn add_entry(&mut self, entry: PollConfigEntry) {
