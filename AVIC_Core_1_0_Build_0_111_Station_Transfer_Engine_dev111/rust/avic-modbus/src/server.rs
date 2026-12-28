@@ -507,7 +507,7 @@ impl ServerDeviceMemory {
             }
             let mut address = range.starting_address_offset.wrapping_sub(1) as u32;
             if register_data {
-                for pair in bytes.chunks_exact(2) {
+                for pair in bytes.as_chunks::<2>().0 {
                     target.insert(address * 2, V::from_byte(pair[0]));
                     target.insert(address * 2 + 1, V::from_byte(pair[1]));
                     address = address.wrapping_add(1);
@@ -604,7 +604,7 @@ impl ServerDeviceMemory {
         if (address..end).any(|i| !map.contains_key(&i)) {
             return Err(ServerMemoryError::IllegalDataAddress { function_code: fc, address, quantity });
         }
-        let mut bytes = vec![0u8; (usize::from(quantity) + 7) / 8];
+        let mut bytes = vec![0u8; usize::from(quantity).div_ceil(8)];
         for bit in 0..u32::from(quantity) {
             if map[&(address + bit)] { bytes[(bit / 8) as usize] |= 1 << (bit % 8); }
         }
