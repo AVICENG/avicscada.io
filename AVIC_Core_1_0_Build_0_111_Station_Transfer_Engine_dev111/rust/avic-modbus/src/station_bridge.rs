@@ -515,7 +515,7 @@ impl StationModbusBridge {
         let expected_bytes = match function_code {
             5 if quantity == 1 => 2,
             6 if quantity == 1 => 2,
-            15 if quantity > 0 && quantity <= 1968 => (usize::from(quantity) + 7) / 8,
+            15 if quantity > 0 && quantity <= 1968 => usize::from(quantity).div_ceil(8),
             16 if quantity > 0 && quantity <= 123 => usize::from(quantity) * 2,
             5 | 6 | 15 | 16 => return Err(BridgeError::InvalidWritePayload),
             other => return Err(BridgeError::InvalidWriteFunction(other)),
