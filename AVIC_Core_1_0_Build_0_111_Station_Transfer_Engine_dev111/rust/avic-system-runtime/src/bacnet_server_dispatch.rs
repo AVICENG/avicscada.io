@@ -6416,78 +6416,114 @@ fn live_trend_log_property_value(
     }
 }
 
+fn encode_rust_schedule_calendar_property(
+    device: &BacnetServerDevice,
+    object: BacnetObjectId,
+    property_id: u32,
+    array_index: Option<u32>,
+) -> Result<Option<Vec<u8>>, ()> {
+    use avic_engineering_core::bacnet_schedule_wire_encode as wire;
+    if object.object_type == 6 && property_id == 23 {
+        let key = format!("6:{}", object.instance);
+        let Some(calendar) = device.calendars.descriptors.get(&key) else {
+            return Ok(None);
+        };
+        let bytes = match array_index {
+            None => wire::encode_calendar_date_list(&calendar.date_list),
+            Some(0) => return Ok(None),
+            Some(index) => wire::encode_calendar_date_list_entry(&calendar.date_list, index),
+        }
+        .map_err(|_| ())?;
+        return Ok(Some(bytes));
+    }
+    if object.object_type != 17 {
+        return Ok(None);
+    }
+    let Some(schedule) = device.schedule_exports.descriptors.get(&object.instance) else {
+        return Ok(None);
+    };
+    let Some(program) = schedule.wire_program.as_ref() else {
+        return Ok(None);
+    };
+    let bytes = match (property_id, array_index) {
+        (32, None) => wire::encode_effective_period(program),
+        (38, None) => wire::encode_exception_schedule(program),
+        (38, Some(0)) | (54, Some(0)) | (123, Some(0)) => return Ok(None),
+        (38, Some(index)) => wire::encode_exception_schedule_entry(program, index),
+        (54, None) => wire::encode_object_property_references(
+            &program.list_of_object_property_references,
+        ),
+        (54, Some(index)) => wire::encode_object_property_reference_entry(
+            &program.list_of_object_property_references,
+            index,
+        ),
+        (85 | 88 | 174, None) => wire::encode_schedule_scalar_property(program, property_id),
+        (123, None) => wire::encode_weekly_schedule(program),
+        (123, Some(index)) => wire::encode_weekly_schedule_day(program, index),
+        _ => return Ok(None),
+    }
+    .map_err(|_| ())?;
+    Ok(Some(bytes))
+}
+
+fn encoded_property_value(bytes: Vec<u8>) -> Value {
+    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    serde_json::json!({
+        "kind": "bacnet_encoded_property",
+        "value": hex,
+    })
+}
+
 fn serialize_bacnet_server_ack(
     ack: &BacnetServerServiceAck,
     device: &BacnetServerDevice,
 ) -> Result<Value, ()> {
     let mut encoded = serde_json::to_value(ack).map_err(|_| ())?;
-    let BacnetServerServiceAck::ReadProperty(read_ack) = ack else {
-        return Ok(encoded);
-    };
-
-    let bytes = if read_ack.object.object_type == 6 && read_ack.property_id == 23 {
-        let key = format!("6:{}", read_ack.object.instance);
-        let Some(calendar) = device.calendars.descriptors.get(&key) else {
-            return Ok(encoded);
-        };
-        match read_ack.array_index {
-            None => avic_engineering_core::bacnet_schedule_wire_encode::encode_calendar_date_list(
-                &calendar.date_list,
-            ),
-            Some(0) => return Ok(encoded),
-            Some(index) => avic_engineering_core::bacnet_schedule_wire_encode::encode_calendar_date_list_entry(
-                &calendar.date_list,
-                index,
-            ),
-        }
-        .map_err(|_| ())?
-    } else if read_ack.object.object_type == 17 {
-        let Some(schedule) = device
-            .schedule_exports
-            .descriptors
-            .get(&read_ack.object.instance)
-        else {
-            return Ok(encoded);
-        };
-        let Some(program) = schedule.wire_program.as_ref() else {
-            return Ok(encoded);
-        };
-        use avic_engineering_core::bacnet_schedule_wire_encode as schedule_wire;
-        match (read_ack.property_id, read_ack.array_index) {
-            (32, None) => schedule_wire::encode_effective_period(program),
-            (38, None) => schedule_wire::encode_exception_schedule(program),
-            (38, Some(0)) | (54, Some(0)) | (123, Some(0)) => return Ok(encoded),
-            (38, Some(index)) => schedule_wire::encode_exception_schedule_entry(program, index),
-            (54, None) => schedule_wire::encode_object_property_references(
-                &program.list_of_object_property_references,
-            ),
-            (54, Some(index)) => schedule_wire::encode_object_property_reference_entry(
-                &program.list_of_object_property_references,
-                index,
-            ),
-            (85 | 88 | 174, None) => schedule_wire::encode_schedule_scalar_property(
-                program,
+    match ack {
+        BacnetServerServiceAck::ReadProperty(read_ack) => {
+            if let Some(bytes) = encode_rust_schedule_calendar_property(
+                device,
+                read_ack.object,
                 read_ack.property_id,
-            ),
-            (123, None) => schedule_wire::encode_weekly_schedule(program),
-            (123, Some(index)) => schedule_wire::encode_weekly_schedule_day(program, index),
-            _ => return Ok(encoded),
+                read_ack.array_index,
+            )? {
+                let value = encoded
+                    .get_mut("value")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|ack| ack.get_mut("value"))
+                    .ok_or(())?;
+                *value = encoded_property_value(bytes);
+            }
         }
-        .map_err(|_| ())?
-    } else {
-        return Ok(encoded);
-    };
-
-    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let value = encoded
-        .get_mut("value")
-        .and_then(Value::as_object_mut)
-        .and_then(|ack| ack.get_mut("value"))
-        .ok_or(())?;
-    *value = serde_json::json!({
-        "kind": "bacnet_encoded_property",
-        "value": hex,
-    });
+        BacnetServerServiceAck::ReadPropertyMultiple(read_ack) => {
+            let results = encoded
+                .get_mut("value")
+                .and_then(Value::as_object_mut)
+                .and_then(|ack| ack.get_mut("results"))
+                .and_then(Value::as_array_mut)
+                .ok_or(())?;
+            if results.len() != read_ack.results.len() { return Err(()); }
+            for (index, result) in read_ack.results.iter().enumerate() {
+                let avic_engineering_core::bacnet_server_read::BacnetReadPropertyResult::Value { ack } = result else {
+                    continue;
+                };
+                if let Some(bytes) = encode_rust_schedule_calendar_property(
+                    device,
+                    ack.object,
+                    ack.property_id,
+                    ack.array_index,
+                )? {
+                    let value = results[index]
+                        .get_mut("ack")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|ack| ack.get_mut("value"))
+                        .ok_or(())?;
+                    *value = encoded_property_value(bytes);
+                }
+            }
+        }
+        _ => {}
+    }
     Ok(encoded)
 }
 
