@@ -439,6 +439,17 @@ impl BacnetPointFacetPlan {
         unknown_property_error_class: u32,
         unknown_property_error_code: u32,
     ) -> Result<PriorityArraySupport, PointDiscoverError> {
+        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(self.device_instance))
+            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.object_type))
+            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.instance))
+            || payload.get("property_id").and_then(serde_json::Value::as_u64) != Some(87)
+            || payload.get("array_index").and_then(serde_json::Value::as_u64) != Some(0)
+        {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
         let result = if payload.get("wire_hex").and_then(serde_json::Value::as_str).is_some() {
             PriorityArraySupport::Present
         } else {
