@@ -3418,7 +3418,6 @@ impl StationRuntime {
                 .map_err(StationHistoryError::Manager)?;
             trend_logs.push((
                 device_instance,
-                descriptor.log_kind.object_type_id(),
                 descriptor.object_instance,
                 descriptor.histories.iter().map(|binding| binding.history_id.clone()).collect(),
             ));
@@ -3444,6 +3443,9 @@ impl StationRuntime {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         descriptor.validate().map_err(StationHistoryError::Resource)?;
+        if descriptor.log_kind != BacnetTrendLogKind::TrendLog {
+            return Err(StationHistoryError::UnsupportedLogKind);
+        }
         if descriptor.histories.iter().any(|binding| {
             binding.station_id != self.station_id || binding.generation != self.generation
         }) {
@@ -3455,7 +3457,6 @@ impl StationRuntime {
         let mut manager = self.station_history_manager.clone();
         let resolved = manager.attach_trend_log(
             device_instance,
-            descriptor.log_kind.object_type_id(),
             descriptor.object_instance,
             &history_ids,
         ).map_err(StationHistoryError::Manager)?;
@@ -3481,6 +3482,8 @@ impl StationRuntime {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         if descriptor.object_instance != object_instance
+            || descriptor.log_kind != BacnetTrendLogKind::TrendLog
+            || old_object_type != 20
             || descriptor.histories.iter().any(|binding| {
                 binding.station_id != self.station_id || binding.generation != self.generation
             })
@@ -3492,22 +3495,18 @@ impl StationRuntime {
             .map(|binding| binding.history_id.clone())
             .collect::<Vec<_>>();
         let mut manager = self.station_history_manager.clone();
-        manager.detach_trend_log(device_instance, old_object_type, object_instance)
+        manager.detach_trend_log(device_instance, object_instance)
             .map_err(StationHistoryError::Manager)?;
         let resolved = manager.attach_trend_log(
             device_instance,
-            descriptor.log_kind.object_type_id(),
             object_instance,
             &history_ids,
         ).map_err(StationHistoryError::Manager)?;
         if resolved != descriptor.histories {
             return Err(StationHistoryError::InvalidStationBinding);
         }
-        let old_kind = match old_object_type {
-            20 => BacnetTrendLogKind::TrendLog,
-            27 => BacnetTrendLogKind::TrendLogMultiple,
-            _ => return Err(StationHistoryError::UnsupportedLogKind),
-        };
+        let old_kind = if old_object_type == 20 { BacnetTrendLogKind::TrendLog }
+            else { return Err(StationHistoryError::UnsupportedLogKind); };
         let mut history = self.bacnet_history.clone();
         history.remove(old_kind, object_instance).map_err(StationHistoryError::History)?;
         history.insert_descriptor_with_station_manager(descriptor, &manager)
@@ -3603,13 +3602,10 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
-        let kind = match object_type {
-            20 => BacnetTrendLogKind::TrendLog,
-            27 => BacnetTrendLogKind::TrendLogMultiple,
-            _ => return Err(StationHistoryError::UnsupportedLogKind),
-        };
+        let kind = if object_type == 20 { BacnetTrendLogKind::TrendLog }
+            else { return Err(StationHistoryError::UnsupportedLogKind); };
         let mut manager = self.station_history_manager.clone();
-        manager.detach_trend_log(device_instance, object_type, object_instance)
+        manager.detach_trend_log(device_instance, object_instance)
             .map_err(StationHistoryError::Manager)?;
         let mut history = self.bacnet_history.clone();
         history.remove(kind, object_instance).map_err(StationHistoryError::History)?;
