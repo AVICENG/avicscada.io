@@ -35,6 +35,7 @@ pub enum ScheduleDiscoveryPhase {
     ReadingProperties,
     Ready,
     Partial,
+    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -173,6 +174,7 @@ pub enum ScheduleDiscoveryError {
     InvalidJobId,
     InvalidDeviceInstance,
     InvalidGeneration,
+    StaleGeneration,
     InvalidTimeout,
     InvalidProtocolRevision,
     ProtocolRevisionUnavailable,
@@ -671,6 +673,9 @@ impl BacnetScheduleDiscoveryJob {
         if offset != self.next_object_offset || object_ids.len() > 32 {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
+        let next_offset = self.next_object_offset.checked_add(object_ids.len() as u32)
+            .filter(|value| *value <= 4096)
+            .ok_or(ScheduleDiscoveryError::TooManyObjects)?;
         if !complete && object_ids.is_empty() {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
@@ -702,12 +707,7 @@ impl BacnetScheduleDiscoveryJob {
                 }
             }
         }
-        self.next_object_offset = self.next_object_offset
-            .checked_add(object_ids.len() as u32)
-            .ok_or(ScheduleDiscoveryError::InvalidPage)?;
-        if self.next_object_offset > 4096 {
-            return Err(ScheduleDiscoveryError::TooManyObjects);
-        }
+        self.next_object_offset = next_offset;
         self.more_follows = !complete;
         if complete {
             self.phase = if self.schedules.is_empty() && self.calendars.is_empty() {
@@ -717,6 +717,28 @@ impl BacnetScheduleDiscoveryJob {
             };
         }
         Ok(())
+    }
+
+    /// Cancel this Station-owned discovery generation. Any late Worker
+    /// response must be rejected by the caller before it reaches this job.
+    pub fn cancel(&mut self, active_generation: u64) -> Result<(), ScheduleDiscoveryError> {
+        if active_generation != self.station_generation {
+            return Err(ScheduleDiscoveryError::StaleGeneration);
+        }
+        if matches!(self.phase, ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial | ScheduleDiscoveryPhase::Cancelled) {
+            return Err(ScheduleDiscoveryError::WrongPhase);
+        }
+        self.phase = ScheduleDiscoveryPhase::Cancelled;
+        self.more_follows = false;
+        Ok(())
+    }
+
+    pub fn fence_generation(&self, active_generation: u64) -> Result<(), ScheduleDiscoveryError> {
+        if self.station_generation != active_generation {
+            Err(ScheduleDiscoveryError::StaleGeneration)
+        } else {
+            Ok(())
+        }
     }
 
     /// Create only the still-missing property reads. This is safe to resume
