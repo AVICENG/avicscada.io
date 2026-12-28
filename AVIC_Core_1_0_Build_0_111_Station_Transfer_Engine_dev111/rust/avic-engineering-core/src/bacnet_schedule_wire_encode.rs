@@ -356,6 +356,71 @@ pub fn encode_exception_schedule(program: &BacnetScheduleWireProgram) -> Result<
     Ok(out)
 }
 
+
+/// Port the legacy minute-resolution Schedule descriptor to the same Rust
+/// wire encoder. Sub-minute precision is explicitly zero because the legacy
+/// Station model cannot represent it; full-precision imports use wire_program.
+pub fn encode_legacy_schedule_property(
+    program: &crate::bacnet_server_schedule::BacnetScheduleProgram,
+    property_id: u32,
+    array_index: Option<u32>,
+) -> Result<Option<Vec<u8>>, ScheduleEncodeError> {
+    use crate::bacnet_server_schedule::{
+        BacnetScheduleTime, BacnetScheduleWireDailyProgram, BacnetScheduleWireException,
+        BacnetScheduleWireProgram, BacnetScheduleWireTimeValue,
+    };
+    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    if array_index == Some(0) { return Ok(None); }
+    let daily = |source: &crate::bacnet_server_schedule::ScheduleDailyProgram| {
+        BacnetScheduleWireDailyProgram {
+            entries: source.entries.iter().map(|entry| BacnetScheduleWireTimeValue {
+                time: BacnetScheduleTime {
+                    hour: (entry.minute_of_day / 60) as u8,
+                    minute: (entry.minute_of_day % 60) as u8,
+                    second: 0,
+                    hundredths: 0,
+                    unspecified: false,
+                },
+                value: entry.value.clone(),
+            }).collect(),
+        }
+    };
+    let wire = BacnetScheduleWireProgram {
+        value_type: program.value_type,
+        present_value: program.schedule_default.clone(),
+        out_of_service: false,
+        effective_period: program.effective_period.clone(),
+        weekly_schedule: crate::bacnet_server_schedule::BacnetScheduleWireWeeklyProgram {
+            days: std::array::from_fn(|index| daily(&program.weekly_schedule[index])),
+        },
+        exception_schedule: program.exception_schedule.iter().map(|event| {
+            BacnetScheduleWireException {
+                dates: event.dates.clone(),
+                daily_program: daily(&event.daily_program),
+                event_priority: event.event_priority,
+            }
+        }).collect(),
+        schedule_default: program.schedule_default.clone(),
+        list_of_object_property_references: program.list_of_object_property_references.clone(),
+        priority_for_writing: program.priority_for_writing,
+        calendar_reference: program.calendar_reference,
+    };
+    let bytes = match (property_id, array_index) {
+        (32, None) => encode_effective_period(&wire)?,
+        (38, None) => encode_exception_schedule(&wire)?,
+        (38, Some(index)) => encode_exception_schedule_entry(&wire, index)?,
+        (54, None) => encode_object_property_references(&wire.list_of_object_property_references)?,
+        (54, Some(index)) => encode_object_property_reference_entry(&wire.list_of_object_property_references, index)?,
+        (88 | 174, None) => encode_schedule_scalar_property(&wire, property_id)?,
+        (123, None) => encode_weekly_schedule(&wire)?,
+        (123, Some(index)) => encode_weekly_schedule_day(&wire, index)?,
+        // Present_Value is a live Station output and is not synthesized from
+        // Schedule_Default or the engineering program.
+        _ => return Ok(None),
+    };
+    Ok(Some(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
