@@ -161,7 +161,8 @@ impl BacnetEventProcessor {
     /// Niagara identity facets, not merely the event object identifier.
     pub fn ingest(&mut self, notification: AlarmEventNotification) -> Result<bool, EventProcessorError> {
         notification.validate()?;
-        if self.seen_payload_digests.contains(&notification.payload_digest) { return Ok(false); }
+        let payload_digest = notification.payload_digest.clone();
+        if self.seen_payload_digests.contains(&payload_digest) { return Ok(false); }
         if let Some(existing) = self.alarms.get_mut(&notification.key) {
             if existing.last_payload_digest == notification.payload_digest { return Ok(false); }
             if existing.current_state != notification.from_state {
@@ -173,14 +174,14 @@ impl BacnetEventProcessor {
             existing.notification_class = notification.notification_class;
             existing.priority = notification.priority;
             existing.message_text = notification.message_text;
-            existing.last_payload_digest = notification.payload_digest;
+            existing.last_payload_digest = payload_digest.clone();
             existing.acknowledgement = if notification.ack_required {
                 AlarmAcknowledgementState::Required
             } else {
                 AlarmAcknowledgementState::NotRequired
             };
             existing.revision = next_revision;
-            self.remember_payload_digest(&notification.payload_digest);
+            self.remember_payload_digest(&payload_digest);
             return Ok(true);
         }
         if self.alarms.len() >= BACNET_EVENT_PROCESSOR_MAX_ALARMS {
@@ -199,10 +200,10 @@ impl BacnetEventProcessor {
             } else {
                 AlarmAcknowledgementState::NotRequired
             },
-            last_payload_digest: notification.payload_digest,
+            last_payload_digest: payload_digest.clone(),
             revision: 1,
         });
-        self.remember_payload_digest(&notification.payload_digest);
+        self.remember_payload_digest(&payload_digest);
         Ok(true)
     }
 
