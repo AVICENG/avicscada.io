@@ -13,8 +13,10 @@ pub const BACNET_BBMD_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_BBMD_MAX_BDT_ENTRIES: usize = 1_024;
 pub const BACNET_BBMD_MAX_FDT_ENTRIES: usize = 4_096;
 pub const BACNET_FDT_MAX_TTL_SECONDS: u32 = u16::MAX as u32;
-pub const BACNET_FDT_RENEW_NUMERATOR: u64 = 4;
-pub const BACNET_FDT_RENEW_DENOMINATOR: u64 = 5;
+/// Niagara BForeignDeviceTable keeps a 30-second purge grace after TTL.
+pub const BACNET_FDT_PURGE_GRACE_SECONDS: u32 = 30;
+/// Niagara BForeignDeviceRegistration renews at max(lifetime - 30s, 30s).
+pub const BACNET_FDT_RENEW_OVERLAP_SECONDS: u32 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -201,7 +203,9 @@ impl BacnetFdt {
         if !self.entries.contains_key(&endpoint) && self.entries.len() >= BACNET_BBMD_MAX_FDT_ENTRIES {
             return Err(BacnetBbmdError::FdtCapacity);
         }
-        let expires_at = now_unix_seconds.checked_add(u64::from(ttl_seconds))
+        let effective_ttl = ttl_seconds.saturating_add(BACNET_FDT_PURGE_GRACE_SECONDS)
+            .min(BACNET_FDT_MAX_TTL_SECONDS);
+        let expires_at = now_unix_seconds.checked_add(u64::from(effective_ttl))
             .ok_or(BacnetBbmdError::TimeOverflow)?;
         let next = BacnetFdtEntry { endpoint, time_to_live_seconds: ttl_seconds, expires_at_unix_seconds: expires_at };
         let changed = self.entries.get(&endpoint) != Some(&next);
@@ -301,7 +305,7 @@ impl BacnetForeignDeviceRegistrationConfig {
     pub fn renewal_due_at(&self, registered_at_unix_seconds: u64) -> Result<u64, BacnetBbmdError> {
         self.validate()?;
         let ttl = u64::from(self.lifetime_seconds);
-        registered_at_unix_seconds.checked_add(ttl * BACNET_FDT_RENEW_NUMERATOR / BACNET_FDT_RENEW_DENOMINATOR)
+        registered_at_unix_seconds.checked_add(ttl.saturating_sub(u64::from(BACNET_FDT_RENEW_OVERLAP_SECONDS)).max(30))
             .ok_or(BacnetBbmdError::TimeOverflow)
     }
 }
@@ -346,9 +350,9 @@ mod tests {
         fdt.register(ep, 120, 1_000).unwrap();
         fdt.register(ep, 240, 1_100).unwrap();
         assert_eq!(fdt.entries.len(), 1);
-        assert_eq!(fdt.entries[&ep].expires_at_unix_seconds, 1_340);
-        assert!(fdt.purge_expired(1_339).unwrap().is_empty());
-        assert_eq!(fdt.purge_expired(1_340).unwrap(), vec![ep]);
+        assert_eq!(fdt.entries[&ep].expires_at_unix_seconds, 1_370);
+        assert!(fdt.purge_expired(1_369).unwrap().is_empty());
+        assert_eq!(fdt.purge_expired(1_370).unwrap(), vec![ep]);
     }
 
     #[test]
@@ -364,6 +368,6 @@ mod tests {
     #[test]
     fn foreign_device_renewal_precedes_expiry() {
         let cfg = BacnetForeignDeviceRegistrationConfig { enabled: true, bbmd: endpoint(1), lifetime_seconds: 300 };
-        assert_eq!(cfg.renewal_due_at(1_000).unwrap(), 1_240);
+        assert_eq!(cfg.renewal_due_at(1_000).unwrap(), 1_270);
     }
 }
