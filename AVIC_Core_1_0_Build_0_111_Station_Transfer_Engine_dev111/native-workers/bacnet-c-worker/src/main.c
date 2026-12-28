@@ -58,6 +58,8 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/rp.h"
 #include "bacnet/rpm.h"
 #include "bacnet/readrange.h"
+#include "bacnet/getevent.h"
+#include "bacnet/get_alarm_sum.h"
 #include "bacnet/datetime.h"
 #include "bacnet/baclog.h"
 #include "bacnet/apdu.h"
@@ -419,6 +421,15 @@ static uint32_t expected_history_item_limit, requested_history_first_sequence;
 static int history_first_sequence_fallback;
 static int expected_history_by_time;
 static unsigned history_error_class, history_error_code, history_abort_reason, history_reject_reason;
+
+#define MAX_OWS_RESPONSE_BYTES 65536u
+static BACNET_ADDRESS ows_target;
+static uint8_t ows_invoke_id;
+static int ows_state;
+static uint8_t ows_data[MAX_OWS_RESPONSE_BYTES];
+static unsigned ows_data_length;
+static unsigned ows_error_class, ows_error_code, ows_abort_reason, ows_reject_reason;
+static uint8_t ows_service_choice;
 
 #define BACNET_RPM_MAX_SPECS 4096u
 #define BACNET_RPM_MAX_VALUES 8192u
@@ -923,6 +934,22 @@ static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_C
     read_data_length=(unsigned)d.application_data_len;read_state=1;
 }
 
+static void ows_ack_handler(
+    uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
+    BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
+{
+    if (!meta || !src || !address_match(&ows_target, src)
+        || meta->invoke_id != ows_invoke_id || ows_state != 0) return;
+    if (meta->segmented_message || meta->more_follows
+        || len == 0u || len > sizeof(ows_data)) {
+        ows_state = -1;
+        return;
+    }
+    memcpy(ows_data, bytes, len);
+    ows_data_length = len;
+    ows_state = 1;
+}
+
 static void history_ack_handler(
     uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
     BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
@@ -1131,6 +1158,11 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_error_code = (unsigned)e;
         history_state = -2;
     }
+    if (src && address_match(&ows_target, src) && invoke == ows_invoke_id && ows_state == 0) {
+        ows_error_class = (unsigned)c;
+        ows_error_code = (unsigned)e;
+        ows_state = -2;
+    }
     if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
         write_state == 0) {
         write_error_class = (unsigned)c;
@@ -1164,6 +1196,10 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_abort_reason = reason;
         history_state = -3;
     }
+    if (src && address_match(&ows_target, src) && invoke == ows_invoke_id && ows_state == 0) {
+        ows_abort_reason = reason;
+        ows_state = -3;
+    }
     if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
         write_state == 0) {
         write_abort_reason = reason;
@@ -1192,6 +1228,10 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
         invoke == history_invoke_id && history_state == 0) {
         history_reject_reason = reason;
         history_state = -4;
+    }
+    if (src && address_match(&ows_target, src) && invoke == ows_invoke_id && ows_state == 0) {
+        ows_reject_reason = reason;
+        ows_state = -4;
     }
     if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
         write_state == 0) {
@@ -1547,6 +1587,8 @@ static int start_stack(worker_t *w) {
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_GET_EVENT_INFORMATION, ows_ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_GET_ALARM_SUMMARY, ows_ack_handler);
     apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, write_property_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
@@ -1562,6 +1604,8 @@ static int start_stack(worker_t *w) {
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_GET_EVENT_INFORMATION, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_GET_ALARM_SUMMARY, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_WRITE_PROPERTY, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_SUBSCRIBE_COV, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_COV_NOTIFICATION, error_handler);
