@@ -1405,6 +1405,8 @@ impl TcpClientStationRuntime {
             self.device.record_ping_response(None);
         }
         self.pending_ping_transactions.clear();
+        self.exception_status_transactions.clear();
+        self.completed_exception_status_responses.clear();
         self.expired_discovery_unit_ids.extend(
             self.pending_discovery_transactions.values().map(|(unit_id, _)| *unit_id),
         );
@@ -2496,3 +2498,60 @@ mod managed_client_string_record_tcp_dispatch_tests {
     }
 
 }
+
+#[cfg(test)]
+mod niagara_exception_status_station_tests {
+    use super::*;
+    use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+
+    fn station() -> TcpClientStationRuntime {
+        let config = TcpClientDeviceConfig::default();
+        let network = TcpClientNetworkConfig::default();
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, bridge,
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+        station
+    }
+
+    fn fc07_response(transaction_id: u16, unit_id: u8, data: u8) -> Vec<u8> {
+        let id = transaction_id.to_be_bytes();
+        vec![id[0], id[1], 0, 0, 0, 3, unit_id, 7, data]
+    }
+
+    #[test]
+    fn tcp_fc07_response_updates_exact_niagara_exception_status_component() {
+        let mut station = station();
+        station.set_exception_status_component(7001, crate::exception_status::ExceptionStatusRuntime::default());
+        let (transaction_id, _request) = station.queue_exception_status(7001, 1, 10).unwrap();
+        assert_eq!(station.exception_status_component(7001).unwrap().value, None);
+        station.receive_at(&fc07_response(transaction_id, 1, 0b0101_0010), 25).unwrap();
+        let component = station.exception_status_component(7001).unwrap();
+        assert_eq!(component.value.unwrap().data, 0b0101_0010);
+        assert_eq!(component.status.error_code, 0);
+        assert_eq!(component.last_success_ms, Some(25));
+        assert_eq!(component.status_bits()[1], true);
+        assert_eq!(component.status_bits()[4], true);
+    }
+
+    #[test]
+    fn tcp_fc07_timeout_updates_failure_without_erasing_last_good_bits() {
+        let mut station = station();
+        let mut component = crate::exception_status::ExceptionStatusRuntime::default();
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0x0081, bytes_returned: 1 }, 5,
+        );
+        station.set_exception_status_component(7002, component);
+        station.queue_exception_status(7002, 1, 10).unwrap();
+        station.expire_timeouts(30, 20).unwrap();
+        let component = station.exception_status_component(7002).unwrap();
+        assert_eq!(component.status.error_code, 9);
+        assert_eq!(component.last_failed_ms, Some(30));
+        assert_eq!(component.value.unwrap().data, 0x0081);
+        assert_eq!(component.status_bits()[0], true);
+        assert_eq!(component.status_bits()[7], true);
+    }
+}
+
