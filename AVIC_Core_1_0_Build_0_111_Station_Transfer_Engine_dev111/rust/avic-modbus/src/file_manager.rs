@@ -454,3 +454,50 @@ mod tests {
         assert_eq!(memory.string_records[0].revision, 1);
     }
 }
+
+
+    #[test]
+    fn input_revision_exhaustion_does_not_publish_a_new_input() {
+        let mut memory = ServerDeviceMemory::default();
+        StationFileManager::create_string_record(&mut memory, 3, 0, 2, None, true).unwrap();
+        memory.string_records[0].revision = u64::MAX;
+        let before = memory.clone();
+        let result = StationFileManager::set_input(&mut memory, 3, 0, "new", b"new");
+        assert!(matches!(
+            result,
+            Err(FileManagerError::Memory(ServerMemoryError::RevisionExhausted))
+        ));
+        assert_eq!(memory, before);
+    }
+
+    #[test]
+    fn remote_fc21_revision_exhaustion_preserves_both_component_and_file_image() {
+        let mut memory = ServerDeviceMemory::default();
+        StationFileManager::create_string_record(&mut memory, 9, 2, 2, None, false).unwrap();
+        memory.string_records[0].revision = u64::MAX;
+        let before = memory.clone();
+        let result = StationFileManager::apply_remote_write(
+            &mut memory, 9, 2, 2, &[0x41, 0x42, 0x43, 0x44],
+        );
+        assert!(matches!(
+            result,
+            Err(FileManagerError::Memory(ServerMemoryError::RevisionExhausted))
+        ));
+        assert_eq!(memory, before);
+    }
+
+    #[test]
+    fn replacing_string_record_rejects_revision_exhaustion_atomically() {
+        let mut memory = ServerDeviceMemory::default();
+        StationFileManager::create_string_record(&mut memory, 4, 1, 2, None, false).unwrap();
+        memory.string_records[0].revision = u64::MAX;
+        let before = memory.clone();
+        let result = StationFileManager::replace_string_record(
+            &mut memory, 4, 1, 5, 3, None, false,
+        );
+        assert!(matches!(
+            result,
+            Err(FileManagerError::Memory(ServerMemoryError::RevisionExhausted))
+        ));
+        assert_eq!(memory, before);
+    }
