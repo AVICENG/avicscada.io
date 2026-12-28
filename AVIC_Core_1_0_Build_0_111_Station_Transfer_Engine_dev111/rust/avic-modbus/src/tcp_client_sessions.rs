@@ -1436,7 +1436,17 @@ impl TcpClientStationRuntime {
         let request = manager.begin_read(operation_id, record_id)
             .map_err(TcpClientStationError::ClientStringRecord)?;
         match self.queue_file_record_read(request, now_ms) {
-            Ok((transaction_id, frame)) => Ok((operation_id, transaction_id, frame)),
+            Ok((transaction_id, frame)) => {
+                if let Err(error) = manager.bind_transport(
+                    crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id),
+                    operation_id,
+                ) {
+                    self.session.cancel_transaction(transaction_id);
+                    manager.cancel(operation_id);
+                    return Err(TcpClientStationError::ClientStringRecord(error));
+                }
+                Ok((operation_id, transaction_id, frame))
+            }
             Err(error) => {
                 manager.cancel(operation_id);
                 Err(error)
@@ -1457,7 +1467,17 @@ impl TcpClientStationRuntime {
         let request = manager.begin_write(operation_id, record_id, intent)
             .map_err(TcpClientStationError::ClientStringRecord)?;
         match self.queue_file_record_write(request, now_ms) {
-            Ok((transaction_id, frame)) => Ok((operation_id, transaction_id, frame)),
+            Ok((transaction_id, frame)) => {
+                if let Err(error) = manager.bind_transport(
+                    crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id),
+                    operation_id,
+                ) {
+                    self.session.cancel_transaction(transaction_id);
+                    manager.cancel(operation_id);
+                    return Err(TcpClientStationError::ClientStringRecord(error));
+                }
+                Ok((operation_id, transaction_id, frame))
+            }
             Err(error) => {
                 manager.cancel(operation_id);
                 Err(error)
