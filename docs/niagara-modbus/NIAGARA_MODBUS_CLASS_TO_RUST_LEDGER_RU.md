@@ -554,3 +554,9 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `ServerUnitDevice` теперь предоставляет Station API для create/remove/replace String Record, подготовки revision-fenced Input write intent, подтверждения ACK и применения remote FC21 image.
 - API работает с памятью конкретного Unit ID; записи разных устройств не смешиваются. Существующие методы совместимости сохранены.
 - Admission по-прежнему остаётся обязанностью Station dispatcher/команды: метод завершения input write вызывается только после допуска и подтверждения транспорта.
+
+### Дополнение: Async Serial Host Discover timeout acceptance test (28.12.2026)
+
+- Добавлен отдельный Host-level regression test `host_service_discovery_retires_serial_silence_and_finishes_scan`: физический порт возвращает WouldBlock и не отвечает на RTU-запрос; следующий Host pump после request timeout переводит Unit ID в no-response evidence, снимает in-flight lease и завершает однопозиционный Learn scan без ложного создания устройства.
+- Тест дополняет loopback response test: теперь на уровне Serial Host проверяются обе ветви Discover — корректный RTU response и отсутствие ответа/timeout.
+- Источник: `serial_host_lifecycle.rs`; исполнение теста пока не подтверждено, так как локальный Rust toolchain недоступен и GitHub Actions для проверяемого HEAD не вернул runs.
