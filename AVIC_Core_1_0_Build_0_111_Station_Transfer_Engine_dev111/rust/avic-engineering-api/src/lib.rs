@@ -11,6 +11,7 @@
 //! performs synchronous filesystem reads on Tokio's blocking pool.
 
 use avic_engineering_core::{
+    bacnet_event_log_import::EventLogRecord,
     bacnet_manager_contract::{
         bacnet_schedule_reference_property_asn_types,
         infer_bacnet_schedule_value_kind_with_references,
@@ -4044,15 +4045,21 @@ async fn read_bacnet_event_log_page(
             return Err(ApiError::Unavailable);
         }
         let mut expected = request.first_sequence;
+        let mut typed_records = Vec::with_capacity(records.len());
         for record in records {
             if record.get("sequence").and_then(serde_json::Value::as_u64) != Some(expected as u64)
-                || record.get("datum_tag").and_then(serde_json::Value::as_u64).is_none_or(|tag| tag >= 10)
-                || record.get("status_flags").and_then(serde_json::Value::as_u64).is_none_or(|flags| flags > 15)
-                || !record.get("timestamp").is_some_and(serde_json::Value::is_object)
-                || !record.get("value").is_some()
+                || record.get("status_flags").and_then(serde_json::Value::as_u64)
+                    .is_none_or(|flags| flags > 15)
             {
                 return Err(ApiError::Unavailable);
             }
+            let decoded = EventLogRecord::from_worker_json(record)
+                .map_err(|_| ApiError::Unavailable)?;
+            typed_records.push(serde_json::json!({
+                "sequence_number": expected,
+                "record": decoded,
+                "record_status_flags": record.get("status_flags"),
+            }));
             expected = if expected == u32::MAX { 1 } else { expected + 1 };
         }
         let digest_bytes = Sha256::digest(
@@ -4077,7 +4084,7 @@ async fn read_bacnet_event_log_page(
             "first_sequence_number": request.first_sequence,
             "more_items": worker_result.get("more_items"),
             "includes_last_item": worker_result.get("includes_last_item"),
-            "records": records,
+            "records": typed_records,
             "response_digest": digest,
         }))
     });
