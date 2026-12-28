@@ -7,7 +7,9 @@
 use serde::{Deserialize, Serialize};
 
 pub const BACNET_SERVICE_BITS: usize = 40;
-pub const BACNET_SERVICE_READ_PROPERTY_MULTIPLE: usize = 16;
+// BACnet Confirmed-Request service choice 14 is ReadPropertyMultiple;
+// choice 16 is WritePropertyMultiple and must not drive the read scheduler.
+pub const BACNET_SERVICE_READ_PROPERTY_MULTIPLE: usize = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
