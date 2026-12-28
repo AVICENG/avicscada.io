@@ -265,6 +265,7 @@ pub enum SerialClientStationError {
     Bridge(crate::station_bridge::BridgeError),
     InvalidSpan(usize),
     PollAlreadyPending(usize),
+    PointPollAlreadyPending(u64),
     WireModeMismatch,
     IncompleteResponseBatch,
     Ping(crate::config::PingRequestError),
@@ -453,10 +454,14 @@ impl AsyncSerialClientStationRuntime {
         unit_id: u8,
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
-        if self.pending_poll.is_some() || self.pending_point_poll.is_some() || self.pending_ping {
-            return Err(SerialClientStationError::PollAlreadyPending(
-                self.pending_poll.as_ref().map(|p| p.span_index).unwrap_or(usize::MAX),
-            ));
+        if let Some(pending) = self.pending_point_poll.as_ref() {
+            return Err(SerialClientStationError::PointPollAlreadyPending(pending.proxy_id));
+        }
+        if let Some(pending) = self.pending_poll.as_ref() {
+            return Err(SerialClientStationError::PollAlreadyPending(pending.span_index));
+        }
+        if self.pending_ping {
+            return Err(SerialClientStationError::PollAlreadyPending(usize::MAX));
         }
         let mode_matches = matches!(
             (self.session.config.data_mode, wire_mode),
@@ -751,5 +756,63 @@ mod niagara_network_changed_tests {
         let change = session.apply_network_config(next);
         assert!(change.receiver_reset);
         assert!(change.port_reopen_required);
+    }
+}
+
+
+#[cfg(test)]
+mod niagara_individual_proxy_serial_poll_tests {
+    use super::*;
+    use crate::runtime::{ClientDeviceRuntime, ClientProxyConfig, PollRegisterKind};
+    use crate::station_bridge::{PointQuality, StationModbusBridge};
+
+    fn station_with_proxy(proxy_id: u64, point_id: u64) -> (AsyncSerialClientStationRuntime, ClientProxyConfig) {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(point_id).unwrap();
+        let proxy = ClientProxyConfig {
+            point_id: format!("ai-{point_id}"),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 5,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(proxy_id, point_id, proxy.clone()).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(proxy_id, &mut device).unwrap();
+        bridge.subscribe_client_proxy(proxy_id, &device).unwrap();
+        let station = AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 1, 3, bridge,
+        );
+        (station, proxy)
+    }
+
+    #[test]
+    fn individual_proxy_poll_uses_serial_request_lane_and_timeout_quality() {
+        let (mut station, proxy) = station_with_proxy(17, 117);
+        station.start();
+        let frame = station.queue_proxy_poll(
+            17, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
+        ).unwrap().unwrap();
+        assert_eq!(frame[0], 1);
+        assert_eq!(frame[1], 3);
+        assert_eq!(station.session().pending_unit_id(), Some(1));
+        assert!(station.expire_timeout(111, 100).unwrap());
+        assert_eq!(station.bridge().point_image(117).unwrap().quality, PointQuality::Fault);
+    }
+
+    #[test]
+    fn serial_individual_poll_rejects_a_second_inflight_proxy() {
+        let (mut station, proxy) = station_with_proxy(18, 118);
+        station.start();
+        station.queue_proxy_poll(
+            18, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
+        ).unwrap();
+        assert_eq!(
+            station.queue_proxy_poll(
+                18, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, 1, 11,
+            ).unwrap_err(),
+            SerialClientStationError::PointPollAlreadyPending(18),
+        );
     }
 }
