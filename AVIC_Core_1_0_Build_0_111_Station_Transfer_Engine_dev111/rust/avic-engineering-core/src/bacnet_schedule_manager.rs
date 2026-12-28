@@ -1263,14 +1263,18 @@ mod tests {
         assert_eq!(state, before);
 
         let replacement = export();
-        let revision = state.replace_extensions(2, vec![], vec![replacement.clone()]).unwrap();
+        let revision = state
+            .replace_extensions(2, vec![], vec![replacement.clone()])
+            .unwrap();
         assert_eq!(revision, 3);
         assert_eq!(state.exports.get("schedule-1"), Some(&replacement));
         assert!(state.imports.is_empty());
 
         // Re-applying the exact catalog is a no-op and does not churn revisions.
         assert_eq!(
-            state.replace_extensions(3, vec![], vec![replacement]).unwrap(),
+            state
+                .replace_extensions(3, vec![], vec![replacement])
+                .unwrap(),
             3
         );
     }
