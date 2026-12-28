@@ -303,7 +303,6 @@ impl TcpClientSessionManager {
     }
 
     pub fn pending_transactions(&self) -> usize { self.pending.len() }
-    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
 
     /// Retire one request from both the Niagara session table and transaction
     /// allocator without disconnecting the healthy TCP socket.
