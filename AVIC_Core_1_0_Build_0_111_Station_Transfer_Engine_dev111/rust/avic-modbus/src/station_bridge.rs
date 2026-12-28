@@ -590,7 +590,7 @@ impl StationModbusBridge {
         if write_quantity == 0 || write_quantity > 121
             || read_quantity == 0 || read_quantity > 125
             || write_data.len() != usize::from(write_quantity) * 2
-            || write_address.checked_add(u32::from(write_quantity)).is_none_or(|end| end > 65_536)
+            || write_address.checked_add(u32::from(write_quantity)).map_or(true, |end| end > 65_536)
             || read_address.checked_add(u32::from(read_quantity)).is_none_or(|end| end > 65_536)
         {
             return Err(BridgeError::InvalidWritePayload);
