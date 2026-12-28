@@ -18,8 +18,8 @@ use crate::bacnet_server_events::{
 };
 use crate::bacnet_server_object_lifecycle::{
     creator_property_contract, create_event_enrollment_object_at_instance,
-    create_schedule_object_at_instance, create_trend_log_object_at_instance,
     BacnetObjectLifecycleError, BacnetObjectLifecyclePolicy, BacnetScheduleCreateSpec,
+    BacnetCalendarCreateSpec, BacnetStationObjectCreatePlan,
 };
 use crate::bacnet_server_resources::{
     BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryRecordMode,
@@ -1262,10 +1262,8 @@ pub fn decode_trend_log_creator_initial_values(
         properties.get(&132).ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?,
         &mut references,
     )?;
-    let object_name = property_string(encoded, 77)?.unwrap_or_else(|| {
-        if object_id.object_type == 27 { format!("trendLogMultiple_{}", object_id.instance) }
-        else { format!("trendLog_{}", object_id.instance) }
-    });
+    let object_name = property_string(encoded, 77)?
+        .unwrap_or_else(|| format!("TrendLog_{}", object_id.instance));
     let description = property_string(encoded, 28)?.unwrap_or_default();
     let enable = match properties.get(&133) {
         Some(node) => node_bool(node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
@@ -1284,7 +1282,7 @@ pub fn decode_trend_log_creator_initial_values(
     let initial_values = BacnetTrendLogCreatorInitialValues {
         object_name,
         description,
-        log_kind: if object_id.object_type == 27 { BacnetTrendLogKind::TrendLogMultiple } else { BacnetTrendLogKind::TrendLog },
+        log_kind: BacnetTrendLogKind::TrendLog,
         log_device_object_properties: references,
         enable,
         stop_when_full,
