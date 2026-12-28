@@ -201,6 +201,15 @@ impl TcpServerStationRuntime {
     ) -> Option<crate::server_units::ServerUnitDevice> {
         self.devices.remove(unit_id)
     }
+    /// Niagara BModbusDevice spy snapshot, keyed by configured Unit ID.
+    pub fn device_spy_snapshot(&self, unit_id: u8) -> Option<crate::diagnostics::DeviceSpySnapshot> {
+        self.devices.device_spy_snapshot(unit_id)
+    }
+
+    pub fn all_device_spy_snapshots(&self) -> Vec<(u8, crate::diagnostics::DeviceSpySnapshot)> {
+        self.devices.all_device_spy_snapshots()
+    }
+
     pub fn device_registry(&self) -> &ServerUnitRegistry { &self.devices }
     pub fn device_registry_mut(&mut self) -> &mut ServerUnitRegistry { &mut self.devices }
 
