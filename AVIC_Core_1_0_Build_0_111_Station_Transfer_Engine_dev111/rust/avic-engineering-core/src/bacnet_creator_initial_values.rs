@@ -18,6 +18,7 @@ use crate::bacnet_server_events::{
 };
 use crate::bacnet_server_object_lifecycle::{
     creator_property_contract, create_event_enrollment_object_at_instance,
+    create_schedule_object_at_instance, create_trend_log_object_at_instance,
     BacnetObjectLifecycleError, BacnetObjectLifecyclePolicy, BacnetScheduleCreateSpec,
     BacnetCalendarCreateSpec, BacnetStationObjectCreatePlan,
 };
