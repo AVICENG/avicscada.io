@@ -386,7 +386,7 @@ pub fn assign_special_event_priorities<T>(
     mut set_priority: impl FnMut(&mut T, u8),
 ) -> Result<(), ScheduleManagerError> {
     for (index, event) in events.iter_mut().enumerate() {
-        set_priority(((index + 1).min(usize::from(BACNET_SCHEDULE_PRIORITY_MAX))) as u8);
+        set_priority(event, ((index + 1).min(usize::from(BACNET_SCHEDULE_PRIORITY_MAX))) as u8);
     }
     Ok(())
 }
