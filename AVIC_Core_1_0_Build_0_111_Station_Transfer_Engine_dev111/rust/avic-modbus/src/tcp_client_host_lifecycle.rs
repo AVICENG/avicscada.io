@@ -77,8 +77,11 @@ impl TcpClientHostLifecycle {
             }
             Err(error) => {
                 station.connect_failed(format!("{error:?}"));
-                self.phase = TcpClientLifecyclePhase::Faulted;
+                self.phase = TcpClientLifecyclePhase::Backoff;
                 self.open_attempts = 1;
+                // First retry is immediately eligible; subsequent failures use
+                // the bounded exponential schedule in retry().
+                self.retry_at_ms = Some(0);
                 self.last_error = Some(format!("{error:?}"));
                 Err(error.into())
             }
