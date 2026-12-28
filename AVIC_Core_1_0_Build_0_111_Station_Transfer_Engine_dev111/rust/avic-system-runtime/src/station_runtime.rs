@@ -79,7 +79,11 @@ use avic_engineering_core::bacnet_server_history::{
     BacnetLogTimestamp,
 };
 use avic_engineering_core::bacnet_server_resources::{
-    BacnetHistoryExportTable, BacnetTrendLogKind,
+    BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable, BacnetTrendLogKind,
+};
+use avic_engineering_core::station_history_manager::{
+    StationHistoryDescriptor, StationHistoryError as StationHistoryManagerError,
+    StationHistoryManager,
 };
 use avic_engineering_core::station_model::{BacnetProxyExt, DriverManifest, PointOwner, Station};
 use serde::{Deserialize, Serialize};
@@ -218,6 +222,7 @@ pub enum StationHistoryError {
     UnsupportedLogKind,
     Resource(avic_engineering_core::bacnet_server_resources::BacnetResourceError),
     History(BacnetHistoryError),
+    Manager(StationHistoryManagerError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -483,6 +488,8 @@ pub struct StationRuntime {
     bacnet_device_communication: BacnetDeviceCommunicationState,
     /// Station-owned bounded TrendLog buffers, configured from the validated Niagara Log Export table.
     bacnet_history: BacnetHistoryRuntimeTable,
+    /// Canonical Station History identities and TrendLog dependency edges.
+    station_history_manager: StationHistoryManager,
     /// Station-owned COV subscriptions, last-delivered baselines and recipient queues.
     bacnet_cov_subscriptions: BacnetCovSubscriptionTable,
     bacnet_cov_publisher_state: BacnetCovPublisherStateTable,
@@ -618,6 +625,8 @@ impl StationRuntime {
         if generation == 0 {
             return Err(RuntimeTransitionError::InvalidGeneration);
         }
+        let station_history_manager = StationHistoryManager::new(station_id.clone(), generation)
+            .map_err(|_| RuntimeTransitionError::InvalidStationId)?;
         let point_publication_start_cursor = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
@@ -651,6 +660,7 @@ impl StationRuntime {
             bacnet_rpm_capabilities: BTreeMap::new(),
             bacnet_device_communication: BacnetDeviceCommunicationState::Enabled,
             bacnet_history: BacnetHistoryRuntimeTable::default(),
+            station_history_manager,
             bacnet_cov_subscriptions: BacnetCovSubscriptionTable::default(),
             bacnet_cov_publisher_state: BacnetCovPublisherStateTable::default(),
             bacnet_cov_delivery_queue: BacnetCovDeliveryQueue::default(),
@@ -3333,34 +3343,154 @@ impl StationRuntime {
             .map_err(StartupReadinessError::Policy)
     }
 
+    /// Read-only canonical Station History catalog for this exact generation.
+    pub fn station_history_manager(&self) -> &StationHistoryManager {
+        &self.station_history_manager
+    }
+
+    /// Register one durable Station History identity. The identity is owned by
+    /// Station and must exist before a BACnet TrendLog can bind to it.
+    pub fn register_station_history(
+        &mut self,
+        descriptor: StationHistoryDescriptor,
+    ) -> Result<(), StationHistoryError> {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let mut next = self.station_history_manager.clone();
+        next.register(descriptor).map_err(StationHistoryError::Manager)?;
+        self.station_history_manager = next;
+        Ok(())
+    }
+
+    pub fn update_station_history_enabled(
+        &mut self,
+        history_id: &str,
+        expected_revision: u64,
+        enabled: bool,
+    ) -> Result<u64, StationHistoryError> {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let mut next = self.station_history_manager.clone();
+        let revision = next.update_enabled(history_id, expected_revision, enabled)
+            .map_err(StationHistoryError::Manager)?;
+        self.station_history_manager = next;
+        Ok(revision)
+    }
+
+    pub fn remove_station_history(
+        &mut self,
+        history_id: &str,
+        expected_revision: u64,
+    ) -> Result<StationHistoryDescriptor, StationHistoryError> {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let mut next = self.station_history_manager.clone();
+        let descriptor = next.remove(history_id, expected_revision)
+            .map_err(StationHistoryError::Manager)?;
+        self.station_history_manager = next;
+        Ok(descriptor)
+    }
+
     /// Configure Niagara Log Export descriptors before Station activation.
-    /// Every source binding is fenced to this exact Station and Generation.
+    /// Every source binding must resolve in the canonical Station History
+    /// Manager and is fenced to this exact Station generation.
     pub fn configure_bacnet_history_exports(
         &mut self,
+        device_instance: u32,
         exports: &BacnetHistoryExportTable,
     ) -> Result<(), StationHistoryError> {
         if self.state != StationRuntimeState::Prepared {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         exports.validate().map_err(StationHistoryError::Resource)?;
-        if exports
-            .descriptors
-            .values()
-            .any(|descriptor| descriptor.log_kind == BacnetTrendLogKind::TrendLogMultiple)
-        {
-            return Err(StationHistoryError::UnsupportedLogKind);
-        }
-        if exports.descriptors.values().any(|descriptor| {
-            descriptor.histories.iter().any(|binding| {
+        let mut manager = self.station_history_manager.clone();
+        let mut trend_logs = Vec::with_capacity(exports.descriptors.len());
+        for descriptor in exports.descriptors.values() {
+            if descriptor.histories.iter().any(|binding| {
                 binding.station_id != self.station_id || binding.generation != self.generation
-            })
+            }) {
+                return Err(StationHistoryError::InvalidStationBinding);
+            }
+            manager.validate_bindings(&descriptor.histories)
+                .map_err(StationHistoryError::Manager)?;
+            trend_logs.push((
+                device_instance,
+                descriptor.log_kind.object_type_id(),
+                descriptor.object_instance,
+                descriptor.histories.iter().map(|binding| binding.history_id.clone()).collect(),
+            ));
+        }
+        manager.synchronize_trend_logs(&trend_logs).map_err(StationHistoryError::Manager)?;
+        let mut next = BacnetHistoryRuntimeTable::default();
+        next.insert_export_table_with_station_manager(exports, &manager)
+            .map_err(StationHistoryError::History)?;
+        self.station_history_manager = manager;
+        self.bacnet_history = next;
+        Ok(())
+    }
+
+    /// Register a TrendLog object created while Station is running. Both the
+    /// History dependency edge and runtime buffer are prepared on cloned state
+    /// and swapped only after all validation succeeds.
+    pub fn register_bacnet_history_export(
+        &mut self,
+        device_instance: u32,
+        descriptor: &BacnetHistoryExportDescriptor,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        descriptor.validate().map_err(StationHistoryError::Resource)?;
+        if descriptor.histories.iter().any(|binding| {
+            binding.station_id != self.station_id || binding.generation != self.generation
         }) {
             return Err(StationHistoryError::InvalidStationBinding);
         }
-        let mut next = BacnetHistoryRuntimeTable::default();
-        next.insert_export_table(exports)
+        let history_ids = descriptor.histories.iter()
+            .map(|binding| binding.history_id.clone())
+            .collect::<Vec<_>>();
+        let mut manager = self.station_history_manager.clone();
+        let resolved = manager.attach_trend_log(
+            device_instance,
+            descriptor.log_kind.object_type_id(),
+            descriptor.object_instance,
+            &history_ids,
+        ).map_err(StationHistoryError::Manager)?;
+        if resolved != descriptor.histories {
+            return Err(StationHistoryError::InvalidStationBinding);
+        }
+        let mut history = self.bacnet_history.clone();
+        history.insert_descriptor_with_station_manager(descriptor, &manager)
             .map_err(StationHistoryError::History)?;
-        self.bacnet_history = next;
+        self.station_history_manager = manager;
+        self.bacnet_history = history;
+        Ok(())
+    }
+
+    pub fn remove_bacnet_history_export(
+        &mut self,
+        device_instance: u32,
+        object_type: u16,
+        object_instance: u32,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        let mut manager = self.station_history_manager.clone();
+        manager.detach_trend_log(device_instance, object_type, object_instance)
+            .map_err(StationHistoryError::Manager)?;
+        let mut history = self.bacnet_history.clone();
+        history.remove(kind, object_instance).map_err(StationHistoryError::History)?;
+        self.station_history_manager = manager;
+        self.bacnet_history = history;
         Ok(())
     }
 
