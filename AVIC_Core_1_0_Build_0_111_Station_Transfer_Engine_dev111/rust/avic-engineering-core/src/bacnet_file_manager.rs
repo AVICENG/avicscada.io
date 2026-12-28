@@ -13,6 +13,8 @@ use crate::bacnet_server_contract::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub const BACNET_FILE_OBJECT_TYPE: u16 = 10;
+
 fn default_file_read_only() -> bool {
     true
 }
@@ -107,7 +109,14 @@ pub struct BacnetFileExportCandidate {
     pub file_size: u64,
     pub last_modified_unix_ms: Option<i64>,
     pub read_only: bool,
+    /// Existing exported identity, if this Station file already has a descriptor.
     pub exported_object: Option<BacnetObjectId>,
+    /// Niagara Learn preallocates the next free File Object Identifier for new rows.
+    /// Existing exports retain their current identifier.
+    pub suggested_object: BacnetObjectId,
+    /// Niagara's initial Object_Name editor value is the object identifier text;
+    /// the selected Station filename remains a separate Learn cell.
+    pub default_object_name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,13 +198,43 @@ pub fn discover_file_export_candidates(
         }
     }
 
-    let mut candidates = Vec::with_capacity(metadata.len());
-    for item in metadata {
+    // Niagara Learn presents rows in Station file Ord order and allocates
+    // object instances against the complete File object namespace, including
+    // exports not present in the current Station file listing.
+    let mut ordered: Vec<_> = metadata.iter().collect();
+    ordered.sort_by(|left, right| left.file_ord.cmp(&right.file_ord));
+    let mut used_instances: BTreeSet<u32> = device
+        .file_descriptors
+        .objects
+        .values()
+        .filter(|descriptor| descriptor.id.object_type == BACNET_FILE_OBJECT_TYPE)
+        .map(|descriptor| descriptor.id.instance)
+        .collect();
+
+    let mut candidates = Vec::with_capacity(ordered.len());
+    for item in ordered {
         let key = (
             item.binding.station_id.as_str(),
             item.binding.file_id.as_str(),
         );
         let descriptor = descriptor_by_binding.get(&key);
+        let object = match descriptor {
+            Some(existing) => existing.id,
+            None => {
+                let mut instance = 0u32;
+                while used_instances.contains(&instance) {
+                    instance = instance
+                        .checked_add(1)
+                        .filter(|value| *value <= BACNET_MAX_OBJECT_INSTANCE)
+                        .ok_or(BacnetFileManagerError::InstanceSpaceExhausted)?;
+                }
+                used_instances.insert(instance);
+                BacnetObjectId {
+                    object_type: BACNET_FILE_OBJECT_TYPE,
+                    instance,
+                }
+            }
+        };
         candidates.push(BacnetFileExportCandidate {
             binding: item.binding.clone(),
             file_ord: item.file_ord.clone(),
@@ -205,9 +244,10 @@ pub fn discover_file_export_candidates(
             last_modified_unix_ms: item.last_modified_unix_ms,
             read_only: descriptor.map_or(item.read_only, |value| value.read_only),
             exported_object: descriptor.map(|value| value.id),
+            suggested_object: object,
+            default_object_name: format!("file,{}", object.instance),
         });
     }
-    candidates.sort_by(|left, right| left.file_ord.cmp(&right.file_ord));
     Ok(candidates)
 }
 
@@ -405,6 +445,9 @@ mod tests {
         assert_eq!(candidates[1].exported_object.unwrap().instance, 12);
         assert_eq!(candidates[2].file_ord, "file:^/new-file");
         assert_eq!(candidates[2].exported_object, None);
+        assert_eq!(candidates[2].suggested_object.object_type, BACNET_FILE_OBJECT_TYPE);
+        assert_eq!(candidates[2].suggested_object.instance, 0);
+        assert_eq!(candidates[2].default_object_name, "file,0");
     }
 
     #[test]
