@@ -17,6 +17,8 @@ pub const BACNET_FDT_MAX_TTL_SECONDS: u32 = u16::MAX as u32;
 pub const BACNET_FDT_PURGE_GRACE_SECONDS: u32 = 30;
 /// Niagara BForeignDeviceRegistration renews at max(lifetime - 30s, 30s).
 pub const BACNET_FDT_RENEW_OVERLAP_SECONDS: u32 = 30;
+/// Bound the wait for the BBMD's BVLC-Result before retrying registration.
+pub const BACNET_BVLL_RESULT_TIMEOUT_SECONDS: u64 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -482,6 +484,8 @@ pub struct BacnetForeignDeviceRegistrationRuntime {
     pub registered_at_unix_seconds: Option<u64>,
     pub next_action_at_unix_seconds: Option<u64>,
     pub retry_attempt: u8,
+    /// Deadline for the outstanding BVLC-Result; absent outside InFlight.
+    pub pending_deadline_unix_seconds: Option<u64>,
     next_request_id: u64,
     pending: Option<BacnetForeignDeviceAction>,
 }
@@ -509,6 +513,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
             registered_at_unix_seconds: None,
             next_action_at_unix_seconds: enabled.then_some(now_unix_seconds),
             retry_attempt: 0,
+            pending_deadline_unix_seconds: None,
             next_request_id: 1,
             pending: None,
         })
@@ -537,6 +542,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
                         != (action.operation == BacnetForeignDeviceOperation::Register)
                             .then_some(self.config.lifetime_seconds)
                     || self.next_action_at_unix_seconds.is_some()
+                    || self.pending_deadline_unix_seconds.is_none()
                 {
                     return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
                 }
@@ -569,6 +575,11 @@ impl BacnetForeignDeviceRegistrationRuntime {
                     return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
                 }
             }
+        }
+        if self.phase != BacnetForeignDevicePhase::InFlight
+            && self.pending_deadline_unix_seconds.is_some()
+        {
+            return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
         }
         Ok(())
     }
@@ -603,6 +614,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
         self.config.enabled = enabled;
         self.generation = generation;
         self.pending = None;
+        self.pending_deadline_unix_seconds = None;
         if registration_may_have_reached_bbmd && self.registered_at_unix_seconds.is_none() {
             // A register request may have reached the BBMD before its response
             // was fenced by this deployment change. Conservatively issue an
@@ -669,10 +681,55 @@ impl BacnetForeignDeviceRegistrationRuntime {
                 .then_some(self.config.lifetime_seconds),
         };
         self.pending = Some(action.clone());
+        self.pending_deadline_unix_seconds = Some(
+            now_unix_seconds.checked_add(BACNET_BVLL_RESULT_TIMEOUT_SECONDS)
+                .ok_or(BacnetBbmdError::TimeOverflow)?
+        );
         self.phase = BacnetForeignDevicePhase::InFlight;
         self.next_action_at_unix_seconds = None;
         self.bump_revision()?;
         Ok(Some(action))
+    }
+
+    /// Expire an unanswered BVLC request. A lost BVLC-Result must not leave
+    /// the registration permanently InFlight; timeout follows the same
+    /// bounded exponential retry schedule as an explicit BBMD rejection.
+    pub fn expire_pending_result(
+        &mut self,
+        now_unix_seconds: u64,
+    ) -> Result<bool, BacnetBbmdError> {
+        let mut candidate = self.clone();
+        let expired = candidate.expire_pending_result_inner(now_unix_seconds)?;
+        *self = candidate;
+        Ok(expired)
+    }
+
+    fn expire_pending_result_inner(
+        &mut self,
+        now_unix_seconds: u64,
+    ) -> Result<bool, BacnetBbmdError> {
+        let Some(deadline) = self.pending_deadline_unix_seconds else {
+            return Ok(false);
+        };
+        if now_unix_seconds < deadline {
+            return Ok(false);
+        }
+        if self.phase != BacnetForeignDevicePhase::InFlight || self.pending.is_none() {
+            return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
+        }
+        self.pending = None;
+        self.pending_deadline_unix_seconds = None;
+        self.retry_attempt = self.retry_attempt.saturating_add(1).min(16);
+        let delay = 1u64
+            .checked_shl(u32::from(self.retry_attempt.saturating_sub(1)))
+            .unwrap_or(60)
+            .min(60);
+        self.next_action_at_unix_seconds = Some(
+            now_unix_seconds.checked_add(delay).ok_or(BacnetBbmdError::TimeOverflow)?
+        );
+        self.phase = BacnetForeignDevicePhase::Backoff;
+        self.bump_revision()?;
+        Ok(true)
     }
 
     /// Complete a registration only after the BACnet/IP worker has decoded
@@ -736,6 +793,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
         }
         let operation = pending.operation;
         self.pending = None;
+        self.pending_deadline_unix_seconds = None;
         if !succeeded {
             self.retry_attempt = self.retry_attempt.saturating_add(1).min(16);
             let delay = 1u64
