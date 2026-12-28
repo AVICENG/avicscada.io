@@ -178,6 +178,13 @@ impl DiscoveryJob {
     pub fn attempted_count(&self) -> usize { self.attempted_count }
     pub fn responsive_count(&self) -> usize { self.responsive_count }
     pub fn in_flight_unit_id(&self) -> Option<u8> { self.in_flight_unit_id }
+    /// True only when the scan cursor is exhausted and no request is in flight.
+    /// Host uses this to transition the active Learn job to Completed.
+    pub fn scan_exhausted(&self) -> bool {
+        self.phase == DiscoveryPhase::Running
+            && self.next_probe_unit_id.is_none()
+            && self.in_flight_unit_id.is_none()
+    }
 
     /// Hand the next Unit ID to the transport Host. The Host performs the
     /// profile-specific probe and reports a response with record(); silence
