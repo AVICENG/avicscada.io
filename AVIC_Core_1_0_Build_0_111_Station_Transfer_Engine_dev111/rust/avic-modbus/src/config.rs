@@ -277,6 +277,7 @@ impl CommStatus {
 pub enum PollConfigError {
     ConsecutivePointsOutOfRange(u16),
     ReadGroupSizeOutOfRange(u8),
+    InvalidStartAddress,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -479,6 +480,33 @@ pub struct PollConfigTable {
 impl PollConfigTable {
     pub fn entries(&self) -> &[PollConfigEntry] {
         &self.entries
+    }
+
+    /// Materialize the Station-owned Niagara poll table into the exact work
+    /// items consumed by BModbusClientPollGroup. Disabled rows are retained:
+    /// the scheduler, not the table adapter, owns their Noop semantics.
+    /// Invalid addresses fail the whole snapshot rather than silently
+    /// dropping a configured poll row.
+    pub fn to_poll_group_items(
+        &self,
+        device_attached: bool,
+    ) -> Result<Vec<crate::poll_group::PollGroupItem>, PollConfigError> {
+        self.entries.iter().map(|entry| {
+            let address = entry.start_address.data_address()
+                .map_err(|_| PollConfigError::InvalidStartAddress)?;
+            let start_address = u32::try_from(address)
+                .map_err(|_| PollConfigError::InvalidStartAddress)?;
+            Ok(crate::poll_group::PollGroupItem::Device(
+                crate::poll_group::DevicePollWork {
+                    enabled: entry.enabled,
+                    device_attached,
+                    register_kind: entry.register_kind,
+                    start_address,
+                    consecutive_points: entry.consecutive_points_to_poll,
+                    read_group_size: u16::from(entry.read_group_size),
+                },
+            ))
+        }).collect()
     }
 
     /// Niagara getDevicePollConfigList(): return an owned snapshot so callers
@@ -709,6 +737,83 @@ mod tests {
         assert_eq!(table.entries().len(), 2);
         table.learn_optimum_device_poll_config([entry], true);
         assert_eq!(table.entries().len(), 1);
+    }
+
+    #[test]
+    fn poll_table_materializes_every_row_for_the_niagara_poll_group_scheduler() {
+        let enabled = PollConfigEntry::new(
+            true,
+            RegisterKind::InputRegister,
+            FlexAddress::new(AddressFormat::Modbus, "30011"),
+            6,
+            2,
+        ).unwrap();
+        let disabled = PollConfigEntry::new(
+            false,
+            RegisterKind::DiscreteCoil,
+            FlexAddress::new(AddressFormat::Modbus, "00021"),
+            4,
+            1,
+        ).unwrap();
+        let mut table = PollConfigTable::default();
+        table.set_device_poll_config_list(vec![enabled, disabled]);
+
+        let items = table.to_poll_group_items(true).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0], crate::poll_group::PollGroupItem::Device(
+            crate::poll_group::DevicePollWork {
+                enabled: true,
+                device_attached: true,
+                register_kind: RegisterKind::InputRegister,
+                start_address: 10,
+                consecutive_points: 6,
+                read_group_size: 2,
+            },
+        ));
+        assert_eq!(items[1], crate::poll_group::PollGroupItem::Device(
+            crate::poll_group::DevicePollWork {
+                enabled: false,
+                device_attached: true,
+                register_kind: RegisterKind::DiscreteCoil,
+                start_address: 20,
+                consecutive_points: 4,
+                read_group_size: 1,
+            },
+        ));
+        assert_eq!(
+            crate::poll_group::plan_poll_group(&items[0]).unwrap(),
+            vec![crate::poll_group::PollGroupAction::ReadRegisters {
+                function_code: 4,
+                start_address: 10,
+                quantity: 6,
+                read_group_size: 2,
+            }, crate::poll_group::PollGroupAction::DeliverDevicePollToProxies],
+        );
+        assert_eq!(
+            crate::poll_group::plan_poll_group(&items[1]).unwrap(),
+            vec![crate::poll_group::PollGroupAction::Noop],
+        );
+    }
+
+    #[test]
+    fn poll_table_materialization_is_atomic_when_a_row_has_an_invalid_address() {
+        let valid = PollConfigEntry::new(
+            true,
+            RegisterKind::HoldingRegister,
+            FlexAddress::new(AddressFormat::Modbus, "40001"),
+            2,
+            1,
+        ).unwrap();
+        let invalid = PollConfigEntry {
+            start_address: FlexAddress::new(AddressFormat::Hex, "not-hex"),
+            ..PollConfigEntry::default()
+        };
+        let mut table = PollConfigTable::default();
+        table.set_device_poll_config_list(vec![valid, invalid]);
+        assert_eq!(
+            table.to_poll_group_items(true).unwrap_err(),
+            PollConfigError::InvalidStartAddress,
+        );
     }
 
     #[test]
