@@ -1057,6 +1057,44 @@ impl Default for NiagaraScheduleManagerState {
 }
 
 impl NiagaraScheduleManagerState {
+    /// Replace the Niagara Schedule Import/Export extension catalogs as one
+    /// manager transaction. Every descriptor is validated before either live
+    /// map is changed; running jobs and type-change jobs are retained.
+    pub fn replace_extensions(
+        &mut self,
+        expected_manager_revision: u64,
+        imports: Vec<NiagaraScheduleImportExtension>,
+        exports: Vec<NiagaraScheduleExportExtension>,
+    ) -> Result<u64, ScheduleManagerError> {
+        if self.revision != expected_manager_revision {
+            return Err(ScheduleManagerError::StaleManagerRevision);
+        }
+        let mut next_imports = BTreeMap::new();
+        for extension in imports {
+            extension.validate()?;
+            let id = extension.station_schedule_id.clone();
+            if next_imports.insert(id, extension).is_some() {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+        }
+        let mut next_exports = BTreeMap::new();
+        for extension in exports {
+            extension.validate()?;
+            let id = extension.station_schedule_id.clone();
+            if next_exports.insert(id, extension).is_some() {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+        }
+        if next_imports == self.imports && next_exports == self.exports {
+            return Ok(self.revision);
+        }
+        let next_revision = self.next_revision()?;
+        self.imports = next_imports;
+        self.exports = next_exports;
+        self.revision = next_revision;
+        Ok(self.revision)
+    }
+
     pub fn insert_import(
         &mut self,
         extension: NiagaraScheduleImportExtension,
@@ -1201,6 +1239,40 @@ mod tests {
             out_of_service: false,
             revision: 1,
         }
+    }
+
+    #[test]
+    fn schedule_extension_bulk_replace_is_atomic_and_revision_fenced() {
+        let mut state = NiagaraScheduleManagerState::default();
+        let original = export();
+        state.insert_export(original.clone()).unwrap();
+        let before = state.clone();
+
+        let mut invalid = original.clone();
+        invalid.station_schedule_id = "bad id".into();
+        assert_eq!(
+            state.replace_extensions(2, vec![], vec![invalid]),
+            Err(ScheduleManagerError::InvalidIdentity)
+        );
+        assert_eq!(state, before);
+
+        assert_eq!(
+            state.replace_extensions(1, vec![], vec![]),
+            Err(ScheduleManagerError::StaleManagerRevision)
+        );
+        assert_eq!(state, before);
+
+        let replacement = export();
+        let revision = state.replace_extensions(2, vec![], vec![replacement.clone()]).unwrap();
+        assert_eq!(revision, 3);
+        assert_eq!(state.exports.get("schedule-1"), Some(&replacement));
+        assert!(state.imports.is_empty());
+
+        // Re-applying the exact catalog is a no-op and does not churn revisions.
+        assert_eq!(
+            state.replace_extensions(3, vec![], vec![replacement]).unwrap(),
+            3
+        );
     }
 
     #[test]
