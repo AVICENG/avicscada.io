@@ -168,7 +168,7 @@ impl TcpClientRuntime {
         Err(TransportError::TransactionIdExhausted)
     }
     /// Allocate a Niagara MBAP transaction ID and encode one read request.
-    fn validate_unit_id(&self, unit_id: u8) -> Result<(), TransportError> {
+    pub(crate) fn validate_unit_id(&self, unit_id: u8) -> Result<(), TransportError> {
         if let Some(expected) = self.default_unit_id {
             if unit_id != expected { return Err(TransportError::UnitIdMismatch { expected, actual: unit_id }); }
         }
