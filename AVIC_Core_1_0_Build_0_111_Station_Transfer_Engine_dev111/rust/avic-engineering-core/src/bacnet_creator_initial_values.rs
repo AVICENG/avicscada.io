@@ -692,8 +692,8 @@ fn schedule_find_weekly_days<'a>(node: &'a BacnetCreatorNode) -> Option<&'a [Bac
         if children.len() == 7 && children.iter().all(|child| matches!(child, BacnetCreatorNode::Constructed { .. })) {
             return Some(children);
         }
-        for child in children {
-            if let Some(days) = schedule_find_weekly_days(child) { return Some(days); }
+        if children.len() == 1 {
+            return schedule_find_weekly_days(&children[0]);
         }
     }
     None
@@ -717,17 +717,24 @@ fn schedule_object_property_reference(
     let mut property = None;
     let mut array_index = None;
     let mut has_device = false;
+    let mut object_count = 0usize;
+    let mut property_count = 0usize;
+    let mut array_count = 0usize;
     for (tag, bytes) in fields {
         match tag {
             0 if bytes.len() == 4 => {
+                object_count += 1;
                 let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 object = Some(((id >> 22) as u16, id & 0x003f_ffff));
             }
-            1 => property = decode_unsigned(&bytes),
-            2 => array_index = decode_unsigned(&bytes),
+            1 => { property_count += 1; property = decode_unsigned(&bytes); }
+            2 => { array_count += 1; array_index = decode_unsigned(&bytes); }
             3 => has_device = true,
             _ => {}
         }
+    }
+    if object_count != 1 || property_count != 1 || array_count > 1 {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference);
     }
     if has_device { return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference); }
     let (object_type, object_instance) = object.ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?;
