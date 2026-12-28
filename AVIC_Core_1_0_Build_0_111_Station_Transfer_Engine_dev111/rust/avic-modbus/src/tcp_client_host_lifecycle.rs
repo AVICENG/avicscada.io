@@ -149,18 +149,40 @@ impl TcpClientHostLifecycle {
         &mut self,
         generation: u64,
         config_revision: u64,
+        now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
         station: &mut TcpClientStationRuntime,
     ) -> Result<Option<usize>, TcpClientLifecycleError> {
         self.check_identity(generation, config_revision)?;
-        let adapter = self.adapter.as_mut().ok_or(TcpClientLifecycleError::NotRunning)?;
-        match adapter.read_ready()? {
+        let read = self.adapter.as_mut()
+            .ok_or(TcpClientLifecycleError::NotRunning)?
+            .read_ready();
+        let read = match read {
+            Ok(read) => read,
+            Err(error) => {
+                self.adapter = None;
+                station.disconnected();
+                self.open_attempts = self.open_attempts.saturating_add(1);
+                let delay = Self::backoff_delay(self.open_attempts, base_delay_ms, maximum_delay_ms);
+                self.retry_at_ms = Some(now_ms.saturating_add(delay));
+                self.phase = TcpClientLifecyclePhase::Backoff;
+                self.last_error = Some(format!("{error:?}"));
+                return Err(error.into());
+            }
+        };
+        match read {
             TcpClientSocketRead::Data(bytes) => station.receive(&bytes)
                 .map(Some).map_err(|e| TcpClientLifecycleError::Station(format!("{e:?}"))),
             TcpClientSocketRead::WouldBlock => Ok(None),
             TcpClientSocketRead::Closed => {
                 self.adapter = None;
                 station.disconnected();
+                self.open_attempts = self.open_attempts.saturating_add(1);
+                let delay = Self::backoff_delay(self.open_attempts, base_delay_ms, maximum_delay_ms);
+                self.retry_at_ms = Some(now_ms.saturating_add(delay));
                 self.phase = TcpClientLifecyclePhase::Backoff;
+                self.last_error = Some("remote TCP peer closed the connection".to_owned());
                 Ok(None)
             }
         }
