@@ -423,3 +423,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Тайм-аут/обрыв TCP возвращает scheduled group в Dibs для новой транспортной генерации; serial timeout, Stop и изменение receiver/порта делают то же самое. Пустые/disabled PollGroup не удерживают scheduler single-flight.
 - `restore_scheduled_proxy_polls()` сохраняет уже зарегистрированные Device PollGroup при восстановлении индивидуальных ProxyExt подписок; scheduler собирается заново до атомарной замены.
 - Добавлены TCP и Serial end-to-end Station tests для scheduled Device PollGroup → wire frame → response decode → ProxyExt → Station Point с Good quality. Реальное выполнение тестов ожидает Rust toolchain/CI.
+
+
+## Дополнение: автоматическая регистрация строк Poll Config и частота группы (28.12.2026)
+
+- TCP/Async Serial Station получили `register_scheduled_poll_config_table()`: метод материализует весь `PollConfigTable` через `to_poll_group_items()`, сохраняет порядок строк как `span_index` и регистрирует каждую строку в общем Niagara scheduler.
+- Для каждой строки частота вычисляется по подписанным ProxyExt: `effective_group_poll_frequency()` выбирает самый быстрый rate; если группа пуста — Slow, как в `BBasicPollGroup.getPollFrequency()`.
+- Таблица, массивы стабильных scheduler IDs и наборы rates проверяются до регистрации; если одна из строк не проходит проверку, уже добавленные строки этой операции откатываются. Действующие ProxyExt subscriptions не смешиваются с отдельными Device PollGroup registrations.
+- Восстановление ProxyExt-подписок сохраняет зарегистрированные Device PollGroup и их частоты, чтобы Station reload не оставлял строки Poll Config без расписания.
+- Тесты TCP и Serial покрывают scheduled Device PollGroup до Station Point, включая response decode, proxy fan-out и Good quality. Локальная проверка Rust невозможна в текущей среде: `cargo` и `rustc` не установлены; GitHub Actions для текущего HEAD проверяются отдельно.
