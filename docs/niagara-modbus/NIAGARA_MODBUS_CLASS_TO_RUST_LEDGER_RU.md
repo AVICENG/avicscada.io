@@ -579,3 +579,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены session regression tests: успешная FC20 корреляция/ответ TCP и RTU, FC21 full-echo TCP и ASCII, отсутствие утечки transaction при invalid request, отказ чужого Unit ID, совместимость с Niagara `disableTransactionIdCheck` и serial CRC failure retirement.
 - Это перенос TCP client session layer. TCP и serial RTU/ASCII Station entry points теперь используют общие session completion paths; интеграция с persistence-backed String Record command lifecycle и реальное устройство остаются следующими участками.
 - Тесты добавлены, но не исполнены: локальный Rust toolchain недоступен; CI для нового HEAD требуется проверить.
+
+
+### Дополнение: безопасное восстановление Niagara Server File Manager из persisted snapshot (28.12.2026)
+
+- `ServerDeviceMemory::from_ranges_with_persisted` теперь валидирует FC20/FC21 File Record image до публикации восстановленного Station device.
+- Проверяется ненулевая чётная длина каждого raw record, граница адреса последней записи (без wrap за 65535), отсутствие пересечений диапазонов одного File Number.
+- Для каждого `ServerStringRecordState` требуется ровно соответствующий backing `ServerFileRecord`: File Number, Start Record, Record Length и байты должны совпасть. Отсутствующий, устаревший или несовместимый образ отклоняется.
+- Добавлены regression tests на успешное восстановление, нечётную длину, overlap, отсутствующий image, stale bytes и переполнение последнего record address.
+- Проверка выполняется до присваивания file/string коллекций live memory; ошибка не возвращает частично восстановленный Station device.
+- Тесты добавлены, но не исполнены: Rust toolchain локально недоступен; CI для нового HEAD требуется проверить.
