@@ -256,17 +256,17 @@ mod tests {
         assert_eq!(config.max_rx_inter_character_delay_ms, 50);
         assert_eq!(config.min_rx_frame_end_ms, 20);
         assert!(!config.rx_priority);
-        assert_eq!(config.data_mode, SerialDataMode::Rtu);
+        assert_eq!(config.data_mode, crate::profiles::ModbusDataMode::Rtu);
         assert!(!config.sniffer_mode);
-        assert_eq!(config.rtu_sniffer_buffer_size, 8);
+        assert_eq!(config.rtu_sniffer_mode_buffer_size, 8);
     }
 
     #[test]
     fn async_network_settings_project_to_receive_engine() {
         let config = AsyncSerialNetworkConfig {
-            data_mode: SerialDataMode::Ascii,
+            data_mode: crate::profiles::ModbusDataMode::Ascii,
             sniffer_mode: true,
-            rtu_sniffer_buffer_size: 16,
+            rtu_sniffer_mode_buffer_size: 16,
             ..AsyncSerialNetworkConfig::default()
         };
         let rx = config.receiver_config(b':');
