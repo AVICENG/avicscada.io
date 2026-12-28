@@ -197,6 +197,21 @@ impl StationPollScheduler {
         Ok(())
     }
 
+    /// Release a poll after transport teardown/reconfiguration. It is put
+    /// back on the LIFO dibs stack so the new transport generation can retry it.
+    pub fn retry_poll(&mut self, pollable_id: u64) -> Result<(), PollSchedulerError> {
+        let pollable = self.pollables.get_mut(&pollable_id)
+            .ok_or(PollSchedulerError::UnknownPollable(pollable_id))?;
+        pollable.next_due_ms = None;
+        if self.in_flight.map(|poll| poll.pollable_id) == Some(pollable_id) {
+            self.in_flight = None;
+        }
+        if !self.dibs_lifo.contains(&pollable_id) {
+            self.dibs_lifo.push(pollable_id);
+        }
+        Ok(())
+    }
+
     /// Select one due pollable. There is at most one scheduler-issued
     /// outstanding poll; transport completion must call complete_poll().
     pub fn next_due(&mut self, now_ms: u64) -> Option<u64> {
