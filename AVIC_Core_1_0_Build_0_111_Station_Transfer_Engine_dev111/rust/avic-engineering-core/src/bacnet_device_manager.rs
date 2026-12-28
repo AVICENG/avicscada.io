@@ -67,6 +67,33 @@ pub struct BacnetDeviceManagerRecord {
     pub status: String,
 }
 
+/// Typed projection of the complete Niagara Device Manager row. It keeps
+/// link-layer bytes and optional device metadata typed so the HTML table does
+/// not have to infer BACnet identity from formatted display strings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDeviceManagerRow {
+    pub name: String,
+    pub extensions: Vec<String>,
+    pub device_id: u32,
+    pub status: String,
+    pub network_number: u16,
+    pub link_layer: crate::bacnet_device_discovery::BacnetDiscoveryLinkLayer,
+    pub mac_address: Vec<u8>,
+    pub max_apdu_length_accepted: u16,
+    pub segmentation_supported: BacnetSegmentationSupport,
+    pub vendor_name: Option<String>,
+    pub model_name: Option<String>,
+    pub firmware_revision: Option<String>,
+    pub application_software_version: Option<String>,
+    pub character_set_encoding: Option<u8>,
+    pub enabled: bool,
+    pub health: BacnetDeviceHealth,
+    pub use_cov: bool,
+    pub max_cov_subscriptions: u16,
+    pub current_cov_subscriptions: u16,
+}
+
 impl BacnetDeviceManagerRecord {
     /// Create the Station-side manager row only from an explicitly accepted
     /// Learn candidate. The caller supplies the final safe component name;
@@ -107,6 +134,33 @@ impl BacnetDeviceManagerRecord {
         };
         record.validate()?;
         Ok(record)
+    }
+
+    /// Project all 18 Niagara Device Manager columns from the validated
+    /// Station record. No missing vendor metadata is replaced with guesses.
+    pub fn row(&self) -> Result<BacnetDeviceManagerRow, BacnetDeviceManagerError> {
+        self.validate()?;
+        Ok(BacnetDeviceManagerRow {
+            name: self.name.clone(),
+            extensions: self.extensions.clone(),
+            device_id: self.device_instance,
+            status: self.status.clone(),
+            network_number: self.address.network_number,
+            link_layer: self.address.link_layer,
+            mac_address: self.address.mac_address.clone(),
+            max_apdu_length_accepted: self.max_apdu_length_accepted,
+            segmentation_supported: self.segmentation_supported,
+            vendor_name: self.vendor_name.clone(),
+            model_name: self.model_name.clone(),
+            firmware_revision: self.firmware_revision.clone(),
+            application_software_version: self.application_software_version.clone(),
+            character_set_encoding: self.character_set_encoding,
+            enabled: self.enabled,
+            health: self.health,
+            use_cov: self.use_cov,
+            max_cov_subscriptions: self.max_cov_subscriptions,
+            current_cov_subscriptions: self.current_cov_subscriptions,
+        })
     }
 
     /// Exact Niagara Device Manager column inventory. Hidden columns remain
@@ -265,4 +319,77 @@ pub enum BacnetDeviceManagerError {
     InvalidCovCount,
     StaleRevision,
     RevisionExhausted,
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_device_discovery::BacnetDiscoveryLinkLayer;
+
+    fn record() -> BacnetDeviceManagerRecord {
+        BacnetDeviceManagerRecord {
+            schema_version: 1,
+            revision: 3,
+            device_instance: 1200,
+            name: "AHU_1".into(),
+            extensions: vec!["BacnetDeviceExt".into()],
+            address: BacnetDiscoveryAddress {
+                network_number: 42,
+                link_layer: BacnetDiscoveryLinkLayer::Mstp,
+                mac_address: vec![7],
+            },
+            enabled: true,
+            use_cov: true,
+            max_cov_subscriptions: 32,
+            current_cov_subscriptions: 4,
+            max_apdu_length_accepted: 480,
+            segmentation_supported: BacnetSegmentationSupport::SegmentedBoth,
+            vendor_id: 7,
+            vendor_name: Some("Vendor".into()),
+            model_name: Some("Model".into()),
+            firmware_revision: None,
+            application_software_version: Some("1.2".into()),
+            character_set_encoding: Some(0),
+            health: BacnetDeviceHealth::Healthy,
+            status: "online".into(),
+        }
+    }
+
+    #[test]
+    fn device_manager_row_projects_all_eighteen_columns_without_fabricating_metadata() {
+        let row = record().row().unwrap();
+        assert_eq!(BacnetDeviceManagerRecord::columns().len(), 18);
+        assert_eq!(row.device_id, 1200);
+        assert_eq!(row.network_number, 42);
+        assert_eq!(row.link_layer, BacnetDiscoveryLinkLayer::Mstp);
+        assert_eq!(row.mac_address, vec![7]);
+        assert_eq!(row.current_cov_subscriptions, 4);
+        assert_eq!(row.vendor_name.as_deref(), Some("Vendor"));
+        assert_eq!(row.firmware_revision, None);
+    }
+
+    #[test]
+    fn device_manager_row_rejects_invalid_record_before_projection() {
+        let mut invalid = record();
+        invalid.current_cov_subscriptions = invalid.max_cov_subscriptions + 1;
+        assert_eq!(
+            invalid.row(),
+            Err(BacnetDeviceManagerError::InvalidRecord)
+        );
+    }
+
+    #[test]
+    fn cov_runtime_observation_does_not_change_engineering_revision() {
+        let mut value = record();
+        let revision = value.revision;
+        value.record_cov_subscription_count(12).unwrap();
+        assert_eq!(value.current_cov_subscriptions, 12);
+        assert_eq!(value.revision, revision);
+        assert_eq!(
+            value.record_cov_subscription_count(33),
+            Err(BacnetDeviceManagerError::InvalidCovCount)
+        );
+        assert_eq!(value.current_cov_subscriptions, 12);
+    }
 }
