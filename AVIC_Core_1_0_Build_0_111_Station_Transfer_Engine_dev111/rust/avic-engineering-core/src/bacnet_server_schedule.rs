@@ -391,6 +391,74 @@ impl BacnetScheduleTime {
 /// Full-precision wire-level Schedule TimeValue. This is kept distinct
 /// from the legacy minute-resolution Station projection until the Station
 /// evaluator and persistence schema can store hundredths without loss.
+/// Niagara ScheduleSupport4's BTimeSchedule interval representation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NiagaraScheduleInterval {
+    pub start: BacnetScheduleTime,
+    pub finish: BacnetScheduleTime,
+    pub value: ScheduleValue,
+}
+
+/// Port of ScheduleSupport4.makeDay(BDaySchedule, Object). Emits a value at
+/// each interval start, NULL at gaps and at the final non-midnight finish.
+/// TreeSet ordering/deduplication is by time only; the first equal-time value
+/// wins, matching Niagara's comparator.
+pub fn niagara_schedule_support4_make_day(
+    intervals: &[NiagaraScheduleInterval],
+    expected: ScheduleValueType,
+) -> Result<BacnetScheduleWireDailyProgram, ScheduleError> {
+    if intervals.len() > BACNET_SCHEDULE_MAX_DAILY_ENTRIES {
+        return Err(ScheduleError::TooManyDailyEntries);
+    }
+    let mut transitions = Vec::with_capacity(intervals.len() * 2);
+    let mut previous_finish: Option<BacnetScheduleTime> = None;
+    for interval in intervals {
+        interval.start.validate()?;
+        interval.finish.validate()?;
+        if interval.start.unspecified || interval.finish.unspecified {
+            return Err(ScheduleError::InvalidTime);
+        }
+        if !interval.value.valid() || !interval.value.matches(expected) {
+            return Err(ScheduleError::ValueTypeMismatch);
+        }
+        if let Some(finish) = previous_finish {
+            if finish.hundredths_since_midnight()? != interval.start.hundredths_since_midnight()? {
+                transitions.push(BacnetScheduleWireTimeValue {
+                    time: finish,
+                    value: ScheduleValue::Null,
+                });
+            }
+        }
+        transitions.push(BacnetScheduleWireTimeValue {
+            time: interval.start,
+            value: interval.value.clone(),
+        });
+        previous_finish = Some(interval.finish);
+    }
+    if let Some(finish) = previous_finish {
+        if finish.hundredths_since_midnight()?.is_some_and(|time| time > 0) {
+            transitions.push(BacnetScheduleWireTimeValue {
+                time: finish,
+                value: ScheduleValue::Null,
+            });
+        }
+    }
+    transitions.sort_by_key(|entry| entry.time.hundredths_since_midnight().unwrap_or(None));
+    let mut deduplicated = Vec::with_capacity(transitions.len());
+    let mut previous_time = None;
+    for entry in transitions {
+        let time = entry.time.hundredths_since_midnight()?.ok_or(ScheduleError::InvalidTime)?;
+        if previous_time != Some(time) {
+            previous_time = Some(time);
+            deduplicated.push(entry);
+        }
+    }
+    let day = BacnetScheduleWireDailyProgram { entries: deduplicated };
+    day.validate(expected)?;
+    Ok(day)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetScheduleWireTimeValue {
@@ -1059,6 +1127,33 @@ mod tests {
             ..unspecified
         };
         assert_eq!(malformed.validate(), Err(ScheduleError::InvalidTime));
+    }
+
+    #[test]
+    fn niagara_schedule_support4_emits_gap_and_final_null_transitions() {
+        let interval = |start_hour, finish_hour, value| NiagaraScheduleInterval {
+            start: BacnetScheduleTime {
+                hour: start_hour, minute: 0, second: 0, hundredths: 0, unspecified: false,
+            },
+            finish: BacnetScheduleTime {
+                hour: finish_hour, minute: 0, second: 0, hundredths: 0, unspecified: false,
+            },
+            value,
+        };
+        let day = niagara_schedule_support4_make_day(
+            &[
+                interval(6, 8, ScheduleValue::Boolean(true)),
+                interval(9, 11, ScheduleValue::Boolean(false)),
+            ],
+            ScheduleValueType::Boolean,
+        ).unwrap();
+        assert_eq!(day.entries.len(), 4);
+        assert_eq!(day.entries[0].time.hour, 6);
+        assert_eq!(day.entries[1].time.hour, 8);
+        assert!(matches!(day.entries[1].value, ScheduleValue::Null));
+        assert_eq!(day.entries[2].time.hour, 9);
+        assert_eq!(day.entries[3].time.hour, 11);
+        assert!(matches!(day.entries[3].value, ScheduleValue::Null));
     }
 
     #[test]
