@@ -803,7 +803,7 @@ mod niagara_individual_proxy_serial_poll_tests {
 
     #[test]
     fn individual_proxy_read_decodes_rtu_response_into_station_point() {
-        let (mut station, proxy) = station_with_proxy(19, 119);
+        let (mut station, _) = station_with_proxy(19, 119);
         station.start();
         station.queue_proxy_poll(
             19, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
@@ -817,6 +817,7 @@ mod niagara_individual_proxy_serial_poll_tests {
                 crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
             }
         }
+        let crc = crc.swap_bytes();
         response.push((crc >> 8) as u8);
         response.push(crc as u8);
         for (index, byte) in response.into_iter().enumerate() {
