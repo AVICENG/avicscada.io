@@ -372,3 +372,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Planner не выполняет socket/serial I/O и не меняет Station Point: исполнение и публикация результата остаются за Station session/bridge.
 - Добавлены тесты формирования FC04 и FC02 и отказа для невалидного/нулевого диапазона.
 - Ограничение: этот коммит закрывает построение индивидуального запроса; корреляция ответа с ProxyExt и вызов complete_client_point_poll() из TCP/serial session loop остаются следующим интеграционным шагом.
+
+
+## Дополнение: исполнение индивидуального ProxyExt poll через TCP и Async Serial (28.12.2026)
+
+- Rust Station теперь исполняет индивидуальный BModbusProxyExt.poll()/readUnsubscribed() через существующие транспортные сессии, а не только строит PDU.
+- Конфигурация адреса/типа/ширины берётся из канонической Station-привязки ProxyExt (`client_proxy_poll_config`); транспорт не принимает произвольную конфигурацию точки от вызывающего кода. Опрос разрешён только для Running ProxyExt, назначенного на PointPoll, а не на DevicePoll.
+- TCP: атомарная постановка набора MBAP read-запросов, correlation transaction ID → ProxyExt, сбор ответов в исходный буфер, публикация через `complete_client_point_poll`; timeout снимает соседние транзакции и выставляет Fault.
+- RTU/ASCII: один запрос в полёте на физическую шину, последовательная выдача дополнительных chunks после ответа и quiet-window, сбор исходного буфера и публикация в Station; timeout/перенастройка канала переводит точку в Fault.
+- Добавлены TCP tests на реальный MBAP response → Station Point и timeout, Serial tests на single-flight, RTU response → Station Point и timeout.
+- Исправлены два тестовых обращения к несуществующему `ClientWireMode::Tcp`: TCP/RTU режим называется `TcpOrRtu`.
+- Следующий незакрытый перенос: Niagara BPollFrequency semantics / периодический Poll Scheduler и расписание отдельных device PollGroup; точные временные значения частот не подменять догадками, пока не восстановлены из Niagara API/архива.
