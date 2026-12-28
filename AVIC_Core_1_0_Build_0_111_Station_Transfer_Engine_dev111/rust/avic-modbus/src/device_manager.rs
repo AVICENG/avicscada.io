@@ -348,12 +348,14 @@ mod tests {
 
     #[test]
     fn device_manager_cannot_remove_same_kind_device_from_another_network() {
-        let mut root = crate::tree::ModbusTreeNode::new(1, ModbusTreeKind::TcpClientNetwork);
         let mut first_network = crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork);
         first_network.add_child(crate::tree::ModbusTreeNode::new(20, ModbusTreeKind::TcpDevice)).unwrap();
         let second_network = crate::tree::ModbusTreeNode::new(11, ModbusTreeKind::TcpClientNetwork);
-        root.add_child(first_network).unwrap();
-        root.add_child(second_network).unwrap();
+        let mut root = crate::tree::ModbusTreeNode {
+            id: 1,
+            kind: ModbusTreeKind::ClientNetwork,
+            children: vec![first_network, second_network],
+        };
         let before = root.clone();
 
         assert_eq!(
