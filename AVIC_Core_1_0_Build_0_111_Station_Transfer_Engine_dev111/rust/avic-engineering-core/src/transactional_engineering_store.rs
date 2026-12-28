@@ -1955,6 +1955,32 @@ impl TransactionalEngineeringStore {
                 bytes: schedule_bytes,
             });
         }
+        // Carry the Niagara alarm correlation and hashed-event buffer into the
+        // same Station generation commit. ACK dispatch state survives restart;
+        // the destination address is never stored in this resource.
+        let event_resource_id = format!("station-bacnet-events.{}", hex_id(station_id));
+        if let Some(event_resource) = current.resources.get(&event_resource_id) {
+            let mut event_snapshot: StationBacnetEventProcessorSnapshot =
+                serde_json::from_slice(&event_resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?;
+            if event_snapshot.station_id != station_id
+                || event_snapshot.generation != expected_station_generation
+            {
+                return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                    "Station BACnet Event Processor identity or generation is stale during BACnet lifecycle".into(),
+                ));
+            }
+            event_snapshot.generation = next_generation;
+            event_snapshot.validate()?;
+            let event_bytes = serde_json::to_vec(&event_snapshot)
+                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+            resources.push(ResourceSnapshot {
+                resource_id: event_resource_id,
+                revision: next_generation,
+                bytes: event_bytes,
+            });
+        }
         let projection_id = format!("bacnet-server.{}", hex_id(station_id));
         let projection_bytes = serde_json::to_vec(candidate)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
