@@ -1316,6 +1316,24 @@ static void aws_device_action_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_
     }
 }
 
+static void aws_dcc_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (aws_action_service == SERVICE_CONFIRMED_DEVICE_COMMUNICATION_CONTROL)
+        aws_device_action_simple_ack(source, invoke_id);
+}
+
+static void aws_reinitialize_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (aws_action_service == SERVICE_CONFIRMED_REINITIALIZE_DEVICE)
+        aws_device_action_simple_ack(source, invoke_id);
+}
+
+static void aws_delete_object_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (aws_action_service == SERVICE_CONFIRMED_DELETE_OBJECT)
+        aws_device_action_simple_ack(source, invoke_id);
+}
+
 static void aws_create_object_ack(
     uint8_t *bytes, uint16_t length, BACNET_ADDRESS *source,
     BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
@@ -1646,11 +1664,11 @@ static int start_stack(worker_t *w) {
     apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, write_property_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
-        SERVICE_CONFIRMED_DEVICE_COMMUNICATION_CONTROL, aws_device_action_simple_ack);
+        SERVICE_CONFIRMED_DEVICE_COMMUNICATION_CONTROL, aws_dcc_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
-        SERVICE_CONFIRMED_REINITIALIZE_DEVICE, aws_device_action_simple_ack);
+        SERVICE_CONFIRMED_REINITIALIZE_DEVICE, aws_reinitialize_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
-        SERVICE_CONFIRMED_DELETE_OBJECT, aws_device_action_simple_ack);
+        SERVICE_CONFIRMED_DELETE_OBJECT, aws_delete_object_simple_ack);
     apdu_set_confirmed_ack_handler(
         SERVICE_CONFIRMED_CREATE_OBJECT, aws_create_object_ack);
     apdu_set_confirmed_simple_ack_handler(
