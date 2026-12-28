@@ -2001,6 +2001,39 @@ mod niagara_tcp_file_record_session_tests {
     }
 
     #[test]
+    fn file_record_request_rejects_unit_id_outside_tcp_client_identity() {
+        let mut session = connected_session();
+        let request = FileRecordReadRequest {
+            unit_id: 2, file_number: 1, start_record: 0, record_length: 1,
+        };
+        assert!(session.queue_file_record_read_at(request, 0).is_err());
+        assert_eq!(session.pending_transactions(), 0);
+    }
+
+    #[test]
+    fn file_record_response_obeys_disabled_transaction_id_check_policy() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        config.disable_transaction_id_check = true;
+        let mut session = TcpClientSessionManager::from_config(&config, 4096);
+        session.begin_connect(true).unwrap();
+        session.connected();
+        let request = FileRecordReadRequest {
+            unit_id: 1, file_number: 4, start_record: 12, record_length: 1,
+        };
+        let (transaction_id, _) = session.queue_file_record_read_at(request, 0).unwrap();
+        let response_transaction = transaction_id.wrapping_add(1);
+        let payload = [1, 20, 4, 6, 2, 0x12, 0x34];
+        let mut adu = vec![];
+        adu.extend_from_slice(&response_transaction.to_be_bytes());
+        adu.extend_from_slice(&[0, 0, 0, payload.len() as u8]);
+        adu.extend_from_slice(&payload);
+        assert!(matches!(session.receive(&adu).unwrap()[0].1,
+            DecodedResponse::FileRecord { function_code: 20, .. }));
+        assert_eq!(session.pending_transactions(), 0);
+    }
+
+    #[test]
     fn invalid_file_record_request_does_not_leak_mbap_transaction() {
         let mut session = connected_session();
         let request = FileRecordReadRequest {
