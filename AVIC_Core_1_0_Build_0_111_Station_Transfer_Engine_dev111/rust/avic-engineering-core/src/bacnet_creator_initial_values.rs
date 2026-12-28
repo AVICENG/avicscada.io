@@ -1101,7 +1101,7 @@ pub struct BacnetTrendLogCreatorInitialValues {
     pub stop_time: Option<crate::bacnet_trend_log_records::TrendLogTimestamp>,
     pub notification_class: Option<u32>,
     pub event_enable_mask: Option<u8>,
-    pub notify_type: Option<u32>,
+    pub notify_type: Option<BacnetNotifyType>,
     /// Niagara Creator properties not yet projected into the history archive
     /// descriptor are preserved byte-for-byte for Station Manager extensions.
     pub extension_properties: BTreeMap<u32, Vec<u8>>,
@@ -1120,7 +1120,6 @@ impl BacnetTrendLogCreatorInitialValues {
             || self.cov_resubscription_interval.is_some_and(|value| value > 86_400)
             || self.notification_class.is_some_and(|value| value > 4_194_302)
             || self.event_enable_mask.is_some_and(|value| value & !0x07 != 0)
-            || self.notify_type.is_some_and(|value| value > 2)
         {
             return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
         }
@@ -1296,7 +1295,7 @@ pub fn decode_trend_log_creator_initial_values(
         stop_time: property_datetime(encoded, 143)?,
         notification_class: property_u32(encoded, 17)?,
         event_enable_mask: property_bitmask(encoded, 35)?,
-        notify_type: property_u32(encoded, 72)?,
+        notify_type: property_u32(encoded, 72)?.map(decode_notify_type).transpose()?,
         extension_properties,
         raw_properties: encoded.iter().map(|(id, bytes)| (*id, bytes.clone())).collect(),
     };
