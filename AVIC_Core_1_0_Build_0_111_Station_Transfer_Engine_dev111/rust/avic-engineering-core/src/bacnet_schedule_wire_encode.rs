@@ -123,6 +123,23 @@ fn daily(value: &BacnetScheduleWireDailyProgram, expected: ScheduleValueType, ou
 }
 
 /// Encode Weekly_Schedule's seven Monday-through-Sunday DailySchedule values.
+
+/// Encode one one-based Weekly_Schedule array element (a DailySchedule).
+pub fn encode_weekly_schedule_day(
+    program: &BacnetScheduleWireProgram,
+    one_based_index: u32,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    if !(1..=7).contains(&one_based_index) { return Err(ScheduleEncodeError::InvalidProgram); }
+    let mut out = Vec::new();
+    daily(
+        &program.weekly_schedule.days[(one_based_index - 1) as usize],
+        program.value_type,
+        &mut out,
+    )?;
+    Ok(out)
+}
+
 pub fn encode_weekly_schedule(program: &BacnetScheduleWireProgram) -> Result<Vec<u8>, ScheduleEncodeError> {
     program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     let mut out = Vec::new();
@@ -172,6 +189,20 @@ pub fn encode_effective_period(
     Ok(out)
 }
 
+
+/// Encode one one-based Calendar.Date_List array element.
+pub fn encode_calendar_date_list_entry(
+    entries: &[BacnetCalendarEntry],
+    one_based_index: u32,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    if one_based_index == 0 { return Err(ScheduleEncodeError::InvalidProgram); }
+    let entry = entries.get((one_based_index - 1) as usize)
+        .copied().ok_or(ScheduleEncodeError::InvalidProgram)?;
+    let mut out = Vec::new();
+    calendar_entry(entry, &mut out)?;
+    Ok(out)
+}
+
 /// Encode Calendar.Date_List as the ordered CalendarEntry CHOICE sequence.
 pub fn encode_calendar_date_list(
     entries: &[BacnetCalendarEntry],
@@ -191,6 +222,18 @@ fn encode_unsigned_application(value: u32, tag: u8, out: &mut Vec<u8>) -> Result
     out.extend_from_slice(&bytes);
     if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
     Ok(())
+}
+
+
+/// Encode one one-based Schedule.List_Of_Object_Property_References element.
+pub fn encode_object_property_reference_entry(
+    references: &[crate::bacnet_server_schedule::ScheduleObjectPropertyReference],
+    one_based_index: u32,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    if one_based_index == 0 { return Err(ScheduleEncodeError::InvalidProgram); }
+    let reference = references.get((one_based_index - 1) as usize)
+        .ok_or(ScheduleEncodeError::InvalidProgram)?;
+    encode_object_property_references(std::slice::from_ref(reference))
 }
 
 /// Encode Schedule.List_Of_Object_Property_References using BACnet context
@@ -285,6 +328,21 @@ fn daily_entries(value: &BacnetScheduleWireDailyProgram, expected: ScheduleValue
     value.validate(expected).map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     for entry in &value.entries { time_value(entry, expected, out)?; }
     Ok(())
+}
+
+
+/// Encode one one-based Exception_Schedule array element.
+pub fn encode_exception_schedule_entry(
+    program: &BacnetScheduleWireProgram,
+    one_based_index: u32,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    if one_based_index == 0 { return Err(ScheduleEncodeError::InvalidProgram); }
+    let event = program.exception_schedule.get((one_based_index - 1) as usize)
+        .ok_or(ScheduleEncodeError::InvalidProgram)?;
+    let mut out = Vec::new();
+    special_event(event, program.value_type, &mut out)?;
+    Ok(out)
 }
 
 /// Encode Exception_Schedule's SpecialEvent sequence.
