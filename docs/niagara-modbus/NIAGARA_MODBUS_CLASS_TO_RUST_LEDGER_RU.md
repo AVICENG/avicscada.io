@@ -752,3 +752,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 
 - Дополнительно перенесена ветка `changed(status)`: Rust `ExceptionStatusChildFlags` хранит Down/Fault/Disabled родительского BIStatus и отдаёт единый snapshot для `Out` + `Bit0..Bit15`; `set_enabled` переключает только Disabled и не меняет `readStatus` или последние считанные биты. Тип экспортирован из crate. Добавлен отдельный тест на наследование Down/Fault/Disabled всеми child values.
 - TCP и Serial Station получили `set_exception_status_enabled`: disabled снимает pollable из due dispatch, enable повторно ставит его в Niagara dibs LIFO; обновление компонента синхронизирует его `enabled` с scheduler. Добавлены отдельные TCP/Serial tests на disable → no FC07 → enable → immediate scheduled FC07.
+
+
+### Дополнение: Niagara Preset Coils/Registers — последовательная очередь для Async Serial (28.12.2026)
+
+- Перенесён serial-side batch cursor для Niagara preset операций: `SerialPresetBatch` принимает рассчитанные `WriteRequest`, проверяет непустой пакет и единый Unit ID, хранит позицию следующего запроса.
+- `queue_next()` отправляет только один кадр через `AsyncSerialClientSession::queue_write`; индекс продвигается только после успешной постановки. Пока предыдущий запрос не снят ответом/отменой, повторная постановка возвращает `RequestAlreadyPending` и не теряет следующий элемент.
+- Добавлены constructors `from_coils`, `from_registers`, `from_numeric`: используют Niagara address-state проверки, byte-order/типизацию и FC05/FC15/FC06/FC16 splitting из `preset.rs`. Это не обходит single-flight правило физической RS-485 шины.
+- Экспортированы `SerialPresetBatch` и `SerialPresetBatchError`.
+- Добавлены тесты на последовательную постановку, сохранение cursor при занятой шине, завершение пакета и отказ от пустых/смешанных Unit ID.
+- Коммиты: `e4edcf76` (serial batch cursor), `c57b180e` (tests), `23ebff7c` (crate exports).
+- Тесты добавлены, но не исполнены: локальный Rust toolchain недоступен. Требуется Cargo CI на актуальном HEAD; компиляция/Clippy/rustfmt не заявляются.
