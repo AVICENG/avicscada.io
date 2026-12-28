@@ -311,6 +311,114 @@ impl AsyncSerialClientSession {
 }
 
 
+/// Niagara preset operation cursor for a half-duplex RTU/ASCII bus.
+///
+/// A batch is deliberately not expanded into simultaneous wire frames. The
+/// caller queues exactly one request, waits for its decoded response, then
+/// asks for the next frame. The cursor advances only after queue_write succeeds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialPresetBatch {
+    unit_id: u8,
+    requests: Vec<WriteRequest>,
+    next_index: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SerialPresetBatchError {
+    Empty,
+    MixedUnitIds,
+}
+
+impl SerialPresetBatch {
+    pub fn new(requests: Vec<WriteRequest>) -> Result<Self, SerialPresetBatchError> {
+        let Some(first) = requests.first() else {
+            return Err(SerialPresetBatchError::Empty);
+        };
+        let unit_id = first.unit_id;
+        if requests.iter().any(|request| request.unit_id != unit_id) {
+            return Err(SerialPresetBatchError::MixedUnitIds);
+        }
+        Ok(Self { unit_id, requests, next_index: 0 })
+    }
+
+    pub fn from_coils(
+        unit_id: u8,
+        address_state: &crate::preset::PresetAddressState,
+        values: &[bool],
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+    ) -> Result<Self, crate::preset::PresetPlanError> {
+        let start = address_state.checked_start_address()?;
+        let requests = crate::preset::build_coil_preset_requests_for_device(
+            unit_id, start, values, device, network,
+        )?;
+        Self::new(requests).map_err(|error| match error {
+            SerialPresetBatchError::Empty => crate::preset::PresetPlanError::Empty,
+            SerialPresetBatchError::MixedUnitIds => crate::preset::PresetPlanError::AddressNotWritable,
+        })
+    }
+
+    pub fn from_registers(
+        unit_id: u8,
+        address_state: &crate::preset::PresetAddressState,
+        register_bytes: &[u8],
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+    ) -> Result<Self, crate::preset::PresetPlanError> {
+        let start = address_state.checked_start_address()?;
+        let requests = crate::preset::build_register_preset_requests_for_device(
+            unit_id, start, register_bytes, device, network,
+        )?;
+        Self::new(requests).map_err(|error| match error {
+            SerialPresetBatchError::Empty => crate::preset::PresetPlanError::Empty,
+            SerialPresetBatchError::MixedUnitIds => crate::preset::PresetPlanError::AddressNotWritable,
+        })
+    }
+
+    pub fn from_numeric(
+        unit_id: u8,
+        address_state: &crate::preset::PresetAddressState,
+        value: f64,
+        data_type: crate::point_data::NiagaraDataType,
+        float_3210_order: bool,
+        long_3210_order: bool,
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+    ) -> Result<Self, crate::preset::PresetPlanError> {
+        let start = address_state.checked_start_address()?;
+        let requests = crate::preset::build_float_preset_requests_for_device(
+            unit_id, start, value, data_type, float_3210_order, long_3210_order,
+            device, network,
+        )?;
+        Self::new(requests).map_err(|error| match error {
+            SerialPresetBatchError::Empty => crate::preset::PresetPlanError::Empty,
+            SerialPresetBatchError::MixedUnitIds => crate::preset::PresetPlanError::AddressNotWritable,
+        })
+    }
+
+    /// Queue one frame only. Call again after the prior response is received;
+    /// AsyncSerialClientSession rejects attempts while another frame is pending.
+    pub fn queue_next(
+        &mut self,
+        session: &mut AsyncSerialClientSession,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientSessionError> {
+        let Some(request) = self.requests.get(self.next_index).cloned() else {
+            return Ok(None);
+        };
+        let frame = session.queue_write(request, now_ms)?;
+        self.next_index = self.next_index.saturating_add(1);
+        Ok(Some(frame))
+    }
+
+    pub fn unit_id(&self) -> u8 { self.unit_id }
+    pub fn total_requests(&self) -> usize { self.requests.len() }
+    pub fn completed_or_queued_requests(&self) -> usize { self.next_index }
+    pub fn remaining_requests(&self) -> usize { self.requests.len().saturating_sub(self.next_index) }
+    pub fn is_finished(&self) -> bool { self.next_index == self.requests.len() }
+}
+
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SerialClientStationError {
     Session(SerialClientSessionError),
