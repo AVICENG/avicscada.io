@@ -121,7 +121,7 @@ impl ClientStringRecordRuntime {
             return Err(ClientStringRecordError::ResponseLength { expected, actual: data.len() });
         }
         self.output_bytes = data.clone();
-        self.output = String::from_utf8_lossy(data).trim_end_matches('\0').to_owned();
+        self.output = String::from_utf8_lossy(data).into_owned();
         self.read_status = NiagaraCommStatus::from_error_code(0);
         self.last_successful_read_ms = Some(now_ms);
         Ok(())
@@ -134,11 +134,11 @@ impl ClientStringRecordRuntime {
     ) -> Option<ClientStringRecordWriteIntent> {
         self.input = value.into();
         self.revision = self.revision.wrapping_add(1);
-        if self.write_on_input_change { self.prepare_write() } else { None }
+        if self.write_on_input_change { Some(self.prepare_write()) } else { None }
     }
 
     /// Explicit Niagara write action; independent of writeOnInputChange.
-    pub fn prepare_write(&self) -> Option<ClientStringRecordWriteIntent> {
+    pub fn prepare_write(&self) -> ClientStringRecordWriteIntent {
         let data = encode_string_record_bytes(
             self.input.as_bytes(), usize::from(self.record_length), self.padding.as_deref(),
         );
@@ -146,7 +146,7 @@ impl ClientStringRecordRuntime {
             unit_id: self.unit_id, file_number: self.file_number,
             start_record: self.start_record, record_length: self.record_length, data,
         };
-        Some(ClientStringRecordWriteIntent { revision: self.revision, request })
+        ClientStringRecordWriteIntent { revision: self.revision, request }
     }
 
     /// Settle only a matching FC21 echo for the exact input revision queued.
@@ -251,7 +251,7 @@ mod tests {
     fn explicit_write_is_available_when_write_on_input_change_is_disabled() {
         let mut record = ClientStringRecordRuntime::new(1, 2, 0, 2, None, false).unwrap();
         assert!(record.set_input("AB").is_none());
-        assert_eq!(record.prepare_write().unwrap().request.data, b"AB");
+        assert_eq!(record.prepare_write().request.data, b"AB");
     }
 
     #[test]
