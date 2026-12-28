@@ -27,6 +27,8 @@ pub mod bacnet_config_discovery;
 pub mod bacnet_device_id_job;
 /// Niagara BACnet Device Manager I-Am discovery and explicit Learn acceptance.
 pub mod bacnet_device_discovery;
+/// Niagara BACnet Device Manager editable configuration and operational columns.
+pub mod bacnet_device_manager;
 /// Niagara BACnet Device Override capability negotiation and safe service mask.
 pub mod bacnet_device_overrides;
 /// Niagara BACnet transport counters, latency recorder and bounded wiretap.
