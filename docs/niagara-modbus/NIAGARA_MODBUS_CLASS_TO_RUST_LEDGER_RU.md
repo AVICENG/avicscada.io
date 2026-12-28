@@ -819,3 +819,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Исправлено: проверяется исходная строка; пустая строка отдельно даёт `EmptyAddress`, любой ведущий/концевой/внутренний whitespace даёт `InvalidAddress`. Endpoint не нормализуется молча.
 - Добавлены `gateway_endpoint_rejects_leading_trailing_and_embedded_whitespace` и `invalid_whitespace_draft_does_not_close_or_replace_open_gateway_session`; второй проверяет сохранение IP/port и состояния `Opened` после невалидного изменения.
 - Коммит `af9c0a9a`. Исходник проверен через GitHub; Cargo tests/rustfmt/Clippy не исполнены, CI для нового HEAD ещё не подтверждён.
+
+
+### BModbusTcpDevice — fail-closed changed(ipAddress/port) до сброса Station polls (28.12.2026)
+
+- Перенесена дополнительная часть Niagara TCP Device property-change lifecycle: IP/hostname и port проверяются до закрытия TCP session и до отзыва pending transactions.
+- `TcpClientConfigChange::RejectedInvalidEndpoint` возвращает исходный draft address/port; некорректное промежуточное значение Property Sheet не меняет endpoint, decoder, pending MBAP transactions и Connected state.
+- Station-level `apply_device_config_change` выполняет ту же проверку до `clear_pending()`, поэтому невалидный draft не отзывает poll leases и in-flight point operations.
+- Допускаются IPv4, IPv6 и DNS hostname; запрещены пустой адрес, пробелы, некорректные DNS labels и port 0.
+- Добавлены `invalid_endpoint_draft_preserves_open_socket_and_pending_transaction` и `tcp_client_endpoint_validation_accepts_ip_and_dns_but_rejects_bad_drafts`.
+- Коммит `a710bf1c`. Проверка — чтение исходника после commit; Cargo test/rustfmt/Clippy пока не исполнены.
