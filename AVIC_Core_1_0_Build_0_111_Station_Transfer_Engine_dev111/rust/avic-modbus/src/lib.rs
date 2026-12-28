@@ -44,6 +44,7 @@ pub mod exception_status;
 pub mod comm_status;
 pub mod diagnostics;
 pub mod discovery;
+pub use discovery::{plan_discovered_device_import, DiscoveredDevice, DiscoveryError, DiscoveryJob, DiscoveryObservation, DiscoveryPage, DiscoveryPhase, DiscoveryProbeStrategy, DiscoveryRequest};
 pub mod serial_client_sessions;
 pub mod serial_host_adapter;
 pub mod serial_host_lifecycle;
