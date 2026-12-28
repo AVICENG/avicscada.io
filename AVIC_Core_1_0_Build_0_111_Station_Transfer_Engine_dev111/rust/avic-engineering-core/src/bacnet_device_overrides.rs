@@ -479,6 +479,8 @@ impl BacnetDeviceTuningRuntime {
         }
         if device.revision <= self.device_capabilities.revision
             || worker.revision < self.worker_capabilities.revision
+            || (worker.revision == self.worker_capabilities.revision
+                && worker != self.worker_capabilities)
         {
             return Err(BacnetDeviceOverrideError::StaleCapabilityRevision);
         }
