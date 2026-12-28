@@ -79,6 +79,17 @@ impl<P: Read + Write> SerialHostAdapter<P> {
     pub fn into_inner(self) -> P { self.port }
     pub fn pending_transmit_bytes(&self) -> usize { self.transmit.len() }
 
+    /// Install a newly opened physical UART handle after Station reports
+    /// PortReopenRequired. Bytes queued for the previous COM/TTY are discarded
+    /// so they can never leak onto the newly configured physical bus.
+    /// The caller owns opening/configuring the replacement handle.
+    pub fn replace_port(&mut self, port: P) -> usize {
+        let dropped_transmit_bytes = self.transmit.len();
+        self.transmit.clear();
+        self.port = port;
+        dropped_transmit_bytes
+    }
+
     /// Queue a complete RTU/ASCII frame. Partial OS writes are retained in
     /// order and retried by the next Host pump; queue growth is bounded.
     pub fn enqueue_frame(&mut self, frame: &[u8]) -> Result<(), SerialHostAdapterError> {
@@ -272,6 +283,19 @@ mod tests {
             Err(SerialHostAdapterError::WriteQueueLimit { maximum: 4, attempted: 5 })
         );
         assert_eq!(host.pending_transmit_bytes(), 3);
+    }
+
+    #[test]
+    fn replacing_uart_handle_discards_old_port_transmit_queue() {
+        let old_port = FakeSerialPort::default();
+        let new_port = FakeSerialPort::default();
+        let mut host = SerialHostAdapter::new(old_port);
+        host.enqueue_frame(&[1, 2, 3, 4]).unwrap();
+
+        assert_eq!(host.replace_port(new_port), 4);
+        assert_eq!(host.pending_transmit_bytes(), 0);
+        assert_eq!(host.flush_writable().unwrap(), 0);
+        assert!(host.port().outgoing.is_empty());
     }
 
     #[test]
