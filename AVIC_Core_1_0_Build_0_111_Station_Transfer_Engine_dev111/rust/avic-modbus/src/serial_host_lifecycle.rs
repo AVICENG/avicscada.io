@@ -406,6 +406,70 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> { Ok(()) }
     }
 
+    #[derive(Debug, Default)]
+    struct LoopbackPort { rx: std::collections::VecDeque<u8>, tx: Vec<u8> }
+    impl Read for LoopbackPort {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if self.rx.is_empty() { return Err(io::ErrorKind::WouldBlock.into()); }
+            let count = out.len().min(self.rx.len());
+            for slot in out.iter_mut().take(count) { *slot = self.rx.pop_front().unwrap(); }
+            Ok(count)
+        }
+    }
+    impl Write for LoopbackPort {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.tx.extend_from_slice(bytes);
+            if self.tx.len() >= 8 && self.rx.is_empty() {
+                let unit = self.tx[0];
+                let function = self.tx[1];
+                let mut response = vec![unit, function, 2, 0x56, 0x78];
+                let mut crc = 0xffffu16;
+                for byte in &response {
+                    crc ^= u16::from(*byte);
+                    for _ in 0..8 { crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 }; }
+                }
+                response.push(crc as u8);
+                response.push((crc >> 8) as u8);
+                self.rx.extend(response);
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn host_service_discovery_drives_serial_learn_to_completion() {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = crate::serial_client_sessions::AsyncSerialClientStationRuntime::new(
+            crate::profiles::AsyncSerialNetworkConfig::default(), 0x3a, 91, 3, bridge,
+        );
+        station.start();
+        let mut host = SerialPortLifecycle::default();
+        host.activate(91, 4, || Ok::<_, &'static str>(LoopbackPort::default())).unwrap();
+        let mut job = crate::discovery::DiscoveryJob::new(crate::discovery::DiscoveryRequest {
+            first_unit_id: 7, last_unit_id: 7, page_size: 1,
+        }).unwrap();
+        let strategy = crate::discovery::DiscoveryProbeStrategy {
+            probe_id: "host-rtu-fc04-register-four".into(),
+            function_code: 4, start_address: 4, quantity: 1,
+        };
+        let queued = host.service_discovery(
+            91, 4, &mut station, &mut job, &strategy, 1000, 1000, 100, 1000,
+        ).unwrap();
+        assert!(queued.queued_probe);
+        assert!(!queued.completed);
+        let completed = host.service_discovery(
+            91, 4, &mut station, &mut job, &strategy, 1010, 1000, 100, 1000,
+        ).unwrap();
+        assert!(completed.completed);
+        assert_eq!(completed.applied_probes, 1);
+        assert_eq!(job.phase(), crate::discovery::DiscoveryPhase::Completed);
+        assert_eq!(job.discovered_count(), 1);
+        assert_eq!(job.attempted_count(), 1);
+        host.stop(91).unwrap();
+        station.stop();
+    }
+
     #[test]
     fn activate_owns_one_adapter_for_the_active_generation() {
         let mut lifecycle = SerialPortLifecycle::default();
