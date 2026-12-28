@@ -832,7 +832,7 @@ mod tests {
         table.set_device_poll_config_list(vec![register, status]);
 
         let plans = table.to_poll_group_transport_plans(
-            true, crate::runtime::ClientWireMode::Tcp, 17,
+            true, crate::runtime::ClientWireMode::TcpOrRtu, 17,
         ).unwrap();
         assert_eq!(plans.len(), 2);
         assert_eq!(plans[0].wire_requests, vec![
@@ -855,7 +855,7 @@ mod tests {
         let mut table = PollConfigTable::default();
         table.set_device_poll_config_list(vec![disabled]);
         let plans = table.to_poll_group_transport_plans(
-            true, crate::runtime::ClientWireMode::Tcp, 1,
+            true, crate::runtime::ClientWireMode::TcpOrRtu, 1,
         ).unwrap();
         assert_eq!(plans.len(), 1);
         assert!(plans[0].wire_requests.is_empty());
