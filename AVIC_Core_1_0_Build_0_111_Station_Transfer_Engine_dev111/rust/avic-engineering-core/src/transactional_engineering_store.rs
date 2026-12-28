@@ -21,6 +21,7 @@ use crate::project_model::{decode_project_document, encode_project_document, Sys
 use crate::station_history_manager::{
     StationHistoryDescriptor, StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION,
 };
+use crate::bacnet_schedule_manager::NiagaraScheduleManagerState;
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
@@ -50,6 +51,46 @@ pub struct EngineeringSnapshotMetadata {
     /// Missing on pre-fencing snapshots; the next successful commit advances it to 1.
     #[serde(default)]
     pub station_generation: u64,
+}
+
+/// Station-scoped durable wrapper for Niagara's Schedule Manager state.
+/// The manager itself contains multiple schedules/jobs; this envelope binds
+/// the complete catalog to one Station generation and manifest resource.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationScheduleManagerSnapshot {
+    schema_version: u16,
+    station_id: String,
+    generation: u64,
+    manager: NiagaraScheduleManagerState,
+}
+
+const STATION_SCHEDULE_MANAGER_SCHEMA_VERSION: u16 = 1;
+
+impl StationScheduleManagerSnapshot {
+    fn validate(&self) -> Result<(), EngineeringSnapshotStoreError> {
+        if self.schema_version != STATION_SCHEDULE_MANAGER_SCHEMA_VERSION
+            || self.station_id.trim().is_empty()
+            || self.generation == 0
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid Station Schedule Manager identity, generation, or schema".into(),
+            ));
+        }
+        self.manager.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station Schedule Manager validation failed: {error:?}"
+            ))
+        })?;
+        if self.manager.jobs.values().any(|job| {
+            job.station_id != self.station_id || job.generation != self.generation
+        }) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station Schedule Manager contains a job from another Station generation".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Durable terminal audit record for one incoming BACnet Server WriteProperty.
@@ -2602,6 +2643,148 @@ impl TransactionalEngineeringStore {
         resources.push(ResourceSnapshot {
             resource_id,
             revision: manager.generation.max(1),
+            bytes: encoded,
+        });
+        self.inner
+            .commit(transaction_id, Some(expected_parent_transaction), resources)
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner
+            .load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Load the Niagara Schedule Manager catalog bound to one Station.
+    /// An absent resource is an in-memory empty manager and is not persisted
+    /// until the caller explicitly commits it.
+    pub fn load_station_schedule_manager(
+        &self,
+        station_id: &str,
+    ) -> Result<NiagaraScheduleManagerState, EngineeringSnapshotStoreError> {
+        if station_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station Schedule Manager Station ID is empty".into(),
+            ));
+        }
+        let manifest = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station Schedule Manager requires a committed Station snapshot".into(),
+                )
+            })?;
+        let metadata_resource = manifest
+            .resources
+            .get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata while loading Station Schedule Manager".into(),
+            ));
+        }
+        let resource_id = format!("station-schedule.{}", hex_id(station_id));
+        let Some(resource) = manifest.resources.get(&resource_id) else {
+            return Ok(NiagaraScheduleManagerState::default());
+        };
+        let snapshot: StationScheduleManagerSnapshot =
+            serde_json::from_slice(&resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if snapshot.station_id != station_id || snapshot.generation != metadata.station_generation {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station Schedule Manager identity or generation does not match the committed Station".into(),
+            ));
+        }
+        snapshot.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::CorruptSnapshot(format!(
+                "invalid committed Station Schedule Manager: {error:?}"
+            ))
+        })?;
+        Ok(snapshot.manager)
+    }
+
+    /// Persist the entire Niagara Schedule Manager state in the same immutable
+    /// manifest/CAS model as Station and History. Jobs are generation fenced;
+    /// a stale job cannot be resurrected after a Station restart.
+    pub fn commit_station_schedule_manager(
+        &self,
+        transaction_id: &str,
+        expected_parent_transaction: &str,
+        station_id: &str,
+        manager: &NiagaraScheduleManagerState,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if transaction_id.trim().is_empty()
+            || expected_parent_transaction.trim().is_empty()
+            || station_id.trim().is_empty()
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station Schedule Manager transaction identity is empty".into(),
+            ));
+        }
+        let current = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station Schedule Manager commit requires an existing Station snapshot".into(),
+                )
+            })?;
+        if current.transaction_id != expected_parent_transaction {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(expected_parent_transaction.to_owned()),
+                    actual: Some(current.transaction_id),
+                },
+            ));
+        }
+        let metadata_resource = current
+            .resources
+            .get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
+            || metadata.actor.trim().is_empty()
+            || metadata.station_generation == 0
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata while committing Station Schedule Manager".into(),
+            ));
+        }
+        let snapshot = StationScheduleManagerSnapshot {
+            schema_version: STATION_SCHEDULE_MANAGER_SCHEMA_VERSION,
+            station_id: station_id.to_owned(),
+            generation: metadata.station_generation,
+            manager: manager.clone(),
+        };
+        snapshot.validate()?;
+        let encoded = serde_json::to_vec(&snapshot)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let decoded: StationScheduleManagerSnapshot = serde_json::from_slice(&encoded)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if decoded != snapshot {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station Schedule Manager round-trip mismatch".into(),
+            ));
+        }
+        let resource_id = format!("station-schedule.{}", hex_id(station_id));
+        let mut resources: Vec<ResourceSnapshot> = current
+            .resources
+            .values()
+            .filter(|resource| resource.resource_id != resource_id)
+            .cloned()
+            .collect();
+        resources.push(ResourceSnapshot {
+            resource_id,
+            revision: metadata.station_generation.max(1),
             bytes: encoded,
         });
         self.inner
