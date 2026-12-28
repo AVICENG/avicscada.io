@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{DataByteOrder, DataType, RegisterRangeEntry, RegisterRangeTable};
+use crate::{DataByteOrder, DataType, RegisterRangeTable};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModbusDataMode {
