@@ -371,29 +371,25 @@ fn encode_enum_value_as(
     mode: NiagaraScheduleEnumWriteMode,
 ) -> Result<(), ScheduleManagerError> {
     use crate::bacnet_server_schedule::ScheduleValue;
-    let converted = match (value, mode) {
+    let converted = match (value.clone(), mode) {
         (ScheduleValue::Null, _) => return Ok(()),
-        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Enumerated) => {
-            ScheduleValue::Enumerated(*value)
+        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Enumerated)
+        | (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Enumerated) => {
+            ScheduleValue::Enumerated(value)
         }
-        (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Enumerated) => {
-            ScheduleValue::Enumerated(*value)
-        }
-        (ScheduleValue::Signed(value), NiagaraScheduleEnumWriteMode::Enumerated) if *value >= 0 => {
-            ScheduleValue::Enumerated(*value as u32)
+        (ScheduleValue::Signed(value), NiagaraScheduleEnumWriteMode::Enumerated) if value >= 0 => {
+            ScheduleValue::Enumerated(value as u32)
         }
         (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Unsigned)
         | (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Unsigned) => {
-            ScheduleValue::Unsigned(*value)
+            ScheduleValue::Unsigned(value)
         }
-        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Signed) => {
-            ScheduleValue::Signed(i32::try_from(*value).map_err(|_| ScheduleManagerError::InvalidProperty)?)
-        }
-        (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Signed) => {
-            ScheduleValue::Signed(i32::try_from(*value).map_err(|_| ScheduleManagerError::InvalidProperty)?)
+        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Signed)
+        | (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Signed) => {
+            ScheduleValue::Signed(i32::try_from(value).map_err(|_| ScheduleManagerError::InvalidProperty)?)
         }
         (ScheduleValue::Signed(value), NiagaraScheduleEnumWriteMode::Signed) => {
-            ScheduleValue::Signed(*value)
+            ScheduleValue::Signed(value)
         }
         (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::CharacterString)
         | (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::CharacterString) => {
