@@ -394,3 +394,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `PollFrequency` в `config.rs` теперь преобразует только Niagara tags `fast`, `normal`, `slow` в rate buckets; неизвестный tag возвращает ошибку, не подменяется `normal`.
 - Добавлены тесты для enum tags/default rates, LIFO Dibs, распределения bucket, произвольного порядка интервалов, Poll Enabled, group fastest-frequency и некорректного завершения poll.
 - Граница текущего переноса: scheduler API и модель buckets реализованы и экспортированы; автоматическая регистрация Station ProxyExt/Device PollGroup из конфигурации и вызов `next_due()` из TCP/serial host pump ещё требуют интеграции. Сквозной транспортный acceptance не заявляется.
+
+
+## Дополнение: исполнение BPollScheduler через TCP/Async Serial Host (28.12.2026)
+
+- `TcpClientStationRuntime` и `AsyncSerialClientStationRuntime` теперь содержат Station-owned `StationPollScheduler`; регистрация/отписка ProxyExt связывает pollable ID с Unit ID и Niagara `PollRate`.
+- `schedule_due_proxy_poll(now_ms)` выбирает due ProxyExt и ставит его запрос через уже существующий Station queue: MBAP transaction/session для TCP либо единственную RTU/ASCII half-duplex lane для Serial. Unit ID передаётся при регистрации в Station, не выводится из произвольного сетевого ввода.
+- TCP Host `pump_station()` вызывает scheduler tick, ставит все сформированные MBAP кадры в существующий bounded socket write queue, принимает ответы через `receive_at()` и освобождает scheduler single-flight после завершения ProxyExt response batch. Тайм-аут закрывает логический poll, но не TCP соединение.
+- Serial Host `pump_client()` вызывает scheduler tick и передаёт кадр через существующий serial adapter; выдача приостанавливается пока занята PollGroup, индивидуальная точка или ping. Завершение ответа/тайм-аут закрывает scheduler slot.
+- При потере TCP поколения, Stop или изменении serial receiver/порта незавершённый scheduled ProxyExt получает Fault и возвращается в LIFO Dibs через `retry_poll()`, чтобы новая транспортная сессия повторила чтение.
+- Добавлены Station tests: TCP scheduler → MBAP queue → decoded response → Station Point → следующий due tick; Serial scheduler → RTU queue → CRC response → Station Point → следующий due tick; отдельный тест восстановления scheduler после transport reset.
+- Регистрация расписания пока вызывается из Station lifecycle через `register_scheduled_proxy_poll(proxy_id, unit_id, rate, now_ms)`; автоматическое восстановление подписок из persistent Station tree/config после загрузки станции — следующий незакрытый lifecycle участок.
