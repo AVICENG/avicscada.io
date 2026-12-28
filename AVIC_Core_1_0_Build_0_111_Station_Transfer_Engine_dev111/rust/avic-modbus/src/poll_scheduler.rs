@@ -412,6 +412,18 @@ mod tests {
     }
 
     #[test]
+    fn transport_reset_requeues_inflight_proxy_on_dibs_stack() {
+        let mut scheduler = StationPollScheduler::new(PollSchedulerConfig::default()).unwrap();
+        scheduler.subscribe(41, PollRate::Normal, 0).unwrap();
+        assert_eq!(scheduler.next_due(10), Some(41));
+        assert_eq!(scheduler.in_flight(), Some(41));
+        scheduler.retry_poll(41).unwrap();
+        assert_eq!(scheduler.in_flight(), None);
+        assert_eq!(scheduler.dibs_count(), 1);
+        assert_eq!(scheduler.next_due(11), Some(41));
+    }
+
+    #[test]
     fn invalid_config_and_wrong_completion_are_rejected() {
         let invalid = PollSchedulerConfig { fast_rate_ms: 0, ..PollSchedulerConfig::default() };
         assert_eq!(StationPollScheduler::new(invalid).unwrap_err(), PollSchedulerError::ZeroInterval);
