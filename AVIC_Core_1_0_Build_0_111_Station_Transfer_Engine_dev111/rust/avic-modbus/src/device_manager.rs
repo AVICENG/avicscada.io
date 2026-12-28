@@ -98,7 +98,7 @@ impl DeviceManagerKind {
                 vec![DeviceManagerColumn::Name, DeviceManagerColumn::DeviceAddress, DeviceManagerColumn::Status, DeviceManagerColumn::TotalMessages, DeviceManagerColumn::TotalTimeouts, DeviceManagerColumn::TotalTransactionIdErrors],
             ),
             TcpSlave => (
-                vec![DeviceTypeDescriptor { tree_kind: ModbusTreeKind::TcpSlaveDevice, type_name: "com.tridium.modbusSlave.BModbusSlaveDevice", display_name: "Modbus TCP Slave Device" }],
+                vec![DeviceTypeDescriptor { tree_kind: ModbusTreeKind::TcpSlaveDevice, type_name: "com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice", display_name: "Modbus TCP Slave Device" }],
                 vec![DeviceManagerColumn::Name, DeviceManagerColumn::DeviceAddress, DeviceManagerColumn::Status, DeviceManagerColumn::TotalMessages, DeviceManagerColumn::TotalTimeouts],
             ),
             Server => (
@@ -128,7 +128,8 @@ impl DeviceManagerKind {
         match self {
             Self::AsyncSerialClient => DeviceManagerDefaultConfig::AsyncSerial(AsyncSerialDeviceConfig::default()),
             Self::SerialSlave => DeviceManagerDefaultConfig::SerialSlave(SerialSlaveDeviceConfig::default()),
-            Self::TcpClient | Self::TcpGateway => DeviceManagerDefaultConfig::TcpGateway(TcpGatewayConfig::default()),
+            Self::TcpClient => DeviceManagerDefaultConfig::TcpClient(TcpClientDeviceConfig::default()),
+            Self::TcpGateway => DeviceManagerDefaultConfig::TcpGateway(TcpGatewayConfig::default()),
             Self::TcpSlave => DeviceManagerDefaultConfig::TcpSlave(TcpSlaveDeviceConfig::default()),
             Self::Server => DeviceManagerDefaultConfig::Server(ServerDeviceConfig::default()),
         }
