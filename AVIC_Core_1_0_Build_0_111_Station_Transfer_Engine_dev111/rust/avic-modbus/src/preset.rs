@@ -51,19 +51,28 @@ impl PresetAddressState {
         self.status_fault = !address_valid;
         if !address_valid { return; }
 
-        let base = device_base_address.data_address().unwrap_or(0);
+        // Never turn an invalid base address into zero or allow arithmetic
+        // wraparound to publish a different writable target.
+        let Ok(base) = device_base_address.data_address() else {
+            self.status_fault = true;
+            return;
+        };
         let start = if self.starting_address.format() == crate::enums::AddressFormat::Modbus {
             self.starting_address.address().parse::<i32>().ok()
         } else {
             self.starting_address.data_address().ok()
         };
         let Some(start) = start else {
-            self.absolute_starting_address = self.starting_address.clone();
-            self.absolute_starting_address.set_address_from_int(base);
+            self.status_fault = true;
+            return;
+        };
+        let Some(absolute) = start.checked_add(base) else {
+            self.status_fault = true;
             return;
         };
         self.absolute_starting_address = self.starting_address.clone();
-        self.absolute_starting_address.set_address_from_int(start.wrapping_add(base));
+        self.absolute_starting_address.set_address_from_int(absolute);
+        self.status_fault = false;
     }
 
     pub fn can_write(&self) -> bool {
@@ -211,4 +220,49 @@ fn build_register_preset_requests_with_mode(
     let last_offset = u16::try_from(register_count - 1).map_err(|_| PresetPlanError::AddressOverflow)?;
     start_address.checked_add(last_offset).ok_or(PresetPlanError::AddressOverflow)?;
     Ok(requests)
+}
+
+
+#[cfg(test)]
+mod preset_address_state_tests {
+    use super::*;
+    use crate::enums::AddressFormat;
+    use crate::address::FlexAddress;
+
+    #[test]
+    fn invalid_device_base_address_fails_closed_instead_of_becoming_zero() {
+        let start = FlexAddress::new(AddressFormat::Decimal, "12");
+        let mut state = PresetAddressState::new(start);
+        let invalid_base = FlexAddress::new(AddressFormat::Decimal, "not-a-number");
+        state.update(&invalid_base, false, false, true);
+        assert!(state.status_fault);
+        assert!(!state.can_write());
+        assert_eq!(state.checked_start_address(), Err(PresetPlanError::AddressNotWritable));
+    }
+
+    #[test]
+    fn base_address_addition_overflow_fails_closed_without_wrapping_target() {
+        let start = FlexAddress::new(AddressFormat::Decimal, "2147483647");
+        let mut state = PresetAddressState::new(start.clone());
+        let base = FlexAddress::new(AddressFormat::Decimal, "1");
+        state.update(&base, false, false, true);
+        assert!(state.status_fault);
+        assert!(!state.can_write());
+        assert_eq!(state.absolute_starting_address, start);
+        assert_eq!(state.checked_start_address(), Err(PresetPlanError::AddressNotWritable));
+    }
+
+    #[test]
+    fn valid_base_address_update_clears_previous_address_fault() {
+        let start = FlexAddress::new(AddressFormat::Decimal, "12");
+        let mut state = PresetAddressState::new(start);
+        let invalid_base = FlexAddress::new(AddressFormat::Decimal, "bad");
+        state.update(&invalid_base, false, false, true);
+        assert!(state.status_fault);
+
+        let base = FlexAddress::new(AddressFormat::Decimal, "3");
+        state.update(&base, false, false, true);
+        assert!(!state.status_fault);
+        assert_eq!(state.checked_start_address(), Ok(15));
+    }
 }
