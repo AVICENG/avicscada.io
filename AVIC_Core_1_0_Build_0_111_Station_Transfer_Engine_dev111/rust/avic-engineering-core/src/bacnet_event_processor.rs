@@ -127,6 +127,20 @@ pub struct StationAlarmRecord {
     pub revision: u64,
 }
 
+/// Trusted Station-side metadata needed to turn one OWS summary into the
+/// canonical Niagara alarm identity. None of these values are accepted from
+/// the remote summary as an authority for Station routing or correlation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetOwsEventBinding {
+    pub process_identifier: u32,
+    pub alarm_uuid: Option<String>,
+    pub notification_class: u32,
+    pub priority_override: Option<u8>,
+    pub message_text: Option<String>,
+    pub timestamp: AlarmEventTimestamp,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventProcessorError {
     InvalidIdentity,
@@ -292,6 +306,54 @@ impl BacnetEventProcessor {
         }
         self.remember_payload_digest(&digest);
         Ok(true)
+    }
+
+    /// Import one Niagara OWS GetEventInformation/GetAlarmSummary page as
+    /// an atomic Station update. Every summary must have a trusted enrollment
+    /// binding; a missing binding or invalid item leaves the processor unchanged.
+    pub fn ingest_ows_page_atomic(
+        &mut self,
+        initiating_device_instance: u32,
+        bindings: &BTreeMap<(u16, u32), BacnetOwsEventBinding>,
+        summaries: &[crate::bacnet_ows::BacnetOwsEventSummary],
+    ) -> Result<usize, EventProcessorError> {
+        if initiating_device_instance > BACNET_MAX_EVENT_INSTANCE
+            || summaries.is_empty()
+            || summaries.len() > 256
+        {
+            return Err(EventProcessorError::InvalidNotification);
+        }
+        let mut identities = BTreeSet::new();
+        for summary in summaries {
+            summary.validate().map_err(|_| EventProcessorError::InvalidNotification)?;
+            if !identities.insert((summary.object_type, summary.object_instance)) {
+                return Err(EventProcessorError::InvalidIdentity);
+            }
+            if !bindings.contains_key(&(summary.object_type, summary.object_instance)) {
+                return Err(EventProcessorError::MissingOwsBinding);
+            }
+        }
+
+        let mut staged = self.clone();
+        let mut changed = 0usize;
+        for summary in summaries {
+            let binding = bindings
+                .get(&(summary.object_type, summary.object_instance))
+                .ok_or(EventProcessorError::MissingOwsBinding)?;
+            changed += usize::from(staged.ingest_ows_summary(
+                initiating_device_instance,
+                binding.process_identifier,
+                binding.alarm_uuid.clone(),
+                binding.notification_class,
+                binding.priority_override,
+                binding.message_text.clone(),
+                binding.timestamp.clone(),
+                summary,
+            )?);
+        }
+        staged.validate()?;
+        *self = staged;
+        Ok(changed)
     }
 
     fn remember_payload_digest(&mut self, digest: &str) {
