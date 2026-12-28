@@ -405,3 +405,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - При потере TCP поколения, Stop или изменении serial receiver/порта незавершённый scheduled ProxyExt получает Fault и возвращается в LIFO Dibs через `retry_poll()`, чтобы новая транспортная сессия повторила чтение.
 - Добавлены Station tests: TCP scheduler → MBAP queue → decoded response → Station Point → следующий due tick; Serial scheduler → RTU queue → CRC response → Station Point → следующий due tick; отдельный тест восстановления scheduler после transport reset.
 - Регистрация расписания пока вызывается из Station lifecycle через `register_scheduled_proxy_poll(proxy_id, unit_id, rate, now_ms)`; автоматическое восстановление подписок из persistent Station tree/config после загрузки станции — следующий незакрытый lifecycle участок.
+
+
+## Дополнение: восстановление периодических подписок при загрузке Station (28.12.2026)
+
+- TCP и Async Serial Station получили `restore_scheduled_proxy_polls()`: полный список `(ProxyExt ID, Unit ID, PollRate)` восстанавливается атомарно после загрузки модели/перезапуска Station.
+- Восстановление сначала валидирует каждую ProxyExt через Station Bridge и собирает новый scheduler + Unit-ID map; только после успешной проверки всего набора заменяет действующее расписание. Дубликат ID, отсутствующий ProxyExt или некорректный rate не оставляет частично восстановленную очередь.
+- Добавлены TCP и Serial tests, подтверждающие atomic rollback при дублированном ProxyExt ID; действующая подписка и Dibs stack сохраняются.
+- Сериализация и получение списка регистраций из persistent Project/Station Store остаются на стороне существующего Station deployment/engineering lifecycle; новые транспортные Host не читают файлы и не владеют конфигурацией.
