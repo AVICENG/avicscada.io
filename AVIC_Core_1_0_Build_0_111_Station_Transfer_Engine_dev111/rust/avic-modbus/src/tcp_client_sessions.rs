@@ -2311,7 +2311,7 @@ mod managed_client_string_record_tcp_dispatch_tests {
         let mut manager = ClientStringRecordManager::default();
         manager.insert(
             9001,
-            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, true).unwrap(),
         ).unwrap();
         (station, manager)
     }
