@@ -44,6 +44,8 @@ pub mod bacnet_schedule_import;
 pub mod bacnet_schedule_discovery;
 /// Rust-owned BACnet Schedule/Calendar property wire encoder.
 pub mod bacnet_schedule_wire_encode;
+/// Niagara Schedule type-change job and per-property write outcomes.
+pub mod bacnet_schedule_type_change;
 /// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
 pub mod bacnet_server_calendar;
 /// Niagara-derived BACnet Server object export and writable-slot arbitration.
