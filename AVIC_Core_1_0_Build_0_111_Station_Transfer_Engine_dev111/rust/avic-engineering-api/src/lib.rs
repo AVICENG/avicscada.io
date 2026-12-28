@@ -4037,11 +4037,19 @@ async fn read_bacnet_event_log_page(
         let (mut archive, _) = HistoryArchiveFileStore::open(
             archive_path, &project_id, &application_id, &station_id, &driver_id,
         ).map_err(|_| ApiError::Unavailable)?;
+        // The last committed archive row is the authoritative Station cursor.
+        // A caller-supplied first_sequence is only the bootstrap cursor.
+        let previous_records = archive.read_records_for_object(
+            request.device_instance, 25, request.object_instance, None, 1,
+        );
+        let effective_first_sequence = previous_records.first()
+            .map(|(_, previous)| if previous.sequence == u32::MAX { 1 } else { previous.sequence + 1 })
+            .unwrap_or_else(|| request.first_sequence.unwrap_or(1));
         let worker_payload = serde_json::json!({
             "device_instance": request.device_instance,
             "object_type": 25,
             "object_instance": request.object_instance,
-            "first_sequence": request.first_sequence.unwrap_or(1),
+            "first_sequence": effective_first_sequence,
             "count": request.count,
             "range_mode": request.range_mode.as_deref().unwrap_or("sequence"),
             "timeout_ms": request.timeout_ms,
@@ -4071,7 +4079,7 @@ async fn read_bacnet_event_log_page(
             .filter(|value| *value != 0)
             .ok_or(ApiError::Unavailable)?;
         if request.range_mode.as_deref() != Some("time")
-            && request.first_sequence != Some(response_first)
+            && effective_first_sequence != response_first
         {
             return Err(ApiError::Unavailable);
         }
