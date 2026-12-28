@@ -1304,8 +1304,12 @@ impl BacnetEventEnrollmentDescriptor {
                     .get(&mode_property_reference.station_snapshot_key())
                     .ok_or(BacnetEventError::InvalidObservation)?;
                 let mode = observed_unsigned(mode)?;
-                list_of_life_safety_alarm_values.contains(&(state as u32))
-                    && list_of_alarm_values.contains(&(mode as u32))
+                let state = u32::try_from(state)
+                    .map_err(|_| BacnetEventError::InvalidObservation)?;
+                let mode = u32::try_from(mode)
+                    .map_err(|_| BacnetEventError::InvalidObservation)?;
+                list_of_life_safety_alarm_values.contains(&state)
+                    && list_of_alarm_values.contains(&mode)
             }
             BacnetEventParameters::BufferReady {
                 notification_threshold,
