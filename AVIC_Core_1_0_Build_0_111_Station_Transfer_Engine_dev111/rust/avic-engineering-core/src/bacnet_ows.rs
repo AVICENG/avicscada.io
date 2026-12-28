@@ -27,6 +27,10 @@ pub enum BacnetOwsEventStateFilter {
     Offnormal,
     Fault,
     Normal,
+    HighLimit,
+    LowLimit,
+    LifeSafetyAlarm,
+    Other(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,10 +240,10 @@ pub struct BacnetOwsEventSummary {
     pub event_state: BacnetOwsEventStateFilter,
     /// BACnet Acked_Transitions bit string, three transition bits.
     pub acknowledged_transitions: u8,
-    pub notify_type: u8,
-    pub event_enable: u8,
-    pub priority: [u8; 3],
-    pub event_timestamps: Vec<crate::bacnet_event_processor::AlarmEventTimestamp>,
+    pub notify_type: Option<u8>,
+    pub event_enable: Option<u8>,
+    pub priority: Option<[u8; 3]>,
+    pub event_timestamps: Vec<String>,
     pub notification_class: Option<u32>,
 }
 
@@ -247,25 +251,26 @@ impl BacnetOwsEventSummary {
     pub fn validate(&self) -> Result<(), BacnetOwsError> {
         if self.object_type > 1_023 || self.object_instance > 4_194_302
             || self.acknowledged_transitions & !0x07 != 0
-            || self.notify_type > 2 || self.event_enable & !0x07 != 0
-            || self.priority.iter().any(|p| !(1..=16).contains(p))
-            || self.event_timestamps.len() > 3
+            || self.event_state == BacnetOwsEventStateFilter::All
+            || self.notify_type.is_some_and(|v| v > 2)
+            || self.event_enable.is_some_and(|v| v & !0x07 != 0)
+            || self.priority.is_some_and(|values| values.iter().any(|p| !(1..=16).contains(p)))
+            || (!self.event_timestamps.is_empty() && self.event_timestamps.len() != 3)
+            || self.event_timestamps.iter().any(|value| value.is_empty() || value.len() > 128)
             || self.notification_class.is_some_and(|v| v > 4_194_302)
         {
             return Err(BacnetOwsError::InvalidEventSummary);
-        }
-        for timestamp in &self.event_timestamps {
-            timestamp.validate().map_err(|_| BacnetOwsError::InvalidEventSummary)?;
         }
         Ok(())
     }
 
     fn current_transition_bit(&self) -> u8 {
         match self.event_state {
-            BacnetOwsEventStateFilter::Offnormal => 0x01,
+            BacnetOwsEventStateFilter::Offnormal | BacnetOwsEventStateFilter::HighLimit
+            | BacnetOwsEventStateFilter::LowLimit | BacnetOwsEventStateFilter::LifeSafetyAlarm => 0x01,
             BacnetOwsEventStateFilter::Fault => 0x02,
             BacnetOwsEventStateFilter::Normal => 0x04,
-            BacnetOwsEventStateFilter::All => 0,
+            BacnetOwsEventStateFilter::All | BacnetOwsEventStateFilter::Other(_) => 0,
         }
     }
 
@@ -276,12 +281,13 @@ impl BacnetOwsEventSummary {
 
     fn current_priority(&self) -> Option<u8> {
         let index = match self.event_state {
-            BacnetOwsEventStateFilter::Offnormal => 0,
+            BacnetOwsEventStateFilter::Offnormal | BacnetOwsEventStateFilter::HighLimit
+            | BacnetOwsEventStateFilter::LowLimit | BacnetOwsEventStateFilter::LifeSafetyAlarm => 0,
             BacnetOwsEventStateFilter::Fault => 1,
             BacnetOwsEventStateFilter::Normal => 2,
-            BacnetOwsEventStateFilter::All => return None,
+            BacnetOwsEventStateFilter::All | BacnetOwsEventStateFilter::Other(_) => return None,
         };
-        self.priority.get(index).copied()
+        self.priority?.get(index).copied()
     }
 
     pub fn matches_filters(
