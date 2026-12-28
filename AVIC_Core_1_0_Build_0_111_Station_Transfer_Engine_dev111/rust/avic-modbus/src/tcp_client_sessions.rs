@@ -1701,8 +1701,8 @@ mod managed_client_string_record_tcp_dispatch_tests {
         (station, manager)
     }
 
-    fn file_record_read_response(transaction_id: u16) -> Vec<u8> {
-        let payload = [1, 20, 8, 8, 4, b'A', b'B', b'C', 0, 0, 0];
+    fn file_record_read_response(transaction_id: u16, text: [u8; 3]) -> Vec<u8> {
+        let payload = [1, 20, 8, 8, 4, text[0], text[1], text[2], 0, 0, 0];
         let mut adu = Vec::with_capacity(6 + payload.len());
         adu.extend_from_slice(&transaction_id.to_be_bytes());
         adu.extend_from_slice(&[0, 0]);
@@ -1719,13 +1719,46 @@ mod managed_client_string_record_tcp_dispatch_tests {
         ).unwrap();
         assert_eq!(manager.pending_operations(), 1);
         let delivered = station.receive_with_managed_client_string_records(
-            &file_record_read_response(transaction_id), &mut manager, 25,
+            &file_record_read_response(transaction_id, *b"ABC"), &mut manager, 25,
         ).unwrap();
         assert_eq!(delivered, 0);
         assert_eq!(manager.pending_operations(), 0);
         let record = manager.get(9001).unwrap();
         assert_eq!(record.output, "ABC");
         assert_eq!(record.last_successful_read_ms, Some(25));
+    }
+
+    #[test]
+    fn identical_mbap_ids_on_two_tcp_sessions_route_to_distinct_records() {
+        let (mut first_station, mut manager) = station_and_manager();
+        manager.insert(
+            9004,
+            ClientStringRecordRuntime::new(1, 5, 20, 3, None, false).unwrap(),
+        ).unwrap();
+        let config = TcpClientDeviceConfig::default();
+        let network = TcpClientNetworkConfig::default();
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut second_station = TcpClientStationRuntime::from_config(&config, &network, 4096, 3, bridge);
+        second_station.begin_connect(true).unwrap();
+        second_station.connected();
+
+        let (_, first_id, _) = first_station.queue_managed_client_string_record_read(
+            &mut manager, 301, 9001, 10,
+        ).unwrap();
+        let (_, second_id, _) = second_station.queue_managed_client_string_record_read(
+            &mut manager, 302, 9004, 10,
+        ).unwrap();
+        assert_eq!(first_id, second_id, "separate sockets may allocate the same MBAP ID");
+
+        first_station.receive_with_managed_client_string_records(
+            &file_record_read_response(first_id, *b"ONE"), &mut manager, 20,
+        ).unwrap();
+        second_station.receive_with_managed_client_string_records(
+            &file_record_read_response(second_id, *b"TWO"), &mut manager, 21,
+        ).unwrap();
+        assert_eq!(manager.get(9001).unwrap().output, "ONE");
+        assert_eq!(manager.get(9004).unwrap().output, "TWO");
+        assert_eq!(manager.pending_operations(), 0);
     }
 
     #[test]
