@@ -18,10 +18,14 @@ use crate::bacnet_server_events::{
 };
 use crate::bacnet_server_object_lifecycle::{
     creator_property_contract, create_event_enrollment_object_at_instance,
-    create_schedule_object_at_instance, BacnetObjectLifecycleError, BacnetObjectLifecyclePolicy,
-    BacnetScheduleCreateSpec,
+    create_schedule_object_at_instance, create_trend_log_object_at_instance,
+    BacnetObjectLifecycleError, BacnetObjectLifecyclePolicy, BacnetScheduleCreateSpec,
 };
-use crate::bacnet_server_resources::BacnetScheduleDataType;
+use crate::bacnet_server_resources::{
+    BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryRecordMode,
+    BacnetScheduleDataType, BacnetTrendLogKind,
+};
+use crate::bacnet_trend_log_records::TrendLogMultipleReference;
 use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetCalendarEntry};
 use crate::bacnet_server_schedule::{
     BacnetScheduleProgram, BacnetScheduleTime, BacnetScheduleWireDailyProgram,
@@ -1029,4 +1033,224 @@ pub fn create_schedule_from_initial_values(
     let spec = decode_schedule_creator_initial_values(object_id, encoded, binding, folder_id)?;
     create_schedule_object_at_instance(device, policy, spec, Some(object_id.instance))
         .map_err(BacnetCreatorInitialValueError::Lifecycle)
+}
+
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTrendLogCreatorInitialValues {
+    pub object_name: String,
+    pub description: String,
+    pub log_kind: BacnetTrendLogKind,
+    pub log_device_object_properties: Vec<TrendLogMultipleReference>,
+    pub enable: bool,
+    pub stop_when_full: bool,
+    pub log_interval: Option<u32>,
+    pub client_cov_increment: Option<f64>,
+    pub cov_resubscription_interval: Option<u32>,
+    pub start_time: Option<crate::bacnet_trend_log_records::TrendLogTimestamp>,
+    pub stop_time: Option<crate::bacnet_trend_log_records::TrendLogTimestamp>,
+    pub notification_class: Option<u32>,
+    pub event_enable_mask: Option<u8>,
+    pub notify_type: Option<u32>,
+    /// Niagara Creator properties not yet projected into the history archive
+    /// descriptor are preserved byte-for-byte for Station Manager extensions.
+    pub extension_properties: BTreeMap<u32, Vec<u8>>,
+}
+
+impl BacnetTrendLogCreatorInitialValues {
+    pub fn validate(&self) -> Result<(), BacnetCreatorInitialValueError> {
+        if self.object_name.trim().is_empty() || self.object_name.len() > 255
+            || self.description.len() > 1_024
+            || self.log_device_object_properties.is_empty()
+            || self.log_device_object_properties.len() > 256
+            || self.client_cov_increment.is_some_and(|value| !value.is_finite() || value < 0.0)
+            || self.log_interval.is_some_and(|value| value > 86_400_000)
+            || self.cov_resubscription_interval.is_some_and(|value| value > 86_400)
+            || self.notification_class.is_some_and(|value| value > 4_194_302)
+            || self.event_enable_mask.is_some_and(|value| value & !0x07 != 0)
+            || self.notify_type.is_some_and(|value| value > 2)
+        {
+            return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
+        }
+        for reference in &self.log_device_object_properties {
+            reference.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?;
+        }
+        if let Some(timestamp) = &self.start_time { timestamp.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?; }
+        if let Some(timestamp) = &self.stop_time { timestamp.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?; }
+        if self.extension_properties.len() > 64
+            || self.extension_properties.iter().any(|(id, bytes)| *id > 4_194_303 || bytes.is_empty() || bytes.len() > 65_536)
+        {
+            return Err(BacnetCreatorInitialValueError::InvalidPropertySet);
+        }
+        Ok(())
+    }
+
+    pub fn history_export_descriptor(
+        &self,
+        object_id: BacnetObjectId,
+        buffer_size: u32,
+        histories: Vec<BacnetHistoryBinding>,
+        folder_id: Option<String>,
+    ) -> Result<BacnetHistoryExportDescriptor, BacnetCreatorInitialValueError> {
+        if object_id.object_type != self.log_kind.object_type_id()
+            || histories.len() != self.log_device_object_properties.len()
+            || histories.is_empty()
+            || histories.len() > 256
+        {
+            return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
+        }
+        let descriptor = BacnetHistoryExportDescriptor {
+            object_instance: object_id.instance,
+            object_name: self.object_name.clone(),
+            description: self.description.clone(),
+            log_kind: self.log_kind,
+            record_mode: if self.log_kind == BacnetTrendLogKind::TrendLog {
+                BacnetHistoryRecordMode::TimestampedValue
+            } else {
+                BacnetHistoryRecordMode::TimestampedMultiValue
+            },
+            histories,
+            buffer_size,
+            stop_when_full: self.stop_when_full,
+            enable: self.enable,
+            folder_id,
+            property_revision: 1,
+        };
+        descriptor.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+        Ok(descriptor)
+    }
+}
+
+fn property_real(
+    encoded: &[(u32, Vec<u8>)],
+    property_id: u32,
+) -> Result<Option<f64>, BacnetCreatorInitialValueError> {
+    let Some(values) = property_values(encoded, property_id)? else { return Ok(None); };
+    if values.len() != 1 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+    let value = match values[0] {
+        Value::Real(value) => f64::from(value),
+        Value::Double(value) => value,
+        _ => return Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
+    };
+    if !value.is_finite() { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+    Ok(Some(value))
+}
+
+fn property_datetime(
+    encoded: &[(u32, Vec<u8>)],
+    property_id: u32,
+) -> Result<Option<crate::bacnet_trend_log_records::TrendLogTimestamp>, BacnetCreatorInitialValueError> {
+    let Some(values) = property_values(encoded, property_id)? else { return Ok(None); };
+    let date = values.iter().find_map(|value| match value { Value::Date(date) => Some(*date), _ => None });
+    let time = values.iter().find_map(|value| match value { Value::Time(time) => Some(*time), _ => None });
+    let (Some(date), Some(time)) = (date, time) else {
+        return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
+    };
+    let timestamp = crate::bacnet_trend_log_records::TrendLogTimestamp::DateTime { date, time };
+    timestamp.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    Ok(Some(timestamp))
+}
+
+fn trend_log_collect_references(
+    node: &BacnetCreatorNode,
+    output: &mut Vec<TrendLogMultipleReference>,
+) -> Result<(), BacnetCreatorInitialValueError> {
+    let direct = match node {
+        BacnetCreatorNode::Constructed { children, .. } => {
+            children.iter().any(|child| matches!(
+                child, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, bytes }) if bytes.len() == 4
+            )) && children.iter().any(|child| matches!(
+                child, BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, .. })
+            ))
+        }
+        _ => false,
+    };
+    if direct {
+        let reference = decode_object_property_reference(node)?;
+        let value = TrendLogMultipleReference {
+            device_identifier: reference.device_instance,
+            object_type: reference.object.object_type,
+            object_instance: reference.object.instance,
+            property_id: reference.property_identifier,
+            array_index: reference.array_index,
+        };
+        value.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?;
+        output.push(value);
+        if output.len() > 256 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+        return Ok(());
+    }
+    if let BacnetCreatorNode::Constructed { children, .. } = node {
+        for child in children { trend_log_collect_references(child, output)?; }
+    }
+    Ok(())
+}
+
+pub fn decode_trend_log_creator_initial_values(
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+) -> Result<BacnetTrendLogCreatorInitialValues, BacnetCreatorInitialValueError> {
+    if !matches!(object_id.object_type, 20 | 27) || object_id.instance > 4_194_302 {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
+    }
+    let contract = creator_property_contract(object_id.object_type)
+        .ok_or(BacnetCreatorInitialValueError::UnsupportedCreator)?;
+    let properties = decode_creator_initial_properties(encoded, contract.supported_properties, &[132])?;
+    let mut references = Vec::new();
+    trend_log_collect_references(
+        properties.get(&132).ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?,
+        &mut references,
+    )?;
+    let object_name = property_string(encoded, 77)?
+        .unwrap_or_else(|| format!("trendLog_{}", object_id.instance));
+    let description = property_string(encoded, 28)?.unwrap_or_default();
+    let enable = match properties.get(&133) {
+        Some(node) => node_bool(node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        None => false,
+    };
+    let stop_when_full = match properties.get(&144) {
+        Some(node) => node_bool(node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        None => false,
+    };
+    let mut extension_properties = BTreeMap::new();
+    for (property_id, bytes) in encoded {
+        if !matches!(*property_id, 77 | 28 | 132 | 133 | 134 | 127 | 128 | 142 | 143 | 144 | 17 | 35 | 72) {
+            extension_properties.insert(*property_id, bytes.clone());
+        }
+    }
+    let initial_values = BacnetTrendLogCreatorInitialValues {
+        object_name,
+        description,
+        log_kind: if object_id.object_type == 27 { BacnetTrendLogKind::TrendLogMultiple } else { BacnetTrendLogKind::TrendLog },
+        log_device_object_properties: references,
+        enable,
+        stop_when_full,
+        log_interval: property_u32(encoded, 134)?,
+        client_cov_increment: property_real(encoded, 127)?,
+        cov_resubscription_interval: property_u32(encoded, 128)?,
+        start_time: property_datetime(encoded, 142)?,
+        stop_time: property_datetime(encoded, 143)?,
+        notification_class: property_u32(encoded, 17)?,
+        event_enable_mask: property_bitmask(encoded, 35)?,
+        notify_type: property_u32(encoded, 72)?,
+        extension_properties,
+    };
+    initial_values.validate()?;
+    Ok(initial_values)
+}
+
+pub fn create_trend_log_from_initial_values(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+    buffer_size: u32,
+    histories: Vec<BacnetHistoryBinding>,
+    folder_id: Option<String>,
+) -> Result<(BacnetObjectId, BacnetTrendLogCreatorInitialValues), BacnetCreatorInitialValueError> {
+    let initial_values = decode_trend_log_creator_initial_values(object_id, encoded)?;
+    let descriptor = initial_values.history_export_descriptor(object_id, buffer_size, histories, folder_id)?;
+    let created = create_trend_log_object_at_instance(device, policy, descriptor, Some(object_id.instance))
+        .map_err(BacnetCreatorInitialValueError::Lifecycle)?;
+    Ok((created, initial_values))
 }
