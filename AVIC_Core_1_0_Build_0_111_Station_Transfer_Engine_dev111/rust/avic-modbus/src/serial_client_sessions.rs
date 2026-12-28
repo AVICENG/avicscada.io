@@ -1251,6 +1251,44 @@ mod niagara_individual_proxy_serial_poll_tests {
     }
 
     #[test]
+    fn serial_discovery_rtu_response_is_applied_to_station_job() {
+        use crate::discovery::{DiscoveryJob, DiscoveryProbeStrategy, DiscoveryRequest};
+        let (mut station, _) = station_with_proxy(31, 131);
+        station.start();
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 7, last_unit_id: 7, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "serial-read-input-4".into(),
+            function_code: 4, start_address: 4, quantity: 1,
+        };
+        let request = station.queue_discovery_probe(&mut job, &strategy, 10)
+            .unwrap().unwrap();
+        assert_eq!(request[0], 7);
+        assert_eq!(request[1], 4);
+
+        let mut response = vec![7, 4, 2, 0x56, 0x78];
+        let mut crc = 0xffffu16;
+        for byte in &response {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
+            }
+        }
+        let crc = crc.swap_bytes();
+        response.push((crc >> 8) as u8);
+        response.push(crc as u8);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        assert_eq!(station.apply_discovery_completions(&mut job).unwrap(), 1);
+        assert_eq!(job.attempted_count(), 1);
+        assert_eq!(job.discovered_count(), 1);
+        assert_eq!(job.page(0).items[0].observations[0].response, vec![0x56, 0x78]);
+    }
+
+    #[test]
     fn individual_proxy_poll_uses_serial_request_lane_and_timeout_quality() {
         let (mut station, _) = station_with_proxy(17, 117);
         station.start();
