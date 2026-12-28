@@ -49,6 +49,7 @@ pub mod point_manager;
 pub mod device_manager;
 pub mod device_properties;
 pub mod point_properties;
+pub mod network_properties;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{build_ping_request, PingRequestError, effective_client_data_order, MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
@@ -111,3 +112,4 @@ pub use device_manager::{commit_device_creation_batch, plan_device_creation_batc
 
 pub use device_properties::{DevicePropertyConfig, DevicePropertyDraft, DevicePropertyError};
 pub use point_properties::{PointPropertyDraft, PointPropertyError};
+pub use network_properties::{NetworkPropertyConfig, NetworkPropertyDraft, NetworkPropertyError};
