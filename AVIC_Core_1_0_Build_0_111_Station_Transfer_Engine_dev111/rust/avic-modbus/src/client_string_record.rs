@@ -259,6 +259,15 @@ mod tests {
     }
 
     #[test]
+    fn client_string_record_enforces_fc21_record_length_limit() {
+        assert!(matches!(
+            ClientStringRecordRuntime::new(1, 1, 0, 123, None, false),
+            Err(ClientStringRecordError::RecordLengthOutOfRange { actual: 123, maximum: 122 })
+        ));
+        assert!(ClientStringRecordRuntime::new(1, 1, 0, 122, None, false).is_ok());
+    }
+
+    #[test]
     fn failed_read_and_write_keep_distinct_timestamps_and_statuses() {
         let mut record = ClientStringRecordRuntime::new(1, 2, 0, 2, None, true).unwrap();
         let intent = record.set_input("AB").unwrap();
