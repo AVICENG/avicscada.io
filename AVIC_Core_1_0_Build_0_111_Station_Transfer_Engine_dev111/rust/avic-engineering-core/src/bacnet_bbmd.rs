@@ -229,6 +229,44 @@ impl BacnetFdt {
         Ok(())
     }
 
+    /// Replace the complete FDT as one optimistic Station transaction.
+    /// The caller edits a stable snapshot; stale editors cannot overwrite a
+    /// newer registration/renewal, and duplicate endpoints are rejected
+    /// before the live table is changed.
+    pub fn replace_entries(
+        &mut self,
+        expected_revision: u64,
+        entries: Vec<BacnetFdtEntry>,
+    ) -> Result<(), BacnetBbmdError> {
+        if expected_revision != self.revision {
+            return Err(BacnetBbmdError::RevisionConflict);
+        }
+        if entries.len() > BACNET_BBMD_MAX_FDT_ENTRIES {
+            return Err(BacnetBbmdError::FdtCapacity);
+        }
+        let mut candidate = BTreeMap::new();
+        for entry in entries {
+            entry.validate()?;
+            if candidate.insert(entry.endpoint, entry).is_some() {
+                return Err(BacnetBbmdError::DuplicateFdtEndpoint);
+            }
+        }
+        let next = Self {
+            schema_version: self.schema_version,
+            revision: self.revision,
+            entries: candidate,
+        };
+        next.validate()?;
+        if next.entries == self.entries {
+            return Ok(());
+        }
+        let revision = self.revision.checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        self.entries = next.entries;
+        self.revision = revision;
+        Ok(())
+    }
+
     /// BVLL Register-Foreign-Device admission. A registration refreshes the
     /// existing endpoint and its expiry; it never creates duplicate FDT rows.
     pub fn register(
@@ -846,6 +884,7 @@ pub enum BacnetBbmdError {
     InvalidFdtEntry,
     InvalidRegistration,
     DuplicateBdtPeer,
+    DuplicateFdtEndpoint,
     FdtKeyMismatch,
     BdtCapacity,
     FdtCapacity,
@@ -885,6 +924,39 @@ mod tests {
         assert_eq!(fdt.entries[&ep].expires_at_unix_seconds, 1_370);
         assert!(fdt.purge_expired(1_369).unwrap().is_empty());
         assert_eq!(fdt.purge_expired(1_370).unwrap(), vec![ep]);
+    }
+
+    #[test]
+    fn fdt_replace_is_atomic_and_uses_optimistic_revision() {
+        let mut fdt = BacnetFdt::default();
+        let first = endpoint(20);
+        let second = endpoint(21);
+        fdt.register(first, 120, 1_000).unwrap();
+        let before = fdt.clone();
+        let replacement = BacnetFdtEntry {
+            endpoint: second,
+            time_to_live_seconds: 240,
+            expires_at_unix_seconds: 1_500,
+        };
+        assert_eq!(
+            fdt.replace_entries(1, vec![replacement.clone()]),
+            Err(BacnetBbmdError::RevisionConflict)
+        );
+        assert_eq!(fdt, before);
+        assert_eq!(
+            fdt.replace_entries(2, vec![replacement.clone(), replacement]),
+            Err(BacnetBbmdError::DuplicateFdtEndpoint)
+        );
+        assert_eq!(fdt, before);
+        fdt.replace_entries(2, vec![BacnetFdtEntry {
+            endpoint: second,
+            time_to_live_seconds: 240,
+            expires_at_unix_seconds: 1_500,
+        }]).unwrap();
+        assert_eq!(fdt.revision, 3);
+        assert_eq!(fdt.entries.len(), 1);
+        assert!(fdt.entries.contains_key(&second));
+        assert!(fdt.validate().is_ok());
     }
 
     #[test]
