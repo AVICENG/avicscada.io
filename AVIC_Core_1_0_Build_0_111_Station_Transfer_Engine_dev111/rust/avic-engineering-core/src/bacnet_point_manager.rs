@@ -781,7 +781,7 @@ impl BacnetLearnImportBatch {
         station: &mut crate::station_model::Station,
     ) -> Result<(), BacnetPointManagerError> {
         let mut next = station.clone();
-        let mut ids = next.points.iter().map(|point| point.id.as_str())
+        let mut ids = next.points.iter().map(|point| point.id.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let mut bindings = next.points.iter().filter_map(|point| {
             point.bacnet_proxy.as_ref().map(|proxy| (
@@ -794,7 +794,7 @@ impl BacnetLearnImportBatch {
         }).collect::<std::collections::BTreeSet<_>>();
 
         for point in &self.points {
-            if !ids.insert(point.id.as_str()) {
+            if !ids.insert(point.id.clone()) {
                 return Err(BacnetPointManagerError::InvalidStationBinding);
             }
             let proxy = point.bacnet_proxy.as_ref()
