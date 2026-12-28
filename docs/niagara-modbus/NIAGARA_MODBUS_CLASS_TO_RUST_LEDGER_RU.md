@@ -676,7 +676,7 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Общие complete_tcp/complete_serial/fail_transport API сохранены как вспомогательные transport helpers; managed Station queues используют session-scoped correlation maps.
 - Добавлены regression tests для TCP FC20 successful receive, TCP timeout/failure timestamp и Serial RTU FC20 successful receive. Эти тесты фиксируют автоматическое обновление правильной Station String Record без ручного вызова complete.
 - Коммиты: 8cc332ad (manager transport ownership), 272653eb и 028e0725 (TCP receive/timeout dispatch + tests), 371cf92f, 0827329c и 42b9422b (Serial dispatch + test timestamp correction).
-- Ограничения: Stop/reconnect-wide cleanup конкретных String Record transport mappings и многосессионная уникальность transport key остаются отдельным блокером; текущие ключи MBAP/Unit ID рассчитаны на manager, ограниченный соответствующей TCP/serial Station session. Cargo test, rustfmt, Clippy и физическая приёмка пока не запускались; локальный Rust toolchain недоступен.
+- Ограничения: Host lifecycle должен вызывать новые manager-aware wrappers при TCP reconnect/disconnect/Stop и serial reconfiguration/Stop; старые низкоуровневые методы без manager оставлены для совместимости и не могут сами изменить Station component state. Cargo test, rustfmt, Clippy и физическая приёмка пока не запускались; локальный Rust toolchain недоступен.
 
 - Дополнительно добавлены FC21 integration regressions: полный MBAP echo в TCP и полный RTU echo в Serial автоматически закрывают revision-fenced operation и обновляют Output/success timestamp. Serial test вычисляет время завершения из фактической длины wire frame, не предполагая фиксированный размер FC21 payload.
 
@@ -688,3 +688,5 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Дополнительно проверено: PR #288 содержит Modbus Rust crate, его Niagara ledger/architecture docs и общий engineering-tree файл; BACnet исходники не добавлялись в PR diff.
 - Коммиты session-scoped routing: 3fbc3aeb (TCP), 3cc8558f (Serial).
 - Тесты FC20/FC21 покрывают successful response dispatch и TCP timeout path. В этой среде Rust toolchain отсутствует, поэтому cargo test/fmt/clippy не запускались; GitHub Actions для HEAD пока не создаёт runs.
+- Добавлены отдельные multi-session regressions: две TCP Station sessions с одинаковым MBAP Transaction ID обновляют разные записи; два физических Serial sessions с одинаковым Unit ID также маршрутизируются независимо. FC21 TCP/RTU exact-echo tests проверяют полный write ACK.
+- Дополнительные коммиты: 0de6e846 (TCP multi-session test), 15ca0123 (Serial multi-bus test), ac1489bf (TCP reconnect/config lifecycle), e8cf326a (Serial Stop/config lifecycle), 95cc8c34 (serial decode-error retirement), 2404ef8f (перенос TCP test module за пределы impl и исправление области видимости imports).
