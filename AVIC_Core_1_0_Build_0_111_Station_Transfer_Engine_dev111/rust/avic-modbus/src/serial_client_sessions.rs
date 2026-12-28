@@ -270,6 +270,7 @@ pub enum SerialClientStationError {
     IncompleteResponseBatch,
     Ping(crate::config::PingRequestError),
     Scheduler(crate::poll_scheduler::PollSchedulerError),
+    Config(crate::config::PollConfigError),
 }
 impl From<SerialClientSessionError> for SerialClientStationError {
     fn from(value: SerialClientSessionError) -> Self { Self::Session(value) }
@@ -388,6 +389,38 @@ impl AsyncSerialClientStationRuntime {
         self.scheduled_device_groups.insert(scheduler_id, ScheduledSerialDevicePollGroup {
             span_index, item, wire_mode, unit_id, rate,
         });
+        Ok(())
+    }
+
+    /// Materialize Niagara's Poll Config table into scheduled serial groups.
+    /// Each row rate is the fastest subscribed ProxyExt rate; empty groups use Slow.
+    pub fn register_scheduled_poll_config_table(
+        &mut self, table: &crate::config::PollConfigTable, device_attached: bool,
+        wire_mode: crate::runtime::ClientWireMode, unit_id: u8,
+        scheduler_ids: &[u64], proxy_rates_by_group: &[Vec<crate::poll_scheduler::PollRate>],
+        now_ms: u64,
+    ) -> Result<(), SerialClientStationError> {
+        let items = table.to_poll_group_items(device_attached)
+            .map_err(SerialClientStationError::Config)?;
+        if scheduler_ids.len() != items.len() || proxy_rates_by_group.len() != items.len() {
+            return Err(SerialClientStationError::Config(crate::config::PollConfigError::InvalidStartAddress));
+        }
+        let mut registered = Vec::new();
+        for (span_index, item) in items.into_iter().enumerate() {
+            let scheduler_id = scheduler_ids[span_index];
+            let rate = crate::poll_scheduler::effective_group_poll_frequency(
+                &proxy_rates_by_group[span_index],
+            );
+            if let Err(error) = self.register_scheduled_device_poll_group(
+                scheduler_id, span_index, item, wire_mode, unit_id, rate, now_ms,
+            ) {
+                for id in registered {
+                    let _ = self.unregister_scheduled_device_poll_group(id);
+                }
+                return Err(error);
+            }
+            registered.push(scheduler_id);
+        }
         Ok(())
     }
 
