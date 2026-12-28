@@ -336,6 +336,9 @@ pub struct ServerPersistedImage {
     pub coils: Vec<Option<Vec<u8>>>,
     pub holding_registers: Vec<Option<Vec<u8>>>,
     pub input_registers: Vec<Option<Vec<u8>>>,
+    /// Niagara BModbusServerStringRecord BBlob payloads are Station component
+    /// data, not part of the four register-map persistedData arrays.
+    pub file_records: Vec<ServerFileRecord>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -380,6 +383,7 @@ impl ServerDeviceMemory {
         Self::restore_range_bytes(&memory.valid_coils, &mut memory.coils, &persisted.coils, false)?;
         Self::restore_range_bytes(&memory.valid_holding_registers, &mut memory.holding_register_bytes, &persisted.holding_registers, true)?;
         Self::restore_range_bytes(&memory.valid_input_registers, &mut memory.input_register_bytes, &persisted.input_registers, true)?;
+        memory.file_records = persisted.file_records.clone();
         Ok(memory)
     }
 
@@ -420,6 +424,7 @@ impl ServerDeviceMemory {
             coils: Self::snapshot_range_bytes(&self.valid_coils, &self.coils, false),
             holding_registers: Self::snapshot_range_bytes(&self.valid_holding_registers, &self.holding_register_bytes, true),
             input_registers: Self::snapshot_range_bytes(&self.valid_input_registers, &self.input_register_bytes, true),
+            file_records: self.file_records.clone(),
         }
     }
 
