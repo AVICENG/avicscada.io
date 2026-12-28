@@ -97,6 +97,17 @@ pub trait StationCommandAdmission {
         Err("atomic Station FC23 write/read admission is not configured".to_owned())
     }
 
+    /// FC22 must read, mask and commit against the current Station value in
+    /// one serialized command; a Modbus server register cache is not authority.
+    fn admit_mask_write(
+        &mut self,
+        _station_point_id: u64,
+        _and_mask: u16,
+        _or_mask: u16,
+    ) -> Result<(), String> {
+        Err("atomic Station FC22 mask-write admission is not configured".to_owned())
+    }
+
     /// File-record writes are one compound Station command. Implementations
     /// must validate and commit the full batch atomically with audit; default
     /// behavior is fail-closed until the Station file-object manager is wired.
@@ -639,6 +650,35 @@ impl StationModbusBridge {
             return Err(BridgeError::InvalidWritePayload);
         }
         Ok(readback)
+    }
+
+    /// Niagara FC22 Mask Write Register. Resolve the one-register Station
+    /// binding and delegate read/modify/write to the Station transaction owner.
+    pub fn admit_server_mask_write(
+        &self,
+        address: u32,
+        and_mask: u16,
+        or_mask: u16,
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<(), BridgeError> {
+        let matches: Vec<_> = self.server_points.values().filter(|point| {
+            point.enabled && point.data_address == address
+                && matches!(point.kind, ServerPointKind::Numeric {
+                    register: crate::enums::RegisterKind::HoldingRegister, ..
+                })
+                && point.register_quantity() == 1
+        }).collect();
+        let point = match matches.as_slice() {
+            [] => return Err(BridgeError::NoWritableStationBinding {
+                function_code: 22, address,
+            }),
+            [point] => *point,
+            _ => return Err(BridgeError::AmbiguousStationBinding {
+                function_code: 22, address,
+            }),
+        };
+        admission.admit_mask_write(point.station_point_id, and_mask, or_mask)
+            .map_err(BridgeError::StationAdmission)
     }
 
     pub fn admit_server_write(
