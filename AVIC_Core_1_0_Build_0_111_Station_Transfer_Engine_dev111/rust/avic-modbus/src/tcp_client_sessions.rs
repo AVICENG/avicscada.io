@@ -1207,6 +1207,16 @@ impl TcpClientStationRuntime {
         self.exception_statuses.get(&device_id)
     }
 
+    /// Read the coherent Niagara Out/Bit0..Bit15 child property image for UI bindings.
+    pub fn exception_status_children(
+        &self,
+        device_id: u64,
+    ) -> Option<crate::exception_status::ExceptionStatusChildrenSnapshot> {
+        self.exception_statuses.get(&device_id).map(
+            crate::exception_status::ExceptionStatusRuntime::children_snapshot,
+        )
+    }
+
     /// Queue FC07 for the configured Niagara Exception Status component.
     /// Completion is applied to that exact Station component on MBAP response.
     pub fn queue_exception_status(
