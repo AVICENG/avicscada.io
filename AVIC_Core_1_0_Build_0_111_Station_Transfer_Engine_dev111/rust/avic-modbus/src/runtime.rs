@@ -67,6 +67,8 @@ impl ProxyRuntime {
     pub fn start(&mut self, writable_addresses: &mut BTreeMap<(PollRegisterKind, u32), String>) {
         self.state = ProxyRunState::Running;
         self.stale = true;
+        self.config_fault = !self.config.valid_address;
+        self.writable_collision = false;
         if self.config.writable && self.config.valid_address {
             let key = (self.config.register_kind, self.config.absolute_address);
             match writable_addresses.entry(key) {
