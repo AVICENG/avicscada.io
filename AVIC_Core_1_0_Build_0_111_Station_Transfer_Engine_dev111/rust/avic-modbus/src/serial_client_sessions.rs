@@ -2296,6 +2296,20 @@ mod niagara_exception_status_serial_station_tests {
     }
 
     #[test]
+    fn serial_exception_status_unsubscribe_keeps_physical_bus_online() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7105, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(station.pending_exception_status, Some(7105));
+        station.unregister_scheduled_exception_status_poll(7105).unwrap();
+        assert_eq!(station.pending_exception_status, None);
+        assert_eq!(station.poll_scheduler.pollable_count(), 0);
+        assert_eq!(station.session.bus.phase, TransportPhase::Connected);
+    }
+
+    #[test]
     fn serial_exception_status_poll_timeout_releases_scheduler_for_next_cycle() {
         let mut station = station();
         station.register_scheduled_exception_status_poll(
