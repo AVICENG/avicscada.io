@@ -670,11 +670,21 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 
 ### Дополнение: Niagara Client String Record — автоматический TCP/Serial completion dispatch (28.12.2026)
 
-- ClientStringRecordManager.has_transport позволяет Host/Station dispatcher проверить точное владение callback-ключом, не забирая чужие Modbus write completions.
-- TcpClientStationRuntime получил receive/timeout entry points, которые после штатного decode и Station poll fan-out автоматически доставляют FC20/FC21 response в manager по MBAP Transaction ID. Истёкшие операции закрываются через fail_transport с Niagara timeout status; посторонние write completions остаются в прежней очереди для command executor.
-- AsyncSerialClientStationRuntime получил аналогичный per-byte receive/timeout dispatch по активному Unit ID. RTU/ASCII продолжает использовать одну half-duplex очередь; неподходящие callbacks сохраняются в существующих очередях.
+- В первой реализации dispatcher использовал общие MBAP/Unit-ID transport keys. При проверке нескольких сетей обнаружен риск коллизии одинаковых MBAP Transaction ID на разных TCP-сокетах и одинаковых Unit ID на отдельных RS-485 портах.
+- Исправлено: TCP correlation теперь хранится в конкретном TcpClientStationRuntime (Transaction ID → operation token), serial correlation — в конкретном AsyncSerialClientStationRuntime (одна операция на физическую half-duplex session). Manager остаётся владельцем record state; runtime лишь выбирает token и вызывает complete/fail.
+- Добавлены receive/timeout entry points для TCP и per-byte RX/timeout entry points для serial. Отдельные cancel методы снимают pending при TCP disconnect/Stop и serial teardown; TCP framing/correlation error переводит managed операции этой сессии в failure, а не оставляет их pending.
+- Общие complete_tcp/complete_serial/fail_transport API сохранены как вспомогательные transport helpers; managed Station queues используют session-scoped correlation maps.
 - Добавлены regression tests для TCP FC20 successful receive, TCP timeout/failure timestamp и Serial RTU FC20 successful receive. Эти тесты фиксируют автоматическое обновление правильной Station String Record без ручного вызова complete.
 - Коммиты: 8cc332ad (manager transport ownership), 272653eb и 028e0725 (TCP receive/timeout dispatch + tests), 371cf92f, 0827329c и 42b9422b (Serial dispatch + test timestamp correction).
 - Ограничения: Stop/reconnect-wide cleanup конкретных String Record transport mappings и многосессионная уникальность transport key остаются отдельным блокером; текущие ключи MBAP/Unit ID рассчитаны на manager, ограниченный соответствующей TCP/serial Station session. Cargo test, rustfmt, Clippy и физическая приёмка пока не запускались; локальный Rust toolchain недоступен.
 
 - Дополнительно добавлены FC21 integration regressions: полный MBAP echo в TCP и полный RTU echo в Serial автоматически закрывают revision-fenced operation и обновляют Output/success timestamp. Serial test вычисляет время завершения из фактической длины wire frame, не предполагая фиксированный размер FC21 payload.
+
+
+### Уточнение: изоляция managed String Record операций между физическими сессиями (28.12.2026)
+
+- TCP correlation хранится в конкретном TcpClientStationRuntime, serial correlation — в конкретном AsyncSerialClientStationRuntime. Это устраняет зависимость от глобальной уникальности MBAP Transaction ID и Unit ID при нескольких TCP соединениях и отдельных RS-485 buses.
+- Добавлены методы отмены managed operation tokens при TCP disconnect/Stop и serial teardown. TCP receive framing/correlation error помечает managed операции этой сессии как failed.
+- Дополнительно проверено: PR #288 содержит Modbus Rust crate, его Niagara ledger/architecture docs и общий engineering-tree файл; BACnet исходники не добавлялись в PR diff.
+- Коммиты session-scoped routing: 3fbc3aeb (TCP), 3cc8558f (Serial).
+- Тесты FC20/FC21 покрывают successful response dispatch и TCP timeout path. В этой среде Rust toolchain отсутствует, поэтому cargo test/fmt/clippy не запускались; GitHub Actions для HEAD пока не создаёт runs.
