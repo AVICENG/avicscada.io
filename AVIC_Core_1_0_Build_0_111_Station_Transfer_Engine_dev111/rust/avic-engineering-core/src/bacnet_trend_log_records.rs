@@ -610,6 +610,16 @@ pub struct TrendLogDiscoveryProposal {
 }
 
 impl TrendLogDiscoveryProposal {
+    pub fn resolve_from_log_device_object_property(
+        &mut self,
+        sample_records: &[TrendLogTypedValue],
+        asn_fallback: Option<i32>,
+    ) {
+        let reference = self.log_device_object_property_wire.as_deref()
+            .and_then(decode_log_device_object_property_reference);
+        self.resolve_type(reference.as_ref(), sample_records, asn_fallback);
+    }
+
     pub fn resolve_type(
         &mut self,
         reference: Option<&TrendLogMultipleReference>,
@@ -865,5 +875,48 @@ fn compare_timestamp(left: &TrendLogTimestamp, right: &TrendLogTimestamp) -> Res
         (TrendLogTimestamp::SequenceNumber(a), TrendLogTimestamp::SequenceNumber(b)) => Ok(a.cmp(b)),
         _ => Err(TrendLogRecordError::InvalidTimestamp),
     }.map(|value| if value == Ordering::Equal { Ordering::Equal } else { value })
+}
+
+
+/// Decode BACnet DeviceObjectPropertyReference from Log_DeviceObjectProperty
+/// (property 132), preserving optional device identity and array index.
+pub fn decode_log_device_object_property_reference(wire: &[u8]) -> Option<TrendLogMultipleReference> {
+    use crate::bacnet_application_value::BacnetApplicationValue as Value;
+    fn unsigned(bytes: &[u8]) -> Option<u32> {
+        if bytes.is_empty() || bytes.len() > 4 { return None; }
+        Some(bytes.iter().fold(0u32, |value, byte| (value << 8) | u32::from(*byte)))
+    }
+    let values = crate::bacnet_application_value::decode_application_values(wire).ok()?;
+    let mut object = None;
+    let mut property = None;
+    let mut array_index = None;
+    let mut device_identifier = None;
+    for value in &values {
+        if let Value::ContextPrimitive { tag_number, bytes } = value {
+            match *tag_number {
+                0 if bytes.len() == 4 => {
+                    let identifier = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    object = Some(((identifier >> 22) as u16, identifier & 0x003f_ffff));
+                }
+                1 => property = unsigned(bytes),
+                2 => array_index = unsigned(bytes),
+                3 if bytes.len() == 4 => {
+                    let identifier = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    device_identifier = Some(identifier & 0x003f_ffff);
+                }
+                _ => {}
+            }
+        }
+    }
+    let (object_type, object_instance) = object?;
+    let reference = TrendLogMultipleReference {
+        device_identifier,
+        object_type,
+        object_instance,
+        property_id: property?,
+        array_index,
+    };
+    reference.validate().ok()?;
+    Some(reference)
 }
 
