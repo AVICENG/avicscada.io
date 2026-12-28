@@ -397,9 +397,18 @@ impl BacnetForeignDeviceRegistrationRuntime {
         if generation <= self.generation || now_unix_seconds == 0 {
             return Err(BacnetBbmdError::StaleGeneration);
         }
+        let registration_may_have_reached_bbmd = self.pending.as_ref().is_some_and(|action| {
+            action.operation == BacnetForeignDeviceOperation::Register
+        });
         self.config.enabled = enabled;
         self.generation = generation;
         self.pending = None;
+        if registration_may_have_reached_bbmd && self.registered_at_unix_seconds.is_none() {
+            // A register request may have reached the BBMD before its response
+            // was fenced by this deployment change. Conservatively issue an
+            // unregister when disabling rather than leaking a remote FDT lease.
+            self.registered_at_unix_seconds = Some(now_unix_seconds);
+        }
         self.retry_attempt = 0;
         self.next_action_at_unix_seconds = Some(now_unix_seconds);
         self.phase = if enabled || self.registered_at_unix_seconds.is_some() {
