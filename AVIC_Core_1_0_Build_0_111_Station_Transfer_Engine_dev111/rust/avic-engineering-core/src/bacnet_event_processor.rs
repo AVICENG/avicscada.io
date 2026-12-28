@@ -353,7 +353,7 @@ impl BacnetEventProcessor {
             )?;
             if was_changed { changed += 1; }
         }
-        staged.validate()?
+        staged.validate()?;
         *self = staged;
         Ok(changed)
     }
