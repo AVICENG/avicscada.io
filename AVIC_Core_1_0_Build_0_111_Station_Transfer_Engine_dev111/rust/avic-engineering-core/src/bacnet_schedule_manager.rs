@@ -274,7 +274,9 @@ impl NiagaraScheduleJob {
     }
 
     pub fn fail(&mut self, reason: impl Into<String>) -> Result<(), ScheduleManagerError> {
-        if self.phase == ScheduleJobPhase::Committed { return Err(ScheduleManagerError::TerminalJob); }
+        if matches!(self.phase, ScheduleJobPhase::Committed | ScheduleJobPhase::Failed) {
+            return Err(ScheduleManagerError::TerminalJob);
+        }
         let reason = reason.into();
         if reason.is_empty() || reason.len() > 1024 { return Err(ScheduleManagerError::InvalidFailure); }
         let next_revision = self.next_revision()?;
