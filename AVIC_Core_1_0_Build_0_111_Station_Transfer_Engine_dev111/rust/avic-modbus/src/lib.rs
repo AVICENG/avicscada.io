@@ -25,6 +25,7 @@ pub mod tcp_server_runtime;
 pub mod serial_server_runtime;
 pub use serial_server_runtime::{SerialServerStationError, SerialServerStationRuntime};
 pub mod serial_server_stream;
+pub mod tcp_server_host_adapter;
 pub mod tcp_server_sessions;
 pub mod tcp_client_sessions;
 pub mod tcp_gateway;
