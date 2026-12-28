@@ -3408,7 +3408,7 @@ static json_t *do_read_object_list_page(
         !intval(payload, "offset", &offset_value) ||
         offset_value < 0 || offset_value > 4096 ||
         !intval(payload, "limit", &limit_value) ||
-        limit_value < 1 || limit_value > 32) {
+        limit_value < 1 || limit_value > 40) {
         *kind = "object_list_page_error";
         return error_payload("INVALID_OBJECT_LIST_PAGE",
             "Expected device_instance, configured timeout_ms, offset and limit");
