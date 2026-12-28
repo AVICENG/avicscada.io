@@ -257,8 +257,7 @@ mod tests {
 
     #[test]
     fn station_tree_batch_commit_is_atomic_and_checks_existing_ids() {
-        let mut root = crate::tree::ModbusTreeNode::new(1, ModbusTreeKind::ClientNetwork);
-        root.add_child(crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork)).unwrap();
+        let mut root = crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork);
         let good = request(20, ModbusTreeKind::TcpClientNetwork).plan(DeviceManagerKind::TcpClient).unwrap();
         let bad = DeviceCreatePlan { component_id: 21, parent_id: 999, ..good.clone() };
         let before = root.clone();
