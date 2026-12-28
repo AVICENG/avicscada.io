@@ -297,6 +297,7 @@ pub enum TcpGatewayStationError {
     InvalidSpan { unit_id: u8, span_index: usize },
     BatchIdExhausted,
     IncompleteResponseBatch,
+    InvalidWireMode,
 }
 impl From<TcpGatewayError> for TcpGatewayStationError {
     fn from(value: TcpGatewayError) -> Self { Self::Gateway(value) }
@@ -308,7 +309,6 @@ impl From<crate::station_bridge::BridgeError> for TcpGatewayStationError {
     fn from(value: crate::station_bridge::BridgeError) -> Self { Self::Bridge(value) }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct GatewayStationDevice {
     runtime: crate::runtime::ClientDeviceRuntime,
     bridge: crate::station_bridge::StationModbusBridge,
@@ -388,6 +388,9 @@ impl TcpGatewayStationRuntime {
         }
         if span_index >= child.runtime.poll_spans.len() {
             return Err(TcpGatewayStationError::InvalidSpan { unit_id, span_index });
+        }
+        if wire_mode != crate::runtime::ClientWireMode::TcpOrRtu {
+            return Err(TcpGatewayStationError::InvalidWireMode);
         }
         let plan = crate::poll_group::plan_poll_group_transport(item, wire_mode, unit_id)?;
         if plan.wire_requests.is_empty() {
