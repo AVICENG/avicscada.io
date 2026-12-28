@@ -106,6 +106,9 @@ pub struct BacnetPointManagerSample {
 pub enum BacnetPointManagerError {
     InvalidObjectIdentity,
     InvalidPropertyAddress,
+    InvalidStationBinding,
+    InvalidWritePriority,
+    InvalidPointName,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -461,6 +464,7 @@ pub struct BacnetLearnProposalInput {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetLearnPointProposal {
+    pub device_instance: u32,
     pub name: String,
     pub identity: BacnetPointManagerIdentity,
     pub niagara_type: String,
@@ -533,6 +537,7 @@ impl BacnetLearnProposalInput {
         });
 
         Ok(BacnetLearnPointProposal {
+            device_instance: self.device_instance,
             name,
             identity,
             niagara_type: match self.selected_type {
@@ -565,6 +570,127 @@ impl BacnetLearnProposalInput {
             facets,
             priority_array_state: self.priority_array_state,
             priority_array_checked,
+        })
+    }
+}
+
+
+/// Materialize the Niagara PointLearn proposal as the canonical Station Point.
+/// The caller still commits it through the existing revision-fenced Station
+/// document transaction; this helper does not create a parallel point store.
+impl BacnetLearnPointProposal {
+    pub fn to_station_point(
+        &self,
+        point_id: impl Into<String>,
+        point_revision: u64,
+        network_id: impl Into<String>,
+        driver_id: impl Into<String>,
+        device_id: impl Into<String>,
+        write_priority: u8,
+    ) -> Result<crate::station_model::Point, BacnetPointManagerError> {
+        use crate::station_model::{
+            BacnetProxyExt, Point, PointAccess, PointDirection, PointOwner,
+            PointValueType, QualitySemantics, ScalarType, UnitDimension,
+        };
+
+        let point_id = point_id.into();
+        let network_id = network_id.into();
+        let driver_id = driver_id.into();
+        let device_id = device_id.into();
+        let valid_id = |value: &str| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte)
+                })
+        };
+        if !valid_id(&point_id)
+            || !valid_id(&network_id)
+            || !valid_id(&driver_id)
+            || !valid_id(&device_id)
+            || point_revision == 0
+        {
+            return Err(BacnetPointManagerError::InvalidStationBinding);
+        }
+        if !(1..=16).contains(&write_priority) {
+            return Err(BacnetPointManagerError::InvalidWritePriority);
+        }
+        if self.name.trim().is_empty() || self.name.len() > 256 {
+            return Err(BacnetPointManagerError::InvalidPointName);
+        }
+
+        let (scalar, writable) = match self.niagara_type.as_str() {
+            "NumericPoint" => (ScalarType::F64, false),
+            "NumericWritable" => (ScalarType::F64, true),
+            "BooleanPoint" => (ScalarType::Bool, false),
+            "BooleanWritable" => (ScalarType::Bool, true),
+            "EnumPoint" => (ScalarType::U32, false),
+            "EnumWritable" => (ScalarType::U32, true),
+            "StringPoint" => (ScalarType::String, false),
+            "StringWritable" => (ScalarType::String, true),
+            _ => return Err(BacnetPointManagerError::InvalidPointName),
+        };
+
+        let proxy = BacnetProxyExt {
+            device_instance: self.device_instance,
+            object_type: u32::from(self.identity.object_type),
+            object_instance: self.identity.object_instance,
+            property_id: self.identity.property_id,
+            array_index: self.identity.array_index,
+            write_priority,
+            enabled: self.enabled,
+            tuning_policy_name: None,
+            asn_type: self.asn_type.map(i32::from),
+            facets: self.facets.clone(),
+            device_facets: self.device_facets.clone(),
+            conversion: None,
+            description: None,
+            niagara_type: Some(self.niagara_type.clone()),
+            property_name: None,
+        };
+        if !proxy.is_valid() {
+            return Err(BacnetPointManagerError::InvalidObjectIdentity);
+        }
+
+        let array_suffix = self.identity.array_index
+            .map(|index| format!("/array/{index}"))
+            .unwrap_or_default();
+        let source_binding = format!(
+            "bacnet://device/{}/object/{}/instance/{}/property/{}{}",
+            self.device_instance,
+            self.identity.object_type,
+            self.identity.object_instance,
+            self.identity.property_id,
+            array_suffix,
+        );
+
+        Ok(Point {
+            id: point_id,
+            name: self.name.clone(),
+            revision: point_revision,
+            value_type: PointValueType {
+                scalar,
+                dimension: UnitDimension::Dimensionless,
+                unit_code: String::new(),
+            },
+            direction: if writable {
+                PointDirection::Bidirectional
+            } else {
+                PointDirection::Input
+            },
+            access: if writable {
+                PointAccess::ReadWrite
+            } else {
+                PointAccess::ReadOnly
+            },
+            owner: PointOwner::Physical {
+                network_id,
+                driver_id,
+                device_id,
+                source_binding,
+            },
+            quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(proxy),
         })
     }
 }
