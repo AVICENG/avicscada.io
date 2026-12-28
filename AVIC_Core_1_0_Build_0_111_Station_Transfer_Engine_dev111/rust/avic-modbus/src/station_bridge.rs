@@ -200,6 +200,82 @@ impl StationModbusBridge {
         }
     }
 
+    /// Complete one Niagara device-level poll group and fan its byte buffer
+    /// out to every subscribed client proxy assigned to that span. Device
+    /// health and point quality are updated in the same Station transition;
+    /// a failed group never republishes the previous successful buffer.
+    pub fn complete_client_device_poll(
+        &mut self,
+        device: &mut crate::runtime::ClientDeviceRuntime,
+        span_index: usize,
+        response: Result<Vec<u8>, String>,
+    ) -> Result<usize, BridgeError> {
+        let span = device.poll_spans.get_mut(span_index)
+            .ok_or_else(|| BridgeError::ProxyReadFailed(format!("unknown poll span {span_index}")))?;
+        match response {
+            Ok(bytes) => {
+                span.response_bytes = bytes;
+                span.last_error = None;
+                device.record_success();
+            }
+            Err(error) => {
+                span.last_error = Some(error.clone());
+                device.record_failure();
+                let mut affected = Vec::new();
+                for binding in self.client_proxies.values_mut() {
+                    let proxy = &mut binding.proxy;
+                    if proxy.subscribed && proxy.last_poll_span == Some(span_index) {
+                        proxy.read_error = Some(error.clone());
+                        proxy.stale = true;
+                        affected.push((binding.station_point_id, error.clone()));
+                    }
+                }
+                for (point_id, message) in affected {
+                    if let Some(image) = self.point_images.get_mut(&point_id) {
+                        image.quality = PointQuality::Fault;
+                        image.error = Some(message);
+                    }
+                }
+                return Err(BridgeError::ProxyReadFailed(error));
+            }
+        }
+
+        let mut updates = Vec::new();
+        for binding in self.client_proxies.values_mut() {
+            let proxy = &mut binding.proxy;
+            if !proxy.subscribed || proxy.last_poll_span != Some(span_index) {
+                continue;
+            }
+            let accepted = proxy.accept_device_poll(span_index, &device.poll_spans);
+            updates.push((
+                binding.station_point_id,
+                accepted.then(|| proxy.last_value.clone()).flatten(),
+                proxy.read_error.clone(),
+            ));
+        }
+
+        let mut delivered = 0usize;
+        for (point_id, value, error) in updates {
+            let image = self.point_images.entry(point_id).or_insert(StationPointImage {
+                point_id, value: None, quality: PointQuality::Stale,
+                revision: 0, source: PointValueSource::ModbusClient, error: None,
+            });
+            if let Some(value) = value {
+                self.revision = self.revision.saturating_add(1);
+                image.value = Some(value);
+                image.quality = PointQuality::Good;
+                image.revision = self.revision;
+                image.source = PointValueSource::ModbusClient;
+                image.error = None;
+                delivered = delivered.saturating_add(1);
+            } else {
+                image.quality = if error.is_some() { PointQuality::Fault } else { PointQuality::Stale };
+                image.error = error;
+            }
+        }
+        Ok(delivered)
+    }
+
     /// Station value -> server memory. The binding comes from the Station model,
     /// not from the Modbus request or an incoming client-supplied address.
     pub fn publish_server_point(
