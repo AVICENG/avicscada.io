@@ -235,7 +235,10 @@ pub fn build_file_export_learn_tree(
         let mut prefix = Vec::new();
         for (index, segment) in segments.iter().enumerate() {
             prefix.push(segment.clone());
-            let node = current.entry(segment.clone()).or_insert_with(|| FileLearnNodeBuilder {
+            // Keep distinct Niagara Ord schemes/rooting domains separate
+            // even when their visible path segments happen to match.
+            let node_key = format!("{scheme}\\0{rooted}\\0{segment}");
+            let node = current.entry(node_key).or_insert_with(|| FileLearnNodeBuilder {
                 ord: compose_file_ord(&scheme, rooted, &prefix),
                 name: segment.clone(),
                 ..FileLearnNodeBuilder::default()
