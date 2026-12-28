@@ -619,7 +619,14 @@ impl TcpClientStationRuntime {
             match self.queue_poll_group(
                 group.span_index, &group.item, group.wire_mode, group.unit_id, now_ms,
             ) {
-                Ok(requests) => return Ok(Some(requests)),
+                Ok(requests) => {
+                    if requests.is_empty() {
+                        self.poll_scheduler.complete_poll(pollable_id, now_ms)
+                            .map_err(TcpClientStationError::Scheduler)?;
+                        return Ok(None);
+                    }
+                    return Ok(Some(requests));
+                },
                 Err(error) => {
                     let _ = self.poll_scheduler.complete_poll(pollable_id, now_ms);
                     return Err(error);
@@ -872,13 +879,6 @@ impl TcpClientStationRuntime {
                 &mut self.device, batch.span_index, &batch.chunks,
                 &responses, batch.response_buffer_bytes,
             )?;
-            if let Some((scheduler_id, _)) = self.scheduled_device_groups.iter()
-                .find(|(_, group)| group.span_index == batch.span_index) {
-                let scheduler_id = *scheduler_id;
-                if self.poll_scheduler.in_flight() == Some(scheduler_id) {
-                    // The Host timestamped receive_at() owns completion time.
-                }
-            }
         }
         for poll_id in completed_point_ids {
             let Some(batch) = self.pending_point_polls.remove(&poll_id) else { continue };
