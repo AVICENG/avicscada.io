@@ -337,6 +337,10 @@ pub enum TcpClientStationError {
     InvalidSpan(usize),
     IncompleteResponseBatch, 
     BatchIdExhausted,
+    Preset(crate::preset::PresetPlanError),
+}
+impl From<crate::preset::PresetPlanError> for TcpClientStationError {
+    fn from(value: crate::preset::PresetPlanError) -> Self { Self::Preset(value) }
 }
 impl From<TcpClientSessionError> for TcpClientStationError {
     fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
@@ -560,6 +564,41 @@ impl TcpClientStationRuntime {
                 &mut self.device, batch.span_index, Err(reason.to_owned()),
             );
         }
+    }
+
+    /// Niagara BModbusClientPresetCoils command path. Request splitting and
+    /// FC05/FC15 selection follow the device/network flags; transaction IDs
+    /// are allocated atomically for the whole preset operation.
+    pub fn queue_preset_coils(
+        &mut self,
+        unit_id: u8,
+        start_address: u16,
+        values: &[bool],
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let requests = crate::preset::build_coil_preset_requests_for_device(
+            unit_id, start_address, values, device, network,
+        )?;
+        self.session.queue_write_batch_at(&requests, now_ms).map_err(Into::into)
+    }
+
+    /// Niagara BModbusClientPresetRegisters command path. Register payloads
+    /// must be word-aligned and are chunked according to presetMultipleRegisters.
+    pub fn queue_preset_registers(
+        &mut self,
+        unit_id: u8,
+        start_address: u16,
+        register_bytes: &[u8],
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let requests = crate::preset::build_register_preset_requests_for_device(
+            unit_id, start_address, register_bytes, device, network,
+        )?;
+        self.session.queue_write_batch_at(&requests, now_ms).map_err(Into::into)
     }
 
     pub fn queue_write(
