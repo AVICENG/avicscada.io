@@ -1493,7 +1493,17 @@ pub fn decode_trend_log_creator_initial_values(
         return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
     }
     let log_kind = trend_log_kind_for_object_type(object_id.object_type)?;
-    let contract = creator_property_contract(object_id.object_type)
+    // Niagara registers a dynamic Creator only for TrendLog (20), not
+    // TrendLogMultiple (27). The shared Log_DeviceObject_Property decoder is
+    // nevertheless required when reconstructing an already-exported
+    // TrendLogMultiple descriptor; reuse the TrendLog property schema without
+    // registering object type 27 as a CreateObject Creator.
+    let creator_contract_type = if object_id.object_type == 27 {
+        20
+    } else {
+        object_id.object_type
+    };
+    let contract = creator_property_contract(creator_contract_type)
         .ok_or(BacnetCreatorInitialValueError::UnsupportedCreator)?;
     let properties = decode_creator_initial_properties(encoded, contract.supported_properties, &[132])?;
     let mut references = Vec::new();
