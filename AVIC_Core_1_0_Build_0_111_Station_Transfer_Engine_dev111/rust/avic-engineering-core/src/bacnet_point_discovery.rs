@@ -116,6 +116,180 @@ pub struct BacnetLearnJob {
     pub failed: Vec<BacnetLearnObjectId>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveredPointProperty {
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub typed_value: Option<serde_json::Value>,
+    pub wire_value: Option<Vec<u8>>,
+    pub metadata: Option<crate::bacnet_manager_contract::BacnetPropertyInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PointDiscoverError {
+    InvalidIdentity,
+    InvalidTimeout,
+    InvalidResponse,
+    UnsupportedProperty,
+    WireDecodeFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetPointDiscoverPlan {
+    pub device_instance: u32,
+    pub object: BacnetLearnObjectId,
+}
+
+impl BacnetPointDiscoverPlan {
+    pub fn new(
+        device_instance: u32,
+        object: BacnetLearnObjectId,
+    ) -> Result<Self, PointDiscoverError> {
+        if device_instance > 4_194_302
+            || u32::from(object.object_type) >= 1024
+            || object.instance > 4_194_302
+        {
+            return Err(PointDiscoverError::InvalidIdentity);
+        }
+        Ok(Self { device_instance, object })
+    }
+
+    /// C executes one generic ReadPropertyMultiple ALL APDU. Rust owns the
+    /// decision to try this path and the fallback if the service is rejected.
+    pub fn rpm_all_worker_request(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<serde_json::Value, PointDiscoverError> {
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(PointDiscoverError::InvalidTimeout);
+        }
+        Ok(serde_json::json!({
+            "device_instance": self.device_instance,
+            "object_type": self.object.object_type,
+            "object_instance": self.object.instance,
+            "timeout_ms": timeout_ms,
+        }))
+    }
+
+    pub const fn rpm_all_worker_command(&self) -> &'static str {
+        "read_object_all_properties_rpm"
+    }
+
+    /// Niagara ObjectTypeList.getRequiredProperties() selects XML r="true".
+    /// This fallback is used only after RPM ALL fails for the selected object.
+    pub fn fallback_property_reads(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Vec<BacnetLearnReadRequest>, PointDiscoverError> {
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(PointDiscoverError::InvalidTimeout);
+        }
+        let required = crate::bacnet_object_type_catalog::required_property_ids(
+            u32::from(self.object.object_type),
+        ).ok_or(PointDiscoverError::InvalidIdentity)?;
+        Ok(required.iter().map(|property_id| BacnetLearnReadRequest {
+            device_instance: self.device_instance,
+            object: self.object,
+            property_id: *property_id,
+            timeout_ms,
+        }).collect())
+    }
+
+    /// Apply Niagara PropertyInfo to a generic RPM ALL response. C returns
+    /// only decoded BACnet values; facet/ASN/enum/array semantics stay in Rust.
+    pub fn enrich_rpm_all_response(
+        &self,
+        payload: &serde_json::Value,
+    ) -> Result<Vec<DiscoveredPointProperty>, PointDiscoverError> {
+        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(self.device_instance))
+            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.object_type))
+            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.instance))
+        {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        let rows = payload.get("properties")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(PointDiscoverError::InvalidResponse)?;
+        let mut properties = Vec::with_capacity(rows.len());
+        for row in rows {
+            let property_id = row.get("property_id")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(PointDiscoverError::InvalidResponse)?;
+            let array_index = row.get("array_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok());
+            let status = row.get("status").and_then(serde_json::Value::as_str);
+            let typed_value = if status == Some("success") {
+                row.get("typed_value").cloned()
+            } else {
+                None
+            };
+            let metadata = crate::bacnet_property_metadata_catalog::find(
+                u32::from(self.object.object_type),
+                property_id,
+            ).map(|item| item.to_property_info(8));
+            properties.push(DiscoveredPointProperty {
+                property_id,
+                array_index,
+                typed_value,
+                wire_value: None,
+                metadata,
+            });
+        }
+        Ok(properties)
+    }
+
+    /// Attach metadata to one fallback raw ReadProperty response. The value
+    /// octets are preserved for Station-side decoding and engineering facets.
+    pub fn enrich_fallback_wire_response(
+        &self,
+        payload: &serde_json::Value,
+    ) -> Result<DiscoveredPointProperty, PointDiscoverError> {
+        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(self.device_instance))
+            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.object_type))
+            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(self.object.instance))
+        {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        let property_id = payload.get("property_id")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(PointDiscoverError::InvalidResponse)?;
+        if !crate::bacnet_object_type_catalog::required_property_ids(
+            u32::from(self.object.object_type),
+        ).is_some_and(|ids| ids.contains(&property_id)) {
+            return Err(PointDiscoverError::UnsupportedProperty);
+        }
+        let wire_hex = payload.get("wire_hex")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(PointDiscoverError::InvalidResponse)?;
+        let wire_value = decode_wire_hex(wire_hex)
+            .map_err(|_| PointDiscoverError::WireDecodeFailed)?;
+        let metadata = crate::bacnet_property_metadata_catalog::find(
+            u32::from(self.object.object_type),
+            property_id,
+        ).map(|item| item.to_property_info(8));
+        Ok(DiscoveredPointProperty {
+            property_id,
+            array_index: payload.get("array_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok()),
+            typed_value: None,
+            wire_value: Some(wire_value),
+            metadata,
+        })
+    }
+}
+
 fn niagara_learn_property_ids(object_type: u16) -> [u32; 3] {
     let discovery = crate::bacnet_manager_contract::niagara_point_learn_property_ids(
         u32::from(object_type),
