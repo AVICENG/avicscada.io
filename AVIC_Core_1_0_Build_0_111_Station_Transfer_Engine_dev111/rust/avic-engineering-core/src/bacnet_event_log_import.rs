@@ -389,6 +389,7 @@ impl EventLogImportCursor {
         if first != expected {
             return Err(EventLogImportError::SequenceGap);
         }
+        let remote_total = self.total_record_count.ok_or(EventLogImportError::MissingMetadata)?;
         // ReadRange result flags describe whether records remain outside this
         // page. A response cannot claim both "more items" and "includes last".
         if page.more_items && page.includes_last_item {
@@ -402,7 +403,6 @@ impl EventLogImportCursor {
         if remote_total != 0 && last > remote_total && first <= remote_total {
             return Err(EventLogImportError::InvalidSequence);
         }
-        let remote_total = self.total_record_count.ok_or(EventLogImportError::MissingMetadata)?;
         let complete = !page.more_items && page.includes_last_item
             || (remote_total != 0 && last == remote_total);
         Ok(EventLogPageCommit {
@@ -535,6 +535,37 @@ mod tests {
         cursor.confirm_page_commit(&commit).unwrap();
         let _request = cursor.next_page_request(1_000).unwrap();
         assert_eq!(cursor.prepare_page_commit(&response, 4), Err(EventLogImportError::DuplicatePage));
+    }
+
+    #[test]
+    fn metadata_uses_read_property_and_buffer_uses_read_range() {
+        let cursor = EventLogImportCursor::new(object(), 0, 10).unwrap();
+        let reads = cursor.metadata_reads(1_000).unwrap();
+        assert_eq!(reads[0].worker_command(), "read");
+        assert_eq!(reads[1].worker_command(), "read");
+        assert_eq!(reads[0].worker_payload()["array_index"], u32::MAX);
+        assert!(reads[0].validate().is_ok());
+
+        let mut cursor = cursor;
+        cursor.accept_metadata(10, 4).unwrap();
+        let page = cursor.next_page_request(1_000).unwrap();
+        assert_eq!(page.worker_command(), "read_range");
+        assert_eq!(page.worker_payload()["range_type"], BACNET_READ_RANGE_BY_SEQUENCE_NUMBER);
+        assert!(page.validate().is_ok());
+    }
+
+    #[test]
+    fn event_log_rejects_impossible_metadata_and_sequence_gaps() {
+        let mut cursor = EventLogImportCursor::new(object(), 0, 10).unwrap();
+        assert_eq!(cursor.accept_metadata(3, 4), Err(EventLogImportError::InvalidMetadata));
+
+        let mut cursor = EventLogImportCursor::new(object(), 9, 10).unwrap();
+        cursor.accept_metadata(20, 10).unwrap();
+        let _request = cursor.next_page_request(1_000).unwrap();
+        assert_eq!(
+            cursor.prepare_page_commit(&page(12, "gap"), 4),
+            Err(EventLogImportError::SequenceGap)
+        );
     }
 
     #[test]
