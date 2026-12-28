@@ -1172,4 +1172,39 @@ mod niagara_individual_proxy_poll_station_tests {
         assert!(station.schedule_due_proxy_poll(2_000).unwrap().is_some());
     }
 
+    #[test]
+    fn restore_tcp_poll_subscriptions_is_atomic_on_duplicate_proxy_ids() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(122).unwrap();
+        let proxy = ClientProxyConfig {
+            point_id: "ai-122".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 2,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(22, 122, proxy).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(22, &mut device).unwrap();
+        bridge.subscribe_client_proxy(22, &device).unwrap();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &TcpClientNetworkConfig::default(), 4096, 3, bridge,
+        );
+        station.register_scheduled_proxy_poll(
+            22, config.device_address, crate::poll_scheduler::PollRate::Slow, 0,
+        ).unwrap();
+        let result = station.restore_scheduled_proxy_polls(
+            &[
+                (22, config.device_address, crate::poll_scheduler::PollRate::Fast),
+                (22, config.device_address, crate::poll_scheduler::PollRate::Normal),
+            ], 100,
+        );
+        assert!(result.is_err());
+        assert_eq!(station.poll_scheduler.pollable_count(), 1);
+        assert_eq!(station.poll_scheduler.dibs_count(), 1);
+    }
+
 }
