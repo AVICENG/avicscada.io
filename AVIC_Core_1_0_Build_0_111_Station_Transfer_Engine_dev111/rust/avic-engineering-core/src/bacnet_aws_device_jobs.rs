@@ -149,6 +149,83 @@ pub struct BacnetAwsDeviceJobCommand {
     pub operation: BacnetAwsDeviceJobCommandKind,
 }
 
+impl BacnetAwsDeviceJobCommand {
+    /// Translate the Station-owned command into the strict C Worker payload.
+    /// No Station component IDs or secret material cross this boundary.
+    pub fn to_worker_payload(
+        &self,
+        timeout_ms: u64,
+    ) -> Result<serde_json::Value, BacnetAwsDeviceJobError> {
+        if timeout_ms < 100 || timeout_ms > 30_000
+            || self.station_generation == 0
+            || self.worker_generation == 0
+            || self.target.generation != self.station_generation
+        {
+            return Err(BacnetAwsDeviceJobError::StaleGeneration);
+        }
+        self.target.validate().map_err(BacnetAwsDeviceJobError::PlanRejected)?;
+        if self.command_id.is_empty() || self.command_id.len() > 128 {
+            return Err(BacnetAwsDeviceJobError::InvalidCommandIdentity);
+        }
+        let base = serde_json::json!({
+            "command_id": self.command_id,
+            "device_instance": self.target.device_instance,
+            "timeout_ms": timeout_ms
+        });
+        let mut payload = match &self.operation {
+            BacnetAwsDeviceJobCommandKind::DeviceCommunicationControl {
+                command, duration_minutes, secret_ref, ..
+            } => {
+                if secret_ref.is_some() {
+                    return Err(BacnetAwsDeviceJobError::SecretBrokerRequired);
+                }
+                serde_json::json!({
+                    "action": "device_communication_control",
+                    "command": match command {
+                        crate::bacnet_aws::BacnetAwsCommunicationControl::Enable => "enable",
+                        crate::bacnet_aws::BacnetAwsCommunicationControl::Disable => "disable",
+                        crate::bacnet_aws::BacnetAwsCommunicationControl::DisableInitiation => "disable_initiation",
+                    },
+                    "duration_minutes": duration_minutes
+                })
+            }
+            BacnetAwsDeviceJobCommandKind::ReinitializeDevice {
+                command, secret_ref, ..
+            } => {
+                if secret_ref.is_some() {
+                    return Err(BacnetAwsDeviceJobError::SecretBrokerRequired);
+                }
+                serde_json::json!({
+                    "action": "reinitialize_device",
+                    "command": match command {
+                        crate::bacnet_aws::BacnetAwsReinitializeCommand::ColdStart => "cold_start",
+                        crate::bacnet_aws::BacnetAwsReinitializeCommand::WarmStart => "warm_start",
+                    }
+                })
+            }
+            BacnetAwsDeviceJobCommandKind::CreateObject {
+                object_type, instance, ..
+            } => serde_json::json!({
+                "action": "create_object",
+                "object_type": object_type,
+                "object_instance": instance
+            }),
+            BacnetAwsDeviceJobCommandKind::DeleteObject {
+                object_type, instance, ..
+            } => serde_json::json!({
+                "action": "delete_object",
+                "object_type": object_type,
+                "object_instance": instance
+            }),
+        };
+        let object = payload.as_object_mut().ok_or(BacnetAwsDeviceJobError::InvalidOperation)?;
+        for (key, value) in base.as_object().ok_or(BacnetAwsDeviceJobError::InvalidOperation)? {
+            object.insert(key.clone(), value.clone());
+        }
+        Ok(payload)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetAwsDeviceJob {
@@ -436,5 +513,6 @@ pub enum BacnetAwsDeviceJobError {
     WrongPhase,
     StaleGeneration,
     StaleCommand,
+    SecretBrokerRequired,
     PlanRejected(BacnetAwsError),
 }
