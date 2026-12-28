@@ -1,0 +1,259 @@
+//! Niagara bacnetUtil metrics and wiretap contracts ported to Rust.
+//!
+//! Covers BReceivedBytes/BSentBytes, BReceivedMessages/BSentMessages,
+//! BAverageLatency, BTokens, BForwardingWiretap and BForwardedMessageSink.
+//! C Worker reports protocol counters and may forward raw frames; Station owns
+//! aggregation, reset semantics, bounded diagnostics and configuration.
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::net::IpAddr;
+
+pub const BACNET_DIAGNOSTIC_SAMPLE_CAPACITY: usize = 4_096;
+pub const BACNET_WIRETAP_MAX_FRAME_BYTES: usize = 1_600;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTrafficCounters {
+    pub received_bytes: u64,
+    pub sent_bytes: u64,
+    pub received_messages: u64,
+    pub sent_messages: u64,
+    pub received_tokens: u64,
+    pub generated_tokens: u64,
+}
+
+impl BacnetTrafficCounters {
+    pub fn receive(&mut self, bytes: usize) {
+        self.received_bytes = self.received_bytes.saturating_add(bytes as u64);
+        self.received_messages = self.received_messages.saturating_add(1);
+    }
+
+    pub fn send(&mut self, bytes: usize) {
+        self.sent_bytes = self.sent_bytes.saturating_add(bytes as u64);
+        self.sent_messages = self.sent_messages.saturating_add(1);
+    }
+
+    pub fn token_received(&mut self) {
+        self.received_tokens = self.received_tokens.saturating_add(1);
+    }
+
+    pub fn token_generated(&mut self) {
+        self.generated_tokens = self.generated_tokens.saturating_add(1);
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTrafficRates {
+    pub received_bytes_per_second: f64,
+    pub sent_bytes_per_second: f64,
+    pub received_messages_per_second: f64,
+    pub sent_messages_per_second: f64,
+    pub received_tokens_per_second: f64,
+    pub generated_tokens_per_second: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTrafficSample {
+    pub monotonic_time_ms: u64,
+    pub counters: BacnetTrafficCounters,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTrafficMonitor {
+    pub counters: BacnetTrafficCounters,
+    pub last_sample: Option<BacnetTrafficSample>,
+    pub rates: BacnetTrafficRates,
+    pub sample_count: u64,
+}
+
+impl Default for BacnetTrafficMonitor {
+    fn default() -> Self {
+        Self { counters: BacnetTrafficCounters::default(), last_sample: None, rates: BacnetTrafficRates::default(), sample_count: 0 }
+    }
+}
+
+impl BacnetTrafficMonitor {
+    pub fn sample(&mut self, monotonic_time_ms: u64) -> Result<BacnetTrafficRates, BacnetDiagnosticsError> {
+        if let Some(previous) = self.last_sample {
+            let elapsed = monotonic_time_ms.checked_sub(previous.monotonic_time_ms)
+                .filter(|elapsed| *elapsed > 0)
+                .ok_or(BacnetDiagnosticsError::NonMonotonicClock)?;
+            let seconds = elapsed as f64 / 1_000.0;
+            let delta = |current: u64, old: u64| current.saturating_sub(old) as f64 / seconds;
+            self.rates = BacnetTrafficRates {
+                received_bytes_per_second: delta(self.counters.received_bytes, previous.counters.received_bytes),
+                sent_bytes_per_second: delta(self.counters.sent_bytes, previous.counters.sent_bytes),
+                received_messages_per_second: delta(self.counters.received_messages, previous.counters.received_messages),
+                sent_messages_per_second: delta(self.counters.sent_messages, previous.counters.sent_messages),
+                received_tokens_per_second: delta(self.counters.received_tokens, previous.counters.received_tokens),
+                generated_tokens_per_second: delta(self.counters.generated_tokens, previous.counters.generated_tokens),
+            };
+        }
+        self.last_sample = Some(BacnetTrafficSample { monotonic_time_ms, counters: self.counters });
+        self.sample_count = self.sample_count.saturating_add(1);
+        Ok(self.rates)
+    }
+
+    pub fn reset(&mut self) {
+        self.counters.reset();
+        self.last_sample = None;
+        self.rates = BacnetTrafficRates::default();
+        self.sample_count = 0;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAverageLatency {
+    pub alpha: f64,
+    pub min_ms: Option<u64>,
+    pub max_ms: Option<u64>,
+    pub count: u64,
+    pub average_ms: f64,
+}
+
+impl Default for BacnetAverageLatency {
+    fn default() -> Self {
+        Self { alpha: 0.5, min_ms: None, max_ms: None, count: 0, average_ms: 0.0 }
+    }
+}
+
+impl BacnetAverageLatency {
+    pub fn validate(&self) -> Result<(), BacnetDiagnosticsError> {
+        if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha)
+            || !self.average_ms.is_finite() || self.average_ms < 0.0
+        {
+            return Err(BacnetDiagnosticsError::InvalidLatencyConfig);
+        }
+        Ok(())
+    }
+
+    /// Niagara BAverageLatency uses an exponential moving average:
+    /// new = sample*alpha + previous*(1-alpha), with first sample direct.
+    pub fn record(&mut self, latency_ms: u64) -> Result<(), BacnetDiagnosticsError> {
+        self.validate()?;
+        self.min_ms = Some(self.min_ms.map_or(latency_ms, |old| old.min(latency_ms)));
+        self.max_ms = Some(self.max_ms.map_or(latency_ms, |old| old.max(latency_ms)));
+        self.average_ms = if self.count == 0 {
+            latency_ms as f64
+        } else {
+            latency_ms as f64 * self.alpha + self.average_ms * (1.0 - self.alpha)
+        };
+        self.count = self.count.checked_add(1).ok_or(BacnetDiagnosticsError::CounterExhausted)?;
+        Ok(())
+    }
+
+    pub fn reset(&mut self) {
+        self.min_ms = None;
+        self.max_ms = None;
+        self.count = 0;
+        self.average_ms = 0.0;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetWiretapDirection {
+    Incoming,
+    Outgoing,
+    Both,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetWiretapConfig {
+    pub enabled: bool,
+    pub destination: IpAddr,
+    pub port: u16,
+    pub direction: BacnetWiretapDirection,
+    pub include_forwarded_npdu: bool,
+    pub generation: u64,
+}
+
+impl BacnetWiretapConfig {
+    pub fn validate(&self) -> Result<(), BacnetDiagnosticsError> {
+        if self.port == 0 || self.generation == 0 {
+            return Err(BacnetDiagnosticsError::InvalidWiretapConfig);
+        }
+        if self.destination.is_multicast() || self.destination.is_unspecified() || self.destination.is_broadcast() {
+            return Err(BacnetDiagnosticsError::InvalidWiretapDestination);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetWiretapFrame {
+    pub sequence: u64,
+    pub monotonic_time_ms: u64,
+    pub port_id: String,
+    pub direction: BacnetWiretapDirection,
+    pub source: Option<String>,
+    pub destination: Option<String>,
+    pub forwarded: bool,
+    pub frame: Vec<u8>,
+}
+
+impl BacnetWiretapFrame {
+    pub fn validate(&self) -> Result<(), BacnetDiagnosticsError> {
+        if self.sequence == 0 || self.port_id.is_empty() || self.port_id.len() > 128
+            || self.frame.is_empty() || self.frame.len() > BACNET_WIRETAP_MAX_FRAME_BYTES
+            || self.source.as_ref().is_some_and(|s| s.len() > 128)
+            || self.destination.as_ref().is_some_and(|s| s.len() > 128)
+        {
+            return Err(BacnetDiagnosticsError::InvalidWiretapFrame);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetWiretapBuffer {
+    pub capacity: usize,
+    pub dropped_frames: u64,
+    pub frames: VecDeque<BacnetWiretapFrame>,
+}
+
+impl BacnetWiretapBuffer {
+    pub fn new(capacity: usize) -> Result<Self, BacnetDiagnosticsError> {
+        if capacity == 0 || capacity > BACNET_DIAGNOSTIC_SAMPLE_CAPACITY {
+            return Err(BacnetDiagnosticsError::InvalidBufferCapacity);
+        }
+        Ok(Self { capacity, dropped_frames: 0, frames: VecDeque::with_capacity(capacity) })
+    }
+
+    pub fn push(&mut self, frame: BacnetWiretapFrame) -> Result<(), BacnetDiagnosticsError> {
+        frame.validate()?;
+        if self.frames.len() == self.capacity {
+            self.frames.pop_front();
+            self.dropped_frames = self.dropped_frames.saturating_add(1);
+        }
+        self.frames.push_back(frame);
+        Ok(())
+    }
+
+    pub fn drain(&mut self, maximum: usize) -> Vec<BacnetWiretapFrame> {
+        let count = maximum.min(self.frames.len());
+        self.frames.drain(..count).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetDiagnosticsError {
+    NonMonotonicClock,
+    InvalidLatencyConfig,
+    CounterExhausted,
+    InvalidWiretapConfig,
+    InvalidWiretapDestination,
+    InvalidWiretapFrame,
+    InvalidBufferCapacity,
+}
