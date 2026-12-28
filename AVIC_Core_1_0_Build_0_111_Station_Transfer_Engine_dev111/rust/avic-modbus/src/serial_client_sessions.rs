@@ -144,10 +144,7 @@ impl AsyncSerialClientSession {
         &mut self, byte: u8, now_ms: u64,
     ) -> Option<Result<SerialClientResponse, SerialClientSessionError>> {
         self.bus.record_rx_character(now_ms);
-        let frame = match self.receiver.feed_byte(byte, now_ms) {
-            Some(frame) => frame,
-            None => return None,
-        };
+        let frame = self.receiver.feed_byte(byte, now_ms)?;
         self.bus.record_receive(now_ms);
         let pending = self.pending.take()?;
         let unit_id = pending.unit_id();
