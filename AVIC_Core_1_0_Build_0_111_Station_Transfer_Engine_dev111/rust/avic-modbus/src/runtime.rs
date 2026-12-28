@@ -220,7 +220,7 @@ impl ClientDeviceRuntime {
     }
 
     pub fn record_request_count(&mut self, count: usize) {
-        for _ in 0..count { self.communication_counters.record_request(); }
+        self.communication_counters.record_requests(u64::try_from(count).unwrap_or(u64::MAX));
     }
 
     pub fn record_timeout(&mut self) {
