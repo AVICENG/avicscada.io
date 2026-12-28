@@ -866,3 +866,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Открытие/настройка системного COM/TTY остаётся обязанностью платформенного Host; адаптер не выдумывает параметры UART и не открывает второй протокол на той же линии.
 - Добавлен тест `replacing_uart_handle_discards_old_port_transmit_queue`: очередь старого порта удаляется, новый handle не получает старые байты.
 - Коммит: `7dfea05a`. Тест добавлен и исходник повторно прочитан; Cargo/Clippy/rustfmt/CI не запускались.
+
+
+### BModbusSerialSlaveNetwork — сквозное применение UART properties через Host (28.12.2026)
+
+- Закрыт следующий разрыв между Station и физическим COM/TTY: `SerialHostAdapter::apply_server_network_config()` сравнивает текущие и новые `SerialPortConfig`, открывает новый handle через платформенный Host callback ДО фиксации новых настроек Station, затем применяет конфигурацию и заменяет handle через `replace_port()`.
+- Если открыть новый порт не удалось, метод возвращает Host IO error; прежняя Station-конфигурация, физический handle и очередь TX остаются без изменений. Это fail-closed поведение.
+- При успешной замене очищается очередь старого порта, поэтому ранее поставленные кадры не уходят на другую физическую линию. Изменение настроек не создаёт смешанный протокол на одном RS-485.
+- Добавлены тесты `host_reopens_uart_before_committing_niagara_port_properties` и `failed_uart_reopen_keeps_old_station_config_and_transmit_queue`.
+- `SerialServerStationRuntime::serial_port_config()` предоставляет Host только текущий снимок физических параметров; открытие COM/TTY остаётся обязанностью платформенного callback.
+- Коммиты: `0a679b41`, `d8a533c2`, `dbb646dd`. Исходники повторно проверены после коммитов. Cargo tests, Clippy, rustfmt и физический COM acceptance не запускались.
