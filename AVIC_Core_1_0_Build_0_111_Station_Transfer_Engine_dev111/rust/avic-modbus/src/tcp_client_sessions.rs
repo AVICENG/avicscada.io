@@ -48,6 +48,7 @@ impl TcpClientSessionManager {
     }
 
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
+    pub fn spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.diagnostics.spy_snapshot() }
 
     pub fn from_config_with_network(
         config: &TcpClientDeviceConfig,
@@ -392,7 +393,9 @@ pub struct TcpClientStationRuntime {
 }
 impl TcpClientStationRuntime {
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
+    pub fn network_spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.session.spy_snapshot() }
     pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
+    pub fn device_spy_snapshot(&self) -> crate::diagnostics::DeviceSpySnapshot { self.device.spy_snapshot() }
     pub fn from_config(
         config: &TcpClientDeviceConfig,
         network: &crate::profiles::TcpClientNetworkConfig,
