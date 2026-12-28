@@ -107,8 +107,8 @@ impl AsyncSerialClientSession {
             self.pending = None;
             self.receiver = SerialRx::new(next.receiver_config(self.frame_start));
         }
-        if receiver_reset || self.config.inter_message_delay_ms != next.inter_message_delay_ms
-            || self.config.rx_priority != next.rx_priority {
+        if receiver_reset {
+            let previous_phase = self.bus.phase;
             self.bus = SerialBusRuntime::start_with_timing(
                 next.data_mode,
                 next.inter_message_delay_ms,
@@ -116,6 +116,13 @@ impl AsyncSerialClientSession {
                 next.rx_priority,
                 self.bus.generation,
             );
+            self.bus.phase = previous_phase;
+        } else {
+            // Timing-only edits take effect immediately without erasing the
+            // last RX/receive timestamps or reopening the physical bus.
+            self.bus.inter_message_delay_ms = next.inter_message_delay_ms;
+            self.bus.min_rx_frame_end_ms = next.min_rx_frame_end_ms;
+            self.bus.rx_priority = next.rx_priority;
         }
         self.config = next.clone();
         AsyncSerialNetworkChange {
