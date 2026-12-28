@@ -54,7 +54,7 @@ impl NiagaraScheduleImportExtension {
     pub fn validate(&self) -> Result<(), ScheduleManagerError> {
         valid_id(&self.station_schedule_id)?;
         valid_id(&self.supervisor_id)?;
-        validate_object(self.object_type, self.object_instance)?;
+        validate_import_object(self.object_type, self.object_instance)?;
         validate_priority(self.priority_for_writing)?;
         if self.revision == 0 {
             return Err(ScheduleManagerError::InvalidRevision);
@@ -1056,6 +1056,15 @@ impl Default for NiagaraScheduleManagerState {
     }
 }
 
+/// One row selected in Niagara Schedule Import Manager Learn.
+/// The decoded record is validated before its Station binding is admitted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NiagaraScheduleImportLearnSelection {
+    pub record: crate::bacnet_schedule_import::BacnetScheduleImportRecord,
+    pub supervisor_id: String,
+    pub priority_for_writing: u8,
+}
+
 impl NiagaraScheduleManagerState {
     /// Replace the Niagara Schedule Import/Export extension catalogs as one
     /// manager transaction. Every descriptor is validated before either live
@@ -1200,6 +1209,57 @@ impl NiagaraScheduleManagerState {
         Ok(self.revision)
     }
 
+    /// Convert selected Niagara Learn rows into Station Import extensions
+    /// and publish them as one revision-fenced manager transaction. Calendar
+    /// (object type 6) and Schedule (object type 17) imports share the manager,
+    /// while duplicate BACnet object bindings are rejected across the catalog.
+    pub fn insert_learned_imports(
+        &mut self,
+        expected_manager_revision: u64,
+        selections: Vec<NiagaraScheduleImportLearnSelection>,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        if selections.is_empty() {
+            return Err(ScheduleManagerError::EmptyBatch);
+        }
+        let mut next_imports = self.imports.clone();
+        let mut object_bindings: BTreeSet<(u16, u32)> = next_imports
+            .values()
+            .map(|extension| (extension.object_type, extension.object_instance))
+            .collect();
+        for selection in selections {
+            selection.record.validate()
+                .map_err(|_| ScheduleManagerError::InvalidImportRecord)?;
+            let object_type = u16::try_from(selection.record.binding.object_type)
+                .map_err(|_| ScheduleManagerError::InvalidObject)?;
+            validate_import_object(object_type, selection.record.binding.object_instance)?;
+            validate_priority(selection.priority_for_writing)?;
+            valid_id(&selection.record.id)?;
+            valid_id(&selection.supervisor_id)?;
+            if !object_bindings.insert((object_type, selection.record.binding.object_instance)) {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+            let extension = NiagaraScheduleImportExtension {
+                station_schedule_id: selection.record.id,
+                supervisor_id: selection.supervisor_id,
+                object_type,
+                object_instance: selection.record.binding.object_instance,
+                priority_for_writing: selection.priority_for_writing,
+                enabled: true,
+                revision: 1,
+            };
+            extension.validate()?;
+            let id = extension.station_schedule_id.clone();
+            if next_imports.insert(id, extension).is_some() {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+        }
+        let next_revision = self.next_revision()?;
+        self.imports = next_imports;
+        self.revision = next_revision;
+        Ok(self.revision)
+    }
+
     pub fn insert_import(
         &mut self,
         extension: NiagaraScheduleImportExtension,
@@ -1285,6 +1345,7 @@ pub enum ScheduleManagerError {
     JobNotTerminal,
     InvalidManagerState,
     EmptyBatch,
+    InvalidImportRecord,
 }
 
 fn valid_id(value: &str) -> Result<(), ScheduleManagerError> {
@@ -1295,6 +1356,14 @@ fn valid_id(value: &str) -> Result<(), ScheduleManagerError> {
             .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
     {
         Err(ScheduleManagerError::InvalidIdentity)
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_import_object(object_type: u16, instance: u32) -> Result<(), ScheduleManagerError> {
+    if !matches!(object_type, 6 | 17) || instance > 4_194_302 {
+        Err(ScheduleManagerError::InvalidObject)
     } else {
         Ok(())
     }
@@ -1383,6 +1452,72 @@ mod tests {
                 .unwrap(),
             3
         );
+    }
+
+    #[test]
+    fn learned_calendar_import_rows_become_atomic_station_extensions() {
+        let mut state = NiagaraScheduleManagerState::default();
+        let record = crate::bacnet_schedule_import::BacnetScheduleImportRecord {
+            id: "calendar-holidays".into(),
+            binding: crate::bacnet_schedule_import::BacnetScheduleImportBinding {
+                device_instance: 100,
+                object_type: 6,
+                object_instance: 9,
+            },
+            component_kind: crate::bacnet_schedule_import::BacnetScheduleComponentKind::Calendar,
+            name: "Holidays".into(),
+            description: None,
+            effective_period: None,
+            calendar_entries: vec![crate::bacnet_schedule_import::BacnetCalendarEntry::Date(
+                crate::bacnet_schedule_import::BacnetDate {
+                    year: 126, month: 12, day: 25, weekday: 5,
+                }
+            )],
+            weekly_schedule: None,
+            exception_schedule_count: 0,
+            exception_events: vec![],
+        };
+        let selection = NiagaraScheduleImportLearnSelection {
+            record,
+            supervisor_id: "station:|slot:/Calendars/Holidays".into(),
+            priority_for_writing: 8,
+        };
+        assert_eq!(state.insert_learned_imports(1, vec![selection]), Ok(2));
+        let imported = state.imports.get("calendar-holidays").unwrap();
+        assert_eq!(imported.object_type, 6);
+        assert_eq!(imported.object_instance, 9);
+        assert!(imported.enabled);
+    }
+
+    #[test]
+    fn learned_import_batch_rejects_duplicate_bacnet_binding_without_partial_commit() {
+        let mut state = NiagaraScheduleManagerState::default();
+        let make = |id: &str| NiagaraScheduleImportLearnSelection {
+            record: crate::bacnet_schedule_import::BacnetScheduleImportRecord {
+                id: id.into(),
+                binding: crate::bacnet_schedule_import::BacnetScheduleImportBinding {
+                    device_instance: 100,
+                    object_type: 6,
+                    object_instance: 9,
+                },
+                component_kind: crate::bacnet_schedule_import::BacnetScheduleComponentKind::Calendar,
+                name: id.into(),
+                description: None,
+                effective_period: None,
+                calendar_entries: vec![],
+                weekly_schedule: None,
+                exception_schedule_count: 0,
+                exception_events: vec![],
+            },
+            supervisor_id: format!("station:|slot:/Calendars/{id}"),
+            priority_for_writing: 8,
+        };
+        assert_eq!(
+            state.insert_learned_imports(1, vec![make("calendar-a"), make("calendar-b")]),
+            Err(ScheduleManagerError::DuplicateExtension)
+        );
+        assert!(state.imports.is_empty());
+        assert_eq!(state.revision, 1);
     }
 
     #[test]
