@@ -207,6 +207,7 @@ pub enum BacnetPointManagerError {
     InvalidStationBinding,
     InvalidWritePriority,
     InvalidPointName,
+    InvalidArrayLength,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -545,6 +546,34 @@ pub struct BacnetLearnCandidate {
 }
 
 impl BacnetLearnPropertyDescriptor {
+    /// Expand a BACnet ARRAY property after its index-zero length has been
+    /// read. BACnet array elements are addressed from index 1; index 0 is
+    /// metadata and is never emitted as a Station point candidate.
+    ///
+    /// The caller passes the value returned by the remote index-zero read.
+    /// Expansion is bounded so a malformed peer cannot cause unbounded Learn
+    /// allocation.
+    pub fn array_elements(
+        &self,
+        array_length: u32,
+    ) -> Result<Vec<Self>, BacnetPointManagerError> {
+        const MAX_LEARN_ARRAY_ELEMENTS: u32 = 4096;
+        if self.asn_type != -2
+            || self.array_index.is_some()
+            || array_length > MAX_LEARN_ARRAY_ELEMENTS
+        {
+            return Err(BacnetPointManagerError::InvalidArrayLength);
+        }
+        Ok((1..=array_length)
+            .map(|index| Self {
+                object_type: self.object_type,
+                asn_type: self.asn_type,
+                property_info_type: self.property_info_type.clone(),
+                array_index: Some(index),
+            })
+            .collect())
+    }
+
     pub fn candidates(&self) -> Vec<BacnetLearnCandidate> {
         // The Niagara Java implementation returns no point types for NULL,
         // BACnet list, constructed values, or an ARRAY length (index zero).
