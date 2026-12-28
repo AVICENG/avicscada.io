@@ -23,6 +23,47 @@ pub struct DiscoveryRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Explicit, operator-selected read probe used by the Host during Learn.
+/// No undocumented register address is guessed: the caller supplies the
+/// function/address/quantity and a stable strategy ID from Station config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveryProbeStrategy {
+    pub probe_id: String,
+    pub function_code: u8,
+    pub start_address: u16,
+    pub quantity: u16,
+}
+
+impl DiscoveryProbeStrategy {
+    pub fn validate(&self) -> Result<(), DiscoveryError> {
+        let maximum = match self.function_code {
+            1 | 2 => 2_000,
+            3 | 4 => 125,
+            _ => 0,
+        };
+        if self.probe_id.trim().is_empty() || maximum == 0
+            || self.quantity == 0 || self.quantity > maximum
+            || u32::from(self.start_address) + u32::from(self.quantity) > 65_536
+        {
+            return Err(DiscoveryError::InvalidProbeStrategy {
+                function_code: self.function_code,
+                quantity: self.quantity,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn request(&self, unit_id: u8) -> Result<crate::protocol::ReadRequest, DiscoveryError> {
+        self.validate()?;
+        if !(1..=247).contains(&unit_id) {
+            return Err(DiscoveryError::UnitIdOutOfRange(unit_id));
+        }
+        Ok(crate::protocol::ReadRequest::new(
+            unit_id, self.function_code, self.start_address, self.quantity,
+        ))
+    }
+}
+
 pub struct DiscoveryObservation {
     pub unit_id: u8,
     /// Stable identifier for the probe strategy selected by the Host.
@@ -54,6 +95,8 @@ pub enum DiscoveryError {
     EmptyProbeId,
     ConflictingObservation { unit_id: u8, probe_id: String },
     EmptyFailureReason,
+    InvalidProbeStrategy { function_code: u8, quantity: u16 },
+    UnexpectedProbeResponse { function_code: u8 },
     ProbeAlreadyInFlight(u8),
     NoProbeInFlight,
     ProbeResultUnitMismatch { expected: u8, actual: u8 },
@@ -149,6 +192,49 @@ impl DiscoveryJob {
         let Some(unit_id) = self.next_probe_unit_id else { return Ok(None) };
         self.in_flight_unit_id = Some(unit_id);
         Ok(Some(unit_id))
+    }
+
+    /// Reserve the next Unit ID and build its explicit wire read request.
+    /// Strategy validation happens before the Unit ID is leased.
+    pub fn next_probe_request(
+        &mut self,
+        strategy: &DiscoveryProbeStrategy,
+    ) -> Result<Option<crate::protocol::ReadRequest>, DiscoveryError> {
+        strategy.validate()?;
+        let Some(unit_id) = self.next_probe_unit_id()? else { return Ok(None) };
+        match strategy.request(unit_id) {
+            Ok(request) => Ok(Some(request)),
+            Err(error) => {
+                self.in_flight_unit_id = None;
+                Err(error)
+            }
+        }
+    }
+
+    /// Convert a decoded transport response into durable discovery evidence.
+    /// The caller invokes this only for the matching TCP transaction or serial
+    /// response; exceptions are not treated as positive device observations.
+    pub fn record_probe_response(
+        &mut self,
+        unit_id: u8,
+        strategy: &DiscoveryProbeStrategy,
+        response: &crate::protocol::DecodedResponse,
+    ) -> Result<bool, DiscoveryError> {
+        strategy.validate()?;
+        let data = match response {
+            crate::protocol::DecodedResponse::ReadBits { function_code, data }
+                if *function_code == strategy.function_code && strategy.function_code <= 2 => data.clone(),
+            crate::protocol::DecodedResponse::ReadRegisters { function_code, data }
+                if *function_code == strategy.function_code && (3..=4).contains(function_code) => data.clone(),
+            _ => return Err(DiscoveryError::UnexpectedProbeResponse {
+                function_code: strategy.function_code,
+            }),
+        };
+        self.record(DiscoveryObservation {
+            unit_id,
+            probe_id: strategy.probe_id.clone(),
+            response: data,
+        })
     }
 
     pub fn start(&mut self) -> Result<(), DiscoveryError> {
@@ -314,6 +400,60 @@ mod tests {
             probe_id: probe_id.to_owned(),
             response: response.to_vec(),
         }
+    }
+
+    #[test]
+    fn explicit_probe_strategy_builds_read_request_without_guessing_registers() {
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "configured-identification-read".into(),
+            function_code: 3,
+            start_address: 0x1234,
+            quantity: 2,
+        };
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 7, last_unit_id: 8, page_size: 10,
+        }).unwrap();
+        job.start().unwrap();
+        let request = job.next_probe_request(&strategy).unwrap().unwrap();
+        assert_eq!(request, crate::protocol::ReadRequest::new(7, 3, 0x1234, 2));
+        assert_eq!(job.in_flight_unit_id(), Some(7));
+    }
+
+    #[test]
+    fn probe_response_is_recorded_only_for_matching_read_function() {
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "configured-register-read".into(),
+            function_code: 4,
+            start_address: 10,
+            quantity: 2,
+        };
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 4, last_unit_id: 4, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        job.next_probe_request(&strategy).unwrap();
+        assert!(job.record_probe_response(4, &strategy,
+            &crate::protocol::DecodedResponse::ReadRegisters {
+                function_code: 4, data: vec![0x12, 0x34, 0x56, 0x78],
+            }).unwrap());
+        assert_eq!(job.page(0).items[0].observations[0].response,
+            vec![0x12, 0x34, 0x56, 0x78]);
+    }
+
+    #[test]
+    fn invalid_probe_strategy_does_not_lease_a_unit_id() {
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "bad-read".into(), function_code: 3,
+            start_address: 0, quantity: 126,
+        };
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 1, last_unit_id: 1, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        assert!(matches!(job.next_probe_request(&strategy),
+            Err(DiscoveryError::InvalidProbeStrategy { .. })));
+        assert_eq!(job.in_flight_unit_id(), None);
+        assert_eq!(job.attempted_count(), 0);
     }
 
     #[test]
