@@ -403,7 +403,20 @@ impl BacnetEventParameters {
                         .device_instance
                         .is_none_or(|instance| instance <= BACNET_MAX_OBJECT_INSTANCE)
             }
-            (BacnetEventType::BufferReady, Self::BufferReady { .. }) => true,
+            (
+                BacnetEventType::BufferReady,
+                Self::BufferReady {
+                    notification_threshold,
+                    previous_notification_count,
+                },
+            ) => {
+                // A zero threshold would turn the notification into an
+                // always-true condition. The previous count is the count
+                // observed before the triggering append and cannot exceed
+                // the configured threshold.
+                *notification_threshold > 0
+                    && previous_notification_count <= notification_threshold
+            },
             (
                 BacnetEventType::CommandFailure,
                 Self::CommandFailure {
