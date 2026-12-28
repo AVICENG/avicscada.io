@@ -22,6 +22,7 @@ use crate::station_history_manager::{
     StationHistoryDescriptor, StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION,
 };
 use crate::bacnet_schedule_manager::NiagaraScheduleManagerState;
+use crate::bacnet_event_processor::BacnetEventProcessor;
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
@@ -66,6 +67,38 @@ struct StationScheduleManagerSnapshot {
 }
 
 const STATION_SCHEDULE_MANAGER_SCHEMA_VERSION: u16 = 1;
+
+/// Durable Station-owned Niagara Alarm/Event Processor state. The BACnet
+/// address is intentionally absent: acknowledgement dispatch resolves it
+/// from the live trusted device registry immediately before Worker submission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationBacnetEventProcessorSnapshot {
+    schema_version: u16,
+    station_id: String,
+    generation: u64,
+    processor: BacnetEventProcessor,
+}
+
+const STATION_BACNET_EVENT_PROCESSOR_SCHEMA_VERSION: u16 = 1;
+
+impl StationBacnetEventProcessorSnapshot {
+    fn validate(&self) -> Result<(), EngineeringSnapshotStoreError> {
+        if self.schema_version != STATION_BACNET_EVENT_PROCESSOR_SCHEMA_VERSION
+            || self.station_id.trim().is_empty()
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid Station BACnet Event Processor identity or schema".into(),
+            ));
+        }
+        self.processor.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station BACnet Event Processor validation failed: {error:?}"
+            ))
+        })
+    }
+}
+
 
 impl StationScheduleManagerSnapshot {
     fn validate(&self) -> Result<(), EngineeringSnapshotStoreError> {
@@ -2816,6 +2849,126 @@ impl TransactionalEngineeringStore {
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         self.inner
             .load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Load Niagara's alarm/event correlation buffer from the committed
+    /// Station manifest. A missing resource yields an empty in-memory
+    /// processor; it is persisted only by an explicit commit.
+    pub fn load_station_bacnet_event_processor(
+        &self,
+        station_id: &str,
+    ) -> Result<BacnetEventProcessor, EngineeringSnapshotStoreError> {
+        if station_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station BACnet Event Processor Station ID is empty".into(),
+            ));
+        }
+        let manifest = self.inner.load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station BACnet Event Processor requires a committed Station snapshot".into(),
+            ))?;
+        let metadata_resource = manifest.resources.get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes)
+                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata while loading Station BACnet Event Processor".into(),
+            ));
+        }
+        let resource_id = format!("station-bacnet-events.{}", hex_id(station_id));
+        let Some(resource) = manifest.resources.get(&resource_id) else {
+            return Ok(BacnetEventProcessor::default());
+        };
+        let snapshot: StationBacnetEventProcessorSnapshot =
+            serde_json::from_slice(&resource.bytes)
+                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if snapshot.station_id != station_id || snapshot.generation != metadata.station_generation {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station BACnet Event Processor identity or generation does not match the committed Station".into(),
+            ));
+        }
+        snapshot.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::CorruptSnapshot(format!(
+                "invalid committed Station BACnet Event Processor: {error:?}"
+            ))
+        })?;
+        Ok(snapshot.processor)
+    }
+
+    /// Commit the complete Niagara alarm correlation/deduplication state
+    /// using manifest CAS. This makes alarm transitions and ACK dispatch
+    /// state restart-safe without persisting transient network addresses.
+    pub fn commit_station_bacnet_event_processor(
+        &self,
+        transaction_id: &str,
+        expected_parent_transaction: &str,
+        station_id: &str,
+        processor: &BacnetEventProcessor,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if transaction_id.trim().is_empty()
+            || expected_parent_transaction.trim().is_empty()
+            || station_id.trim().is_empty()
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station BACnet Event Processor transaction identity is empty".into(),
+            ));
+        }
+        let current = self.inner.load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station BACnet Event Processor commit requires an existing Station snapshot".into(),
+            ))?;
+        if current.transaction_id != expected_parent_transaction {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(expected_parent_transaction.to_owned()),
+                    actual: Some(current.transaction_id),
+                },
+            ));
+        }
+        let metadata_resource = current.resources.get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes)
+                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata while committing Station BACnet Event Processor".into(),
+            ));
+        }
+        let snapshot = StationBacnetEventProcessorSnapshot {
+            schema_version: STATION_BACNET_EVENT_PROCESSOR_SCHEMA_VERSION,
+            station_id: station_id.to_owned(),
+            generation: metadata.station_generation,
+            processor: processor.clone(),
+        };
+        snapshot.validate()?;
+        let encoded = serde_json::to_vec(&snapshot)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let decoded: StationBacnetEventProcessorSnapshot = serde_json::from_slice(&encoded)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if decoded != snapshot {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station BACnet Event Processor round-trip mismatch".into(),
+            ));
+        }
+        let resource_id = format!("station-bacnet-events.{}", hex_id(station_id));
+        let mut resources: Vec<ResourceSnapshot> = current.resources.values()
+            .filter(|resource| resource.resource_id != resource_id)
+            .cloned()
+            .collect();
+        resources.push(ResourceSnapshot {
+            resource_id,
+            revision: metadata.station_generation.max(1),
+            bytes: encoded,
+        });
+        self.inner.commit(transaction_id, Some(expected_parent_transaction), resources)
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner.load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
