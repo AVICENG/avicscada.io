@@ -789,7 +789,7 @@ mod niagara_individual_proxy_serial_poll_tests {
 
     #[test]
     fn individual_proxy_poll_uses_serial_request_lane_and_timeout_quality() {
-        let (mut station, proxy) = station_with_proxy(17, 117);
+        let (mut station, _) = station_with_proxy(17, 117);
         station.start();
         let frame = station.queue_proxy_poll(
             17, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
@@ -831,7 +831,7 @@ mod niagara_individual_proxy_serial_poll_tests {
 
     #[test]
     fn serial_individual_poll_rejects_a_second_inflight_proxy() {
-        let (mut station, proxy) = station_with_proxy(18, 118);
+        let (mut station, _) = station_with_proxy(18, 118);
         station.start();
         station.queue_proxy_poll(
             18, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
