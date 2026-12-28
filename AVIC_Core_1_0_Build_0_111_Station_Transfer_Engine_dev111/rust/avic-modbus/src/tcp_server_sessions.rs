@@ -358,6 +358,37 @@ mod network_lifecycle_tests {
     }
 
     #[test]
+    fn zero_socket_timeout_property_change_restarts_listener_and_disables_idle_expiry() {
+        let config = crate::profiles::TcpSlaveNetworkConfig {
+            socket_timeout_ms: 10_000,
+            ..crate::profiles::TcpSlaveNetworkConfig::default()
+        };
+        let mut station = TcpServerStationRuntime::from_config(&config);
+        station.begin_start(true, false, false).unwrap();
+        station.listener_opened().unwrap();
+        station.accept(21, "127.0.0.1:50021", 1).unwrap();
+
+        let mut changed = config.clone();
+        changed.socket_timeout_ms = 0;
+        assert_eq!(
+            station.apply_network_property_change(&changed),
+            TcpServerNetworkChange::RestartListener {
+                closed_connections: vec![21],
+                previous_port: 502,
+                new_port: 502,
+            },
+        );
+        assert_eq!(station.active_sessions(), 0);
+        assert_eq!(station.current_connections(), 0);
+        station.begin_start(true, false, false).unwrap();
+        station.listener_opened().unwrap();
+        station.accept(22, "127.0.0.1:50022", 2).unwrap();
+        assert!(station.expire_idle(u64::MAX).is_empty());
+        assert_eq!(station.active_sessions(), 1);
+        assert_eq!(station.current_connections(), 1);
+    }
+
+    #[test]
     fn listener_property_change_returns_socket_ids_for_host_cleanup() {
         let config = crate::profiles::TcpSlaveNetworkConfig::default();
         let mut station = TcpServerStationRuntime::from_config(&config);
