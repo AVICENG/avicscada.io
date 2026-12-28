@@ -1536,6 +1536,72 @@ impl TcpClientStationRuntime {
     pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
     pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
     pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
+    /// Dispatch decoded FC20/FC21 completions and expired transactions to the
+    /// exact Station Client String Record. Other command completions remain in
+    /// their original queues for the Station command executor.
+    pub fn drain_managed_client_string_record_callbacks(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        now_ms: u64,
+    ) -> Result<usize, TcpClientStationError> {
+        let mut handled = 0usize;
+        let mut unhandled_completions = Vec::new();
+        for (transaction_id, _unit_id, response) in std::mem::take(&mut self.completed_write_responses) {
+            let key = crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id);
+            if manager.has_transport(key) {
+                manager.complete_tcp(transaction_id, &response, now_ms)
+                    .map_err(TcpClientStationError::ClientStringRecord)?;
+                handled = handled.saturating_add(1);
+            } else {
+                unhandled_completions.push((transaction_id, _unit_id, response));
+            }
+        }
+        self.completed_write_responses = unhandled_completions;
+
+        let mut unhandled_expirations = Vec::new();
+        for (transaction_id, unit_id) in std::mem::take(&mut self.expired_write_transactions) {
+            let key = crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id);
+            if manager.has_transport(key) {
+                manager.fail_transport(
+                    key,
+                    crate::comm_status::NiagaraCommStatus::from_error_code(9),
+                    now_ms,
+                ).map_err(TcpClientStationError::ClientStringRecord)?;
+                handled = handled.saturating_add(1);
+            } else {
+                unhandled_expirations.push((transaction_id, unit_id));
+            }
+        }
+        self.expired_write_transactions = unhandled_expirations;
+        Ok(handled)
+    }
+
+    /// Host receive-loop entry point: decode/fan-out normal Station responses,
+    /// then settle any managed String Record completion from the same frame.
+    pub fn receive_with_managed_client_string_records(
+        &mut self,
+        bytes: &[u8],
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        now_ms: u64,
+    ) -> Result<usize, TcpClientStationError> {
+        let delivered = self.receive(bytes)?;
+        self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
+        Ok(delivered)
+    }
+
+    /// Host timeout-loop entry point. Expired FC20/FC21 transactions update
+    /// their component's failure status instead of remaining pending forever.
+    pub fn expire_timeouts_with_managed_client_string_records(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        now_ms: u64,
+        timeout_ms: u64,
+    ) -> Result<Vec<usize>, TcpClientStationError> {
+        let failed_polls = self.expire_timeouts(now_ms, timeout_ms)?;
+        self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
+        Ok(failed_polls)
+    }
+
     /// Completed write echoes/exceptions are handed back to the Station
     /// command executor for value/quality/audit completion.
     pub fn take_write_completions(&mut self) -> Vec<(u16, u8, DecodedResponse)> {
