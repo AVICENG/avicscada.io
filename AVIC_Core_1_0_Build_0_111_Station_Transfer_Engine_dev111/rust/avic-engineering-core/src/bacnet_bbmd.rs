@@ -127,24 +127,28 @@ impl BacnetBdt {
         let entry = entry.validate()?;
         if let Some(existing) = self.entries.iter_mut().find(|item| item.endpoint == entry.endpoint) {
             if *existing != entry {
+                let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
                 *existing = entry;
-                self.bump_revision()?;
+                self.revision = next_revision;
             }
             return Ok(());
         }
         if self.entries.len() >= BACNET_BBMD_MAX_BDT_ENTRIES {
             return Err(BacnetBbmdError::BdtCapacity);
         }
+        let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
         self.entries.push(entry);
         self.entries.sort_by_key(|item| item.endpoint);
-        self.bump_revision()
+        self.revision = next_revision;
+        Ok(())
     }
 
     pub fn remove(&mut self, endpoint: BacnetIpEndpoint) -> Result<bool, BacnetBbmdError> {
         let before = self.entries.len();
-        self.entries.retain(|entry| entry.endpoint != endpoint);
-        if self.entries.len() != before {
-            self.bump_revision()?;
+        if self.entries.iter().any(|entry| entry.endpoint == endpoint) {
+            let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+            self.entries.retain(|entry| entry.endpoint != endpoint);
+            self.revision = next_revision;
             Ok(true)
         } else {
             Ok(false)
@@ -209,15 +213,23 @@ impl BacnetFdt {
             .ok_or(BacnetBbmdError::TimeOverflow)?;
         let next = BacnetFdtEntry { endpoint, time_to_live_seconds: ttl_seconds, expires_at_unix_seconds: expires_at };
         let changed = self.entries.get(&endpoint) != Some(&next);
+        let next_revision = if changed {
+            Some(self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?)
+        } else { None };
         self.entries.insert(endpoint, next);
-        if changed { self.bump_revision()?; }
+        if let Some(revision) = next_revision { self.revision = revision; }
         self.entries.get(&endpoint).ok_or(BacnetBbmdError::InvalidFdt)
     }
 
     pub fn unregister(&mut self, endpoint: BacnetIpEndpoint) -> Result<bool, BacnetBbmdError> {
-        let removed = self.entries.remove(&endpoint).is_some();
-        if removed { self.bump_revision()?; }
-        Ok(removed)
+        if self.entries.contains_key(&endpoint) {
+            let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+            self.entries.remove(&endpoint);
+            self.revision = next_revision;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     /// Expire registrations at the exact expiry instant. Returns the removed
@@ -227,8 +239,9 @@ impl BacnetFdt {
             .filter(|(_, entry)| entry.is_expired_at(now_unix_seconds))
             .map(|(endpoint, _)| *endpoint).collect();
         if !expired.is_empty() {
+            let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
             for endpoint in &expired { self.entries.remove(endpoint); }
-            self.bump_revision()?;
+            self.revision = next_revision;
         }
         Ok(expired)
     }
