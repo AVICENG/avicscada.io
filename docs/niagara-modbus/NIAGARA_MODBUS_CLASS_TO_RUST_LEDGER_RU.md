@@ -733,3 +733,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Stop, TCP disconnect/receive failure, serial decode failure, serial receiver reconfiguration и component unsubscribe закрывают pending FC07 без ложного ACK, сохраняют last-good bit image, выставляют fault и возвращают/снимают scheduler lease. Удаление одного Serial компонента отменяет только его request и не останавливает физическую шину.
 - Regression tests добавлены на TCP и Serial: scheduled response, timeout, cadence, partial TCP frame, Stop и unsubscribe. Совокупно FC07 Station tests в этих двух файлах проверяют точную адресацию компонента, response timestamps, status bits, timeout, PollFrequency и lifecycle. Тесты не запускались: доступный GitHub workflow пока не создал run; локальный cargo/rustc отсутствует.
 - Полный повторный обход загруженных библиотек (29 уникальных top-level ZIP/JAR по SHA-256, 181 вложенный/верхнеуровневый контейнер) подтвердил 91 `.java` entry и 87 различных source paths. Единственные source sets — Analytics (21), jTDS (64), JAXB (2; повторяются в трёх поставках). Ни Modbus, ни BACnet `.java` source в комплектах не найдено; Modbus implementation reference остаётся 11 Niagara Modbus JAR / 157 class entries + Javadoc. Дубликаты архивов не считаются отдельными уникальными top-level файлами.
+
+
+### Дополнение: Niagara Modbus TCP Slave — нулевой Socket Timeout на уровне session manager (28.12.2026)
+
+- По bytecode-инвентарю `BModbusTcpSlaveNetwork` содержит `getSocketTimeoutInMillis/setSocketTimeoutInMillis`; TCP server session manager уже отвечает за per-socket idle lifecycle.
+- Закрыл расхождение: `TcpServerSessionManager::expire_idle(now, 0)` теперь сам возвращает пустой список и сохраняет все сессии. Ранее только Station wrapper трактовал 0 как disabled; прямой manager API мог немедленно закрыть все peers при timeout=0.
+- Добавлены regressions: нулевой timeout при большом времени не удаляет peer; ненулевой timeout удаляет только сессию, достигшую idle deadline; Station runtime сохраняет согласованность active sessions и currentConnections.
+- Коммит: `210ec214`.
+- Проверено чтением изменённого исходника и тестов через GitHub. Cargo test/fmt/Clippy и host-level socket acceptance ещё не выполнялись; CI для нового HEAD проверяется отдельно.
