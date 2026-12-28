@@ -650,7 +650,7 @@ mod niagara_network_changed_tests {
             AsyncSerialNetworkConfig::default(), 1, 11,
         );
         let mut next = session.config.clone();
-        next.serial_port_config.baud_rate = 19_200;
+        next.serial_port_config.properties.insert("baudRate".to_owned(), "19200".to_owned());
         let change = session.apply_network_config(next);
         assert!(!change.receiver_reset);
         assert!(change.port_reopen_required);
