@@ -3998,6 +3998,9 @@ async fn read_bacnet_event_log_page(
     validate_id(&station_id)?;
     validate_id(&driver_id)?;
     request.validate()?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
@@ -4007,6 +4010,9 @@ async fn read_bacnet_event_log_page(
     let supervisor_entry = state.supervisors.get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
@@ -4019,6 +4025,16 @@ async fn read_bacnet_event_log_page(
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest("Event Log import is available only for BACnet drivers"));
         }
+        let archive_path = store.root_dir().join("station-history").join(format!(
+            "{}-{}-{}-{}.jsonl",
+            history_archive_component(&project_id),
+            history_archive_component(&application_id),
+            history_archive_component(&station_id),
+            history_archive_component(&driver_id)
+        ));
+        let (mut archive, _) = HistoryArchiveFileStore::open(
+            archive_path, &project_id, &application_id, &station_id, &driver_id,
+        ).map_err(|_| ApiError::Unavailable)?;
         let worker_payload = serde_json::json!({
             "device_instance": request.device_instance,
             "object_type": 25,
@@ -4067,6 +4083,7 @@ async fn read_bacnet_event_log_page(
         }
         let mut expected = response_first;
         let mut typed_records = Vec::with_capacity(records.len());
+        let mut archive_records = Vec::with_capacity(records.len());
         for record in records {
             if record.get("sequence").and_then(serde_json::Value::as_u64) != Some(expected as u64)
                 || record.get("status_flags").and_then(serde_json::Value::as_u64)
@@ -4076,13 +4093,39 @@ async fn read_bacnet_event_log_page(
             }
             let decoded = EventLogRecord::from_worker_json(record)
                 .map_err(|_| ApiError::Unavailable)?;
+            let timestamp = record.get("timestamp").cloned().ok_or(ApiError::Unavailable)?;
+            let datum_tag = record.get("datum_tag").and_then(serde_json::Value::as_u64)
+                .and_then(|tag| u8::try_from(tag).ok()).ok_or(ApiError::Unavailable)?;
+            let status_flags = record.get("status_flags").and_then(serde_json::Value::as_u64)
+                .and_then(|flags| u32::try_from(flags).ok()).ok_or(ApiError::Unavailable)?;
+            let value = serde_json::to_value(&decoded).map_err(|_| ApiError::Internal)?;
+            archive_records.push(HistoryArchiveRecord {
+                project_id: project_id.clone(),
+                application_id: application_id.clone(),
+                station_id: station_id.clone(),
+                driver_id: driver_id.clone(),
+                runtime_generation: result.get("runtime_generation")
+                    .and_then(serde_json::Value::as_u64)
+                    .filter(|generation| *generation > 0).ok_or(ApiError::Unavailable)?,
+                device_instance: request.device_instance,
+                object_type: 25,
+                object_instance: request.object_instance,
+                sequence: expected,
+                datum_tag,
+                status_flags,
+                timestamp,
+                value,
+            });
             typed_records.push(serde_json::json!({
                 "sequence_number": expected,
                 "record": decoded,
-                "record_status_flags": record.get("status_flags"),
+                "record_status_flags": status_flags,
             }));
             expected = if expected == u32::MAX { 1 } else { expected + 1 };
         }
+        let appended_records = archive.append_page(&archive_records)
+            .map_err(|_| ApiError::Unavailable)?;
+        let archive_record_count = archive.record_count();
         let digest_bytes = Sha256::digest(
             serde_json::to_vec(worker_result).map_err(|_| ApiError::Internal)?
         );
@@ -4106,6 +4149,12 @@ async fn read_bacnet_event_log_page(
             "more_items": worker_result.get("more_items"),
             "includes_last_item": worker_result.get("includes_last_item"),
             "records": typed_records,
+            "archive": {
+                "appended_records": appended_records,
+                "total_records": archive_record_count,
+                "durable": true,
+                "runtime_generation": runtime_generation
+            },
             "response_digest": digest,
         }))
     });
