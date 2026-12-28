@@ -6394,7 +6394,7 @@ async fn import_bacnet_history(
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.device_instance > 4_194_303
-        || !matches!(request.object_type, 20 | 27)
+        || !matches!(request.object_type, 20 | 25 | 27)
         || request.object_instance > 4_194_302
         || request.first_sequence == 0
         || request.count == 0
@@ -6877,7 +6877,7 @@ async fn read_bacnet_history_records(
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.device_instance > 4_194_303
-        || !matches!(request.object_type, 20 | 27)
+        || !matches!(request.object_type, 20 | 25 | 27)
         || request.object_instance > 4_194_302
         || request.before_order == Some(0)
     {
