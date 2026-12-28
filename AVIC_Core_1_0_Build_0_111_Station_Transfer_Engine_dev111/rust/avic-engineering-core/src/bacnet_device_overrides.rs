@@ -257,9 +257,8 @@ impl BacnetDeviceOverrideConfig {
         }
         // Niagara's NO_SERVICES_SUPPORTED constant is a 40-bit all-false
         // BACnet Services_Supported value, not a zero-length bit string.
-        self.protocol_services_supported = Some(
-            device_services.unwrap_or_else(|| vec![false; BACNET_SERVICE_BITS]),
-        );
+        self.protocol_services_supported =
+            Some(device_services.unwrap_or_else(|| vec![false; BACNET_SERVICE_BITS]));
         self.revision = next_revision;
         Ok(())
     }
@@ -401,8 +400,9 @@ mod tests {
             Some(vec![false; BACNET_SERVICE_BITS])
         );
         let encoded = BacnetDeviceCapabilitySnapshot::services_to_bacnet_bitstring(
-            config.protocol_services_supported.as_deref().unwrap()
-        ).unwrap();
+            config.protocol_services_supported.as_deref().unwrap(),
+        )
+        .unwrap();
         assert_eq!(encoded, [0u8; BACNET_SERVICE_BITS / 8]);
     }
 
