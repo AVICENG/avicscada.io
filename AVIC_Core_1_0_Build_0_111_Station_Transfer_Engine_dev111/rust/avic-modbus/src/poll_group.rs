@@ -27,6 +27,7 @@ pub enum PollGroupAction {
     Noop,
     ReadRegisters { function_code: u8, start_address: u32, quantity: u16, read_group_size: u16 },
     ReadStatus { function_code: u8, start_address: u32, quantity: u16 },
+    EmptyDevicePoll { response_buffer_bytes: usize },
     DeliverDevicePollToProxies,
     ReadUnsubscribedProxy { proxy_id: u64 },
     ReadAllUnsubscribedProxies,
@@ -56,10 +57,30 @@ pub fn plan_poll_group(item: &PollGroupItem) -> Result<Vec<PollGroupAction>, Pol
         PollGroupItem::Device(work) if !work.device_attached =>
             Ok(vec![PollGroupAction::ReadAllUnsubscribedProxies]),
         PollGroupItem::Device(work) => {
-            if work.consecutive_points == 0 { return Err(PollGroupError::InvalidQuantity); }
+            if work.consecutive_points == 0 {
+                let response_buffer_bytes = match work.register_kind {
+                    RegisterKind::HoldingRegister | RegisterKind::InputRegister => {
+                        if work.read_group_size == 0 {
+                            // Java divides by readGroupSize before checking
+                            // zero points; the poll-group boundary logs timeout.
+                            return Ok(vec![PollGroupAction::LogDeviceTimeout]);
+                        }
+                        usize::from(work.read_group_size).saturating_mul(2)
+                    }
+                    RegisterKind::DiscreteCoil | RegisterKind::DiscreteInput => 0,
+                };
+                return Ok(vec![
+                    PollGroupAction::EmptyDevicePoll { response_buffer_bytes },
+                    PollGroupAction::DeliverDevicePollToProxies,
+                ]);
+            }
             let action = match work.register_kind {
                 RegisterKind::HoldingRegister | RegisterKind::InputRegister => {
-                    if work.read_group_size == 0 { return Err(PollGroupError::InvalidQuantity); }
+                    if work.read_group_size == 0 {
+                        // BModbusClientDevice.readRegisters divides by the
+                        // group size; Niagara catches this at poll() boundary.
+                        return Ok(vec![PollGroupAction::LogDeviceTimeout]);
+                    }
                     PollGroupAction::ReadRegisters {
                         function_code: work.register_kind.function_code(),
                         start_address: work.start_address,
