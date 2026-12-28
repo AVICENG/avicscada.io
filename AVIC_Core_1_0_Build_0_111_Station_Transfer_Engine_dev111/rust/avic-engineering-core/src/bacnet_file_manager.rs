@@ -149,13 +149,18 @@ pub struct BacnetFileExportSelection {
 fn unix_ms_to_bacnet_date_time(
     unix_ms: i64,
 ) -> Result<
-    (crate::bacnet_server_calendar::BacnetCalendarDate, crate::bacnet_server_calendar::BacnetTime),
+    (
+        crate::bacnet_server_calendar::BacnetCalendarDate,
+        crate::bacnet_server_calendar::BacnetTime,
+    ),
     BacnetFileManagerError,
 > {
     let seconds = unix_ms.div_euclid(1_000);
     let days = seconds.div_euclid(86_400);
     let day_seconds = seconds.rem_euclid(86_400);
-    let z = days.checked_add(719_468).ok_or(BacnetFileManagerError::InvalidMetadata)?;
+    let z = days
+        .checked_add(719_468)
+        .ok_or(BacnetFileManagerError::InvalidMetadata)?;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
@@ -165,7 +170,8 @@ fn unix_ms_to_bacnet_date_time(
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = mp + if mp < 10 { 3 } else { -9 };
     year += i64::from(month <= 2);
-    let year_octet = year.checked_sub(1900)
+    let year_octet = year
+        .checked_sub(1900)
         .filter(|value| (0..=254).contains(value))
         .ok_or(BacnetFileManagerError::InvalidMetadata)? as u8;
     let weekday = (days + 3).rem_euclid(7) as u8 + 1; // 1970-01-01 was Thursday.
@@ -181,8 +187,10 @@ fn unix_ms_to_bacnet_date_time(
         second: (day_seconds % 60) as u8,
         hundredths: ((unix_ms.rem_euclid(1_000) / 10) as u8),
     };
-    date.validate().map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
-    time.validate().map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
+    date.validate()
+        .map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
+    time.validate()
+        .map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
     Ok((date, time))
 }
 
@@ -198,7 +206,15 @@ pub fn prepare_file_export_descriptors(
 ) -> Result<Vec<BacnetServerFileDescriptor>, BacnetFileManagerError> {
     let candidate_by_binding: std::collections::BTreeMap<_, _> = candidates
         .iter()
-        .map(|candidate| ((candidate.binding.station_id.as_str(), candidate.binding.file_id.as_str()), candidate))
+        .map(|candidate| {
+            (
+                (
+                    candidate.binding.station_id.as_str(),
+                    candidate.binding.file_id.as_str(),
+                ),
+                candidate,
+            )
+        })
         .collect();
     if candidate_by_binding.len() != candidates.len() {
         return Err(BacnetFileManagerError::DuplicateMetadata);
@@ -211,8 +227,16 @@ pub fn prepare_file_export_descriptors(
         .values()
         .map(|descriptor| descriptor.object_name.clone())
         .collect();
-    let mut used_bindings: BTreeSet<(String, String)> = device.file_descriptors.objects.values()
-        .map(|descriptor| (descriptor.file.station_id.clone(), descriptor.file.file_id.clone()))
+    let mut used_bindings: BTreeSet<(String, String)> = device
+        .file_descriptors
+        .objects
+        .values()
+        .map(|descriptor| {
+            (
+                descriptor.file.station_id.clone(),
+                descriptor.file.file_id.clone(),
+            )
+        })
         .collect();
     let mut prepared = Vec::with_capacity(selections.len());
 
@@ -221,12 +245,19 @@ pub fn prepare_file_export_descriptors(
             || selection.object.validate().is_err()
             || selection.object_name.trim().is_empty()
             || selection.object_name.len() > 255
-            || selection.folder_id.as_ref().is_some_and(|id| id.trim().is_empty())
+            || selection
+                .folder_id
+                .as_ref()
+                .is_some_and(|id| id.trim().is_empty())
         {
             return Err(BacnetFileManagerError::InvalidDescriptor);
         }
-        let key = (selection.binding.station_id.as_str(), selection.binding.file_id.as_str());
-        let candidate = candidate_by_binding.get(&key)
+        let key = (
+            selection.binding.station_id.as_str(),
+            selection.binding.file_id.as_str(),
+        );
+        let candidate = candidate_by_binding
+            .get(&key)
             .ok_or(BacnetFileManagerError::MissingMetadata)?;
         if candidate.binding.generation != selection.binding.generation
             || candidate.exported_object.is_some()
@@ -235,15 +266,28 @@ pub fn prepare_file_export_descriptors(
         }
         if !used_ids.insert(selection.object)
             || !used_names.insert(selection.object_name.clone())
-            || !used_bindings.insert((selection.binding.station_id.clone(), selection.binding.file_id.clone()))
+            || !used_bindings.insert((
+                selection.binding.station_id.clone(),
+                selection.binding.file_id.clone(),
+            ))
         {
             return Err(BacnetFileManagerError::DuplicateMetadata);
         }
         let (modification_date, modification_time) = match candidate.last_modified_unix_ms {
             Some(timestamp) => unix_ms_to_bacnet_date_time(timestamp)?,
             None => (
-                crate::bacnet_server_calendar::BacnetCalendarDate { year: 255, month: 255, day: 255, weekday: 255 },
-                crate::bacnet_server_calendar::BacnetTime { hour: 255, minute: 255, second: 255, hundredths: 255 },
+                crate::bacnet_server_calendar::BacnetCalendarDate {
+                    year: 255,
+                    month: 255,
+                    day: 255,
+                    weekday: 255,
+                },
+                crate::bacnet_server_calendar::BacnetTime {
+                    hour: 255,
+                    minute: 255,
+                    second: 255,
+                    hundredths: 255,
+                },
             ),
         };
         let descriptor = BacnetServerFileDescriptor {
@@ -261,7 +305,9 @@ pub fn prepare_file_export_descriptors(
             content_revision: 1,
             folder_id: selection.folder_id.clone(),
         };
-        descriptor.validate().map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+        descriptor
+            .validate()
+            .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
         prepared.push(descriptor);
     }
     Ok(prepared)
@@ -282,7 +328,10 @@ pub fn reconcile_file_export_metadata(
     let mut by_binding = std::collections::BTreeMap::new();
     for item in metadata {
         item.validate()?;
-        let key = (item.binding.station_id.as_str(), item.binding.file_id.as_str());
+        let key = (
+            item.binding.station_id.as_str(),
+            item.binding.file_id.as_str(),
+        );
         if by_binding.insert(key, item).is_some() {
             return Err(BacnetFileManagerError::DuplicateMetadata);
         }
@@ -307,10 +356,16 @@ pub fn reconcile_file_export_metadata(
             Some(timestamp) => unix_ms_to_bacnet_date_time(timestamp)?,
             None => (
                 crate::bacnet_server_calendar::BacnetCalendarDate {
-                    year: 255, month: 255, day: 255, weekday: 255,
+                    year: 255,
+                    month: 255,
+                    day: 255,
+                    weekday: 255,
                 },
                 crate::bacnet_server_calendar::BacnetTime {
-                    hour: 255, minute: 255, second: 255, hundredths: 255,
+                    hour: 255,
+                    minute: 255,
+                    second: 255,
+                    hundredths: 255,
                 },
             ),
         };
@@ -710,11 +765,9 @@ mod tests {
     #[test]
     fn prepares_selected_learn_rows_as_atomic_file_descriptors() {
         let device = device();
-        let candidates = discover_file_export_candidates(
-            &device,
-            &[metadata("new-file", "new-file.bin")],
-        )
-        .unwrap();
+        let candidates =
+            discover_file_export_candidates(&device, &[metadata("new-file", "new-file.bin")])
+                .unwrap();
         let candidate = &candidates[0];
         let selection = BacnetFileExportSelection {
             binding: candidate.binding.clone(),
@@ -723,12 +776,8 @@ mod tests {
             archive: false,
             folder_id: None,
         };
-        let descriptors = prepare_file_export_descriptors(
-            &device,
-            &candidates,
-            &[selection.clone()],
-        )
-        .unwrap();
+        let descriptors =
+            prepare_file_export_descriptors(&device, &candidates, &[selection.clone()]).unwrap();
         assert_eq!(descriptors.len(), 1);
         assert_eq!(descriptors[0].id, candidate.suggested_object);
         assert_eq!(descriptors[0].object_name, "file,0");
@@ -777,14 +826,20 @@ mod tests {
             ],
         )
         .unwrap();
-        let before = original.file_descriptors.get(BacnetObjectId {
-            object_type: BACNET_FILE_OBJECT_TYPE,
-            instance: 2,
-        }).unwrap();
-        let after = refreshed.file_descriptors.get(BacnetObjectId {
-            object_type: BACNET_FILE_OBJECT_TYPE,
-            instance: 2,
-        }).unwrap();
+        let before = original
+            .file_descriptors
+            .get(BacnetObjectId {
+                object_type: BACNET_FILE_OBJECT_TYPE,
+                instance: 2,
+            })
+            .unwrap();
+        let after = refreshed
+            .file_descriptors
+            .get(BacnetObjectId {
+                object_type: BACNET_FILE_OBJECT_TYPE,
+                instance: 2,
+            })
+            .unwrap();
         assert_eq!(after.id, before.id);
         assert_eq!(after.object_name, before.object_name);
         assert_eq!(after.archive, before.archive);
@@ -809,10 +864,14 @@ mod tests {
             Err(BacnetFileManagerError::StaleMetadata)
         );
         assert_eq!(
-            original.file_descriptors.get(BacnetObjectId {
-                object_type: BACNET_FILE_OBJECT_TYPE,
-                instance: 2,
-            }).unwrap().description,
+            original
+                .file_descriptors
+                .get(BacnetObjectId {
+                    object_type: BACNET_FILE_OBJECT_TYPE,
+                    instance: 2,
+                })
+                .unwrap()
+                .description,
             ""
         );
     }
