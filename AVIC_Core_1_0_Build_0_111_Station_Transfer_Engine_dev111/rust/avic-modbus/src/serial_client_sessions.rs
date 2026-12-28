@@ -316,6 +316,28 @@ impl AsyncSerialClientStationRuntime {
         }
     }
 
+    /// Apply Niagara Async Network property changes to the Station-owned
+    /// client. Cancel only the affected in-flight transaction and report when
+    /// the Host must reopen the physical serial port.
+    pub fn apply_network_config(
+        &mut self,
+        next: AsyncSerialNetworkConfig,
+    ) -> AsyncSerialNetworkChange {
+        let change = self.session.apply_network_config(next);
+        if change.receiver_reset {
+            if self.pending_ping {
+                self.pending_ping = false;
+                self.device.record_ping_response(None);
+            } else if self.pending_poll.is_some() {
+                self.fail_pending("serial network receiver configuration changed");
+            } else if let Some(unit_id) = change.cancelled_unit_id {
+                self.expired_write_units.push(unit_id);
+            }
+            self.poll_chunk_waiting = false;
+        }
+        change
+    }
+
     /// Host calls this after acquiring and opening the configured physical port.
     pub fn start(&mut self) { self.device.start_polling(); }
     pub fn stop(&mut self) {
@@ -583,5 +605,54 @@ impl AsyncSerialClientStationRuntime {
     }
     pub fn take_write_completions(&mut self) -> Vec<SerialClientResponse> {
         std::mem::take(&mut self.completed_write_responses)
+    }
+}
+
+#[cfg(test)]
+mod niagara_network_changed_tests {
+    use super::*;
+
+    #[test]
+    fn async_network_changed_rebuilds_receiver_and_cancels_inflight_request() {
+        let mut session = AsyncSerialClientSession::new(
+            AsyncSerialNetworkConfig::default(), 1, 7,
+        );
+        session.receiver.feed_byte(1, 10);
+        session.receiver.feed_byte(3, 11);
+        assert_eq!(session.receiver.buffered_len(), 2);
+        let mut next = session.config.clone();
+        next.max_rx_inter_character_delay_ms = 75;
+        let change = session.apply_network_config(next);
+        assert!(change.receiver_reset);
+        assert!(!change.port_reopen_required);
+        assert_eq!(change.dropped_partial_bytes, 2);
+        assert_eq!(session.receiver.buffered_len(), 0);
+        assert_eq!(session.bus.generation, 7);
+    }
+
+    #[test]
+    fn async_network_data_order_only_change_preserves_partial_response() {
+        let mut session = AsyncSerialClientSession::new(
+            AsyncSerialNetworkConfig::default(), 1, 9,
+        );
+        session.receiver.feed_byte(1, 10);
+        let mut next = session.config.clone();
+        next.data_order.float_byte_order = crate::enums::DataByteOrder::Order1032;
+        let change = session.apply_network_config(next);
+        assert!(!change.receiver_reset);
+        assert!(!change.port_reopen_required);
+        assert_eq!(session.receiver.buffered_len(), 1);
+    }
+
+    #[test]
+    fn async_network_serial_port_change_is_delegated_to_host() {
+        let mut session = AsyncSerialClientSession::new(
+            AsyncSerialNetworkConfig::default(), 1, 11,
+        );
+        let mut next = session.config.clone();
+        next.serial_port_config.baud_rate = 19_200;
+        let change = session.apply_network_config(next);
+        assert!(!change.receiver_reset);
+        assert!(change.port_reopen_required);
     }
 }
