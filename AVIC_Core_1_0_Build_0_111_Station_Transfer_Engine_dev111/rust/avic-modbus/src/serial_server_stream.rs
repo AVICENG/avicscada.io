@@ -52,6 +52,11 @@ impl SerialServerStream {
     /// Mirrors ModbusAsyncSerialComm's RX thread priority (7 when enabled,
     /// otherwise 5); the setting does not change protocol timing.
     pub fn receiver_thread_priority(&self) -> u8 { if self.config.rx_priority { 7 } else { 5 } }
+    /// Apply a scheduling-only Niagara property without discarding a partial
+    /// frame; RX priority does not alter Modbus framing or inter-message timing.
+    pub fn set_rx_priority(&mut self, enabled: bool) {
+        self.config.rx_priority = enabled;
+    }
     pub fn can_transmit(&self, tick_ms: u64) -> bool {
         // Never transmit while a frame is still arriving or queued. rxPriority
         // controls the receiver thread scheduling level, not this gate.
