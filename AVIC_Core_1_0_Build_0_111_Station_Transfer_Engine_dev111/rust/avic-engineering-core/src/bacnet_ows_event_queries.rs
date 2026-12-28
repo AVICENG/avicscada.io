@@ -208,7 +208,9 @@ impl BacnetOwsEventQueryResult {
         expected_device_instance: u32,
         expected_station_generation: u64,
     ) -> Result<Self, BacnetOwsEventQueryError> {
-        if expected_station_generation == 0 { return Err(BacnetOwsEventQueryError::InvalidPlan); }
+        if expected_station_generation == 0 || expected_device_instance > 4_194_302 {
+            return Err(BacnetOwsEventQueryError::InvalidPlan);
+        }
         let device_instance = json_u64(value, "device_instance")?;
         if device_instance != u64::from(expected_device_instance) {
             return Err(BacnetOwsEventQueryError::WrongDevice);
