@@ -954,7 +954,10 @@ pub fn decode_schedule_creator_initial_values(
     let schedule_default = schedule_property_value(&properties, 174)?;
     let present_value = properties.get(&85).map(schedule_node_value)
         .transpose()?.unwrap_or(ScheduleValue::Null);
-    let out_of_service = properties.get(&81).and_then(node_bool).unwrap_or(false);
+    let out_of_service = match properties.get(&81) {
+        Some(node) => node_bool(node).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        None => false,
+    };
     let priority_for_writing = property_u32(encoded, 88)?
         .and_then(|value| u8::try_from(value).ok())
         .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
