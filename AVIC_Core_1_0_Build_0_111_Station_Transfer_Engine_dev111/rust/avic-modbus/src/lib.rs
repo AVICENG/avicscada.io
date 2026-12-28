@@ -37,7 +37,7 @@ pub mod server_queue;
 pub mod tree;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
-pub use config::{effective_client_data_order, MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
+pub use config::{build_ping_request, PingRequestError, effective_client_data_order, MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
     build_optimum_poll_config, ClientDeviceConfig, CommStatus, CommStatusDescription,
     ModbusClientConfig, ModbusConfig, OptimumPollPoint, PingRegisterType, PollConfigEntry,
     PollConfigError, PollConfigTable, PollFrequency,
@@ -55,7 +55,7 @@ pub use profiles::{
 pub use server::{PersistedDataError, RegisterRangeEntry, RegisterRangeTable};
 pub use serial_rx::{SerialDataMode, SerialRx, SerialRxConfig, SerialRxError};
 
-pub use runtime::{ClientDeviceRuntime, ClientProxyConfig, PollDispatch, PollRegisterKind, PollSpan, ProxyDataSource, ProxyRunState, ProxyRuntime, poll_dispatch, rebuild_proxy_subscription, writable_address_collisions};
+pub use runtime::{PingHealth, ClientDeviceRuntime, ClientProxyConfig, PollDispatch, PollRegisterKind, PollSpan, ProxyDataSource, ProxyRunState, ProxyRuntime, poll_dispatch, rebuild_proxy_subscription, writable_address_collisions};
 pub use runtime::{assemble_poll_read_responses, build_register_read_plan, build_register_read_plan_with_buffer, register_read_buffer_bytes, build_status_read_plan, slice_poll_register_values, slice_poll_status_values, ClientReadError, ClientWireMode, ReadChunk, RegisterReadPlan};
 pub use runtime::{numeric_write_operations, boolean_write_operation, classify_write_response, next_numeric_write_operation, proxy_is_writable, WriteCompletion, WriteOperation};
 
