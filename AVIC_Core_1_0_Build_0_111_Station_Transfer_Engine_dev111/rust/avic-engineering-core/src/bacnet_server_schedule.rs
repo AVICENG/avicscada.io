@@ -65,6 +65,21 @@ pub fn niagara_schedule_value_type_from_application_tag(tag: u32) -> Option<Sche
     }
 }
 
+/// Niagara BacObjCreatorDeletorUtil.scheduleTypeFromRef parity.
+/// The caller resolves the referenced local object/property to its BACnet
+/// ASN.1 application tag (Niagara PropertyInfo.getAsnType()).
+pub fn niagara_schedule_value_type_from_reference<Resolve>(
+    reference: ScheduleObjectPropertyReference,
+    resolve_property_asn_type: Resolve,
+) -> Option<ScheduleValueType>
+where
+    Resolve: FnOnce(u16, u32) -> Option<u32>,
+{
+    let application_tag =
+        resolve_property_asn_type(reference.object_type, reference.property_id)?;
+    niagara_schedule_value_type_from_application_tag(application_tag)
+}
+
 /// Infer the schedule value type from the Creator properties in their original
 /// BACnet order. Property 85 (Present_Value) and 174 (Schedule_Default) infer
 /// directly from their first application tag. Property 123 (Weekly_Schedule)
@@ -1486,6 +1501,27 @@ mod tests {
         assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES.contains(&38));
         assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES.contains(&123));
         assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES.contains(&38));
+    }
+
+    #[test]
+    fn niagara_creator_infers_type_from_referenced_local_property_metadata() {
+        let reference = ScheduleObjectPropertyReference {
+            object_type: 0,
+            object_instance: 17,
+            property_id: 85,
+            array_index: None,
+        };
+        assert_eq!(
+            niagara_schedule_value_type_from_reference(reference, |object_type, property_id| {
+                assert_eq!((object_type, property_id), (0, 85));
+                Some(4)
+            }),
+            Some(ScheduleValueType::Real)
+        );
+        assert_eq!(
+            niagara_schedule_value_type_from_reference(reference, |_, _| None),
+            None
+        );
     }
 
     #[test]
