@@ -50,6 +50,16 @@ impl<P: Read + Write> Default for SerialPortLifecycle<P> {
     }
 }
 
+/// Error returned by a lifecycle-owned Station pump.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialPortPumpError {
+    Lifecycle(SerialPortLifecycleError<std::convert::Infallible>),
+    Adapter(crate::serial_host_adapter::SerialHostAdapterError),
+}
+impl From<SerialPortLifecycleError<std::convert::Infallible>> for SerialPortPumpError {
+    fn from(value: SerialPortLifecycleError<std::convert::Infallible>) -> Self { Self::Lifecycle(value) }
+}
+
 impl<P: Read + Write> SerialPortLifecycle<P> {
     pub fn phase(&self) -> SerialPortLifecyclePhase { self.phase }
     pub fn generation(&self) -> u64 { self.generation }
@@ -59,6 +69,63 @@ impl<P: Read + Write> SerialPortLifecycle<P> {
     pub fn last_error(&self) -> Option<&str> { self.last_error.as_deref() }
     pub fn adapter(&self) -> Option<&SerialHostAdapter<P>> { self.adapter.as_ref() }
     pub fn adapter_mut(&mut self) -> Option<&mut SerialHostAdapter<P>> { self.adapter.as_mut() }
+
+    /// Run one bounded RTU/ASCII client cycle under the active port generation.
+    /// A physical I/O failure releases the handle and schedules recovery; Station
+    /// protocol/command errors are returned without silently resetting the port.
+    pub fn pump_client(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        station: &mut crate::serial_client_sessions::AsyncSerialClientStationRuntime,
+        now_ms: u64,
+        request_timeout_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+    ) -> Result<crate::serial_host_adapter::SerialHostPumpReport, SerialPortPumpError> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != SerialPortLifecyclePhase::Open {
+            return Err(SerialPortPumpError::Lifecycle(SerialPortLifecycleError::NotRunning));
+        }
+        let result = self.adapter.as_mut()
+            .ok_or(SerialPortPumpError::Lifecycle(SerialPortLifecycleError::NotRunning))?
+            .pump_client(station, now_ms, request_timeout_ms);
+        if let Err(crate::serial_host_adapter::SerialHostAdapterError::Io(message)) = &result {
+            self.record_io_failure(
+                generation, config_revision, now_ms, message.clone(),
+                base_delay_ms, maximum_delay_ms,
+            )?;
+        }
+        result.map_err(SerialPortPumpError::Adapter)
+    }
+
+    /// Run one bounded RTU/ASCII slave cycle. All decoded writes still pass
+    /// through StationCommandAdmission inside SerialServerStationRuntime.
+    pub fn pump_server(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        station: &mut crate::serial_server_runtime::SerialServerStationRuntime,
+        admission: &mut impl crate::station_bridge::StationCommandAdmission,
+        now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+    ) -> Result<crate::serial_host_adapter::SerialHostPumpReport, SerialPortPumpError> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != SerialPortLifecyclePhase::Open {
+            return Err(SerialPortPumpError::Lifecycle(SerialPortLifecycleError::NotRunning));
+        }
+        let result = self.adapter.as_mut()
+            .ok_or(SerialPortPumpError::Lifecycle(SerialPortLifecycleError::NotRunning))?
+            .pump_server(station, admission, now_ms);
+        if let Err(crate::serial_host_adapter::SerialHostAdapterError::Io(message)) = &result {
+            self.record_io_failure(
+                generation, config_revision, now_ms, message.clone(),
+                base_delay_ms, maximum_delay_ms,
+            )?;
+        }
+        result.map_err(SerialPortPumpError::Adapter)
+    }
 
     /// Open or replace the physical handle for a new Station generation or
     /// serial configuration revision. The Host supplies the platform opener.
