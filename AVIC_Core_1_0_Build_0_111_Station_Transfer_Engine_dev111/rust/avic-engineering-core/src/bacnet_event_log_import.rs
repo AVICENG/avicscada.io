@@ -385,3 +385,97 @@ pub struct EventLogPageCommit {
     pub next_reference_time: Option<EventLogDateTime>,
     pub complete: bool,
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object() -> EventLogObject {
+        EventLogObject { device_instance: 100, object_instance: 7, station_generation: 4 }
+    }
+
+    fn timestamp(second: u8) -> EventLogDateTime {
+        EventLogDateTime {
+            year: 2026, month: 12, day: 28, weekday: 1,
+            hour: 12, minute: 30, second, hundredth: 0,
+        }
+    }
+
+    fn page(first: u32, digest: &str) -> EventLogReadRangePage {
+        EventLogReadRangePage {
+            first_sequence_number: Some(first),
+            more_items: false,
+            includes_last_item: true,
+            records: vec![EventLogRecord {
+                timestamp: timestamp(1),
+                datum: EventLogDatum::LogStatus { flags: 0x03 },
+            }],
+            response_digest: digest.to_owned(),
+        }
+    }
+
+    #[test]
+    fn sequence_wrap_skips_zero() {
+        assert_eq!(next_event_log_sequence(u32::MAX), 1);
+        assert_eq!(next_event_log_sequence(41), 42);
+    }
+
+    #[test]
+    fn metadata_reads_match_niagara_property_order_and_ids() {
+        let cursor = EventLogImportCursor::new(object(), 0, 10).unwrap();
+        let reads = cursor.metadata_reads(1_000).unwrap();
+        assert_eq!(reads.iter().map(|r| r.property_id).collect::<Vec<_>>(), vec![145, 141]);
+        assert!(reads.iter().all(|r| r.object.object_instance == 7));
+    }
+
+    #[test]
+    fn metadata_detects_empty_or_already_imported_log() {
+        let mut empty = EventLogImportCursor::new(object(), 0, 10).unwrap();
+        empty.accept_metadata(0, 0).unwrap();
+        assert_eq!(empty.phase, EventLogImportPhase::Complete);
+
+        let mut caught_up = EventLogImportCursor::new(object(), 55, 10).unwrap();
+        caught_up.accept_metadata(55, 9).unwrap();
+        assert_eq!(caught_up.phase, EventLogImportPhase::Complete);
+    }
+
+    #[test]
+    fn page_commit_advances_only_after_archive_confirmation() {
+        let mut cursor = EventLogImportCursor::new(object(), 9, 10).unwrap();
+        cursor.accept_metadata(10, 4).unwrap();
+        let _request = cursor.next_page_request(1_000).unwrap();
+        let commit = cursor.prepare_page_commit(&page(10, "sha256:page-10"), 4).unwrap();
+        assert_eq!(cursor.last_sequence_processed, 9);
+        assert_eq!(commit.last_sequence_number, 10);
+        cursor.confirm_page_commit(&commit).unwrap();
+        assert_eq!(cursor.last_sequence_processed, 10);
+        assert_eq!(cursor.phase, EventLogImportPhase::Complete);
+        assert_eq!(cursor.records_committed, 1);
+    }
+
+    #[test]
+    fn duplicate_page_and_stale_generation_are_rejected() {
+        let mut cursor = EventLogImportCursor::new(object(), 9, 10).unwrap();
+        cursor.accept_metadata(11, 4).unwrap();
+        let _request = cursor.next_page_request(1_000).unwrap();
+        let response = page(10, "same-page");
+        assert_eq!(cursor.prepare_page_commit(&response, 5), Err(EventLogImportError::StaleGeneration));
+        let commit = cursor.prepare_page_commit(&response, 4).unwrap();
+        cursor.confirm_page_commit(&commit).unwrap();
+        let _request = cursor.next_page_request(1_000).unwrap();
+        assert_eq!(cursor.prepare_page_commit(&response, 4), Err(EventLogImportError::DuplicatePage));
+    }
+
+    #[test]
+    fn event_log_datum_choices_are_validated() {
+        assert_eq!(
+            EventLogDatum::LogStatus { flags: 0x10 }.validate(),
+            Err(EventLogImportError::InvalidStatusFlags)
+        );
+        assert_eq!(
+            EventLogDatum::TimeChange { seconds: f64::NAN }.validate(),
+            Err(EventLogImportError::InvalidTimeChange)
+        );
+    }
+}
