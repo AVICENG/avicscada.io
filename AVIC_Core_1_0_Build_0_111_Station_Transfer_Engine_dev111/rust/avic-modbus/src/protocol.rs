@@ -340,7 +340,7 @@ pub fn decode_response_payload(request: &ReadRequest, payload: &[u8]) -> Result<
     let actual = payload[1];
     if actual == (expected | constants::ERROR_FUNCTION) {
         if payload.len() != 3 { return Err(WireError::FrameTooShort); }
-        return Err(WireError::ModbusException { function_code: expected, exception_code: payload[2] });
+        return Ok(DecodedResponse::Exception { function_code: expected, exception_code: payload[2] });
     }
     if actual != expected {
         return Err(WireError::FunctionCodeMismatch { expected, actual });
