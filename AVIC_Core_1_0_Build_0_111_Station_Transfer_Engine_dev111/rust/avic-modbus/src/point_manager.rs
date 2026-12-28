@@ -473,7 +473,7 @@ mod tests {
         let mut point = request(ManagedPointKind::Boolean, "00001", RegisterKind::DiscreteCoil);
         point.station_point_id = 99;
         let plan = point.plan(PointManagerKind::Client).unwrap();
-        assert_eq!(commit_point_creation_batch(&mut root, 10, PointManagerKind::Client, &[plan.clone()]), Ok(vec![11]));
+        assert_eq!(commit_point_creation_batch(&mut root, 10, PointManagerKind::Client, std::slice::from_ref(&plan)), Ok(vec![11]));
         assert_eq!(root.find(11).unwrap().kind, crate::tree::ModbusTreeKind::ClientProxy);
         assert!(root.find(99).is_none(), "proxy manager must not invent or insert Station point identity");
         assert_eq!(commit_point_creation_batch(&mut root, 10, PointManagerKind::Client, &[plan]), Err(PointManagerError::ExistingProxyId(11)));
