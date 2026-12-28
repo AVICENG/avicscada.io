@@ -781,6 +781,42 @@ impl NiagaraScheduleTypeChangeJob {
         self.revision = self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)?;
         Ok(())
     }
+
+    pub fn validate(&self) -> Result<(), ScheduleManagerError> {
+        valid_id(&self.job_id)?;
+        if self.generation == 0 || self.revision == 0 || self.plan.revision == 0
+            || self.expected_values.len() != 3 || self.write_results.len() > 3
+        {
+            return Err(ScheduleManagerError::InvalidManagerState);
+        }
+        let expected_ids = [174, BACNET_PROP_WEEKLY_SCHEDULE, BACNET_PROP_EXCEPTION_SCHEDULE];
+        if self.plan.properties_to_write != expected_ids
+            || self.plan.properties_to_read_back != expected_ids
+            || self.expected_values.iter().map(|value| value.property_id).collect::<Vec<_>>() != expected_ids
+            || self.expected_values.iter().any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
+            || self.write_results.iter().enumerate().any(|(index, result)| {
+                result.property_id != expected_ids[index] || result.skipped
+            })
+        {
+            return Err(ScheduleManagerError::InvalidManagerState);
+        }
+        let expected_results = match self.phase {
+            NiagaraScheduleTypeChangePhase::Created | NiagaraScheduleTypeChangePhase::WritingScheduleDefault => 0,
+            NiagaraScheduleTypeChangePhase::WritingWeeklySchedule => 1,
+            NiagaraScheduleTypeChangePhase::WritingExceptionSchedule => 2,
+            NiagaraScheduleTypeChangePhase::VerifyingReadback | NiagaraScheduleTypeChangePhase::Committed => 3,
+            NiagaraScheduleTypeChangePhase::Failed => self.write_results.len(),
+        };
+        if self.write_results.len() != expected_results
+            || (self.phase == NiagaraScheduleTypeChangePhase::Committed
+                && self.write_results.iter().any(|result| !result.acknowledged))
+            || (self.phase == NiagaraScheduleTypeChangePhase::Failed && self.failure.is_none())
+            || (self.phase != NiagaraScheduleTypeChangePhase::Failed && self.failure.is_some())
+        {
+            return Err(ScheduleManagerError::InvalidManagerState);
+        }
+        Ok(())
+    }
 }
 
 /// Niagara sorts SpecialEvents by priority before presenting/writing them.
@@ -813,6 +849,8 @@ pub struct NiagaraScheduleManagerState {
     pub imports: BTreeMap<String, NiagaraScheduleImportExtension>,
     pub exports: BTreeMap<String, NiagaraScheduleExportExtension>,
     pub jobs: BTreeMap<String, NiagaraScheduleJob>,
+    #[serde(default)]
+    pub type_change_jobs: BTreeMap<String, NiagaraScheduleTypeChangeJob>,
     pub revision: u64,
 }
 
@@ -825,6 +863,7 @@ impl Default for NiagaraScheduleManagerState {
             imports: BTreeMap::new(),
             exports: BTreeMap::new(),
             jobs: BTreeMap::new(),
+            type_change_jobs: BTreeMap::new(),
             revision: 1,
         }
     }
@@ -1024,7 +1063,52 @@ impl NiagaraScheduleManagerState {
             }
             job.validate()?;
         }
+        for (id, job) in &self.type_change_jobs {
+            if id != &job.job_id {
+                return Err(ScheduleManagerError::InvalidManagerState);
+            }
+            job.validate()?;
+        }
         Ok(())
+    }
+
+    pub fn insert_type_change_job(
+        &mut self,
+        expected_manager_revision: u64,
+        job: NiagaraScheduleTypeChangeJob,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        job.validate()?;
+        if self.type_change_jobs.contains_key(&job.job_id) {
+            return Err(ScheduleManagerError::DuplicateJob);
+        }
+        let next = self.next_revision()?;
+        self.type_change_jobs.insert(job.job_id.clone(), job);
+        self.revision = next;
+        Ok(self.revision)
+    }
+
+    pub fn update_type_change_job(
+        &mut self,
+        expected_manager_revision: u64,
+        job: NiagaraScheduleTypeChangeJob,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        job.validate()?;
+        let current = self.type_change_jobs.get(&job.job_id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
+        if job.revision != current.revision.checked_add(1)
+            .ok_or(ScheduleManagerError::CounterOverflow)?
+            || job.generation != current.generation
+            || job.plan != current.plan
+            || job.expected_values != current.expected_values
+        {
+            return Err(ScheduleManagerError::StaleManagerRevision);
+        }
+        let next = self.next_revision()?;
+        self.type_change_jobs.insert(job.job_id.clone(), job);
+        self.revision = next;
+        Ok(self.revision)
     }
 
     pub fn update_import(
