@@ -24,6 +24,15 @@ impl From<TcpClientHostIoError> for TcpClientLifecycleError {
     fn from(value: TcpClientHostIoError) -> Self { Self::Socket(value) }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TcpClientHostPumpReport {
+    pub received_bytes: usize,
+    pub delivered_station_updates: usize,
+    pub expired_poll_spans: Vec<usize>,
+    pub written_bytes: usize,
+    pub pending_transmit_bytes: usize,
+}
+
 #[derive(Debug)]
 pub struct TcpClientHostLifecycle {
     adapter: Option<TcpClientHostAdapter>,
@@ -189,6 +198,84 @@ impl TcpClientHostLifecycle {
                 Ok(None)
             }
         }
+    }
+
+    /// One complete Niagara TCP client service cycle: bounded socket read,
+    /// Station MBAP decode/correlation and point fan-out, request timeout
+    /// retirement, then one bounded partial-write flush. Reconnect remains
+    /// owned by this generation-fenced lifecycle.
+    pub fn pump_station(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        now_ms: u64,
+        request_timeout_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        station: &mut TcpClientStationRuntime,
+    ) -> Result<TcpClientHostPumpReport, TcpClientLifecycleError> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != TcpClientLifecyclePhase::Connected {
+            return Err(TcpClientLifecycleError::NotRunning);
+        }
+
+        let read = self.adapter.as_mut()
+            .ok_or(TcpClientLifecycleError::NotRunning)?
+            .read_ready();
+        let mut report = TcpClientHostPumpReport::default();
+        match read {
+            Err(error) => {
+                self.enter_backoff(now_ms, base_delay_ms, maximum_delay_ms, format!("{error:?}"), station);
+                return Err(error.into());
+            }
+            Ok(TcpClientSocketRead::Closed) => {
+                self.enter_backoff(
+                    now_ms, base_delay_ms, maximum_delay_ms,
+                    "remote TCP peer closed the connection".to_owned(), station,
+                );
+                return Ok(report);
+            }
+            Ok(TcpClientSocketRead::WouldBlock) => {}
+            Ok(TcpClientSocketRead::Data(bytes)) => {
+                report.received_bytes = bytes.len();
+                report.delivered_station_updates = station.receive(&bytes)
+                    .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+            }
+        }
+
+        report.expired_poll_spans = station.expire_timeouts(now_ms, request_timeout_ms)
+            .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+
+        let flush = self.adapter.as_mut()
+            .ok_or(TcpClientLifecycleError::NotRunning)?
+            .flush_writable();
+        match flush {
+            Ok(written) => report.written_bytes = written,
+            Err(error) => {
+                self.enter_backoff(now_ms, base_delay_ms, maximum_delay_ms, format!("{error:?}"), station);
+                return Err(error.into());
+            }
+        }
+        report.pending_transmit_bytes = self.adapter.as_ref()
+            .map(|adapter| adapter.queued_write_bytes()).unwrap_or(0);
+        Ok(report)
+    }
+
+    fn enter_backoff(
+        &mut self,
+        now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        error: String,
+        station: &mut TcpClientStationRuntime,
+    ) {
+        self.adapter = None;
+        station.disconnected();
+        self.open_attempts = self.open_attempts.saturating_add(1);
+        let delay = Self::backoff_delay(self.open_attempts, base_delay_ms, maximum_delay_ms);
+        self.retry_at_ms = Some(now_ms.saturating_add(delay));
+        self.phase = TcpClientLifecyclePhase::Backoff;
+        self.last_error = Some(error);
     }
 
     pub fn queue_frame(
