@@ -269,6 +269,9 @@ pub enum ClientReadError {
     InvalidPollEntry,
     MissingPollBuffer,
     PollBufferTooShort { required: usize, actual: usize },
+    ResponseCountMismatch { requests: usize, responses: usize },
+    UnexpectedReadResponse { expected_function: u8 },
+    ReadResponseLengthMismatch { expected: usize, actual: usize },
 }
 
 impl core::fmt::Display for ClientReadError {
@@ -281,6 +284,9 @@ impl core::fmt::Display for ClientReadError {
             Self::InvalidPollEntry => write!(f, "requested range is outside Niagara poll entry"),
             Self::MissingPollBuffer => write!(f, "Niagara poll entry has no response buffer"),
             Self::PollBufferTooShort { required, actual } => write!(f, "poll buffer needs {required} bytes, got {actual}"),
+            Self::ResponseCountMismatch { requests, responses } => write!(f, "poll batch has {requests} requests but {responses} responses"),
+            Self::UnexpectedReadResponse { expected_function } => write!(f, "unexpected response type for Modbus function {expected_function}"),
+            Self::ReadResponseLengthMismatch { expected, actual } => write!(f, "poll response needs {expected} data bytes, got {actual}"),
         }
     }
 }
@@ -396,6 +402,46 @@ pub fn build_status_read_plan(
         bit_offset += usize::from(take);
     }
     Ok(chunks)
+}
+
+/// Reassemble a completed Niagara device poll into its original byte buffer.
+/// The returned buffer uses the Java allocation size (which may exceed the
+/// wire payload because readRegisters allocates one spare group). Each response
+/// is copied at the exact offset associated with its corresponding request.
+pub fn assemble_poll_read_responses(
+    chunks: &[ReadChunk],
+    responses: &[crate::protocol::DecodedResponse],
+    response_buffer_bytes: usize,
+) -> Result<Vec<u8>, ClientReadError> {
+    if chunks.len() != responses.len() {
+        return Err(ClientReadError::ResponseCountMismatch {
+            requests: chunks.len(), responses: responses.len(),
+        });
+    }
+    let mut buffer = vec![0u8; response_buffer_bytes];
+    for (chunk, response) in chunks.iter().zip(responses) {
+        let data = match (chunk.function_code, response) {
+            (1 | 2, crate::protocol::DecodedResponse::ReadBits { function_code, data })
+                if *function_code == chunk.function_code => data,
+            (3 | 4, crate::protocol::DecodedResponse::ReadRegisters { function_code, data })
+                if *function_code == chunk.function_code => data,
+            _ => return Err(ClientReadError::UnexpectedReadResponse {
+                expected_function: chunk.function_code,
+            }),
+        };
+        if data.len() != chunk.expected_data_bytes {
+            return Err(ClientReadError::ReadResponseLengthMismatch {
+                expected: chunk.expected_data_bytes, actual: data.len(),
+            });
+        }
+        let end = chunk.destination_byte_offset.checked_add(data.len())
+            .ok_or(ClientReadError::AddressOverflow)?;
+        if end > buffer.len() {
+            return Err(ClientReadError::PollBufferTooShort { required: end, actual: buffer.len() });
+        }
+        buffer[chunk.destination_byte_offset..end].copy_from_slice(data);
+    }
+    Ok(buffer)
 }
 
 /// Port of getHoldingRegisterValues/getInputRegisterValues: validate the
