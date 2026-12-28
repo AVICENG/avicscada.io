@@ -713,6 +713,7 @@ impl BacnetHistoryRuntimeTable {
                 || buffer.bindings != descriptor.histories
                 || buffer.revision < descriptor.property_revision
                 || buffer.records.len() > buffer.buffer_size as usize
+                || buffer.total_record_count > BACNET_MAX_SEQUENCE_NUMBER
                 || (buffer.stopped
                     && (!buffer.stop_when_full
                         || buffer.records.len() != buffer.buffer_size as usize))
