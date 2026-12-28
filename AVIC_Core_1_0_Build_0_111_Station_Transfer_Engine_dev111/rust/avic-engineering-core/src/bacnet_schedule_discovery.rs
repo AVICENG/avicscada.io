@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const BACNET_SCHEDULE_OBJECT_TYPE: u16 = 17;
+pub const BACNET_CALENDAR_OBJECT_TYPE: u16 = 6;
 pub const BACNET_SCHEDULE_DISCOVERY_MAX_OBJECTS: usize = 4096;
 pub const BACNET_SCHEDULE_DISCOVERY_MAX_PROPERTY_BYTES: usize = 65_536;
 pub const BACNET_DEVICE_OBJECT_TYPE: u16 = 8;
@@ -97,6 +98,7 @@ pub struct BacnetScheduleDiscoveryJob {
     pub next_object_offset: u32,
     pub more_follows: bool,
     pub schedules: Vec<RemoteScheduleObjectId>,
+    pub calendars: Vec<RemoteScheduleObjectId>,
     pub completed: BTreeMap<RemoteScheduleObjectId, BTreeMap<u32, Vec<u8>>>,
     pub failed: Vec<RemoteScheduleObjectId>,
 }
@@ -337,6 +339,7 @@ impl BacnetScheduleDiscoveryJob {
             next_object_offset: 0,
             more_follows: true,
             schedules: Vec::new(),
+            calendars: Vec::new(),
             completed: BTreeMap::new(),
             failed: Vec::new(),
         })
@@ -417,17 +420,27 @@ impl BacnetScheduleDiscoveryJob {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
         for object in object_ids {
-            if object.object_type != BACNET_SCHEDULE_OBJECT_TYPE {
+            if !matches!(
+                object.object_type,
+                BACNET_SCHEDULE_OBJECT_TYPE | BACNET_CALENDAR_OBJECT_TYPE
+            ) {
                 continue;
             }
             if object.instance > 4_194_302 {
                 return Err(ScheduleDiscoveryError::InvalidScheduleIdentity);
             }
-            if !self.schedules.contains(object) {
-                if self.schedules.len() >= BACNET_SCHEDULE_DISCOVERY_MAX_OBJECTS {
+            let target = if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+                &mut self.schedules
+            } else {
+                &mut self.calendars
+            };
+            if !target.contains(object) {
+                if self.schedules.len() + self.calendars.len()
+                    >= BACNET_SCHEDULE_DISCOVERY_MAX_OBJECTS
+                {
                     return Err(ScheduleDiscoveryError::TooManyObjects);
                 }
-                self.schedules.push(*object);
+                target.push(*object);
             }
         }
         self.next_object_offset = self.next_object_offset
@@ -438,7 +451,7 @@ impl BacnetScheduleDiscoveryJob {
         }
         self.more_follows = !complete;
         if complete {
-            self.phase = if self.schedules.is_empty() {
+            self.phase = if self.schedules.is_empty() && self.calendars.is_empty() {
                 ScheduleDiscoveryPhase::Ready
             } else {
                 ScheduleDiscoveryPhase::ReadingProperties
@@ -462,14 +475,19 @@ impl BacnetScheduleDiscoveryJob {
         let revision = self.protocol_revision
             .ok_or(ScheduleDiscoveryError::ProtocolRevisionUnavailable)?;
         let mut requests = Vec::new();
-        for object in &self.schedules {
+        for object in self.schedules.iter().chain(self.calendars.iter()) {
             if self.failed.contains(object) {
                 continue;
             }
             let completed = self.completed.get(object);
-            for property_id in std::iter::once(BACNET_PROPERTY_OBJECT_NAME)
-                .chain(niagara_schedule_discovery_property_ids(revision).iter().copied())
-            {
+            let properties: Vec<u32> = if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+                std::iter::once(BACNET_PROPERTY_OBJECT_NAME)
+                    .chain(niagara_schedule_discovery_property_ids(revision).iter().copied())
+                    .collect()
+            } else {
+                vec![BACNET_PROPERTY_OBJECT_NAME, 28]
+            };
+            for property_id in properties {
                 if completed.is_some_and(|values| values.contains_key(&property_id)) {
                     continue;
                 }
@@ -494,13 +512,17 @@ impl BacnetScheduleDiscoveryJob {
         if self.phase != ScheduleDiscoveryPhase::ReadingProperties {
             return Err(ScheduleDiscoveryError::WrongPhase);
         }
-        if !self.schedules.contains(&object) {
+        if !self.schedules.contains(&object) && !self.calendars.contains(&object) {
             return Err(ScheduleDiscoveryError::UnknownSchedule);
         }
         let revision = self.protocol_revision
             .ok_or(ScheduleDiscoveryError::ProtocolRevisionUnavailable)?;
-        if property_id != BACNET_PROPERTY_OBJECT_NAME
-            && !niagara_schedule_discovery_property_ids(revision).contains(&property_id) {
+        let supported = if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+            niagara_schedule_discovery_property_ids(revision).contains(&property_id)
+        } else {
+            property_id == 28
+        };
+        if property_id != BACNET_PROPERTY_OBJECT_NAME && !supported {
             return Err(ScheduleDiscoveryError::UnsupportedProperty);
         }
         if encoded_value.is_empty() {
@@ -527,7 +549,7 @@ impl BacnetScheduleDiscoveryJob {
         if self.phase != ScheduleDiscoveryPhase::ReadingProperties {
             return Err(ScheduleDiscoveryError::WrongPhase);
         }
-        if !self.schedules.contains(&object) {
+        if !self.schedules.contains(&object) && !self.calendars.contains(&object) {
             return Err(ScheduleDiscoveryError::UnknownSchedule);
         }
         self.completed.remove(&object);
@@ -539,14 +561,20 @@ impl BacnetScheduleDiscoveryJob {
     }
 
     fn refresh_phase(&mut self) {
-        let all_terminal = self.schedules.iter().all(|object| {
+        let all_objects = self.schedules.iter().chain(self.calendars.iter());
+        let all_terminal = all_objects.clone().all(|object| {
             self.failed.contains(object)
                 || self.completed.get(object).is_some_and(|properties| {
                     properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
-                        && niagara_schedule_discovery_property_ids(
-                            self.protocol_revision.unwrap_or(u32::MAX)
-                        ).iter()
-                            .all(|property| properties.contains_key(property))
+                        && if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+                            self.protocol_revision.is_some_and(|revision| {
+                                niagara_schedule_discovery_property_ids(revision)
+                                    .iter()
+                                    .all(|property| properties.contains_key(property))
+                            })
+                        } else {
+                            properties.contains_key(&28)
+                        }
                 })
         });
         if all_terminal {
@@ -563,14 +591,19 @@ impl BacnetScheduleDiscoveryJob {
         if !matches!(self.phase, ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial) {
             return Err(ScheduleDiscoveryError::WrongPhase);
         }
-        Ok(self.schedules.iter().filter_map(|object| {
+        Ok(self.schedules.iter().chain(self.calendars.iter()).filter_map(|object| {
             let properties = self.completed.get(object)?;
-            if !properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
-                || !niagara_schedule_discovery_property_ids(
-                    self.protocol_revision.unwrap_or(u32::MAX)
-                ).iter()
-                    .all(|property| properties.contains_key(property))
-            {
+            let complete = properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
+                && if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+                    self.protocol_revision.is_some_and(|revision| {
+                        niagara_schedule_discovery_property_ids(revision)
+                            .iter()
+                            .all(|property| properties.contains_key(property))
+                    })
+                } else {
+                    properties.contains_key(&28)
+                };
+            if !complete {
                 return None;
             }
             Some(DiscoveredScheduleProperties {
@@ -582,5 +615,9 @@ impl BacnetScheduleDiscoveryJob {
 
     pub fn failed_objects(&self) -> &[RemoteScheduleObjectId] {
         &self.failed
+    }
+
+    pub fn calendar_objects(&self) -> &[RemoteScheduleObjectId] {
+        &self.calendars
     }
 }
