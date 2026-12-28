@@ -31,6 +31,7 @@ pub mod tcp_gateway;
 pub mod preset;
 pub mod exception_status;
 pub mod comm_status;
+pub mod diagnostics;
 pub mod serial_client_sessions;
 pub mod server_queue;
 pub mod tree;
