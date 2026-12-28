@@ -42,6 +42,7 @@ pub mod preset;
 pub mod exception_status;
 pub mod comm_status;
 pub mod diagnostics;
+pub mod discovery;
 pub mod serial_client_sessions;
 pub mod serial_host_adapter;
 pub mod serial_host_lifecycle;
@@ -117,3 +118,5 @@ pub use device_manager::{commit_device_creation_batch, commit_device_removal_bat
 pub use device_properties::{DevicePropertyConfig, DevicePropertyDraft, DevicePropertyError};
 pub use point_properties::{PointPropertyDraft, PointPropertyError};
 pub use network_properties::{NetworkPropertyConfig, NetworkPropertyDraft, NetworkPropertyError};
+
+pub use discovery::{DiscoveredDevice, DiscoveryError, DiscoveryJob, DiscoveryObservation, DiscoveryPage, DiscoveryPhase, DiscoveryRequest};
