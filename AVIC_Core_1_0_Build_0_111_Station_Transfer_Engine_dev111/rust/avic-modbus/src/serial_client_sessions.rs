@@ -404,6 +404,21 @@ pub struct AsyncSerialClientStationRuntime {
     detached_fallback_proxy_ids: std::collections::BTreeMap<u64, std::collections::VecDeque<u64>>,
 }
 impl AsyncSerialClientStationRuntime {
+    fn retire_exception_status_on_transport_change(&mut self, reason: &str, now_ms: Option<u64>) {
+        if let Some(device_id) = self.pending_exception_status.take() {
+            if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                if let Some(timestamp) = now_ms {
+                    component.fail_transport_at(reason, timestamp);
+                } else {
+                    component.fail_transport(reason);
+                }
+            }
+            if self.poll_scheduler.in_flight() == Some(device_id) {
+                let _ = self.poll_scheduler.retry_poll(device_id);
+            }
+        }
+    }
+
     pub fn new(
         config: AsyncSerialNetworkConfig,
         frame_start: u8,
@@ -788,6 +803,10 @@ impl AsyncSerialClientStationRuntime {
                 self.expired_discovery_unit_ids.push(discovery_unit_id);
             } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
                 self.fail_pending("serial network receiver configuration changed");
+            } else if self.pending_exception_status.is_some() {
+                self.retire_exception_status_on_transport_change(
+                    "serial network receiver configuration changed", None,
+                );
             } else if let Some(unit_id) = change.cancelled_unit_id {
                 self.expired_write_units.push(unit_id);
             }
@@ -800,6 +819,7 @@ impl AsyncSerialClientStationRuntime {
     pub fn start(&mut self) { self.device.start_polling(); }
     pub fn stop(&mut self) {
         self.fail_pending("serial client stopped");
+        self.retire_exception_status_on_transport_change("serial client stopped", None);
         self.pending_ping = false;
         self.poll_chunk_waiting = false;
         if let Some(unit_id) = self.pending_discovery_unit_id.take() {
@@ -1099,7 +1119,9 @@ impl AsyncSerialClientStationRuntime {
                     if let Some(component) = self.exception_statuses.get_mut(&device_id) {
                         match &error {
                             SerialClientSessionError::Wire(wire) => component.fail_wire_error_at(wire, now_ms),
-                            _ => component.fail_timeout(now_ms),
+                            _ => component.fail_transport_at(
+                                "serial response decode or transport failure", now_ms,
+                            ),
                         }
                     }
                     if self.poll_scheduler.in_flight() == Some(device_id) {
@@ -1466,10 +1488,7 @@ impl AsyncSerialClientStationRuntime {
         manager: &mut crate::client_string_record::ClientStringRecordManager,
     ) {
         self.cancel_managed_client_string_record_operation(manager);
-        self.pending_exception_status = None;
-        self.session.stop();
-        self.fail_pending("serial station stopped");
-        self.device.stop_polling();
+        self.stop();
     }
 
     /// Dispatch managed FC20/FC21 responses and timeout notifications to
