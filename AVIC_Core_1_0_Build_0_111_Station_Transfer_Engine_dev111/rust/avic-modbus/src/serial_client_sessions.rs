@@ -271,6 +271,10 @@ pub enum SerialClientStationError {
     Ping(crate::config::PingRequestError),
     Scheduler(crate::poll_scheduler::PollSchedulerError),
     Config(crate::config::PollConfigError),
+    Discovery(crate::discovery::DiscoveryError),
+}
+impl From<crate::discovery::DiscoveryError> for SerialClientStationError {
+    fn from(value: crate::discovery::DiscoveryError) -> Self { Self::Discovery(value) }
 }
 impl From<SerialClientSessionError> for SerialClientStationError {
     fn from(value: SerialClientSessionError) -> Self { Self::Session(value) }
@@ -324,6 +328,9 @@ pub struct AsyncSerialClientStationRuntime {
     pending_point_poll: Option<PendingSerialPointPoll>,
     expired_write_units: Vec<u8>,
     completed_write_responses: Vec<SerialClientResponse>,
+    pending_discovery_unit_id: Option<u8>,
+    completed_discovery_responses: Vec<SerialClientResponse>,
+    expired_discovery_unit_ids: Vec<u8>,
     pending_ping: bool,
     poll_chunk_waiting: bool,
     network_diagnostics: crate::diagnostics::NetworkCommunicationCounters,
@@ -349,6 +356,9 @@ impl AsyncSerialClientStationRuntime {
             pending_point_poll: None,
             expired_write_units: Vec::new(),
             completed_write_responses: Vec::new(),
+            pending_discovery_unit_id: None,
+            completed_discovery_responses: Vec::new(),
+            expired_discovery_unit_ids: Vec::new(),
             pending_ping: false,
             poll_chunk_waiting: false,
             network_diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
@@ -652,7 +662,9 @@ impl AsyncSerialClientStationRuntime {
             if self.pending_ping {
                 self.pending_ping = false;
                 self.device.record_ping_response(None);
-            } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
+            } else if let Some(discovery_unit_id) = self.pending_discovery_unit_id.take() {
+            self.expired_discovery_unit_ids.push(discovery_unit_id);
+        } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
                 self.fail_pending("serial network receiver configuration changed");
             } else if let Some(unit_id) = change.cancelled_unit_id {
                 self.expired_write_units.push(unit_id);
@@ -840,6 +852,9 @@ impl AsyncSerialClientStationRuntime {
                     self.pending_ping = false;
                     self.device.record_ping_response(None);
                 }
+                if let Some(unit_id) = self.pending_discovery_unit_id.take() {
+                    self.expired_discovery_unit_ids.push(unit_id);
+                }
                 self.fail_pending("serial response decode failed");
                 return Err(SerialClientStationError::Session(error));
             }
@@ -847,6 +862,10 @@ impl AsyncSerialClientStationRuntime {
         if self.pending_ping {
             self.pending_ping = false;
             self.device.record_ping_response(Some(&response.response));
+            return Ok(None);
+        }
+        if self.pending_discovery_unit_id.take().is_some() {
+            self.completed_discovery_responses.push(response);
             return Ok(None);
         }
         if self.pending_poll.is_none() {
@@ -1048,6 +1067,38 @@ impl AsyncSerialClientStationRuntime {
                 );
             }
         }
+    }
+
+    /// Queue one configured Discover probe on the single-flight RTU/ASCII
+    /// lane. The Host adapter will transmit the returned frame and deliver its
+    /// decoded completion through receive_byte().
+    pub fn queue_discovery_probe(
+        &mut self,
+        job: &mut crate::discovery::DiscoveryJob,
+        strategy: &crate::discovery::DiscoveryProbeStrategy,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        let Some(request) = job.next_probe_request(strategy)? else { return Ok(None) };
+        let unit_id = request.unit_id;
+        match self.session.queue_read(request, now_ms) {
+            Ok(frame) => {
+                self.pending_discovery_unit_id = Some(unit_id);
+                self.device.record_request_count(1);
+                Ok(Some(frame))
+            }
+            Err(error) => {
+                job.release_probe_for_retry(unit_id)?;
+                Err(SerialClientStationError::Session(error))
+            }
+        }
+    }
+
+    pub fn take_discovery_responses(&mut self) -> Vec<SerialClientResponse> {
+        std::mem::take(&mut self.completed_discovery_responses)
+    }
+
+    pub fn take_expired_discovery_unit_ids(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.expired_discovery_unit_ids)
     }
 
     pub fn queue_write(
