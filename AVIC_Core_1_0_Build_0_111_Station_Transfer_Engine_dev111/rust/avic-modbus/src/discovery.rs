@@ -382,8 +382,11 @@ mod tests {
 
     #[test]
     fn discovery_deduplicates_retries_and_rejects_conflicting_evidence() {
-        let mut job = job();
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 3, last_unit_id: 3, page_size: 2,
+        }).unwrap();
         job.start().unwrap();
+        job.next_probe_unit_id().unwrap();
         assert!(job.record(observation(3, "read-device-id", &[1, 2])).unwrap());
         assert!(!job.record(observation(3, "read-device-id", &[1, 2])).unwrap());
         assert_eq!(job.discovered_count(), 1);
@@ -391,8 +394,8 @@ mod tests {
             job.record(observation(3, "read-device-id", &[9])).unwrap_err(),
             DiscoveryError::ConflictingObservation { unit_id: 3, probe_id: "read-device-id".to_owned() }
         );
-        assert!(job.record(observation(3, "read-status", &[7])).unwrap());
-        assert_eq!(job.page(0).items[0].observations.len(), 2);
+        assert_eq!(job.attempted_count(), 1);
+        assert_eq!(job.page(0).items[0].observations.len(), 1);
     }
 
     #[test]
@@ -417,8 +420,13 @@ mod tests {
     fn discovery_pages_are_stable_and_expose_next_offset() {
         let mut job = job();
         job.start().unwrap();
-        for id in [7, 2, 5, 1, 9] {
-            job.record(observation(id, "probe", &[id])).unwrap();
+        for id in 1..=9 {
+            job.next_probe_unit_id().unwrap();
+            if [1, 2, 5, 7, 9].contains(&id) {
+                job.record(observation(id, "probe", &[id])).unwrap();
+            } else {
+                job.record_no_response(id).unwrap();
+            }
         }
         let first = job.page(0);
         assert_eq!(first.items.iter().map(|item| item.unit_id).collect::<Vec<_>>(), vec![1, 2]);
