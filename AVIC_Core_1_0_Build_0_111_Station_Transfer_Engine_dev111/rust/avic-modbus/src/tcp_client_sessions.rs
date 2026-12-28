@@ -694,7 +694,9 @@ impl TcpClientStationRuntime {
         }
         self.poll_scheduler.subscribe(device_id, rate, now_ms)
             .map_err(TcpClientStationError::Scheduler)?;
-        let enabled = self.exception_statuses.entry(device_id).or_default().enabled;
+        let component = self.exception_statuses.entry(device_id).or_default();
+        component.set_poll_frequency(rate);
+        let enabled = component.enabled;
         self.scheduled_exception_status_units.insert(device_id, unit_id);
         if !enabled {
             self.poll_scheduler.set_pollable_enabled(device_id, false)
@@ -1122,9 +1124,11 @@ impl TcpClientStationRuntime {
         component: crate::exception_status::ExceptionStatusRuntime,
     ) {
         let enabled = component.enabled;
+        let frequency = component.poll_frequency;
         self.exception_statuses.insert(device_id, component);
         if self.scheduled_exception_status_units.contains_key(&device_id) {
             let _ = self.poll_scheduler.set_pollable_enabled(device_id, enabled);
+            let _ = self.poll_scheduler.set_frequency(device_id, frequency);
         }
     }
 
@@ -1142,6 +1146,21 @@ impl TcpClientStationRuntime {
                 self.poll_scheduler.give_dibs(device_id)
                     .map_err(TcpClientStationError::Scheduler)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Update Niagara BIPollable.pollFrequency and the active Station bucket.
+    pub fn set_exception_status_poll_frequency(
+        &mut self,
+        device_id: u64,
+        frequency: crate::poll_scheduler::PollRate,
+    ) -> Result<(), TcpClientStationError> {
+        self.exception_statuses.entry(device_id).or_default()
+            .set_poll_frequency(frequency);
+        if self.scheduled_exception_status_units.contains_key(&device_id) {
+            self.poll_scheduler.set_frequency(device_id, frequency)
+                .map_err(TcpClientStationError::Scheduler)?;
         }
         Ok(())
     }
