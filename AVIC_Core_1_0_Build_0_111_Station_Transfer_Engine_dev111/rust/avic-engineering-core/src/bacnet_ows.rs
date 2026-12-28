@@ -290,7 +290,7 @@ impl BacnetOwsEventSummary {
         bit != 0 && self.acknowledged_transitions & bit != 0
     }
 
-    fn current_priority(&self) -> Option<u8> {
+    pub fn priority_for_current_state(&self) -> Option<u8> {
         let index = match self.event_state {
             BacnetOwsEventStateFilter::Offnormal | BacnetOwsEventStateFilter::HighLimit
             | BacnetOwsEventStateFilter::LowLimit | BacnetOwsEventStateFilter::LifeSafetyAlarm => 0,
@@ -313,7 +313,7 @@ impl BacnetOwsEventSummary {
             BacnetOwsAcknowledgementFilter::Unacknowledged => !self.is_acknowledged(),
         };
         let state_match = state.map_or(true, |value| value == BacnetOwsEventStateFilter::All || value == self.event_state);
-        let priority_match = priority.map_or(true, |range| self.current_priority().is_some_and(|p| {
+        let priority_match = priority.map_or(true, |range| self.priority_for_current_state().is_some_and(|p| {
             (range.min_priority..=range.max_priority).contains(&p)
         }));
         ack_match && state_match && priority_match
