@@ -105,8 +105,9 @@ pub enum BacnetManagerOperation {
     UnsubscribeCov,
 }
 
-/// BACnet manager jobs whose protocol work is executed by the C Worker. Rust
-/// owns lifecycle, authorization and result promotion; this enum is not a grant.
+/// BACnet manager job phases routed to generic C Worker wire operations.
+/// Rust owns the multi-request job lifecycle, authorization and result
+/// promotion; this enum is not a grant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDiscoveryJob {
