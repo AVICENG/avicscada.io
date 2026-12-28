@@ -227,6 +227,8 @@ impl TcpClientSessionManager {
         if self.runtime.phase != TransportPhase::Connected {
             return Err(TcpClientSessionError::NotConnected);
         }
+        self.runtime.validate_unit_id(request.unit_id)
+            .map_err(TcpClientSessionError::Transport)?;
         let transaction_id = self.runtime.allocate_transaction_id()
             .map_err(TcpClientSessionError::Transport)?;
         let frame = match request.encode_tcp(transaction_id) {
@@ -376,7 +378,7 @@ impl TcpClientSessionManager {
                 PendingRequest::Write { request, .. } => self.runtime.decode_write_response(expected_id, &request, &frame),
                 PendingRequest::ExceptionStatus { request, .. } => self.runtime.decode_exception_status_response(expected_id, request, &frame),
                 PendingRequest::FileRecordRead { request, .. } => {
-                    decode_file_record_tcp_response(expected_id, &frame, |payload| request.decode_response_payload(payload))
+                    decode_file_record_tcp_response(expected_id, &frame, !self.runtime.disable_transaction_id_check, |payload| request.decode_response_payload(payload))
                 }
                 PendingRequest::FileRecordWrite { request, .. } => {
                     decode_file_record_tcp_response(expected_id, &frame, |payload| request.decode_response_payload(payload))
@@ -461,11 +463,12 @@ impl TcpClientSessionManager {
 fn decode_file_record_tcp_response(
     expected_transaction_id: u16,
     frame: &[u8],
+    validate_transaction_id: bool,
     decode_payload: impl FnOnce(&[u8]) -> Result<DecodedResponse, crate::protocol::WireError>,
 ) -> Result<DecodedResponse, TcpClientResponseError> {
     if frame.len() < 9 { return Err(TcpClientResponseError::ShortFrame); }
     let received = u16::from_be_bytes([frame[0], frame[1]]);
-    if received != expected_transaction_id {
+    if validate_transaction_id && received != expected_transaction_id {
         return Err(TcpClientResponseError::Transport(TransportError::UnexpectedTransactionId {
             expected: expected_transaction_id, received,
         }));
