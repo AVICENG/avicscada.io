@@ -889,3 +889,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Ограничение: Java `ModbusSlaveRxDriver` также пишет принятые кадры в Niagara Log и считает общее количество received; текущий Rust diagnostics пока имеет CRC/LRC/transaction/partial counters, но не полный аналог message log/received total. Эти поля не заявлены перенесёнными.
 - Коммиты: `11340142`, `f148b93f`. Проверка bytecode выполнена непосредственно по сохранённому `niagara.zip`; Cargo/rustfmt/Clippy и CI для новых тестов ещё не запускались.
 - Дополнительно добавлен ASCII regression `niagara_serial_slave_ascii_sniffer_validates_lrc_without_dispatching`: корректный ASCII/LRC кадр не запускает серверную команду, повреждённый LRC увеличивает только сетевой LRC counter. Коммит: `57a542bb`.
+
+
+### BModbusAsyncNetwork.sendSync() — запрет активной передачи в Sniffer Mode (28.12.2026)
+
+- Повторно разобран байткод `modbusAsync-rt.jar`: `BModbusAsyncNetwork.sendSync(message, timeout, retries)` первым действием проверяет `getSnifferMode()` и возвращает `null`, не вызывая `BModbusClientNetwork.sendSync`; значит при `snifferMode=true` ModbusAsync Network является receive-only и не должна выпускать запросы на RS-485.
+- В Rust добавлен `SerialClientSessionError::SnifferModeActive`; общий `AsyncSerialClientSession::ensure_transmit_ready()` теперь закрывает передачу до формирования кадра и постановки pending transaction. Так блокируются FC01–FC04, write-функции, FC07, FC20/FC21 и все Station entry points, использующие общий session lane: PollGroup, proxy polling, ping, Discover, Preset Batch, String Record и File Manager.
+- Existing `SerialRx` сохраняет Niagara-правило RTU Sniffer: собирать ровно `rtuSnifferModeBufferSize` байт и выдавать capture chunk; для ASCII остаётся штатное ':' → LF framing. Этот перенос не меняет passive capture и не подменяет его серверным dispatcher.
+- Добавлены тесты `niagara_sniffer_mode_blocks_all_active_serial_request_lanes` (FC03, FC06, FC20) и `disabling_niagara_sniffer_mode_restores_normal_serial_request_admission`.
+- Небольшое намеренное отличие от Niagara: вместо `null` + последующего transport timeout Rust возвращает явную ошибку `SnifferModeActive` до учёта/постановки запроса. Это не создаёт ложные timeout/tx статистики и позволяет UI показать, почему передача запрещена.
+- Проверено статически: все низкоуровневые queue методы сводятся к общему admission gate; Station wrappers используют эти queue методы. Cargo/rustfmt/Clippy и CI для новых тестов ещё не запускались.
+- Коммиты: `57c19e9d`, `ff39079d`.
