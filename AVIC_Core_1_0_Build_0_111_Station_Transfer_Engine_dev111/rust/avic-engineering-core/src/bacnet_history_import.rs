@@ -442,6 +442,168 @@ pub fn fan_out_multiple_record(
     Ok(rows)
 }
 
+
+/// One decoded TrendLogMultiple LogRecord. Each value position corresponds
+/// exactly to the ordered Log_DeviceObject_Property reference list; NULL
+/// values are retained as absent history samples rather than shifted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrendLogMultipleSample {
+    pub sequence_number: u64,
+    pub timestamp: String,
+    pub values: Vec<Option<Vec<u8>>>,
+    pub status_flags: u8,
+}
+
+/// Station transaction payload for a whole TrendLogMultiple ReadRange page.
+/// The sample envelopes are retained alongside the fan-out rows so confirm
+/// can independently reconstruct and validate the exact archive append.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryImportMultipleBatch {
+    pub expected_generation: u64,
+    pub expected_last_sequence: u64,
+    pub first_sequence_number: u64,
+    pub next_last_sequence: u64,
+    pub next_reference_time: String,
+    pub samples: Vec<TrendLogMultipleSample>,
+    pub rows: Vec<HistoryArchiveRow>,
+    pub response_digest: String,
+}
+
+impl HistoryImportCursor {
+    /// Build a single atomic archive batch for a TrendLogMultiple page.
+    /// Targets are Station-resolved and their order is the BACnet reference
+    /// order; the peer cannot supply or reorder Station history identities.
+    pub fn prepare_multiple_batch(
+        &self,
+        samples: &[TrendLogMultipleSample],
+        targets: &[TrendLogMultipleHistoryTarget],
+        current_generation: u64,
+        response_digest: &str,
+    ) -> Result<HistoryImportMultipleBatch, HistoryImportError> {
+        if current_generation != self.config.device_generation {
+            return Err(HistoryImportError::StaleGeneration);
+        }
+        if self.seen_response_digests.contains(response_digest) {
+            return Err(HistoryImportError::DuplicatePage);
+        }
+        if self.seen_response_digests.len() >= MAX_HISTORY_IMPORT_PAGE_DIGESTS {
+            return Err(HistoryImportError::DigestCapacity);
+        }
+        if samples.is_empty() || samples.len() > MAX_RECORDS_PER_REQUEST as usize
+            || targets.is_empty() || targets.len() > 256
+            || response_digest.is_empty() || response_digest.len() > 256
+        {
+            return Err(HistoryImportError::InvalidMultipleMapping);
+        }
+        let mut history_ids = BTreeSet::new();
+        let mut references = BTreeSet::new();
+        for target in targets {
+            if target.history_id.is_empty() || target.history_id.len() > MAX_HISTORY_IMPORT_ID_BYTES
+                || target.display_name.is_empty() || target.display_name.len() > 255
+                || !history_ids.insert(target.history_id.as_str())
+                || !references.insert((
+                    target.reference.device_identifier,
+                    target.reference.object_type,
+                    target.reference.object_instance,
+                    target.reference.property_id,
+                    target.reference.array_index,
+                ))
+            {
+                return Err(HistoryImportError::DuplicateHistoryTarget);
+            }
+            target.reference.validate().map_err(|_| HistoryImportError::InvalidMultipleMapping)?;
+        }
+        let mut rows = Vec::new();
+        let mut expected_sequence = samples[0].sequence_number;
+        for sample in samples {
+            if sample.sequence_number != expected_sequence
+                || sample.sequence_number == 0
+                || sample.sequence_number > BACNET_MAX_SEQUENCE
+                || sample.timestamp.is_empty()
+                || sample.timestamp.len() > 128
+                || sample.status_flags & !0x7f != 0
+                || sample.values.len() != targets.len()
+                || sample.values.iter().flatten().any(|value| value.len() > 65_536)
+            {
+                return Err(HistoryImportError::InvalidMultipleMapping);
+            }
+            rows.extend(fan_out_multiple_record(
+                sample.sequence_number,
+                &sample.timestamp,
+                &sample.values,
+                sample.status_flags,
+                targets,
+            )?);
+            expected_sequence = increment_sequence_number(expected_sequence);
+        }
+        let first = samples.first().ok_or(HistoryImportError::InvalidMultipleMapping)?;
+        let last = samples.last().ok_or(HistoryImportError::InvalidMultipleMapping)?;
+        Ok(HistoryImportMultipleBatch {
+            expected_generation: self.config.device_generation,
+            expected_last_sequence: self.config.last_sequence_processed,
+            first_sequence_number: first.sequence_number,
+            next_last_sequence: last.sequence_number,
+            next_reference_time: last.timestamp.clone(),
+            samples: samples.to_vec(),
+            rows,
+            response_digest: response_digest.to_owned(),
+        })
+    }
+
+    /// Advance the shared TrendLogMultiple cursor only after Station confirms
+    /// one transaction containing every fan-out row in the page.
+    pub fn confirm_multiple_batch(
+        &mut self,
+        batch: &HistoryImportMultipleBatch,
+        targets: &[TrendLogMultipleHistoryTarget],
+        archive_committed: bool,
+        current_generation: u64,
+    ) -> Result<(), HistoryImportError> {
+        if current_generation != self.config.device_generation
+            || batch.expected_generation != self.config.device_generation
+        {
+            return Err(HistoryImportError::StaleGeneration);
+        }
+        if !archive_committed {
+            return Err(HistoryImportError::ArchiveNotCommitted);
+        }
+        if batch.expected_last_sequence != self.config.last_sequence_processed {
+            return Err(HistoryImportError::StaleCursor);
+        }
+        if batch.response_digest.is_empty() || batch.response_digest.len() > 256
+            || self.seen_response_digests.contains(&batch.response_digest)
+        {
+            return Err(if self.seen_response_digests.contains(&batch.response_digest) {
+                HistoryImportError::DuplicatePage
+            } else {
+                HistoryImportError::InvalidBatch
+            });
+        }
+        if self.seen_response_digests.len() >= MAX_HISTORY_IMPORT_PAGE_DIGESTS {
+            return Err(HistoryImportError::DigestCapacity);
+        }
+        let rebuilt = self.prepare_multiple_batch(
+            &batch.samples,
+            targets,
+            current_generation,
+            &batch.response_digest,
+        )?;
+        if rebuilt.first_sequence_number != batch.first_sequence_number
+            || rebuilt.next_last_sequence != batch.next_last_sequence
+            || rebuilt.next_reference_time != batch.next_reference_time
+            || rebuilt.rows != batch.rows
+        {
+            return Err(HistoryImportError::InvalidBatch);
+        }
+        self.config.last_sequence_processed = batch.next_last_sequence;
+        self.config.reference_time = Some(batch.next_reference_time.clone());
+        self.seen_response_digests.insert(batch.response_digest.clone());
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
