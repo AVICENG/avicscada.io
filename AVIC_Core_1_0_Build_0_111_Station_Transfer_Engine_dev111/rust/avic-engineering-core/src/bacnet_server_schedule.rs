@@ -688,6 +688,9 @@ impl BacnetScheduleWireProgram {
                     ScheduleExceptionDate::CalendarEntry { entry } => {
                         matches |= entry.matches(calendar_date);
                     }
+                    ScheduleExceptionDate::DateRange { range } => {
+                        matches |= range.includes(date);
+                    }
                     ScheduleExceptionDate::CalendarReference { instance } => {
                         let key = format!("6:{instance}");
                         let calendar = calendars
