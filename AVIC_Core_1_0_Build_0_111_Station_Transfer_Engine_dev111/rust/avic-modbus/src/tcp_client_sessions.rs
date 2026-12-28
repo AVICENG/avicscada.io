@@ -2244,6 +2244,7 @@ mod niagara_individual_proxy_poll_station_tests {
         );
         station.start_client_proxy(88).unwrap();
         station.subscribe_client_proxy(88).unwrap();
+        station.bridge_mut().complete_client_point_poll(88, Ok(vec![0x12, 0x34])).unwrap();
         station.start_client_proxy(89).unwrap();
         station.subscribe_client_proxy(89).unwrap();
         assert_eq!(
@@ -2256,7 +2257,9 @@ mod niagara_individual_proxy_poll_station_tests {
         let collided = station.bridge_mut().client_proxy_mut(88).unwrap();
         assert!(collided.config_fault);
         assert!(collided.writable_collision);
-        assert_eq!(station.bridge().point_image(880).unwrap().quality, PointQuality::Fault);
+        let faulted_image = station.bridge().point_image(880).unwrap();
+        assert_eq!(faulted_image.quality, PointQuality::Fault);
+        assert_eq!(faulted_image.value, Some(vec![0x12, 0x34]));
 
         station.update_client_proxy_config(88, proxy_config("ao-880", 14)).unwrap();
         let recovered = station.bridge_mut().client_proxy_mut(88).unwrap();
