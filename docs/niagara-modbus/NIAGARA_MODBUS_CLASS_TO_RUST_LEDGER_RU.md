@@ -512,3 +512,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - RecordingAdmission теперь фиксирует целый набор file-record writes и может имитировать отказ Station. Тесты проверяют, что FC21 сначала валидирует и staging-обрабатывает весь пакет, затем проходит единый admit_file_record_writes, и только после его успеха публикует изменённый file image.
 - Коммит: eee3db020d4b7df1bfd44fd3231bac4e96173e3f.
 - Это source-level тестовое покрытие, а не подтверждение успешного исполнения: локальный Rust toolchain недоступен; GitHub Actions для нового HEAD требуется проверить. Production Station File Manager adapter и физический controller acceptance остаются открытыми.
+
+
+### Дополнение: TCP Slave lifecycle — socket timeout и connection limit (28.12.2026)
+
+- В TCP Slave Host lifecycle добавлены два интеграционных теста на реальных loopback TCP-сокетах: idle timeout закрывает OS peer и Station session синхронно; maximumConnections=1 не допускает регистрацию второго peer в Station.
+- Тесты проходят через Host pump → TcpServerStationRuntime, проверяя currentConnections и activeSessions после accept/expiry. Это закрывает важную границу Niagara BModbusTcpSlaveNetwork socket timeout / maximum connections между Host socket layer и Station session manager.
+- Коммит: c0acf00c4d3589209d5e86100b03e09da666472a.
+- Тесты добавлены, но не исполнены: Rust toolchain локально отсутствует; workflow для HEAD требуется проверить. Физическая проверка с внешним Modbus TCP master остаётся отдельной acceptance-задачей.
