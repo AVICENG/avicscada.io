@@ -622,7 +622,6 @@ impl TcpClientStationRuntime {
     pub fn queue_proxy_poll(
         &mut self,
         proxy_id: u64,
-        config: &crate::runtime::ClientProxyConfig,
         wire_mode: crate::runtime::ClientWireMode,
         unit_id: u8,
         now_ms: u64,
@@ -630,8 +629,9 @@ impl TcpClientStationRuntime {
         if self.pending_point_polls.values().any(|poll| poll.proxy_id == proxy_id) {
             return Err(TcpClientStationError::PointPollAlreadyPending(proxy_id));
         }
+        let config = self.bridge.client_proxy_poll_config(proxy_id)?;
         let plan = crate::poll_group::plan_unsubscribed_proxy_read(
-            proxy_id, config, wire_mode, unit_id,
+            proxy_id, &config, wire_mode, unit_id,
         )?;
         let poll_id = self.next_poll_id;
         self.next_poll_id = self.next_poll_id.checked_add(1)
@@ -978,7 +978,7 @@ mod niagara_individual_proxy_poll_station_tests {
         station.begin_connect(true).unwrap();
         station.connected();
         let queued = station.queue_proxy_poll(
-            9, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, config.device_address, 10,
+            9, crate::runtime::ClientWireMode::TcpOrRtu, config.device_address, 10,
         ).unwrap();
         assert_eq!(queued.len(), 1);
         let transaction_id = u16::from_be_bytes([queued[0].1[0], queued[0].1[1]]);
@@ -1017,7 +1017,7 @@ mod niagara_individual_proxy_poll_station_tests {
         station.begin_connect(true).unwrap();
         station.connected();
         station.queue_proxy_poll(
-            10, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, config.device_address, 10,
+            10, crate::runtime::ClientWireMode::TcpOrRtu, config.device_address, 10,
         ).unwrap();
         assert!(station.expire_timeouts(111, 100).unwrap().is_empty());
         let image = station.bridge().point_image(101).unwrap();
