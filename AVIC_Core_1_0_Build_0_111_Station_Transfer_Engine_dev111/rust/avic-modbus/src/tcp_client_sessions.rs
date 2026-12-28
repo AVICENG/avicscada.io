@@ -658,7 +658,9 @@ impl TcpClientStationRuntime {
             unit_id, start_address, value, data_type, float_3210_order,
             long_3210_order, device, network,
         )?;
-        self.session.queue_write_batch_at(&requests, now_ms).map_err(Into::into)
+        let queued = self.session.queue_write_batch_at(&requests, now_ms)?;
+        self.device.record_request_count(queued.len());
+        Ok(queued)
     }
 
     /// Niagara BModbusClientPresetRegisters command path. Register payloads
@@ -676,7 +678,9 @@ impl TcpClientStationRuntime {
         let requests = crate::preset::build_register_preset_requests_for_device(
             unit_id, start_address, register_bytes, device, network,
         )?;
-        self.session.queue_write_batch_at(&requests, now_ms).map_err(Into::into)
+        let queued = self.session.queue_write_batch_at(&requests, now_ms)?;
+        self.device.record_request_count(queued.len());
+        Ok(queued)
     }
 
     pub fn queue_write(
