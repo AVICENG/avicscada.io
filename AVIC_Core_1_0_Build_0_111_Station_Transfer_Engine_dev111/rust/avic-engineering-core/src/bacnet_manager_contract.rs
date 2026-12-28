@@ -718,6 +718,8 @@ pub enum BacnetScheduleValueKind {
     Numeric,
     Enumerated,
     String,
+    OctetString,
+    BitString,
     Date,
     Time,
     ObjectIdentifier,
@@ -757,10 +759,12 @@ pub fn infer_bacnet_schedule_value_kind(
             Some("boolean") => BacnetScheduleValueKind::Boolean,
             Some("unsigned" | "signed" | "enumerated") => BacnetScheduleValueKind::Enumerated,
             Some("real" | "double") => BacnetScheduleValueKind::Numeric,
-            Some(
-                "character_string" | "string" | "octet_string" | "bit_string" | "date" | "time"
-                | "object_identifier",
-            ) => BacnetScheduleValueKind::String,
+            Some("character_string" | "string") => BacnetScheduleValueKind::String,
+            Some("octet_string") => BacnetScheduleValueKind::OctetString,
+            Some("bit_string") => BacnetScheduleValueKind::BitString,
+            Some("date") => BacnetScheduleValueKind::Date,
+            Some("time") => BacnetScheduleValueKind::Time,
+            Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
             _ => BacnetScheduleValueKind::Unknown,
         };
         if direct != BacnetScheduleValueKind::Unknown {
