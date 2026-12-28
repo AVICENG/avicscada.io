@@ -80,7 +80,7 @@ pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime
 pub use preset::{build_coil_preset_requests, build_coil_preset_requests_for_device, build_float_preset_requests_for_device, build_register_preset_requests, build_register_preset_requests_for_device, PresetAddressState, PresetPlanError, PresetWriteMode};
 pub use exception_status::{ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
-pub use diagnostics::{DeviceCommunicationCounters, ModbusCommunicationDiagnostics, NetworkCommunicationCounters};
+pub use diagnostics::{DeviceCommunicationCounters, DeviceSpySnapshot, ModbusCommunicationDiagnostics, NetworkCommunicationCounters, NetworkSpySnapshot};
 pub use serial_client_sessions::{AsyncSerialClientSession, AsyncSerialClientStationRuntime, SerialClientResponse, SerialClientSessionError, SerialClientStationError};
 pub use server_queue::{LinkedQueueError, NiagaraLinkedQueue};
 pub use tree::{is_legal_parent, ModbusTreeError, ModbusTreeKind, ModbusTreeNode};
