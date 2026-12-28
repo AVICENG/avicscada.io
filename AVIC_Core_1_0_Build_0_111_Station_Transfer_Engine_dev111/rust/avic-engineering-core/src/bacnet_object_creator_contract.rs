@@ -12,11 +12,13 @@ pub enum NiagaraCreatableObject {
     Calendar,
     Schedule,
     TrendLog,
+    EventEnrollment,
+    NotificationClass,
 }
 
 impl NiagaraCreatableObject {
     pub const fn object_type(self) -> u16 {
-        match self { Self::Calendar => 6, Self::Schedule => 17, Self::TrendLog => 20 }
+        match self { Self::Calendar => 6, Self::Schedule => 17, Self::TrendLog => 20, Self::EventEnrollment => 9, Self::NotificationClass => 15 }
     }
 
     pub const fn initial_properties(self) -> &'static [u32] {
@@ -24,6 +26,8 @@ impl NiagaraCreatableObject {
             Self::Calendar => &[77, 28, 23],
             Self::Schedule => &[77, 32, 123, 38, 54, 88, 81, 28, 85, 174],
             Self::TrendLog => &[77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72],
+            Self::EventEnrollment => &[77, 28, 78, 17, 72, 83, 35, 37, 353],
+            Self::NotificationClass => &[77, 28, 86, 1, 102, 17],
         }
     }
 
@@ -32,6 +36,8 @@ impl NiagaraCreatableObject {
             Self::Calendar => &[77, 28, 23, 75, 79, 85, 6, 371],
             Self::Schedule => &[75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174],
             Self::TrendLog => &[77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353, 205, 142, 143, 127, 128],
+            Self::EventEnrollment => &[77, 28, 75, 79, 85, 371, 78, 17, 72, 37, 83, 35],
+            Self::NotificationClass => &[77, 28, 17, 75, 79, 86, 1, 102, 371],
         }
     }
 
@@ -43,6 +49,37 @@ impl NiagaraCreatableObject {
 
     pub fn accepts_write_property(self, property_id: u32) -> bool {
         self.writable_properties().contains(&property_id)
+    }
+}
+
+/// Niagara NotificationClassCreator has property-specific exception mapping:
+/// properties 1 and 86 are forwarded, but a descriptor exception is returned
+/// as BACnet error class 2/code 41; unsupported initial properties return
+/// class 2/code 40. EventEnrollmentCreator forwards all admitted initial bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NiagaraInitialWriteDisposition {
+    ForwardRawPropertyValue,
+    ForwardWithMappedDescriptorError { error_class: u16, error_code: u16 },
+    RejectUnsupported { error_class: u16, error_code: u16 },
+}
+
+pub fn niagara_initial_write_disposition(
+    object: NiagaraCreatableObject,
+    property_id: u32,
+) -> NiagaraInitialWriteDisposition {
+    if !object.accepts_initial_property(property_id) {
+        return NiagaraInitialWriteDisposition::RejectUnsupported {
+            error_class: 2,
+            error_code: 40,
+        };
+    }
+    match object {
+        NiagaraCreatableObject::NotificationClass if matches!(property_id, 1 | 86) =>
+            NiagaraInitialWriteDisposition::ForwardWithMappedDescriptorError {
+                error_class: 2,
+                error_code: 41,
+            },
+        _ => NiagaraInitialWriteDisposition::ForwardRawPropertyValue,
     }
 }
 
@@ -76,6 +113,8 @@ impl NiagaraDynamicObjectRequest {
             6 => NiagaraCreatableObject::Calendar,
             17 => NiagaraCreatableObject::Schedule,
             20 => NiagaraCreatableObject::TrendLog,
+            9 => NiagaraCreatableObject::EventEnrollment,
+            15 => NiagaraCreatableObject::NotificationClass,
             _ => return Err(NiagaraObjectCreatorError::UnsupportedObjectType),
         };
         for property in &self.initial_property_ids {
@@ -129,6 +168,24 @@ mod tests {
         assert_eq!(NiagaraCreatableObject::TrendLog.initial_properties(),
             &[77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72]);
         assert_eq!(NiagaraCreatableObject::TrendLog.writable_properties().len(), 22);
+        assert_eq!(NiagaraCreatableObject::EventEnrollment.initial_properties(),
+            &[77, 28, 78, 17, 72, 83, 35, 37, 353]);
+        assert_eq!(NiagaraCreatableObject::EventEnrollment.writable_properties(),
+            &[77, 28, 75, 79, 85, 371, 78, 17, 72, 37, 83, 35]);
+        assert_eq!(NiagaraCreatableObject::NotificationClass.initial_properties(),
+            &[77, 28, 86, 1, 102, 17]);
+        assert_eq!(NiagaraCreatableObject::NotificationClass.writable_properties(),
+            &[77, 28, 17, 75, 79, 86, 1, 102, 371]);
+    }
+
+    #[test]
+    fn notification_class_preserves_niagara_error_translation() {
+        assert_eq!(niagara_initial_write_disposition(NiagaraCreatableObject::NotificationClass, 86),
+            NiagaraInitialWriteDisposition::ForwardWithMappedDescriptorError { error_class: 2, error_code: 41 });
+        assert_eq!(niagara_initial_write_disposition(NiagaraCreatableObject::NotificationClass, 999),
+            NiagaraInitialWriteDisposition::RejectUnsupported { error_class: 2, error_code: 40 });
+        assert_eq!(niagara_initial_write_disposition(NiagaraCreatableObject::EventEnrollment, 353),
+            NiagaraInitialWriteDisposition::ForwardRawPropertyValue);
     }
 
     #[test]
