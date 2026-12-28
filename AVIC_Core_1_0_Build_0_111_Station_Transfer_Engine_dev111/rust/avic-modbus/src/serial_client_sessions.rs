@@ -2531,3 +2531,56 @@ mod niagara_exception_status_serial_station_tests {
     }
 }
 
+
+
+#[cfg(test)]
+mod serial_preset_batch_tests {
+    use super::*;
+    use crate::protocol::constants;
+
+    #[test]
+    fn serial_preset_batch_advances_one_request_at_a_time() {
+        let requests = vec![
+            WriteRequest::new(7, constants::PRESET_SINGLE_REGISTER, 10, 1, vec![0x00, 0x11]),
+            WriteRequest::new(7, constants::PRESET_SINGLE_REGISTER, 11, 1, vec![0x00, 0x22]),
+        ];
+        let mut batch = SerialPresetBatch::new(requests).unwrap();
+        let mut session = AsyncSerialClientSession::new(
+            AsyncSerialNetworkConfig::default(), 1, 3,
+        );
+
+        assert_eq!(batch.remaining_requests(), 2);
+        let first = batch.queue_next(&mut session, 10).unwrap().unwrap();
+        assert!(!first.is_empty());
+        assert_eq!(batch.completed_or_queued_requests(), 1);
+        assert_eq!(batch.remaining_requests(), 1);
+
+        // A second frame cannot be queued until the first response has retired
+        // the session's single in-flight request.
+        assert_eq!(
+            batch.queue_next(&mut session, 11),
+            Err(SerialClientSessionError::RequestAlreadyPending),
+        );
+        assert_eq!(batch.completed_or_queued_requests(), 1);
+
+        assert_eq!(session.cancel_pending_request(), Some(7));
+        let second = batch.queue_next(&mut session, 20).unwrap().unwrap();
+        assert!(!second.is_empty());
+        assert!(batch.is_finished());
+        assert_eq!(batch.remaining_requests(), 0);
+        assert_eq!(batch.queue_next(&mut session, 30).unwrap(), None);
+    }
+
+    #[test]
+    fn serial_preset_batch_rejects_empty_or_mixed_unit_requests() {
+        assert_eq!(SerialPresetBatch::new(Vec::new()), Err(SerialPresetBatchError::Empty));
+        let requests = vec![
+            WriteRequest::new(1, constants::PRESET_SINGLE_REGISTER, 0, 1, vec![0, 1]),
+            WriteRequest::new(2, constants::PRESET_SINGLE_REGISTER, 1, 1, vec![0, 2]),
+        ];
+        assert_eq!(
+            SerialPresetBatch::new(requests),
+            Err(SerialPresetBatchError::MixedUnitIds),
+        );
+    }
+}
