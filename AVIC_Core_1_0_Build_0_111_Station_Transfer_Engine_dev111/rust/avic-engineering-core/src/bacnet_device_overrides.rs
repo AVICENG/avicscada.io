@@ -410,6 +410,29 @@ mod tests {
     }
 
     #[test]
+    fn raw_bacnet_reject_reason_drives_niagara_per_device_recovery() {
+        use crate::bacnet_manager_contract::NiagaraRpmRecovery;
+        let mut runtime = BacnetDeviceTuningRuntime::new(
+            "device-1".into(), 9, capability(1, true, 480), capability(1, true, 480),
+            BacnetDeviceOverrideConfig { enabled: true, revision: 1, ..Default::default() },
+        ).unwrap();
+        assert_eq!(
+            runtime.apply_bacnet_reject_reason(1),
+            NiagaraRpmRecovery::ReduceApduAndRetry
+        );
+        assert_eq!(runtime.max_apdu_length_accepted(), 475);
+        assert_eq!(
+            runtime.apply_bacnet_reject_reason(9),
+            NiagaraRpmRecovery::UseReadPropertyFallback
+        );
+        assert_eq!(runtime.read_strategy(), BacnetReadStrategy::ReadProperty);
+        assert_eq!(
+            runtime.apply_bacnet_reject_reason(7),
+            NiagaraRpmRecovery::NoAutomaticFallback
+        );
+    }
+
+    #[test]
     fn tuning_refresh_rejects_stale_discovery_and_tampered_snapshot() {
         let mut runtime = BacnetDeviceTuningRuntime::new(
             "device-1".into(), 9, capability(2, true, 1024), capability(3, true, 1024),
@@ -548,6 +571,18 @@ impl BacnetDeviceTuningRuntime {
     /// ceiling by five octets and retries with a smaller request until the
     /// ceiling reaches the fallback threshold. Other Reject reasons are not
     /// silently reinterpreted.
+    /// Apply a Reject-PDU reason received from the BACnet transport. This
+    /// is the Station-side entry point for the raw reason octet decoded by the
+    /// worker; the per-device tuning state remains the sole downgrade owner.
+    pub fn apply_bacnet_reject_reason(
+        &mut self,
+        reason: u8,
+    ) -> crate::bacnet_manager_contract::NiagaraRpmRecovery {
+        self.apply_rpm_reject(
+            crate::bacnet_manager_contract::NiagaraRpmReject::from_bacnet_reason(reason),
+        )
+    }
+
     pub fn apply_rpm_reject(
         &mut self,
         reject: crate::bacnet_manager_contract::NiagaraRpmReject,
