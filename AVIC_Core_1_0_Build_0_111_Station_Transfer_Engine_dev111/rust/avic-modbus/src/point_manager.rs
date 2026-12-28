@@ -69,6 +69,9 @@ pub enum PointManagerError {
     UnsupportedPointKindForManager(ManagedPointKind),
     UnknownParent(u64),
     ExistingProxyId(u64),
+    UnknownProxyForRemoval(u64),
+    WrongProxyKind { proxy_id: u64, expected: crate::tree::ModbusTreeKind, actual: crate::tree::ModbusTreeKind },
+    DuplicateProxyRemoval(u64),
     IllegalTreeParent { child: crate::tree::ModbusTreeKind, parent: crate::tree::ModbusTreeKind },
 }
 
@@ -321,6 +324,44 @@ mod tests {
         assert_eq!(root.find(11).unwrap().kind, crate::tree::ModbusTreeKind::ClientProxy);
         assert!(root.find(99).is_none(), "proxy manager must not invent or insert Station point identity");
         assert_eq!(commit_point_creation_batch(&mut root, 10, PointManagerKind::Client, &[plan]), Err(PointManagerError::ExistingProxyId(11)));
+    }
+
+    #[test]
+    fn proxy_removal_batch_is_atomic_and_preserves_station_ancestors() {
+        let mut root = crate::tree::ModbusTreeNode::new(1, crate::tree::ModbusTreeKind::ClientNetwork);
+        let mut device = crate::tree::ModbusTreeNode::new(2, crate::tree::ModbusTreeKind::ClientDevice);
+        let mut ext = crate::tree::ModbusTreeNode::new(3, crate::tree::ModbusTreeKind::ClientPointDeviceExt);
+        ext.add_child(crate::tree::ModbusTreeNode::new(4, crate::tree::ModbusTreeKind::ClientProxy)).unwrap();
+        ext.add_child(crate::tree::ModbusTreeNode::new(5, crate::tree::ModbusTreeKind::ClientProxy)).unwrap();
+        device.add_child(ext).unwrap();
+        root.add_child(device).unwrap();
+
+        assert_eq!(
+            commit_point_removal_batch(&mut root, PointManagerKind::Client, &[4, 99]),
+            Err(PointManagerError::UnknownProxyForRemoval(99))
+        );
+        assert!(root.find(4).is_some(), "failed batch must not partially delete");
+        assert_eq!(
+            commit_point_removal_batch(&mut root, PointManagerKind::Client, &[4, 5]),
+            Ok(vec![4, 5])
+        );
+        assert!(root.find(4).is_none() && root.find(5).is_none());
+        assert!(root.find(1).is_some() && root.find(2).is_some() && root.find(3).is_some());
+    }
+
+    #[test]
+    fn proxy_removal_rejects_wrong_manager_and_duplicate_ids() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, crate::tree::ModbusTreeKind::ServerPointDeviceExt);
+        root.add_child(crate::tree::ModbusTreeNode::new(11, crate::tree::ModbusTreeKind::ServerProxy)).unwrap();
+        assert!(matches!(
+            commit_point_removal_batch(&mut root, PointManagerKind::Client, &[11]),
+            Err(PointManagerError::WrongProxyKind { proxy_id: 11, .. })
+        ));
+        assert_eq!(
+            commit_point_removal_batch(&mut root, PointManagerKind::Server, &[11, 11]),
+            Err(PointManagerError::DuplicateProxyRemoval(11))
+        );
+        assert!(root.find(11).is_some());
     }
 
     #[test]
