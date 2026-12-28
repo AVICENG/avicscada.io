@@ -33,6 +33,76 @@ impl ServerUnitDevice {
         self.bridge.publish_server_point_bytes_to_memory(&mut self.memory, station_point_id, value)
     }
 
+    /// Station Device Manager File Manager: create a String Record and
+    /// its FC20/FC21 image in the Unit-ID-owned memory transaction.
+    pub fn create_string_record(
+        &mut self,
+        file_number: u16,
+        start_record: u16,
+        record_length: u16,
+        padding: Option<Vec<u8>>,
+        write_on_input_change: bool,
+    ) -> Result<crate::file_manager::FileRecordDescriptor, crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::create_string_record(
+            &mut self.memory, file_number, start_record, record_length,
+            padding, write_on_input_change,
+        )
+    }
+
+    pub fn remove_string_record(
+        &mut self, file_number: u16, start_record: u16,
+    ) -> Result<(), crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::remove_string_record(
+            &mut self.memory, file_number, start_record,
+        )
+    }
+
+    pub fn replace_string_record(
+        &mut self,
+        file_number: u16,
+        old_start_record: u16,
+        new_start_record: u16,
+        new_record_length: u16,
+        padding: Option<Vec<u8>>,
+        write_on_input_change: bool,
+    ) -> Result<crate::file_manager::FileRecordDescriptor, crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::replace_string_record(
+            &mut self.memory, file_number, old_start_record, new_start_record,
+            new_record_length, padding, write_on_input_change,
+        )
+    }
+
+    /// Return a revision-fenced write intent for the Station command pipeline.
+    pub fn prepare_string_record_input_write(
+        &mut self,
+        file_number: u16,
+        start_record: u16,
+        value: impl Into<String>,
+        encoded_input: &[u8],
+    ) -> Result<Option<crate::file_manager::FileRecordWriteIntent>, crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::set_input(
+            &mut self.memory, file_number, start_record, value, encoded_input,
+        )
+    }
+
+    /// Commit only after the caller has completed command admission and the
+    /// transport has acknowledged the exact intent revision.
+    pub fn complete_string_record_input_write(
+        &mut self,
+        intent: &crate::file_manager::FileRecordWriteIntent,
+    ) -> Result<(), crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::complete_input_write(&mut self.memory, intent)
+    }
+
+    /// Apply a remote FC21 image update after the dispatcher admission gate.
+    pub fn apply_file_record_write(
+        &mut self, file_number: u16, start_record: u16, record_count: u16, bytes: &[u8],
+    ) -> Result<Vec<u8>, crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::apply_remote_write(
+            &mut self.memory, file_number, start_record, record_count, bytes,
+        )
+    }
+
     /// Niagara BModbusServerStringRecord input-property transition.
     /// Returns an action payload only when writeOnInputChange is enabled.
     pub fn set_string_record_input(
