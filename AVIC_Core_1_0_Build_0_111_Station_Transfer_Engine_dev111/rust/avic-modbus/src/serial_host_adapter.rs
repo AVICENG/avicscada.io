@@ -190,6 +190,44 @@ impl<P: Read + Write> SerialHostAdapter<P> {
         Ok(report)
     }
 
+    /// Apply Niagara Serial Slave properties and coordinate a physical
+    /// UART reopen. The replacement handle is opened BEFORE Station commits
+    /// the new settings; on open failure the old Station config, handle and
+    /// queued TX bytes remain intact.
+    pub fn apply_server_network_config<F>(
+        &mut self,
+        station: &mut crate::serial_server_runtime::SerialServerStationRuntime,
+        next: crate::profiles::SerialSlaveNetworkConfig,
+        open_port: F,
+    ) -> Result<crate::serial_server_runtime::SerialServerNetworkChange, SerialHostAdapterError>
+    where
+        F: FnOnce(&crate::profiles::SerialPortConfig) -> io::Result<P>,
+    {
+        let port_changed = station.serial_port_config() != &next.serial_port_config;
+        let replacement = if port_changed {
+            Some(open_port(&next.serial_port_config)
+                .map_err(|error| SerialHostAdapterError::Io(error.to_string()))?)
+        } else {
+            None
+        };
+
+        let change = station.apply_network_config(next)
+            .map_err(|error| SerialHostAdapterError::Io(format!("serial Station config rejected: {error:?}")))?;
+        if let Some(port) = replacement {
+            match change {
+                crate::serial_server_runtime::SerialServerNetworkChange::PortReopenRequired { .. } => {
+                    self.replace_port(port);
+                }
+                _ => {
+                    return Err(SerialHostAdapterError::Io(
+                        "Station did not report required UART reopen after port change".to_owned(),
+                    ));
+                }
+            }
+        }
+        Ok(change)
+    }
+
     /// Drive the Niagara serial slave. Completed RTU/ASCII requests enter the
     /// Station Unit-ID registry and write-admission path; replies wait for the
     /// Station quiet-window gate and are flushed without losing partial writes.
@@ -314,6 +352,62 @@ mod tests {
         fn admit_and_execute(&mut self, _station_point_id: u64, _value: &[u8]) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    fn empty_serial_slave_station() -> crate::serial_server_runtime::SerialServerStationRuntime {
+        crate::serial_server_runtime::SerialServerStationRuntime::new(
+            crate::profiles::SerialSlaveNetworkConfig::default(),
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap()
+    }
+
+    #[test]
+    fn host_reopens_uart_before_committing_niagara_port_properties() {
+        let mut station = empty_serial_slave_station();
+        let old_port = FakeSerialPort::default();
+        let mut host = SerialHostAdapter::new(old_port);
+        host.enqueue_frame(&[1, 2, 3]).unwrap();
+
+        let mut next = crate::profiles::SerialSlaveNetworkConfig::default();
+        next.serial_port_config.properties.insert("port".to_owned(), "COM7".to_owned());
+        let mut opened_with = None;
+        let change = host.apply_server_network_config(
+            &mut station,
+            next.clone(),
+            |config| {
+                opened_with = Some(config.clone());
+                Ok(FakeSerialPort::default())
+            },
+        ).unwrap();
+
+        assert_eq!(opened_with, Some(next.serial_port_config.clone()));
+        assert!(matches!(
+            change,
+            crate::serial_server_runtime::SerialServerNetworkChange::PortReopenRequired { .. }
+        ));
+        assert_eq!(station.serial_port_config(), &next.serial_port_config);
+        assert_eq!(host.pending_transmit_bytes(), 0);
+        assert!(host.port().outgoing.is_empty());
+    }
+
+    #[test]
+    fn failed_uart_reopen_keeps_old_station_config_and_transmit_queue() {
+        let mut station = empty_serial_slave_station();
+        let original = station.serial_port_config().clone();
+        let mut host = SerialHostAdapter::new(FakeSerialPort::default());
+        host.enqueue_frame(&[9, 8, 7]).unwrap();
+
+        let mut next = crate::profiles::SerialSlaveNetworkConfig::default();
+        next.serial_port_config.properties.insert("port".to_owned(), "COM8".to_owned());
+        let result = host.apply_server_network_config(
+            &mut station,
+            next,
+            |_config| Err(io::Error::new(io::ErrorKind::NotFound, "COM port unavailable")),
+        );
+
+        assert!(matches!(result, Err(SerialHostAdapterError::Io(_))));
+        assert_eq!(station.serial_port_config(), &original);
+        assert_eq!(host.pending_transmit_bytes(), 3);
     }
 
     #[test]
