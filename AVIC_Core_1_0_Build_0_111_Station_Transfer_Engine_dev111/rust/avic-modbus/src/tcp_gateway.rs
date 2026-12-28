@@ -279,3 +279,266 @@ impl TcpGatewayRuntime {
 
     pub fn pending_transactions(&self) -> usize { self.session.pending_transactions() }
 }
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpGatewayStationError {
+    Gateway(TcpGatewayError),
+    Poll(crate::poll_group::PollGroupTransportError),
+    Bridge(crate::station_bridge::BridgeError),
+    UnknownStationDevice(u8),
+    PollAlreadyPending { unit_id: u8, span_index: usize },
+    InvalidSpan { unit_id: u8, span_index: usize },
+    BatchIdExhausted,
+    IncompleteResponseBatch,
+}
+impl From<TcpGatewayError> for TcpGatewayStationError {
+    fn from(value: TcpGatewayError) -> Self { Self::Gateway(value) }
+}
+impl From<crate::poll_group::PollGroupTransportError> for TcpGatewayStationError {
+    fn from(value: crate::poll_group::PollGroupTransportError) -> Self { Self::Poll(value) }
+}
+impl From<crate::station_bridge::BridgeError> for TcpGatewayStationError {
+    fn from(value: crate::station_bridge::BridgeError) -> Self { Self::Bridge(value) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GatewayStationDevice {
+    runtime: crate::runtime::ClientDeviceRuntime,
+    bridge: crate::station_bridge::StationModbusBridge,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GatewayPendingPoll {
+    unit_id: u8,
+    span_index: usize,
+    chunks: Vec<crate::runtime::ReadChunk>,
+    response_buffer_bytes: usize,
+    transaction_ids: Vec<u16>,
+    responses: Vec<Option<DecodedResponse>>,
+}
+
+/// Station layer for Niagara BModbusTcpGateway. A single shared socket and
+/// MBAP transaction allocator serve multiple child Unit IDs, while each child
+/// retains its own poll spans, proxy bridge, communication health and values.
+pub struct TcpGatewayStationRuntime {
+    gateway: TcpGatewayRuntime,
+    devices: BTreeMap<u8, GatewayStationDevice>,
+    pending_polls: BTreeMap<u64, GatewayPendingPoll>,
+    transaction_to_poll: BTreeMap<u16, u64>,
+    span_to_poll: BTreeMap<(u8, usize), u64>,
+    next_poll_id: u64,
+    completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
+}
+impl TcpGatewayStationRuntime {
+    pub fn new(gateway: TcpGatewayRuntime) -> Self {
+        Self {
+            gateway,
+            devices: BTreeMap::new(),
+            pending_polls: BTreeMap::new(),
+            transaction_to_poll: BTreeMap::new(),
+            span_to_poll: BTreeMap::new(),
+            next_poll_id: 1,
+            completed_write_responses: Vec::new(),
+        }
+    }
+
+    pub fn gateway(&self) -> &TcpGatewayRuntime { &self.gateway }
+    pub fn gateway_mut(&mut self) -> &mut TcpGatewayRuntime { &mut self.gateway }
+
+    pub fn register_device(
+        &mut self,
+        unit_id: u8,
+        runtime: crate::runtime::ClientDeviceRuntime,
+        bridge: crate::station_bridge::StationModbusBridge,
+    ) -> Result<(), TcpGatewayStationError> {
+        self.gateway.register_device(unit_id)?;
+        self.devices.insert(unit_id, GatewayStationDevice { runtime, bridge });
+        Ok(())
+    }
+
+    pub fn remove_device(&mut self, unit_id: u8) -> bool {
+        let pending: Vec<u64> = self.pending_polls.iter()
+            .filter_map(|(id, batch)| (batch.unit_id == unit_id).then_some(*id))
+            .collect();
+        for poll_id in pending { self.retire_poll(poll_id, "gateway child device removed"); }
+        self.devices.remove(&unit_id);
+        self.gateway.remove_device(unit_id)
+    }
+
+    pub fn queue_poll_group(
+        &mut self,
+        unit_id: u8,
+        span_index: usize,
+        item: &crate::poll_group::PollGroupItem,
+        wire_mode: crate::runtime::ClientWireMode,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpGatewayStationError> {
+        let child = self.devices.get(&unit_id)
+            .ok_or(TcpGatewayStationError::UnknownStationDevice(unit_id))?;
+        if self.span_to_poll.contains_key(&(unit_id, span_index)) {
+            return Err(TcpGatewayStationError::PollAlreadyPending { unit_id, span_index });
+        }
+        if span_index >= child.runtime.poll_spans.len() {
+            return Err(TcpGatewayStationError::InvalidSpan { unit_id, span_index });
+        }
+        let plan = crate::poll_group::plan_poll_group_transport(item, wire_mode, unit_id)?;
+        if plan.wire_requests.is_empty() {
+            if plan.actions.iter().any(|action| matches!(action, crate::poll_group::PollGroupAction::EmptyDevicePoll { .. })) {
+                let child = self.devices.get_mut(&unit_id).ok_or(
+                    TcpGatewayStationError::UnknownStationDevice(unit_id),
+                )?;
+                let buffer_bytes = plan.register_response_buffer_bytes.unwrap_or(0);
+                child.bridge.complete_client_device_poll(
+                    &mut child.runtime, span_index, Ok(vec![0; buffer_bytes]),
+                )?;
+            }
+            return Ok(Vec::new());
+        }
+
+        let poll_id = self.next_poll_id;
+        self.next_poll_id = self.next_poll_id.checked_add(1)
+            .ok_or(TcpGatewayStationError::BatchIdExhausted)?;
+        let queued = self.gateway.session.queue_read_batch_at(&plan.wire_requests, now_ms)?;
+        if queued.len() != plan.requests.len() {
+            for (transaction_id, _) in &queued {
+                self.gateway.session.cancel_transaction(*transaction_id);
+            }
+            return Err(TcpGatewayStationError::IncompleteResponseBatch);
+        }
+        let transaction_ids: Vec<u16> = queued.iter().map(|(id, _)| *id).collect();
+        for transaction_id in &transaction_ids {
+            self.transaction_to_poll.insert(*transaction_id, poll_id);
+        }
+        let response_buffer_bytes = plan.register_response_buffer_bytes.unwrap_or_else(|| {
+            plan.requests.iter().map(|chunk| {
+                chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
+            }).max().unwrap_or(0)
+        });
+        self.span_to_poll.insert((unit_id, span_index), poll_id);
+        self.pending_polls.insert(poll_id, GatewayPendingPoll {
+            unit_id,
+            span_index,
+            chunks: plan.requests,
+            response_buffer_bytes,
+            responses: vec![None; transaction_ids.len()],
+            transaction_ids,
+        });
+        self.gateway.record_requests(unit_id, queued.len() as u64);
+        Ok(queued)
+    }
+
+    pub fn receive(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<usize, TcpGatewayStationError> {
+        let decoded = self.gateway.receive(bytes)?;
+        let mut completed = Vec::new();
+        for (transaction_id, unit_id, response) in decoded {
+            let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
+                self.completed_write_responses.push((transaction_id, unit_id, response));
+                continue;
+            };
+            let Some(batch) = self.pending_polls.get_mut(&poll_id) else { continue };
+            if batch.unit_id != unit_id { continue; }
+            let Some(index) = batch.transaction_ids.iter().position(|id| *id == transaction_id) else { continue };
+            batch.responses[index] = Some(response);
+            if batch.responses.iter().all(Option::is_some) { completed.push(poll_id); }
+        }
+
+        let mut delivered = 0usize;
+        for poll_id in completed {
+            let batch = self.pending_polls.remove(&poll_id).ok_or(
+                TcpGatewayStationError::IncompleteResponseBatch,
+            )?;
+            self.span_to_poll.remove(&(batch.unit_id, batch.span_index));
+            let responses = batch.responses.into_iter().collect::<Option<Vec<_>>>()
+                .ok_or(TcpGatewayStationError::IncompleteResponseBatch)?;
+            let child = self.devices.get_mut(&batch.unit_id)
+                .ok_or(TcpGatewayStationError::UnknownStationDevice(batch.unit_id))?;
+            delivered += child.bridge.complete_client_device_poll_responses(
+                &mut child.runtime, batch.span_index, &batch.chunks,
+                &responses, batch.response_buffer_bytes,
+            )?;
+        }
+        Ok(delivered)
+    }
+
+    pub fn expire_timeouts(
+        &mut self,
+        now_ms: u64,
+        timeout_ms: u64,
+    ) -> Result<Vec<(u8, usize)>, TcpGatewayStationError> {
+        let expired = self.gateway.expire_timeouts(now_ms, timeout_ms);
+        let mut failed = Vec::new();
+        let mut poll_ids = Vec::new();
+        for (transaction_id, unit_id) in expired {
+            if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
+                if !poll_ids.contains(&poll_id) { poll_ids.push(poll_id); }
+            } else {
+                self.completed_write_responses.push((transaction_id, unit_id, DecodedResponse::Exception {
+                    function_code: 0, exception_code: 11,
+                }));
+            }
+        }
+        for poll_id in poll_ids {
+            if let Some(batch) = self.pending_polls.remove(&poll_id) {
+                self.span_to_poll.remove(&(batch.unit_id, batch.span_index));
+                for transaction_id in batch.transaction_ids {
+                    self.transaction_to_poll.remove(&transaction_id);
+                    self.gateway.session.cancel_transaction(transaction_id);
+                }
+                if let Some(child) = self.devices.get_mut(&batch.unit_id) {
+                    child.bridge.complete_client_device_poll(
+                        &mut child.runtime, batch.span_index, Err("TCP gateway poll request timeout".to_owned()),
+                    )?;
+                }
+                failed.push((batch.unit_id, batch.span_index));
+            }
+        }
+        Ok(failed)
+    }
+
+    fn retire_poll(&mut self, poll_id: u64, reason: &str) {
+        if let Some(batch) = self.pending_polls.remove(&poll_id) {
+            self.span_to_poll.remove(&(batch.unit_id, batch.span_index));
+            for transaction_id in batch.transaction_ids {
+                self.transaction_to_poll.remove(&transaction_id);
+                self.gateway.session.cancel_transaction(transaction_id);
+            }
+            if let Some(child) = self.devices.get_mut(&batch.unit_id) {
+                let _ = child.bridge.complete_client_device_poll(
+                    &mut child.runtime, batch.span_index, Err(reason.to_owned()),
+                );
+            }
+        }
+    }
+
+    pub fn queue_write(
+        &mut self,
+        unit_id: u8,
+        function_code: u8,
+        start_address: u16,
+        quantity: u16,
+        data: Vec<u8>,
+        now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpGatewayStationError> {
+        if !self.devices.contains_key(&unit_id) {
+            return Err(TcpGatewayStationError::UnknownStationDevice(unit_id));
+        }
+        self.gateway.queue_write_at(unit_id, function_code, start_address, quantity, data, now_ms)
+            .map_err(Into::into)
+    }
+
+    pub fn take_write_completions(&mut self) -> Vec<(u16, u8, DecodedResponse)> {
+        std::mem::take(&mut self.completed_write_responses)
+    }
+    pub fn device(&self, unit_id: u8) -> Option<&crate::runtime::ClientDeviceRuntime> {
+        self.devices.get(&unit_id).map(|child| &child.runtime)
+    }
+    pub fn device_mut(&mut self, unit_id: u8) -> Option<&mut crate::runtime::ClientDeviceRuntime> {
+        self.devices.get_mut(&unit_id).map(|child| &mut child.runtime)
+    }
+    pub fn bridge(&self, unit_id: u8) -> Option<&crate::station_bridge::StationModbusBridge> {
+        self.devices.get(&unit_id).map(|child| &child.bridge)
+    }
+}
