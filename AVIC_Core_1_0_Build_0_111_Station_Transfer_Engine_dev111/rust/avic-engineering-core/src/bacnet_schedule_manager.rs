@@ -738,8 +738,9 @@ impl NiagaraScheduleTypeChangeJob {
         self.write_results.push(SchedulePropertyResult {
             property_id,
             acknowledged,
+            error_class: None,
+            error_code: None,
             skipped: false,
-            error: if acknowledged { None } else { Some("BACnet schedule type-change write was not acknowledged".into()) },
         });
         if !acknowledged {
             self.phase = NiagaraScheduleTypeChangePhase::Failed;
