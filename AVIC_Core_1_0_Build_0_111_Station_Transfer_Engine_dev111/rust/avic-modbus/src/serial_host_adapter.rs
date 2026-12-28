@@ -214,7 +214,7 @@ impl<P: Read + Write> SerialHostAdapter<P> {
         let change = station.apply_network_config(next)
             .map_err(|error| SerialHostAdapterError::Io(format!("serial Station config rejected: {error:?}")))?;
         if let Some(port) = replacement {
-            match change {
+            match &change {
                 crate::serial_server_runtime::SerialServerNetworkChange::PortReopenRequired { .. } => {
                     self.replace_port(port);
                 }
