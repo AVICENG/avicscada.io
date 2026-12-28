@@ -268,6 +268,14 @@ impl TcpClientSessionManager {
 
     pub fn pending_transactions(&self) -> usize { self.pending.len() }
 
+    /// Retire one request from both the Niagara session table and transaction
+    /// allocator without disconnecting the healthy TCP socket.
+    pub fn cancel_transaction(&mut self, transaction_id: u16) -> bool {
+        let removed = self.pending.remove(&transaction_id).is_some();
+        self.runtime.cancel_transaction(transaction_id);
+        removed
+    }
+
     pub fn connect_failed(&mut self, error: impl Into<String>) {
         self.runtime.connect_failed(error);
         self.decoder.reset();
