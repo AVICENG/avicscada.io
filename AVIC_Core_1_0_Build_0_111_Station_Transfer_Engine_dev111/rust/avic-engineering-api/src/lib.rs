@@ -4046,7 +4046,7 @@ async fn read_bacnet_event_log_page(
         let mut expected = request.first_sequence;
         for record in records {
             if record.get("sequence").and_then(serde_json::Value::as_u64) != Some(expected as u64)
-                || record.get("datum_tag").and_then(serde_json::Value::as_u64).is_none_or(|tag| tag > 10)
+                || record.get("datum_tag").and_then(serde_json::Value::as_u64).is_none_or(|tag| tag >= 10)
                 || record.get("status_flags").and_then(serde_json::Value::as_u64).is_none_or(|flags| flags > 15)
                 || !record.get("timestamp").is_some_and(serde_json::Value::is_object)
                 || !record.get("value").is_some()
