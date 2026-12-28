@@ -1216,7 +1216,9 @@ mod niagara_individual_proxy_serial_poll_tests {
         };
         station.bridge_mut().register_station_client_point(142).unwrap();
         station.bridge_mut().register_client_proxy(42, 142, second_proxy).unwrap();
-        station.bridge_mut().start_client_proxy(42, station.device_mut()).unwrap();
+        let mut device_for_second_proxy = station.device().clone();
+        station.bridge_mut().start_client_proxy(42, &mut device_for_second_proxy).unwrap();
+        *station.device_mut() = device_for_second_proxy;
         let spans = vec![crate::runtime::PollSpan {
             register_kind: PollRegisterKind::HoldingRegister,
             start_address: 5, consecutive_points: 2, read_group_size: 2,
