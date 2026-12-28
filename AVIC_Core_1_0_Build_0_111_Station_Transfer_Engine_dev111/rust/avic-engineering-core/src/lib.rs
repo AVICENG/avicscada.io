@@ -33,6 +33,8 @@ pub mod bacnet_diagnostics;
 pub mod bacnet_event_log_import;
 /// Niagara BACnet TrendLog/TrendLogMultiple ReadRange history import workflow.
 pub mod bacnet_history_import;
+/// Niagara BBacnetTrendLogRemoteExt lifecycle, COV renewal and polling fallback.
+pub mod bacnet_remote_trend_log;
 /// Separate Niagara BACnet OWS device manager and event-query job contracts.
 pub mod bacnet_ows;
 /// Separate Niagara BACnet AWS device commands, backup and restore contracts.
