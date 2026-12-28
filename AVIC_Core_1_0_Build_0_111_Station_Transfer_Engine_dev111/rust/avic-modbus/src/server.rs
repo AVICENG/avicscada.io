@@ -659,6 +659,52 @@ impl ServerDeviceMemory {
         Ok(())
     }
 
+    /// Update the Station input property and return the Niagara write-action
+    /// payload when writeOnInputChange is enabled. No transport is performed
+    /// here; the Station scheduler submits the returned bytes through its
+    /// normal command/admission path.
+    pub fn set_string_record_input(
+        &mut self,
+        file: u16,
+        start: u16,
+        value: impl Into<String>,
+        encoded_input: &[u8],
+    ) -> Result<Option<Vec<u8>>, ServerMemoryError> {
+        let Some(component) = self.string_records.iter_mut()
+            .find(|record| record.file_number == file && record.start_record == start) else {
+            return Err(ServerMemoryError::FileRecordUnavailable {
+                file_number: file, start_record: start, record_count: 1,
+            });
+        };
+        Ok(component.set_input(value, encoded_input))
+    }
+
+    /// Commit the asynchronous write action only after the transport reports
+    /// success, keeping the Station component and FC20/FC21 backing image in
+    /// lockstep.
+    pub fn complete_string_record_write(
+        &mut self,
+        file: u16,
+        start: u16,
+        bytes: &[u8],
+    ) -> Result<(), ServerMemoryError> {
+        let Some(index) = self.string_records.iter()
+            .position(|record| record.file_number == file && record.start_record == start) else {
+            return Err(ServerMemoryError::FileRecordUnavailable {
+                file_number: file, start_record: start, record_count: 1,
+            });
+        };
+        self.string_records[index].complete_write(bytes)?;
+        let image = self.string_records[index].file_record();
+        if let Some(existing) = self.file_records.iter_mut()
+            .find(|record| record.file_number == file && record.start_record == start) {
+            *existing = image;
+        } else {
+            self.file_records.push(image);
+        }
+        Ok(())
+    }
+
     pub fn read_file_records(&self, file: u16, start: u16, count: u16) -> Result<Vec<u8>, ServerMemoryError> {
         self.file_records.iter().find(|r| r.file_number == file && r.contains(start, count))
             .and_then(|r| r.read(start, count))
