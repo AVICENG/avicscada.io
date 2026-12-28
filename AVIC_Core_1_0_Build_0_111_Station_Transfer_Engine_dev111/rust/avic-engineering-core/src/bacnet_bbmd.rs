@@ -1400,7 +1400,10 @@ mod tests {
             Err(BacnetBbmdError::DuplicateBdtPeer)
         );
         assert_eq!(bdt, before);
-        assert_eq!(bdt.remove_many(3, &[first, endpoint(99)]).unwrap(), vec![first]);
+        assert_eq!(
+            bdt.remove_many(3, &[first, endpoint(99)]).unwrap(),
+            vec![first]
+        );
         assert_eq!(bdt.revision, 4);
         assert_eq!(bdt.entries.len(), 1);
         assert_eq!(bdt.entries[0].endpoint, second);
@@ -1467,10 +1470,7 @@ mod tests {
 
         fdt.entries.get_mut(&endpoint(20)).unwrap().endpoint = endpoint(21);
         let invalid = fdt.clone();
-        assert_eq!(
-            fdt.purge_expired(200),
-            Err(BacnetBbmdError::FdtKeyMismatch)
-        );
+        assert_eq!(fdt.purge_expired(200), Err(BacnetBbmdError::FdtKeyMismatch));
         assert_eq!(fdt, invalid);
     }
 
