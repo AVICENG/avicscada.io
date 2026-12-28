@@ -714,6 +714,9 @@ impl BacnetScheduleWireProgram {
                             .includes(calendar_date)
                             .map_err(|_| ScheduleError::InvalidEvaluationTime)?;
                     }
+                    ScheduleExceptionDate::DateRange { range } => {
+                        matches |= range.includes(date);
+                    }
                 }
             }
             if matches

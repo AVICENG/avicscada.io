@@ -691,7 +691,7 @@ impl BacnetBbmdTableSnapshot {
             return Err(BacnetBbmdError::InvalidFdt);
         }
         self.validate()?;
-        let mut next_bdt = self.bdt.clone();
+        let next_bdt = self.bdt.clone();
         let mut next_fdt = self.fdt.clone();
         let expired = next_fdt.purge_expired(now_unix_seconds)?;
         *bdt = next_bdt;
