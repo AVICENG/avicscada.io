@@ -2467,6 +2467,29 @@ mod niagara_exception_status_serial_station_tests {
     }
 
     #[test]
+    fn serial_exception_status_poll_frequency_property_rebuilds_fast_bucket() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7109, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        let request = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        for (index, byte) in fc07_rtu_response(1, 0x0001).into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        station.set_exception_status_poll_frequency(
+            7109, crate::poll_scheduler::PollRate::Fast,
+        ).unwrap();
+        assert_eq!(
+            station.exception_status_component(7109).unwrap().poll_frequency,
+            crate::poll_scheduler::PollRate::Fast,
+        );
+        assert_eq!(station.schedule_due_proxy_poll(24).unwrap(), None);
+        assert_eq!(station.schedule_due_proxy_poll(1023).unwrap(), None);
+        assert!(station.schedule_due_proxy_poll(1024).unwrap().is_some());
+        assert_eq!(request[1], 7);
+    }
+
+    #[test]
     fn serial_exception_status_enabled_change_disables_and_resumes_poll_scheduler() {
         let mut station = station();
         station.register_scheduled_exception_status_poll(
