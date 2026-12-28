@@ -315,6 +315,7 @@ pub enum SerialClientStationError {
     Scheduler(crate::poll_scheduler::PollSchedulerError),
     Config(crate::config::PollConfigError),
     Discovery(crate::discovery::DiscoveryError),
+    ClientStringRecord(crate::client_string_record::ClientStringRecordManagerError),
 }
 impl From<crate::discovery::DiscoveryError> for SerialClientStationError {
     fn from(value: crate::discovery::DiscoveryError) -> Self { Self::Discovery(value) }
@@ -752,6 +753,47 @@ impl AsyncSerialClientStationRuntime {
         self.device.record_request_count(1);
         self.pending_ping = true;
         Ok(frame)
+    }
+
+    /// Queue a Station-managed FC20 operation on the one-request serial
+    /// lane. The caller retains operation_id for receive/timeout completion.
+    pub fn queue_managed_client_string_record_read(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        operation_id: u64,
+        record_id: u64,
+        now_ms: u64,
+    ) -> Result<(u64, Vec<u8>), SerialClientStationError> {
+        let request = manager.begin_read(operation_id, record_id)
+            .map_err(SerialClientStationError::ClientStringRecord)?;
+        match self.queue_file_record_read(request, now_ms) {
+            Ok(frame) => Ok((operation_id, frame)),
+            Err(error) => {
+                manager.cancel(operation_id);
+                Err(error)
+            }
+        }
+    }
+
+    /// Queue a Station-managed FC21 operation; the String Record manager
+    /// retains the revision-fenced intent until exact echo or timeout.
+    pub fn queue_managed_client_string_record_write(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        operation_id: u64,
+        record_id: u64,
+        intent: crate::client_string_record::ClientStringRecordWriteIntent,
+        now_ms: u64,
+    ) -> Result<(u64, Vec<u8>), SerialClientStationError> {
+        let request = manager.begin_write(operation_id, record_id, intent)
+            .map_err(SerialClientStationError::ClientStringRecord)?;
+        match self.queue_file_record_write(request, now_ms) {
+            Ok(frame) => Ok((operation_id, frame)),
+            Err(error) => {
+                manager.cancel(operation_id);
+                Err(error)
+            }
+        }
     }
 
     /// Niagara BModbusClientStringRecord read action on the single
