@@ -713,12 +713,26 @@ fn schedule_find_weekly_days<'a>(node: &'a BacnetCreatorNode) -> Option<&'a [Bac
 }
 
 fn schedule_date_range(node: &BacnetCreatorNode) -> Result<ScheduleDateRange, BacnetCreatorInitialValueError> {
-    let start = find_context(node, 0).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-    let end = find_context(node, 1).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
-    Ok(ScheduleDateRange {
-        start: schedule_node_date(start)?,
-        end: schedule_node_date(end)?,
-    })
+    if let (Some(start), Some(end)) = (find_context(node, 0), find_context(node, 1)) {
+        return Ok(ScheduleDateRange {
+            start: schedule_node_date(start)?,
+            end: schedule_node_date(end)?,
+        });
+    }
+    fn collect_dates(node: &BacnetCreatorNode, output: &mut Vec<ScheduleDate>) -> Result<(), BacnetCreatorInitialValueError> {
+        match node {
+            BacnetCreatorNode::Value(Value::Date(_)) => output.push(schedule_node_date(node)?),
+            BacnetCreatorNode::Constructed { children, .. } => {
+                for child in children { collect_dates(child, output)?; }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    let mut dates = Vec::new();
+    collect_dates(node, &mut dates)?;
+    if dates.len() != 2 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+    Ok(ScheduleDateRange { start: dates[0], end: dates[1] })
 }
 
 fn schedule_object_property_reference(
@@ -831,6 +845,8 @@ fn schedule_decode_calendar_entry(node: &BacnetCreatorNode) -> Result<BacnetCale
                 .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
             Ok(BacnetCalendarEntry::WeekNDay { month, week, weekday })
         }
+        BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, bytes }) if bytes.len() == 3 =>
+            Ok(BacnetCalendarEntry::WeekNDay { month: bytes[0], week: bytes[1], weekday: bytes[2] }),
         _ => Err(BacnetCreatorInitialValueError::InvalidPropertyValue),
     }
 }
