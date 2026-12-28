@@ -72,6 +72,19 @@ impl AsyncSerialClientSession {
         Self { config, receiver, bus, pending: None }
     }
 
+    /// Queue the next request from a Niagara poll batch. RTU/ASCII shares
+    /// one physical serial bus, so only one request may be pending; the caller
+    /// advances this cursor again after the matching response is received.
+    /// The cursor changes only after the frame was successfully prepared.
+    pub fn queue_next_read_from_batch(
+        &mut self, requests: &[ReadRequest], next_index: &mut usize, now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientSessionError> {
+        let Some(request) = requests.get(*next_index).copied() else { return Ok(None); };
+        let frame = self.queue_read(request, now_ms)?;
+        *next_index = next_index.saturating_add(1);
+        Ok(Some(frame))
+    }
+
     pub fn queue_read(
         &mut self, request: ReadRequest, now_ms: u64,
     ) -> Result<Vec<u8>, SerialClientSessionError> {
