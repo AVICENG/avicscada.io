@@ -441,6 +441,7 @@ struct ScheduledDevicePollGroup {
     item: crate::poll_group::PollGroupItem,
     wire_mode: crate::runtime::ClientWireMode,
     unit_id: u8,
+    rate: crate::poll_scheduler::PollRate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -559,7 +560,7 @@ impl TcpClientStationRuntime {
         self.poll_scheduler.subscribe(scheduler_id, rate, now_ms)
             .map_err(TcpClientStationError::Scheduler)?;
         self.scheduled_device_groups.insert(scheduler_id, ScheduledDevicePollGroup {
-            span_index, item, wire_mode, unit_id,
+            span_index, item, wire_mode, unit_id, rate,
         });
         Ok(())
     }
@@ -602,6 +603,10 @@ impl TcpClientStationRuntime {
             next.subscribe(*proxy_id, *rate, now_ms)
                 .map_err(TcpClientStationError::Scheduler)?;
             unit_ids.insert(*proxy_id, *unit_id);
+        }
+        for (scheduler_id, group) in &self.scheduled_device_groups {
+            next.subscribe(*scheduler_id, group.rate, now_ms)
+                .map_err(TcpClientStationError::Scheduler)?;
         }
         self.poll_scheduler = next;
         self.scheduled_proxy_unit_ids = unit_ids;
@@ -1285,6 +1290,59 @@ mod niagara_individual_proxy_poll_station_tests {
         assert!(result.is_err());
         assert_eq!(station.poll_scheduler.pollable_count(), 1);
         assert_eq!(station.poll_scheduler.dibs_count(), 1);
+    }
+
+    #[test]
+    fn scheduled_tcp_device_poll_group_updates_all_subscribed_station_points() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(130).unwrap();
+        let proxy = ClientProxyConfig {
+            point_id: "ai-130".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 12,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(30, 130, proxy).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(30, &mut device).unwrap();
+        bridge.subscribe_client_proxy(30, &device).unwrap();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &TcpClientNetworkConfig::default(), 4096, 3, bridge,
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+        station.device_mut().set_poll_spans(vec![crate::runtime::PollSpan {
+            register_kind: PollRegisterKind::HoldingRegister,
+            start_address: 12, consecutive_points: 1, read_group_size: 1,
+            active: true, response_bytes: Vec::new(), last_error: None,
+        }]);
+        let device_snapshot = station.device().clone();
+        station.bridge_mut().rebuild_client_proxy_subscription(30, &device_snapshot).unwrap();
+        let item = crate::poll_group::PollGroupItem::Device(crate::poll_group::DevicePollWork {
+            enabled: true, device_attached: true,
+            register_kind: crate::enums::RegisterKind::HoldingRegister,
+            start_address: 12, consecutive_points: 1, read_group_size: 1,
+        });
+        station.register_scheduled_device_poll_group(
+            9_000, 0, item, crate::runtime::ClientWireMode::TcpOrRtu,
+            config.device_address, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+        let queued = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(9_000));
+        let transaction_id = u16::from_be_bytes([queued[0].1[0], queued[0].1[1]]);
+        let response = [
+            (transaction_id >> 8) as u8, transaction_id as u8,
+            0, 0, 0, 5, config.device_address, 3, 2, 0xAB, 0xCD,
+        ];
+        assert_eq!(station.receive_at(&response, 25).unwrap(), 1);
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.bridge().point_image(130).unwrap().value, Some(vec![0xAB, 0xCD]));
+        assert_eq!(station.bridge().point_image(130).unwrap().quality, PointQuality::Good);
     }
 
 }
