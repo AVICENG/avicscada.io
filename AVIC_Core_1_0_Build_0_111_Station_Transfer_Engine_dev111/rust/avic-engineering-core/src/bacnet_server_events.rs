@@ -988,6 +988,37 @@ pub struct BacnetEventNotificationOutbox {
 }
 
 impl BacnetEventNotificationOutbox {
+    /// Maximum number of pending delivery records returned to a Station
+    /// dispatcher in one page. Paging is stable because delivery IDs are
+    /// monotonically increasing and terminal receipts are excluded.
+    pub const MAX_DISPATCH_PAGE_SIZE: usize = 256;
+
+    /// Read one delivery by its durable Station ID. The returned reference is
+    /// read-only; lease settlement remains restricted to the outbox methods.
+    pub fn delivery(&self, delivery_id: u64) -> Option<&BacnetEventNotificationDelivery> {
+        self.deliveries.get(&delivery_id)
+    }
+
+    /// Return pending work after an exclusive delivery-ID cursor. This gives
+    /// Station dispatchers a bounded restart-safe scan without exposing the
+    /// internal map or handing Workers mutable queue ownership.
+    pub fn pending_page(
+        &self,
+        after_delivery_id: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<BacnetEventNotificationDelivery>, BacnetEventError> {
+        if limit == 0 || limit > Self::MAX_DISPATCH_PAGE_SIZE {
+            return Err(BacnetEventError::InvalidDescriptor);
+        }
+        let cursor = after_delivery_id.unwrap_or(0);
+        Ok(self
+            .deliveries
+            .range((std::ops::Bound::Excluded(cursor), std::ops::Bound::Unbounded))
+            .filter_map(|(_, item)| (!item.completed).then_some(item.clone()))
+            .take(limit)
+            .collect())
+    }
+
     pub fn enqueue_transition(
         &mut self,
         intent: BacnetEventTransitionIntent,
