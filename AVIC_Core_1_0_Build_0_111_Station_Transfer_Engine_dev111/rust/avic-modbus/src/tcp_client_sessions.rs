@@ -1525,6 +1525,33 @@ mod niagara_tcp_discovery_session_tests {
     use crate::station_bridge::StationModbusBridge;
 
     #[test]
+    fn tcp_discovery_timeout_advances_scan_without_creating_device() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, StationModbusBridge::new(&[]).unwrap(),
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 8, last_unit_id: 8, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "tcp-read-input-0".into(), function_code: 4,
+            start_address: 0, quantity: 1,
+        };
+        station.queue_discovery_probe(&mut job, &strategy, 10).unwrap().unwrap();
+        assert!(station.expire_timeouts(111, 100).unwrap().is_empty());
+        assert_eq!(station.apply_discovery_completions(&mut job).unwrap(), 1);
+        assert_eq!(job.attempted_count(), 1);
+        assert_eq!(job.discovered_count(), 0);
+        assert_eq!(job.next_probe_unit_id(), None);
+        job.complete().unwrap();
+    }
+
+    #[test]
     fn tcp_discovery_response_is_applied_to_station_job_by_mbap_transaction() {
         let mut config = TcpClientDeviceConfig::default();
         config.ip_address = "127.0.0.1".to_owned();
