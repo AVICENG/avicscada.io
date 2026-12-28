@@ -256,7 +256,7 @@ mod tests {
     use super::*;
     use crate::enums::{DataByteOrder, RegisterKind};
     use crate::point_data::NiagaraDataType;
-    use crate::server::{RegisterRangeEntry, RegisterRangeTable};
+    use crate::server::{RegisterRangeEntry, RegisterRangeTable, ServerFileRecord};
     use crate::server_points::{ServerPointBinding, ServerPointKind};
     use crate::station_bridge::StationModbusBridge;
 
@@ -265,6 +265,7 @@ mod tests {
         commands: Vec<(u64, Vec<u8>)>,
         fail: bool,
         write_readback: Vec<u8>,
+        file_writes: Vec<(u16, u16, Vec<u8>)>,
     }
 
     impl StationCommandAdmission for RecordingAdmission {
@@ -289,6 +290,12 @@ mod tests {
             if self.fail { return Err("rejected".into()); }
             self.commands.extend_from_slice(commands);
             Ok(self.write_readback.clone())
+        }
+
+        fn admit_file_record_writes(&mut self, writes: &[(u16, u16, Vec<u8>)]) -> Result<(), String> {
+            if self.fail { return Err("rejected".into()); }
+            self.file_writes.extend_from_slice(writes);
+            Ok(())
         }
 
         fn admit_mask_write(
@@ -463,4 +470,96 @@ mod tests {
             exception_code: 4,
         });
     }
+    #[test]
+    fn fc20_reads_multiple_file_record_subrequest_bytes_from_station_image() {
+        let mut memory = ServerDeviceMemory::default();
+        memory.file_records.push(ServerFileRecord {
+            file_number: 1,
+            start_record: 0,
+            bytes: vec![0x11, 0x22, 0x33, 0x44],
+        });
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        let request = [1, 20, 7, 6, 0, 1, 0, 0, 0, 2];
+
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Read {
+            function_code: 20,
+            data: vec![5, 6, 0x11, 0x22, 0x33, 0x44],
+        });
+        assert!(admission.file_writes.is_empty());
+    }
+
+    #[test]
+    fn fc21_commits_file_record_image_only_after_station_batch_admission() {
+        let mut memory = ServerDeviceMemory::default();
+        memory.file_records.push(ServerFileRecord {
+            file_number: 1,
+            start_record: 0,
+            bytes: vec![0x11, 0x22, 0x33, 0x44],
+        });
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        let request = [1, 21, 11, 6, 0, 1, 0, 0, 0, 2, 0xaa, 0xbb, 0xcc, 0xdd];
+
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Raw {
+            function_code: 21,
+            data: request[2..].to_vec(),
+        });
+        assert_eq!(admission.file_writes, vec![(1, 0, vec![0xaa, 0xbb, 0xcc, 0xdd])]);
+        assert_eq!(memory.read_file_records(1, 0, 2).unwrap(), [0xaa, 0xbb, 0xcc, 0xdd]);
+    }
+
+    #[test]
+    fn fc21_station_rejection_keeps_file_record_image_unchanged() {
+        let mut memory = ServerDeviceMemory::default();
+        memory.file_records.push(ServerFileRecord {
+            file_number: 1,
+            start_record: 0,
+            bytes: vec![0x11, 0x22],
+        });
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission { fail: true, ..RecordingAdmission::default() };
+        let request = [1, 21, 9, 6, 0, 1, 0, 0, 0, 1, 0xaa, 0xbb];
+
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception {
+            function_code: 21,
+            exception_code: 4,
+        });
+        assert!(admission.file_writes.is_empty());
+        assert_eq!(memory.read_file_records(1, 0, 1).unwrap(), [0x11, 0x22]);
+    }
+
+    #[test]
+    fn fc21_later_invalid_subrequest_does_not_partially_commit_earlier_records() {
+        let mut memory = ServerDeviceMemory::default();
+        memory.file_records.push(ServerFileRecord {
+            file_number: 1,
+            start_record: 0,
+            bytes: vec![0x11, 0x22],
+        });
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        // First subrequest is valid; second targets an absent file number.
+        let request = [
+            1, 21, 18,
+            6, 0, 1, 0, 0, 0, 1, 0xaa, 0xbb,
+            6, 0, 2, 0, 0, 0, 1, 0xcc, 0xdd,
+        ];
+
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception {
+            function_code: 21,
+            exception_code: 2,
+        });
+        assert!(admission.file_writes.is_empty());
+        assert_eq!(memory.read_file_records(1, 0, 1).unwrap(), [0x11, 0x22]);
+    }
+
 }
