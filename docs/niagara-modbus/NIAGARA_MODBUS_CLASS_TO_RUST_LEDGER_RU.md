@@ -61,7 +61,7 @@
 | `com.tridium.modbusCore.enums.BRegisterTypeEnum` | enums.rs / enum contracts | Rust register family mapping transferred; acceptance pending |
 | `com.tridium.modbusCore.enums.BRegisterTypesEnum` | enums.rs / enum contracts | Rust register family mapping transferred; acceptance pending |
 | `com.tridium.modbusCore.enums.BStatusTypeEnum` | enums.rs / enum contracts | Rust status type mapping transferred; acceptance pending |
-| `com.tridium.modbusCore.messages.ModbusFC23Request` | protocol.rs / message codecs | Rust FC23 codec retained as protocol extension; Niagara server dispatcher rejects FC23 |
+| `com.tridium.modbusCore.messages.ModbusFC23Request` | protocol.rs / WriteReadRequest | Full FC23 request model and RTU/ASCII/TCP encoders ported; independent read/write ranges, Niagara wire layout, 125/121 quantity limits, exact write-data length, response sizing and strict read byte-count validation implemented with unit tests |
 | `com.tridium.modbusCore.messages.ModbusInputStream` | protocol.rs / message codecs | Rust frame/response decoders transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusMessage` | protocol.rs / message codecs | Rust message codec, response sizing and transaction checks transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusMessageConst` | protocol.rs / message codecs | Rust function-code constants transferred; acceptance pending |
