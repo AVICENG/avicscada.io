@@ -386,6 +386,75 @@ pub fn reconcile_file_export_metadata(
     Ok(next)
 }
 
+
+/// Editable Niagara File Export Manager columns/properties. Station resource
+/// identity and content metadata are intentionally not editable from this form.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetFileExportEdit {
+    pub object: BacnetObjectId,
+    pub expected_content_revision: u64,
+    pub object_name: String,
+    pub archive: bool,
+    pub folder_id: Option<String>,
+}
+
+/// Apply a batch of File Export Manager edits as one model transaction.
+/// Every row is checked against its observed revision and all resulting
+/// Object_Name values are checked globally before the cloned table is returned.
+pub fn apply_file_export_edits(
+    device: &BacnetServerDevice,
+    edits: &[BacnetFileExportEdit],
+) -> Result<BacnetServerDevice, BacnetFileManagerError> {
+    let mut ids = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    let mut by_id = std::collections::BTreeMap::new();
+    for edit in edits {
+        if edit.object.object_type != BACNET_FILE_OBJECT_TYPE
+            || edit.object.validate().is_err()
+            || edit.object_name.trim().is_empty()
+            || edit.object_name.len() > 255
+            || edit.expected_content_revision == 0
+            || edit.folder_id.as_ref().is_some_and(|id| id.trim().is_empty())
+        {
+            return Err(BacnetFileManagerError::InvalidDescriptor);
+        }
+        if !ids.insert(edit.object) || !names.insert(edit.object_name.as_str()) {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+        let current = device.file_descriptors.get(edit.object)
+            .map_err(|_| BacnetFileManagerError::UnknownExport)?;
+        if current.content_revision != edit.expected_content_revision {
+            return Err(BacnetFileManagerError::StaleMetadata);
+        }
+        by_id.insert(edit.object, edit);
+    }
+
+    let mut resulting_names = BTreeSet::new();
+    for descriptor in device.file_descriptors.objects.values() {
+        let name = by_id.get(&descriptor.id)
+            .map_or(descriptor.object_name.as_str(), |edit| edit.object_name.as_str());
+        if !resulting_names.insert(name) {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+    }
+
+    let mut next = device.clone();
+    for edit in edits {
+        let descriptor = next.file_descriptors.objects.values_mut()
+            .find(|descriptor| descriptor.id == edit.object)
+            .ok_or(BacnetFileManagerError::UnknownExport)?;
+        descriptor.object_name = edit.object_name.clone();
+        descriptor.archive = edit.archive;
+        descriptor.folder_id = edit.folder_id.clone();
+        descriptor.validate()
+            .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+    }
+    next.file_descriptors.validate()
+        .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+    Ok(next)
+}
+
 /// Niagara File Export Manager Remove: delete the BACnet projection only.
 /// The authoritative Station file resource is deliberately retained.
 pub fn remove_file_export_descriptors(
@@ -926,6 +995,75 @@ mod tests {
                 .description,
             ""
         );
+    }
+
+
+    #[test]
+    fn applies_file_export_edits_as_one_revision_fenced_transaction() {
+        let original = device();
+        let edits = [
+            BacnetFileExportEdit {
+                object: BacnetObjectId { object_type: 10, instance: 2 },
+                expected_content_revision: 1,
+                object_name: "Backup_A".into(),
+                archive: true,
+                folder_id: Some("backups".into()),
+            },
+            BacnetFileExportEdit {
+                object: BacnetObjectId { object_type: 10, instance: 12 },
+                expected_content_revision: 1,
+                object_name: "Backup_B".into(),
+                archive: false,
+                folder_id: None,
+            },
+        ];
+        let updated = apply_file_export_edits(&original, &edits).unwrap();
+        let first = updated.file_descriptors.get(edits[0].object).unwrap();
+        assert_eq!(first.object_name, "Backup_A");
+        assert!(first.archive);
+        assert_eq!(first.folder_id.as_deref(), Some("backups"));
+        assert_eq!(first.content_revision, 1);
+        assert_eq!(
+            original.file_descriptors.get(edits[0].object).unwrap().object_name,
+            "Export_2"
+        );
+    }
+
+    #[test]
+    fn file_export_edits_reject_revision_conflict_and_name_collision_atomically() {
+        let original = device();
+        let stale = BacnetFileExportEdit {
+            object: BacnetObjectId { object_type: 10, instance: 2 },
+            expected_content_revision: 9,
+            object_name: "Renamed".into(),
+            archive: true,
+            folder_id: None,
+        };
+        assert_eq!(
+            apply_file_export_edits(&original, &[stale]),
+            Err(BacnetFileManagerError::StaleMetadata)
+        );
+        let collision = [
+            BacnetFileExportEdit {
+                object: BacnetObjectId { object_type: 10, instance: 2 },
+                expected_content_revision: 1,
+                object_name: "Shared".into(),
+                archive: true,
+                folder_id: None,
+            },
+            BacnetFileExportEdit {
+                object: BacnetObjectId { object_type: 10, instance: 12 },
+                expected_content_revision: 1,
+                object_name: "Shared".into(),
+                archive: false,
+                folder_id: None,
+            },
+        ];
+        assert_eq!(
+            apply_file_export_edits(&original, &collision),
+            Err(BacnetFileManagerError::DuplicateMetadata)
+        );
+        assert_eq!(original.file_descriptors.objects.len(), 2);
     }
 
     #[test]
