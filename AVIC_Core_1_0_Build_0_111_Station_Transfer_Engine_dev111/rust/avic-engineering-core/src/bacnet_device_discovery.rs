@@ -141,7 +141,6 @@ impl BacnetDiscoveredDevice {
     pub fn validate(&self) -> Result<(), BacnetDeviceDiscoveryError> {
         if self.device_instance > BACNET_DEVICE_DISCOVERY_DEFAULT_HIGH
             || !matches!(self.max_apdu_length_accepted, 50 | 128 | 206 | 480 | 1024 | 1476)
-            || self.vendor_id > 4_095
             || self.object_list_size.is_some_and(|size| size > 1_000_000)
             || self.services_supported.len() > 512
         {
