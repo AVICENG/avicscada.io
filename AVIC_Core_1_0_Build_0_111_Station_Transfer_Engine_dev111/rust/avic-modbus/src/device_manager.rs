@@ -54,6 +54,8 @@ pub enum DeviceManagerError {
     DuplicateDeviceAddress(u16),
     InvalidUnitId(u16),
     InvalidTcpPort(u16),
+    UnknownParent(u64),
+    ExistingComponentId(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +176,33 @@ impl DeviceCreateRequest {
     }
 }
 
+/// Apply a previously validated batch to the canonical Modbus Station tree.
+/// The mutation is transactional: build on a clone, and replace the live tree
+/// only after every parent, component ID, and parent-child relation is valid.
+pub fn commit_device_creation_batch(
+    root: &mut crate::tree::ModbusTreeNode,
+    plans: &[DeviceCreatePlan],
+) -> Result<Vec<u64>, DeviceManagerError> {
+    let mut candidate = root.clone();
+    let mut created = Vec::with_capacity(plans.len());
+    for plan in plans {
+        if candidate.find(plan.component_id).is_some() {
+            return Err(DeviceManagerError::ExistingComponentId(plan.component_id));
+        }
+        let parent = candidate.find_mut(plan.parent_id)
+            .ok_or(DeviceManagerError::UnknownParent(plan.parent_id))?;
+        if !is_legal_parent(plan.device_kind, parent.kind) {
+            return Err(DeviceManagerError::IllegalParent { child: plan.device_kind, parent: parent.kind });
+        }
+        let parent_kind = parent.kind;
+        parent.add_child(crate::tree::ModbusTreeNode::new(plan.component_id, plan.device_kind))
+            .map_err(|_| DeviceManagerError::IllegalParent { child: plan.device_kind, parent: parent_kind })?;
+        created.push(plan.component_id);
+    }
+    *root = candidate;
+    Ok(created)
+}
+
 /// Validate all rows before Station writes any component to its canonical tree.
 pub fn plan_device_creation_batch(
     manager: DeviceManagerKind,
@@ -224,6 +253,19 @@ mod tests {
         let mut invalid_id = request(3, ModbusTreeKind::TcpClientNetwork);
         invalid_id.device_address = 256;
         assert_eq!(invalid_id.plan(DeviceManagerKind::TcpClient), Err(DeviceManagerError::InvalidUnitId(256)));
+    }
+
+    #[test]
+    fn station_tree_batch_commit_is_atomic_and_checks_existing_ids() {
+        let mut root = crate::tree::ModbusTreeNode::new(1, ModbusTreeKind::ClientNetwork);
+        root.add_child(crate::tree::ModbusTreeNode::new(10, ModbusTreeKind::TcpClientNetwork)).unwrap();
+        let good = request(20, ModbusTreeKind::TcpClientNetwork).plan(DeviceManagerKind::TcpClient).unwrap();
+        let bad = DeviceCreatePlan { component_id: 21, parent_id: 999, ..good.clone() };
+        let before = root.clone();
+        assert_eq!(commit_device_creation_batch(&mut root, &[good.clone(), bad]), Err(DeviceManagerError::UnknownParent(999)));
+        assert_eq!(root, before, "failed batch must not partially mutate Station tree");
+        assert_eq!(commit_device_creation_batch(&mut root, &[good]), Ok(vec![20]));
+        assert_eq!(root.find(20).unwrap().kind, ModbusTreeKind::TcpDevice);
     }
 
     #[test]
