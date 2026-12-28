@@ -5,7 +5,8 @@
 //! BBacnetHistoryImportManager, BBacnetTrendMultipleView and the
 //! TrendLog/TrendLogMultiple runtime object family. This module models the
 //! AVIC-side resource bindings and lifecycle separately from point exports.
-//! It does not claim that BACnet Schedule/TrendLog APDU services are wired.
+//! Schedule ReadProperty/ReadPropertyMultiple wire encoding is Station-owned
+//! in bacnet_schedule_wire_encode; history services remain a separate runtime path.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
