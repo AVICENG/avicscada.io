@@ -20,6 +20,8 @@ pub mod bacnet_application_value;
 pub mod bacnet_creator_decode;
 /// Niagara Device Manager Change Device ID preflight/ACK/readback job state machine.
 pub mod bacnet_device_id_job;
+/// Niagara BACnet Device Manager I-Am discovery and explicit Learn acceptance.
+pub mod bacnet_device_discovery;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 pub mod bacnet_niagara_property_catalog;
