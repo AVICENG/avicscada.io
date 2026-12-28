@@ -241,8 +241,9 @@ impl NiagaraScheduleJob {
         if self.property_results.iter().any(|r| r.property_id == result.property_id) {
             return Err(ScheduleManagerError::DuplicatePropertyResult);
         }
+        let next_revision = self.next_revision()?;
         self.property_results.push(result);
-        self.bump()?;
+        self.revision = next_revision;
         Ok(())
     }
 
@@ -284,8 +285,10 @@ impl NiagaraScheduleJob {
     }
 
     fn set_phase(&mut self, phase: ScheduleJobPhase) -> Result<(), ScheduleManagerError> {
+        let next_revision = self.next_revision()?;
         self.phase = phase;
-        self.bump()
+        self.revision = next_revision;
+        Ok(())
     }
 
     fn next_revision(&self) -> Result<u64, ScheduleManagerError> {
@@ -459,9 +462,8 @@ impl NiagaraScheduleManagerState {
         Ok(())
     }
 
-    fn bump(&mut self) -> Result<(), ScheduleManagerError> {
-        self.revision = self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)?;
-        Ok(())
+    fn next_revision(&self) -> Result<u64, ScheduleManagerError> {
+        self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)
     }
 }
 
