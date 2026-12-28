@@ -688,4 +688,17 @@ mod client_device_ping_integration_tests {
         assert!(!device.read_communication_error);
         assert_eq!(device.ping_failures, 0);
     }
+
+    #[test]
+    fn client_device_spy_counters_track_requests_and_timeouts_separately() {
+        let mut device = ClientDeviceRuntime::new(2);
+        device.record_request_count(3);
+        device.record_timeout();
+        assert_eq!(
+            device.diagnostics(),
+            crate::diagnostics::DeviceCommunicationCounters { requests: 3, timeouts: 1 }
+        );
+        device.record_request_count(usize::MAX);
+        assert_eq!(device.diagnostics().requests, u64::MAX);
+    }
 }
