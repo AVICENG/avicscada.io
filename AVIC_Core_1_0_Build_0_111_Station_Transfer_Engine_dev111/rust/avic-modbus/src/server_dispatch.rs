@@ -177,18 +177,15 @@ fn dispatch_inner(
                 data: readback,
             })
         }
-        // FC22 Mask Write Register. Read the current Station-backed image,
-        // apply the Modbus AND/OR mask formula, then submit one Station write.
+        // FC22 Mask Write Register. The Station command owner performs the
+        // read/modify/write atomically against the current point value; never
+        // derive a physical command from the potentially stale server image.
         // The response echoes the two masks, not the merged register value.
         0x16 => {
             if request.len() != 8 { return Err(ServerDispatchError::MalformedRequest); }
             let and_mask = u16::from_be_bytes([request[4], request[5]]);
             let or_mask = u16::from_be_bytes([request[6], request[7]]);
-            let current = memory.read_holding_registers(address32, 1)?;
-            if current.len() != 2 { return Err(ServerDispatchError::MalformedRequest); }
-            let current = u16::from_be_bytes([current[0], current[1]]);
-            let merged = (current & and_mask) | (or_mask & !and_mask);
-            bridge.admit_server_write(function, address32, 1, &merged.to_be_bytes(), admission)?;
+            bridge.admit_server_mask_write(address32, and_mask, or_mask, admission)?;
             Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..8].to_vec() })
         }
         constants::READ_FILE_RECORD => {
@@ -293,6 +290,20 @@ mod tests {
             self.commands.extend_from_slice(commands);
             Ok(self.write_readback.clone())
         }
+
+        fn admit_mask_write(
+            &mut self,
+            point_id: u64,
+            and_mask: u16,
+            or_mask: u16,
+        ) -> Result<(), String> {
+            if self.fail { return Err("rejected".into()); }
+            // The fixture models the Station's atomic read/modify/write result.
+            let current = 0x1234u16;
+            let merged = (current & and_mask) | (or_mask & !and_mask);
+            self.commands.push((point_id, merged.to_be_bytes().to_vec()));
+            Ok(())
+        }
     }
 
     fn one_register_memory() -> ServerDeviceMemory {
@@ -377,8 +388,10 @@ mod tests {
         memory.write_holding_registers(0, &0x1234u16.to_be_bytes()).unwrap();
         let bridge = one_register_bridge();
         let mut admission = RecordingAdmission::default();
-        // AND=0x00FF preserves the low byte; OR=0xAB00 replaces the high byte.
+        // The Station fixture reads 0x1234, preserves the low byte and
+        // replaces the high byte; local server memory is deliberately stale.
         let request = [1, 0x16, 0, 0, 0, 0xff, 0xab, 0];
+        memory.write_holding_registers(0, &0x9999u16.to_be_bytes()).unwrap();
         let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
 
         assert_eq!(result, ServerDispatchResult::Raw {
