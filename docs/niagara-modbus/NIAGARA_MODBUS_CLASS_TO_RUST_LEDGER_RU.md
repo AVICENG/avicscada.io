@@ -829,3 +829,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Допускаются IPv4, IPv6 и DNS hostname; запрещены пустой адрес, пробелы, некорректные DNS labels и port 0.
 - Добавлены `invalid_endpoint_draft_preserves_open_socket_and_pending_transaction` и `tcp_client_endpoint_validation_accepts_ip_and_dns_but_rejects_bad_drafts`.
 - Коммит `a710bf1c`. Проверка — чтение исходника после commit; Cargo test/rustfmt/Clippy пока не исполнены.
+
+
+### BModbusSerialSlaveNetwork — перенос RX timing и receiver priority (28.12.2026)
+
+- Закрыт пропуск между Niagara serial network properties и `SerialServerStream`: `SerialSlaveNetworkConfig` теперь хранит `max_rx_inter_character_delay_ms` и `rx_priority`, с начальными значениями 50 ms и false.
+- `SerialServerStationRuntime::new()` и `apply_network_config()` передают фактические значения в RX stream; больше нет захардкоженных `50` и `false`.
+- Изменение inter-character timeout пересоздаёт только receiver state и явно отбрасывает частичный кадр; изменение одного `rx_priority` применяется без потери частичного кадра.
+- Добавлен regression test `niagara_serial_server_rx_timing_and_priority_properties_are_applied`: проверяет оба перехода, частичный кадр и Niagara priority levels 5/7.
+- `SerialServerStream::set_rx_priority()` обновляет scheduling-only property без изменения framing.
+- Коммиты: `1a3c7d91` (profile/defaults), `c02dd5a0` (stream property), `97f56828` (Station wiring + test).
+- Тест добавлен и сверён по исходнику; Cargo test, rustfmt и Clippy ещё не исполнены в этой среде.
