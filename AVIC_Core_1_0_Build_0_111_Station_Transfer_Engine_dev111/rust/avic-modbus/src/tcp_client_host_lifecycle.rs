@@ -359,4 +359,32 @@ mod tests {
         assert_eq!(lifecycle.check_identity(7, 3), Err(TcpClientLifecycleError::StaleGeneration { expected: 8, actual: 7 }));
         assert_eq!(lifecycle.check_identity(8, 2), Err(TcpClientLifecycleError::StaleConfigRevision { expected: 3, actual: 2 }));
     }
+    #[test]
+    fn integrated_station_pump_runs_read_timeout_and_flush_cycle() {
+        use std::net::TcpListener;
+        use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        config.port = port;
+        let network = TcpClientNetworkConfig::default();
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, bridge,
+        );
+        let mut host = TcpClientHostLifecycle::default();
+        host.activate(41, 5, &config, &network, &mut station).unwrap();
+        let (_peer, _) = listener.accept().unwrap();
+
+        let report = host.pump_station(
+            41, 5, 10, 1000, 100, 1000, &mut station,
+        ).unwrap();
+        assert_eq!(report, TcpClientHostPumpReport::default());
+        assert_eq!(host.phase(), TcpClientLifecyclePhase::Connected);
+        host.stop(41, &mut station).unwrap();
+        assert_eq!(host.phase(), TcpClientLifecyclePhase::Stopped);
+    }
+
 }
