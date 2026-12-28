@@ -159,9 +159,6 @@ fn property_bitmask(
     if values.len() != 1 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
     match &values[0] {
         Value::BitString { unused_bits, bytes } if *unused_bits == 5 && bytes.len() == 1 => {
-            if bytes.is_empty() && *unused_bits != 0 {
-                return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
-            }
             let mask = bytes.first().copied().unwrap_or(0);
             if mask & 0x1f != 0 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
             Ok(Some(mask >> 5))
@@ -230,7 +227,8 @@ fn decode_object_property_reference(
     let mut device_count = 0usize;
     for (tag, bytes) in fields {
         match tag {
-            0 if bytes.len() == 4 => {
+            0 => {
+                if bytes.len() != 4 { return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference); }
                 object_count += 1;
                 let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 object = Some(BacnetObjectId {
@@ -239,8 +237,9 @@ fn decode_object_property_reference(
                 });
             }
             1 => { property_count += 1; property = decode_unsigned(&bytes); }
-            2 => { array_count += 1; array_index = decode_unsigned(&bytes); }
-            3 if bytes.len() == 4 => {
+            2 => { array_count += 1; array_index = Some(decode_unsigned(&bytes).ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?); }
+            3 => {
+                if bytes.len() != 4 { return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference); }
                 device_count += 1;
                 let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 device_instance = Some(id & 0x003f_ffff);
@@ -248,7 +247,7 @@ fn decode_object_property_reference(
             _ => {}
         }
     }
-    if object_count != 1 || property_count != 1 || array_count > 1 || device_count > 1 {
+    if object_count != 1 || property_count != 1 || property.is_none() || array_count > 1 || device_count > 1 {
         return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference);
     }
     let reference = BacnetEventDeviceObjectPropertyReference {
@@ -736,18 +735,19 @@ fn schedule_object_property_reference(
     let mut array_count = 0usize;
     for (tag, bytes) in fields {
         match tag {
-            0 if bytes.len() == 4 => {
+            0 => {
+                if bytes.len() != 4 { return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference); }
                 object_count += 1;
                 let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 object = Some(((id >> 22) as u16, id & 0x003f_ffff));
             }
-            1 => { property_count += 1; property = decode_unsigned(&bytes); }
-            2 => { array_count += 1; array_index = decode_unsigned(&bytes); }
+            1 => { property_count += 1; property = Some(decode_unsigned(&bytes).ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?); }
+            2 => { array_count += 1; array_index = Some(decode_unsigned(&bytes).ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?); }
             3 => has_device = true,
             _ => {}
         }
     }
-    if object_count != 1 || property_count != 1 || array_count > 1 {
+    if object_count != 1 || property_count != 1 || property.is_none() || array_count > 1 {
         return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference);
     }
     if has_device { return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference); }
