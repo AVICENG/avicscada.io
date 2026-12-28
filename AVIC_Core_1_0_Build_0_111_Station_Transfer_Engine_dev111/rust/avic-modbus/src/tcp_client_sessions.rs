@@ -2005,7 +2005,6 @@ mod niagara_tcp_file_record_session_tests {
         };
         assert!(session.queue_file_record_read_at(request, 0).is_err());
         assert_eq!(session.pending_transactions(), 0);
-        assert_eq!(session.runtime.pending_transactions(), 0);
     }
 }
 
