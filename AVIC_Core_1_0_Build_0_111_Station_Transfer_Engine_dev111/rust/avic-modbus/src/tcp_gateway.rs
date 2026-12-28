@@ -12,6 +12,42 @@ use crate::tcp_client_sessions::{TcpClientSessionError, TcpClientSessionManager}
 use crate::transport_runtime::TransportError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpGatewayEndpointError {
+    EmptyAddress,
+    InvalidAddress(String),
+    InvalidPort,
+}
+
+impl std::fmt::Display for TcpGatewayEndpointError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyAddress => write!(f, "TCP gateway IP address is empty"),
+            Self::InvalidAddress(address) => write!(f, "invalid TCP gateway IP address or host name: {address}"),
+            Self::InvalidPort => write!(f, "TCP gateway port must be in 1..=65535"),
+        }
+    }
+}
+
+impl std::error::Error for TcpGatewayEndpointError {}
+
+fn validate_gateway_endpoint(address: &str, port: u16) -> Result<(), TcpGatewayEndpointError> {
+    if port == 0 { return Err(TcpGatewayEndpointError::InvalidPort); }
+    let address = address.trim();
+    if address.is_empty() { return Err(TcpGatewayEndpointError::EmptyAddress); }
+    if address != address.trim() || address.chars().any(char::is_whitespace) {
+        return Err(TcpGatewayEndpointError::InvalidAddress(address.to_owned()));
+    }
+    if address.parse::<std::net::IpAddr>().is_ok() { return Ok(()); }
+    let valid_hostname = address.len() <= 253
+        && address.split('.').all(|label| {
+            !label.is_empty() && label.len() <= 63
+                && !label.starts_with('-') && !label.ends_with('-')
+                && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        });
+    if valid_hostname { Ok(()) }
+    else { Err(TcpGatewayEndpointError::InvalidAddress(address.to_owned())) }
+}
+
 pub enum TcpGatewayError {
     DuplicateDeviceAddress(u8),
     UnknownDeviceAddress(u8),
@@ -104,16 +140,24 @@ impl TcpGatewayRuntime {
 
     /// Niagara changed(ipAddress/port) restarts the shared gateway socket.
     /// The host observes the returned flag and performs a fresh connect.
-    pub fn update_endpoint(&mut self, ip_address: impl Into<String>, port: u16) -> bool {
+    pub fn try_update_endpoint(
+        &mut self, ip_address: impl Into<String>, port: u16,
+    ) -> Result<bool, TcpGatewayEndpointError> {
         let ip_address = ip_address.into();
-        if self.config.ip_address == ip_address && self.config.port == port { return false; }
+        validate_gateway_endpoint(&ip_address, port)?;
+        if self.config.ip_address == ip_address && self.config.port == port { return Ok(false); }
         self.session.disconnected();
         self.config.ip_address = ip_address.clone();
         self.config.port = port;
         self.config.socket_status = TcpSocketStatus::Closed;
         self.session.runtime.endpoint = ip_address;
         self.session.runtime.port = port;
-        true
+        Ok(true)
+    }
+
+    /// Compatibility wrapper; invalid Niagara property drafts never mutate the live endpoint.
+    pub fn update_endpoint(&mut self, ip_address: impl Into<String>, port: u16) -> bool {
+        self.try_update_endpoint(ip_address, port).unwrap_or(false)
     }
 
     pub fn register_device(&mut self, unit_id: u8) -> Result<(), TcpGatewayError> {
@@ -291,6 +335,7 @@ impl TcpGatewayRuntime {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpGatewayStationError {
     Gateway(TcpGatewayError),
+    Endpoint(TcpGatewayEndpointError),
     Session(TcpClientSessionError),
     Poll(crate::poll_group::PollGroupTransportError),
     Bridge(crate::station_bridge::BridgeError),
@@ -303,6 +348,9 @@ pub enum TcpGatewayStationError {
 }
 impl From<TcpGatewayError> for TcpGatewayStationError {
     fn from(value: TcpGatewayError) -> Self { Self::Gateway(value) }
+}
+impl From<TcpGatewayEndpointError> for TcpGatewayStationError {
+    fn from(value: TcpGatewayEndpointError) -> Self { Self::Endpoint(value) }
 }
 impl From<TcpClientSessionError> for TcpGatewayStationError {
     fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
@@ -380,10 +428,17 @@ impl TcpGatewayStationRuntime {
         self.fail_all_pending("TCP gateway stopped");
         self.gateway.stop();
     }
-    pub fn update_endpoint(&mut self, ip_address: impl Into<String>, port: u16) -> bool {
-        let changed = self.gateway.update_endpoint(ip_address, port);
+    pub fn try_update_endpoint(
+        &mut self, ip_address: impl Into<String>, port: u16,
+    ) -> Result<bool, TcpGatewayStationError> {
+        let changed = self.gateway.try_update_endpoint(ip_address, port)?;
         if changed { self.fail_all_pending("TCP gateway endpoint changed"); }
-        changed
+        Ok(changed)
+    }
+
+    /// Compatibility wrapper for callers that only need a changed/not-changed result.
+    pub fn update_endpoint(&mut self, ip_address: impl Into<String>, port: u16) -> bool {
+        self.try_update_endpoint(ip_address, port).unwrap_or(false)
     }
 
     fn fail_all_pending(&mut self, reason: &str) {
@@ -611,6 +666,26 @@ mod tcp_gateway_lifecycle_tests {
         assert_eq!(gateway.socket_status(), TcpSocketStatus::Closed);
         assert_eq!(gateway.device_addresses().collect::<Vec<_>>(), vec![1, 17]);
         assert!(!gateway.update_endpoint("192.0.2.20", 1502));
+    }
+
+    #[test]
+    fn invalid_gateway_endpoint_is_rejected_without_mutating_live_config() {
+        let mut gateway = TcpGatewayRuntime::new(TcpGatewayConfig {
+            ip_address: "192.0.2.10".to_owned(), port: 502, ..TcpGatewayConfig::default()
+        }, 0xffff, 4096);
+        assert_eq!(gateway.try_update_endpoint("not a host", 1502), Err(TcpGatewayEndpointError::InvalidAddress("not a host".to_owned())));
+        assert_eq!(gateway.try_update_endpoint("192.0.2.20", 0), Err(TcpGatewayEndpointError::InvalidPort));
+        assert_eq!(gateway.try_update_endpoint("", 502), Err(TcpGatewayEndpointError::EmptyAddress));
+        assert_eq!(gateway.config.ip_address, "192.0.2.10");
+        assert_eq!(gateway.config.port, 502);
+    }
+
+    #[test]
+    fn gateway_endpoint_accepts_ipv4_ipv6_and_dns_hostnames() {
+        assert!(validate_gateway_endpoint("192.0.2.1", 502).is_ok());
+        assert!(validate_gateway_endpoint("2001:db8::1", 502).is_ok());
+        assert!(validate_gateway_endpoint("gateway.example.net", 502).is_ok());
+        assert!(validate_gateway_endpoint("-bad.example", 502).is_err());
     }
 
     #[test]
