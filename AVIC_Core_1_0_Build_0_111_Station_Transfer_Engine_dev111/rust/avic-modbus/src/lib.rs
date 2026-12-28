@@ -60,7 +60,7 @@ pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{build_ping_request, PingRequestError, effective_client_data_order, MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
     build_optimum_poll_config, ClientDeviceConfig, CommStatus, CommStatusDescription,
     ModbusClientConfig, ModbusConfig, OptimumPollPoint, PingRegisterType, PollConfigEntry,
-    PollConfigError, PollConfigTable, PollFrequency,
+    PollConfigError, PollConfigTable, PollConfigTransportError, PollFrequency,
 };
 pub use enums::{AddressFormat, DataByteOrder, DataType, RegisterKind};
 pub use protocol::{decode_ascii_response, decode_ascii_write_response, decode_response_payload, decode_rtu_response, decode_rtu_write_response, decode_tcp_response, decode_write_response_payload, DecodedResponse, ReadRequest, TransportMode, WireError, WriteReadRequest, WriteRequest};
