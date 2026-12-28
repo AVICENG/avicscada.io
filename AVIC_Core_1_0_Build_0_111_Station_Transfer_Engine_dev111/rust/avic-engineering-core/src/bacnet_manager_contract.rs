@@ -3020,6 +3020,27 @@ pub enum NiagaraRpmReject {
     Other(u8),
 }
 
+impl NiagaraRpmReject {
+    /// Decode the BACnet Reject-PDU reason octet. Only reason 1 (buffer
+    /// overflow) and reason 9 (unrecognized service) receive Niagara's
+    /// automatic RPM downgrade; all other values remain explicit.
+    pub const fn from_bacnet_reason(reason: u8) -> Self {
+        match reason {
+            1 => Self::BufferOverflow,
+            9 => Self::UnrecognizedService,
+            other => Self::Other(other),
+        }
+    }
+
+    pub const fn bacnet_reason(self) -> u8 {
+        match self {
+            Self::BufferOverflow => 1,
+            Self::UnrecognizedService => 9,
+            Self::Other(reason) => reason,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NiagaraRpmRecovery {
     UseReadPropertyFallback,
@@ -6104,6 +6125,17 @@ mod niagara_device_manager_job_contract_tests {
             .validate(),
             Err(BacnetDeviceManagerRequestError::InvalidResponseWindow)
         );
+    }
+
+    #[test]
+    fn niagara_rpm_reject_decodes_bacnet_reject_reason_octet() {
+        assert_eq!(NiagaraRpmReject::from_bacnet_reason(1), NiagaraRpmReject::BufferOverflow);
+        assert_eq!(NiagaraRpmReject::from_bacnet_reason(9), NiagaraRpmReject::UnrecognizedService);
+        for reason in [0, 2, 3, 4, 5, 6, 7, 8, 10, 255] {
+            let decoded = NiagaraRpmReject::from_bacnet_reason(reason);
+            assert_eq!(decoded, NiagaraRpmReject::Other(reason));
+            assert_eq!(decoded.bacnet_reason(), reason);
+        }
     }
 
     #[test]
