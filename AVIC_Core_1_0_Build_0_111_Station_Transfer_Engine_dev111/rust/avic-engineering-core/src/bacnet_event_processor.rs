@@ -1,0 +1,301 @@
+//! Niagara BBacnetEventProcessor / BBacnetAlarmDeviceExt semantics.
+//!
+//! Station owns alarm identity, deduplication, state and acknowledgement
+//! intent. The Worker owns confirmed/unconfirmed EventNotification and
+//! AcknowledgeAlarm APDU transport. Device addresses are resolved at dispatch
+//! time from the current trusted device registry; they are never persisted as
+//! the authoritative destination.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const BACNET_EVENT_PROCESSOR_MAX_ALARMS: usize = 32_768;
+pub const BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES: usize = 1_024;
+pub const BACNET_MAX_EVENT_INSTANCE: u32 = 4_194_302;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlarmEventState { Normal, Offnormal, Fault }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlarmNotifyType { Alarm, Event, AckNotification }
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlarmCorrelationKey {
+    pub initiating_device_instance: u32,
+    pub event_object_type: u16,
+    pub event_object_instance: u32,
+    pub process_identifier: u32,
+    /// Stable Niagara alarm UUID/facet identity, when supplied.
+    pub alarm_uuid: Option<String>,
+}
+
+impl AlarmCorrelationKey {
+    pub fn validate(&self) -> Result<(), EventProcessorError> {
+        if self.initiating_device_instance > BACNET_MAX_EVENT_INSTANCE
+            || self.event_object_type > 1_023
+            || self.event_object_instance > BACNET_MAX_EVENT_INSTANCE
+            || self.alarm_uuid.as_ref().is_some_and(|v| v.trim().is_empty() || v.len() > 128)
+        { return Err(EventProcessorError::InvalidIdentity); }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlarmEventTimestamp {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub hundredth: u8,
+}
+
+impl AlarmEventTimestamp {
+    pub fn validate(&self) -> Result<(), EventProcessorError> {
+        let leap = self.year % 400 == 0 || (self.year % 4 == 0 && self.year % 100 != 0);
+        let days = match self.month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap => 29,
+            2 => 28,
+            _ => 0,
+        };
+        if self.year > 9_999 || self.day == 0 || self.day > days
+            || (self.weekday != 255 && !(1..=7).contains(&self.weekday))
+            || self.hour > 23 || self.minute > 59 || self.second > 59 || self.hundredth > 99
+        { return Err(EventProcessorError::InvalidTimestamp); }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlarmEventNotification {
+    pub key: AlarmCorrelationKey,
+    pub timestamp: AlarmEventTimestamp,
+    pub notify_type: AlarmNotifyType,
+    pub from_state: AlarmEventState,
+    pub to_state: AlarmEventState,
+    pub notification_class: u32,
+    pub priority: u8,
+    pub ack_required: bool,
+    pub confirmed: bool,
+    pub message_text: Option<String>,
+    /// Worker digest of the exact decoded EventNotification payload.
+    pub payload_digest: String,
+}
+
+impl AlarmEventNotification {
+    pub fn validate(&self) -> Result<(), EventProcessorError> {
+        self.key.validate()?;
+        self.timestamp.validate()?;
+        if !(1..=16).contains(&self.priority) || self.notification_class > BACNET_MAX_EVENT_INSTANCE
+            || self.message_text.as_ref().is_some_and(|v| v.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
+            || self.payload_digest.is_empty() || self.payload_digest.len() > 256
+        { return Err(EventProcessorError::InvalidNotification); }
+        if self.from_state == self.to_state { return Err(EventProcessorError::InvalidTransition); }
+        if self.notify_type == AlarmNotifyType::AckNotification && self.ack_required {
+            return Err(EventProcessorError::InvalidNotification);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlarmAcknowledgementState { NotRequired, Required, DispatchPending, Acknowledged, DispatchFailed }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationAlarmRecord {
+    pub key: AlarmCorrelationKey,
+    pub first_seen: AlarmEventTimestamp,
+    pub last_seen: AlarmEventTimestamp,
+    pub current_state: AlarmEventState,
+    pub notification_class: u32,
+    pub priority: u8,
+    pub message_text: Option<String>,
+    pub acknowledgement: AlarmAcknowledgementState,
+    pub last_payload_digest: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EventProcessorError {
+    InvalidIdentity,
+    InvalidTimestamp,
+    InvalidNotification,
+    InvalidTransition,
+    UnknownAlarm,
+    AcknowledgementNotRequired,
+    AcknowledgementAlreadyPending,
+    AcknowledgementAlreadyCompleted,
+    InvalidDeviceAddress,
+    CapacityExceeded,
+    RevisionOverflow,
+    StaleRevision,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventProcessor {
+    alarms: BTreeMap<AlarmCorrelationKey, StationAlarmRecord>,
+}
+
+impl BacnetEventProcessor {
+    /// Ingest an already decoded EventNotification. Duplicate payloads are
+    /// idempotent; a new state transition is accepted only when its fromState
+    /// matches the Station's current state. The correlation key includes all
+    /// Niagara identity facets, not merely the event object identifier.
+    pub fn ingest(&mut self, notification: AlarmEventNotification) -> Result<bool, EventProcessorError> {
+        notification.validate()?;
+        if let Some(existing) = self.alarms.get_mut(&notification.key) {
+            if existing.last_payload_digest == notification.payload_digest { return Ok(false); }
+            if existing.current_state != notification.from_state {
+                return Err(EventProcessorError::InvalidTransition);
+            }
+            existing.current_state = notification.to_state;
+            existing.last_seen = notification.timestamp;
+            existing.notification_class = notification.notification_class;
+            existing.priority = notification.priority;
+            existing.message_text = notification.message_text;
+            existing.last_payload_digest = notification.payload_digest;
+            existing.acknowledgement = if notification.ack_required {
+                AlarmAcknowledgementState::Required
+            } else {
+                AlarmAcknowledgementState::NotRequired
+            };
+            existing.revision = existing.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+            return Ok(true);
+        }
+        if self.alarms.len() >= BACNET_EVENT_PROCESSOR_MAX_ALARMS {
+            return Err(EventProcessorError::CapacityExceeded);
+        }
+        self.alarms.insert(notification.key.clone(), StationAlarmRecord {
+            key: notification.key,
+            first_seen: notification.timestamp.clone(),
+            last_seen: notification.timestamp,
+            current_state: notification.to_state,
+            notification_class: notification.notification_class,
+            priority: notification.priority,
+            message_text: notification.message_text,
+            acknowledgement: if notification.ack_required {
+                AlarmAcknowledgementState::Required
+            } else {
+                AlarmAcknowledgementState::NotRequired
+            },
+            last_payload_digest: notification.payload_digest,
+            revision: 1,
+        });
+        Ok(true)
+    }
+
+    pub fn get(&self, key: &AlarmCorrelationKey) -> Option<&StationAlarmRecord> {
+        self.alarms.get(key)
+    }
+
+    /// Prepare Niagara AckAlarmRequest. The caller must resolve the current
+    /// BACnet address for initiating_device_instance from the trusted registry
+    /// immediately before dispatch and supply it here. No address means no APDU.
+    pub fn prepare_acknowledgement(
+        &mut self,
+        key: &AlarmCorrelationKey,
+        expected_revision: u64,
+        current_device_address: Option<&str>,
+        ack_source_device_instance: u32,
+        ack_source_name: &str,
+        ack_timestamp: AlarmEventTimestamp,
+    ) -> Result<AcknowledgeAlarmRequest, EventProcessorError> {
+        let record = self.alarms.get_mut(key).ok_or(EventProcessorError::UnknownAlarm)?;
+        if record.revision != expected_revision { return Err(EventProcessorError::StaleRevision); }
+        match record.acknowledgement {
+            AlarmAcknowledgementState::Required | AlarmAcknowledgementState::DispatchFailed => {},
+            AlarmAcknowledgementState::NotRequired => return Err(EventProcessorError::AcknowledgementNotRequired),
+            AlarmAcknowledgementState::DispatchPending => return Err(EventProcessorError::AcknowledgementAlreadyPending),
+            AlarmAcknowledgementState::Acknowledged => return Err(EventProcessorError::AcknowledgementAlreadyCompleted),
+        }
+        let address = current_device_address.filter(|v| !v.trim().is_empty() && v.len() <= 256)
+            .ok_or(EventProcessorError::InvalidDeviceAddress)?;
+        if ack_source_device_instance > BACNET_MAX_EVENT_INSTANCE
+            || ack_source_name.trim().is_empty() || ack_source_name.len() > 255
+        { return Err(EventProcessorError::InvalidNotification); }
+        ack_timestamp.validate()?;
+        let request = AcknowledgeAlarmRequest {
+            destination_device_instance: record.key.initiating_device_instance,
+            destination_address: address.to_owned(),
+            process_identifier: record.key.process_identifier,
+            event_object_type: record.key.event_object_type,
+            event_object_instance: record.key.event_object_instance,
+            event_state_acknowledged: record.current_state,
+            event_timestamp: record.last_seen.clone(),
+            ack_source_device_instance,
+            ack_source_name: ack_source_name.to_owned(),
+            ack_timestamp,
+        };
+        record.acknowledgement = AlarmAcknowledgementState::DispatchPending;
+        record.revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+        Ok(request)
+    }
+
+    pub fn settle_acknowledgement(
+        &mut self,
+        key: &AlarmCorrelationKey,
+        expected_revision: u64,
+        accepted: bool,
+    ) -> Result<u64, EventProcessorError> {
+        let record = self.alarms.get_mut(key).ok_or(EventProcessorError::UnknownAlarm)?;
+        if record.revision != expected_revision { return Err(EventProcessorError::StaleRevision); }
+        if record.acknowledgement != AlarmAcknowledgementState::DispatchPending {
+            return Err(EventProcessorError::AcknowledgementAlreadyCompleted);
+        }
+        record.acknowledgement = if accepted {
+            AlarmAcknowledgementState::Acknowledged
+        } else {
+            AlarmAcknowledgementState::DispatchFailed
+        };
+        record.revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+        Ok(record.revision)
+    }
+
+    pub fn validate(&self) -> Result<(), EventProcessorError> {
+        if self.alarms.len() > BACNET_EVENT_PROCESSOR_MAX_ALARMS {
+            return Err(EventProcessorError::CapacityExceeded);
+        }
+        for (key, record) in &self.alarms {
+            key.validate()?;
+            record.first_seen.validate()?;
+            record.last_seen.validate()?;
+            if key != &record.key || record.revision == 0 || !(1..=16).contains(&record.priority)
+                || record.message_text.as_ref().is_some_and(|v| v.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
+                || record.last_payload_digest.is_empty() || record.last_payload_digest.len() > 256
+            { return Err(EventProcessorError::InvalidNotification); }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcknowledgeAlarmRequest {
+    pub destination_device_instance: u32,
+    /// Ephemeral address resolved from the current registry for this dispatch.
+    pub destination_address: String,
+    pub process_identifier: u32,
+    pub event_object_type: u16,
+    pub event_object_instance: u32,
+    pub event_state_acknowledged: AlarmEventState,
+    pub event_timestamp: AlarmEventTimestamp,
+    pub ack_source_device_instance: u32,
+    pub ack_source_name: String,
+    pub ack_timestamp: AlarmEventTimestamp,
+}
+
+impl AcknowledgeAlarmRequest {
+    pub fn worker_command(&self) -> &'static str { "acknowledge_alarm" }
+}
