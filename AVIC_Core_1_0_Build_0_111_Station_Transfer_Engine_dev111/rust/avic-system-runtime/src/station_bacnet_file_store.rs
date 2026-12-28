@@ -189,9 +189,11 @@ impl StationBacnetFileStore {
     > {
         let inventory = resources
             .list(station_id, station_generation)
-            .map_err(|error| StationBacnetFileStoreError::Manager(format!(
-                "Station file inventory unavailable: {error:?}"
-            )))?;
+            .map_err(|error| {
+                StationBacnetFileStoreError::Manager(format!(
+                    "Station file inventory unavailable: {error:?}"
+                ))
+            })?;
         let metadata = inventory
             .iter()
             .map(avic_engineering_core::bacnet_file_manager::BacnetFileExportMetadata::from_station_resource)
@@ -200,12 +202,13 @@ impl StationBacnetFileStore {
                 "Station file Learn metadata invalid: {error:?}"
             )))?;
         avic_engineering_core::bacnet_file_manager::discover_file_export_candidates(
-            device,
-            &metadata,
+            device, &metadata,
         )
-        .map_err(|error| StationBacnetFileStoreError::Manager(format!(
-            "BACnet File Export Manager Learn projection failed: {error:?}"
-        )))
+        .map_err(|error| {
+            StationBacnetFileStoreError::Manager(format!(
+                "BACnet File Export Manager Learn projection failed: {error:?}"
+            ))
+        })
     }
 
     /// Materialize a BACnet stream-file projection from the canonical Station

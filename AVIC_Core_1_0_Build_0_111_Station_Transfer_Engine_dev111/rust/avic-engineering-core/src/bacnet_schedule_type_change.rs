@@ -247,7 +247,10 @@ impl ScheduleTypeChangeExecution {
                 .writes
                 .iter()
                 .any(|write| write.property == property)
-                && !self.outcomes.iter().any(|(candidate, _)| *candidate == property)
+                && !self
+                    .outcomes
+                    .iter()
+                    .any(|(candidate, _)| *candidate == property)
             {
                 return Err(ScheduleTypeChangeError::DefaultPhaseNotAttempted);
             }
@@ -355,37 +358,57 @@ mod tests {
     fn niagara_updates_local_metadata_after_failed_default_phase_attempts() {
         let plan = params().build_plan(7, 9).unwrap();
         let mut execution = ScheduleTypeChangeExecution::new(plan);
-        execution.record_result(
-            ScheduleTypeChangeProperty::ObjectPropertyReferences,
-            ScheduleTypeChangeWriteResult::Rejected { error_class: 2, error_code: 32 },
-            7, 9,
-        ).unwrap();
+        execution
+            .record_result(
+                ScheduleTypeChangeProperty::ObjectPropertyReferences,
+                ScheduleTypeChangeWriteResult::Rejected {
+                    error_class: 2,
+                    error_code: 32,
+                },
+                7,
+                9,
+            )
+            .unwrap();
         assert_eq!(
             execution.apply_local_metadata_after_default_phase(),
             Err(ScheduleTypeChangeError::DefaultPhaseNotAttempted)
         );
-        execution.record_result(
-            ScheduleTypeChangeProperty::ScheduleDefault,
-            ScheduleTypeChangeWriteResult::TimedOut,
-            7, 9,
-        ).unwrap();
-        execution.apply_local_metadata_after_default_phase().unwrap();
+        execution
+            .record_result(
+                ScheduleTypeChangeProperty::ScheduleDefault,
+                ScheduleTypeChangeWriteResult::TimedOut,
+                7,
+                9,
+            )
+            .unwrap();
+        execution
+            .apply_local_metadata_after_default_phase()
+            .unwrap();
         assert!(execution.local_supervisor_updated);
         assert!(execution.local_data_type_updated);
-        assert_eq!(execution.missing_results(), vec![
-            ScheduleTypeChangeProperty::WeeklySchedule,
-            ScheduleTypeChangeProperty::ExceptionSchedule,
-        ]);
-        execution.record_result(
-            ScheduleTypeChangeProperty::WeeklySchedule,
-            ScheduleTypeChangeWriteResult::Acknowledged,
-            7, 9,
-        ).unwrap();
-        execution.record_result(
-            ScheduleTypeChangeProperty::ExceptionSchedule,
-            ScheduleTypeChangeWriteResult::Acknowledged,
-            7, 9,
-        ).unwrap();
+        assert_eq!(
+            execution.missing_results(),
+            vec![
+                ScheduleTypeChangeProperty::WeeklySchedule,
+                ScheduleTypeChangeProperty::ExceptionSchedule,
+            ]
+        );
+        execution
+            .record_result(
+                ScheduleTypeChangeProperty::WeeklySchedule,
+                ScheduleTypeChangeWriteResult::Acknowledged,
+                7,
+                9,
+            )
+            .unwrap();
+        execution
+            .record_result(
+                ScheduleTypeChangeProperty::ExceptionSchedule,
+                ScheduleTypeChangeWriteResult::Acknowledged,
+                7,
+                9,
+            )
+            .unwrap();
         assert!(execution.ensure_all_attempted().is_ok());
         assert!(!execution.all_wire_writes_acknowledged());
     }
