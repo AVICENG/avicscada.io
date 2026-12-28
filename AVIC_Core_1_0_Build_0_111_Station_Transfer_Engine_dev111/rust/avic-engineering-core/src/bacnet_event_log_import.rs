@@ -154,20 +154,67 @@ pub struct EventLogReadRangeRequest {
 }
 
 impl EventLogReadRangeRequest {
-    pub fn worker_command(&self) -> &'static str { "read_range" }
+    /// Metadata properties are ordinary ReadProperty operations. Only
+    /// Log_Buffer uses ReadRange; sending properties 145/141 through
+    /// ReadRange is not Niagara-compatible and fails on conforming devices.
+    pub fn worker_command(&self) -> &'static str {
+        if self.property_id == BACNET_EVENT_LOG_BUFFER_PROPERTY {
+            "read_range"
+        } else {
+            "read"
+        }
+    }
 
+    pub fn validate(&self) -> Result<(), EventLogImportError> {
+        self.object.validate()?;
+        if !(100..=30_000).contains(&self.timeout_ms) {
+            return Err(EventLogImportError::InvalidTimeout);
+        }
+        if self.count == 0 || self.count > BACNET_EVENT_LOG_MAX_PAGE_RECORDS {
+            return Err(EventLogImportError::InvalidPageSize);
+        }
+        match self.property_id {
+            BACNET_EVENT_LOG_TOTAL_RECORD_COUNT_PROPERTY
+            | BACNET_EVENT_LOG_RECORD_COUNT_PROPERTY => {
+                if self.range_by_sequence.is_some() || self.reference_time.is_some() || self.count != 1 {
+                    return Err(EventLogImportError::InvalidMetadata);
+                }
+            }
+            BACNET_EVENT_LOG_BUFFER_PROPERTY => {
+                if self.range_by_sequence == Some(0) || self.reference_time.is_some() {
+                    return Err(EventLogImportError::InvalidSequence);
+                }
+            }
+            _ => return Err(EventLogImportError::InvalidMetadata),
+        }
+        Ok(())
+    }
+
+    /// Produces the exact command payload expected by the existing BACnet
+    /// point worker. Metadata reads use ReadProperty; buffer pages use the
+    /// ReadRange-by-sequence-number service.
     pub fn worker_payload(&self) -> serde_json::Value {
-        serde_json::json!({
-            "device_instance": self.object.device_instance,
-            "object_type": BACNET_EVENT_LOG_OBJECT_TYPE,
-            "object_instance": self.object.object_instance,
-            "property_id": self.property_id,
-            "range_type": BACNET_READ_RANGE_BY_SEQUENCE_NUMBER,
-            "reference_index": self.range_by_sequence,
-            "reference_time": self.reference_time,
-            "count": self.count,
-            "timeout_ms": self.timeout_ms
-        })
+        if self.property_id == BACNET_EVENT_LOG_BUFFER_PROPERTY {
+            serde_json::json!({
+                "device_instance": self.object.device_instance,
+                "object_type": BACNET_EVENT_LOG_OBJECT_TYPE,
+                "object_instance": self.object.object_instance,
+                "property_id": self.property_id,
+                "range_type": BACNET_READ_RANGE_BY_SEQUENCE_NUMBER,
+                "reference_index": self.range_by_sequence,
+                "count": self.count,
+                "timeout_ms": self.timeout_ms
+            })
+        } else {
+            serde_json::json!({
+                "device_instance": self.object.device_instance,
+                "object_type": BACNET_EVENT_LOG_OBJECT_TYPE,
+                "object_instance": self.object.object_instance,
+                "property_id": self.property_id,
+                "array_index": u32::MAX,
+                "timeout_ms": self.timeout_ms
+            })
+        }
     }
 }
 
