@@ -6427,7 +6427,9 @@ fn serialize_bacnet_server_ack(
 
     let bytes = if read_ack.object.object_type == 6 && read_ack.property_id == 23 {
         let key = format!("6:{}", read_ack.object.instance);
-        let calendar = device.calendars.descriptors.get(&key).ok_or(())?;
+        let Some(calendar) = device.calendars.descriptors.get(&key) else {
+            return Ok(encoded);
+        };
         match read_ack.array_index {
             None => avic_engineering_core::bacnet_schedule_wire_encode::encode_calendar_date_list(
                 &calendar.date_list,
@@ -6440,12 +6442,16 @@ fn serialize_bacnet_server_ack(
         }
         .map_err(|_| ())?
     } else if read_ack.object.object_type == 17 {
-        let schedule = device
+        let Some(schedule) = device
             .schedule_exports
             .descriptors
             .get(&read_ack.object.instance)
-            .ok_or(())?;
-        let program = schedule.wire_program.as_ref().ok_or(())?;
+        else {
+            return Ok(encoded);
+        };
+        let Some(program) = schedule.wire_program.as_ref() else {
+            return Ok(encoded);
+        };
         use avic_engineering_core::bacnet_schedule_wire_encode as schedule_wire;
         match (read_ack.property_id, read_ack.array_index) {
             (32, None) => schedule_wire::encode_effective_period(program),
