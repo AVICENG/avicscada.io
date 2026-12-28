@@ -413,3 +413,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Восстановление сначала валидирует каждую ProxyExt через Station Bridge и собирает новый scheduler + Unit-ID map; только после успешной проверки всего набора заменяет действующее расписание. Дубликат ID, отсутствующий ProxyExt или некорректный rate не оставляет частично восстановленную очередь.
 - Добавлены TCP и Serial tests, подтверждающие atomic rollback при дублированном ProxyExt ID; действующая подписка и Dibs stack сохраняются.
 - Сериализация и получение списка регистраций из persistent Project/Station Store остаются на стороне существующего Station deployment/engineering lifecycle; новые транспортные Host не читают файлы и не владеют конфигурацией.
+
+
+## Дополнение: Device Poll Config → BPollScheduler → TCP/Serial PollGroup (28.12.2026)
+
+- Строки Niagara Device Poll Config теперь могут регистрироваться как самостоятельные Station pollables через `register_scheduled_device_poll_group()`: сохраняются span index, `PollGroupItem`, wire mode, Unit ID и частота Fast/Normal/Slow.
+- TCP Host scheduler tick выбирает Device PollGroup или индивидуальный ProxyExt в общем Station scheduler и отправляет группу через существующий MBAP transaction queue. Полный response batch собирается по transaction ID, после чего `complete_client_device_poll_responses()` передаёт данные через Station Bridge всем ProxyExt, подписанным на соответствующий span.
+- Async Serial использует тот же общий scheduler, но сохраняет единственную физическую half-duplex lane: первая часть PollGroup уходит через serial queue, следующие chunks выдаются только после ответа и RX quiet window; после последнего ответа выполняется Station fan-out и освобождается scheduler slot.
+- Тайм-аут/обрыв TCP возвращает scheduled group в Dibs для новой транспортной генерации; serial timeout, Stop и изменение receiver/порта делают то же самое. Пустые/disabled PollGroup не удерживают scheduler single-flight.
+- `restore_scheduled_proxy_polls()` сохраняет уже зарегистрированные Device PollGroup при восстановлении индивидуальных ProxyExt подписок; scheduler собирается заново до атомарной замены.
+- Добавлены TCP и Serial end-to-end Station tests для scheduled Device PollGroup → wire frame → response decode → ProxyExt → Station Point с Good quality. Реальное выполнение тестов ожидает Rust toolchain/CI.
