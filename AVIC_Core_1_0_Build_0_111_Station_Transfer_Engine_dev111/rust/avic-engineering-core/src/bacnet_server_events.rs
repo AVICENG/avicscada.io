@@ -1224,6 +1224,8 @@ pub enum BacnetEventObservedValue {
     Signed(i64),
     Enumerated(u32),
     Text(String),
+    /// CharacterString with the BACnet encoding selector preserved.
+    TextWithEncoding { encoding: u8, bytes: Vec<u8> },
     BitString(BacnetEventBitStringValue),
     Null,
 }
@@ -1293,13 +1295,23 @@ impl BacnetEventEnrollmentDescriptor {
                 }
             }
             BacnetEventParameters::ChangeOfCharacterString { alarm_values, .. } => {
-                let BacnetEventObservedValue::Text(value) = &observation.value else {
-                    return Err(BacnetEventError::InvalidObservation);
-                };
-                alarm_values.iter().any(|candidate| candidate.bytes == value.as_bytes())
+                match &observation.value {
+                    BacnetEventObservedValue::Text(value) => alarm_values.iter().any(|candidate| {
+                        candidate.encoding == 0 && candidate.bytes == value.as_bytes()
+                    }),
+                    BacnetEventObservedValue::TextWithEncoding { encoding, bytes } => {
+                        alarm_values.iter().any(|candidate| {
+                            candidate.encoding == *encoding && candidate.bytes == *bytes
+                        })
+                    }
+                    _ => return Err(BacnetEventError::InvalidObservation),
+                }
             }
             BacnetEventParameters::ChangeOfStatusFlags { selected_flags, .. } => {
-                let selected = selected_flags.bytes.first().copied().unwrap_or(0);
+                // BACnet BitString bits are MSB-first on the wire. The
+                // Station snapshot stores Status_Flags as low-order bits
+                // (in_alarm=bit 0 through out_of_service=bit 3).
+                let selected = selected_flags.bytes.first().copied().unwrap_or(0) >> 4;
                 observation.status_flags & selected != 0
             }
             BacnetEventParameters::ChangeOfBitstring { bitmask_unused_bits, bitmask, list_of_bitstring_values, .. } => {
@@ -1321,11 +1333,21 @@ impl BacnetEventEnrollmentDescriptor {
                 let BacnetEventObservedValue::BitString(value) = &observation.value else {
                     return Err(BacnetEventError::InvalidObservation);
                 };
-                let width = bitmask.len().max(value.bytes.len());
+                let BacnetEventObservedValue::BitString(previous) = observation
+                    .previous_value.as_ref().ok_or(BacnetEventError::InvalidObservation)?
+                else {
+                    return Err(BacnetEventError::InvalidObservation);
+                };
+                if value.unused_bits != *unused_bits || previous.unused_bits != *unused_bits {
+                    return Err(BacnetEventError::InvalidObservation);
+                }
+                let width = bitmask.len().max(value.bytes.len()).max(previous.bytes.len());
                 (0..width).any(|index| {
-                    (value.bytes.get(index).copied().unwrap_or(0)
-                        & bitmask.get(index).copied().unwrap_or(0)) != 0
-                }) && value.unused_bits == *unused_bits
+                    let mask = bitmask.get(index).copied().unwrap_or(0);
+                    let current = value.bytes.get(index).copied().unwrap_or(0);
+                    let prior = previous.bytes.get(index).copied().unwrap_or(0);
+                    ((current ^ prior) & mask) != 0
+                })
             }
             _ => return Err(BacnetEventError::UnsupportedObservation),
         };
