@@ -11,7 +11,7 @@
 | `com.tridium.modbusAsync.BModbusAsyncDeviceFolder` | async_serial.rs / Async Serial profile | Rust tree.rs parent validation transferred; acceptance pending |
 | `com.tridium.modbusAsync.BModbusAsyncNetwork` | async_serial.rs / Async Serial profile | Rust serial profile/session transferred; COM host adapter pending |
 | `com.tridium.modbusAsync.comm.ModbusAsyncRxDriver` | async_serial.rs / Async Serial profile | Rust RX state machine transferred; acceptance pending |
-| `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | async_serial.rs / Async Serial profile | Rust async serial transaction session transferred; acceptance pending |
+| `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | serial_client_sessions.rs / AsyncSerialClientStationRuntime | Rust Station runtime now sequences Niagara PollGroup chunks one-at-a-time on the physical bus, decodes RTU/ASCII responses, rebuilds the poll buffer, fans out to Station proxies, handles partial-frame idle and request timeout, and returns write ACK/timeout to command executor; COM port Host pump and end-to-end acceptance pending |
 | `com.tridium.modbusAsync.comm.ModbusAsyncTxDriver` | async_serial.rs / Async Serial profile | Rust TX framing/response sizing transferred; acceptance pending |
 | `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
 | `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager$ModbusAsyncModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
