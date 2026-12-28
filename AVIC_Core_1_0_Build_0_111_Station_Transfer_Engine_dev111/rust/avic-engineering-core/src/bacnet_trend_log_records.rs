@@ -470,7 +470,11 @@ impl TrendLogObjectListPageRequest {
 pub struct TrendLogDiscoveryProposal {
     pub object: TrendLogObjectId,
     pub object_name: Option<String>,
+    pub object_name_encoding: Option<u8>,
+    pub object_name_bytes: Option<Vec<u8>>,
     pub description: Option<String>,
+    pub description_encoding: Option<u8>,
+    pub description_bytes: Option<Vec<u8>>,
     pub log_device_object_property_wire: Option<Vec<u8>>,
     pub resolution: TrendLogTypeResolution,
     pub diagnostic: Option<String>,
@@ -638,9 +642,8 @@ impl BacnetTrendLogDiscoveryJob {
 
     pub fn record_failure(&mut self, active_generation: u64, object: TrendLogObjectId) -> Result<bool, TrendLogDiscoveryError> {
         self.check_generation(active_generation)?;
-        if self.phase != TrendLogDiscoveryPhase::ReadingProperties || !self.objects.contains(&object) {
-            return Err(TrendLogDiscoveryError::WrongPhase);
-        }
+        if self.phase != TrendLogDiscoveryPhase::ReadingProperties { return Err(TrendLogDiscoveryError::WrongPhase); }
+        if !self.objects.contains(&object) { return Err(TrendLogDiscoveryError::UnknownObject); }
         self.completed.remove(&object);
         if !self.failed.contains(&object) { self.failed.push(object); }
         self.refresh_phase();
@@ -655,12 +658,19 @@ impl BacnetTrendLogDiscoveryJob {
         let mut proposals = Vec::new();
         for object in &self.objects {
             let Some(properties) = self.completed.get(object) else { continue; };
-            let object_name = properties.get(&77).and_then(|bytes| decode_character_string(bytes));
-            let description = properties.get(&28).and_then(|bytes| decode_character_string(bytes));
+            let object_name_raw = properties.get(&77).and_then(|bytes| decode_character_string(bytes));
+            let description_raw = properties.get(&28).and_then(|bytes| decode_character_string(bytes));
+            let object_name = object_name_raw.as_ref().and_then(|(encoding, bytes)| (*encoding == 0).then(|| String::from_utf8(bytes.clone()).ok()).flatten());
+            let description = description_raw.as_ref().and_then(|(encoding, bytes)| (*encoding == 0).then(|| String::from_utf8(bytes.clone()).ok()).flatten());
             let raw_reference = properties.get(&PROP_LOG_DEVICE_OBJECT_PROPERTY).cloned();
             let resolution = TrendLogTypeResolution::resolve(None, &[], None);
             proposals.push(TrendLogDiscoveryProposal {
-                object: *object, object_name, description,
+                object: *object, object_name,
+                object_name_encoding: object_name_raw.as_ref().map(|(encoding, _)| *encoding),
+                object_name_bytes: object_name_raw.map(|(_, bytes)| bytes),
+                description,
+                description_encoding: description_raw.as_ref().map(|(encoding, _)| *encoding),
+                description_bytes: description_raw.map(|(_, bytes)| bytes),
                 log_device_object_property_wire: raw_reference,
                 resolution,
                 diagnostic: Some("trend_log_type_resolution_pending".to_owned()),
@@ -709,10 +719,10 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, TrendLogDiscoveryError> {
     Ok(bytes)
 }
 
-fn decode_character_string(wire: &[u8]) -> Option<String> {
+fn decode_character_string(wire: &[u8]) -> Option<(u8, Vec<u8>)> {
     use crate::bacnet_application_value::BacnetApplicationValue;
     match crate::bacnet_application_value::decode_application_values(wire).ok()?.as_slice() {
-        [BacnetApplicationValue::CharacterString { encoding: 0, bytes }] => String::from_utf8(bytes.clone()).ok(),
+        [BacnetApplicationValue::CharacterString { encoding, bytes }] => Some((*encoding, bytes.clone())),
         _ => None,
     }
 }
