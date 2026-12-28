@@ -284,3 +284,47 @@ impl From<crate::serial_server_stream::SerialStreamError> for SerialServerStatio
         Self::Stream(value)
     }
 }
+
+#[cfg(test)]
+mod network_change_tests {
+    use super::*;
+
+    #[test]
+    fn niagara_serial_server_changed_resets_partial_frame_but_keeps_registry() {
+        let config = crate::profiles::SerialSlaveNetworkConfig::default();
+        let mut runtime = SerialServerStationRuntime::new(
+            config.clone(),
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap();
+        runtime.stream.feed_byte(1, 10).unwrap();
+        assert_eq!(runtime.buffered_bytes(), 1);
+
+        let mut next = config.clone();
+        next.inter_message_delay_ms = 25;
+        let change = runtime.apply_network_config(next.clone()).unwrap();
+        assert_eq!(change, SerialServerNetworkChange::ReceiverReset {
+            dropped_partial_bytes: 1,
+            previous_mode: crate::profiles::ModbusDataMode::Rtu,
+            new_mode: crate::profiles::ModbusDataMode::Rtu,
+        });
+        assert_eq!(runtime.buffered_bytes(), 0);
+        assert_eq!(runtime.device_registry().all_device_spy_snapshots().len(), 0);
+
+        assert_eq!(runtime.apply_network_config(next).unwrap(), SerialServerNetworkChange::Unchanged);
+    }
+
+    #[test]
+    fn niagara_serial_server_data_order_only_change_does_not_reset_receiver() {
+        let config = crate::profiles::SerialSlaveNetworkConfig::default();
+        let mut runtime = SerialServerStationRuntime::new(
+            config.clone(),
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap();
+        runtime.stream.feed_byte(1, 10).unwrap();
+        let mut next = config;
+        next.data_order.float_byte_order = crate::profiles::DataByteOrder::ByteSwap;
+        let change = runtime.apply_network_config(next).unwrap();
+        assert_eq!(change, SerialServerNetworkChange::Unchanged);
+        assert_eq!(runtime.buffered_bytes(), 1);
+    }
+}
