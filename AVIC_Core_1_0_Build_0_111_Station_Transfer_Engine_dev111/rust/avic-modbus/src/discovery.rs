@@ -441,6 +441,27 @@ mod tests {
     }
 
     #[test]
+    fn probe_exception_is_not_counted_as_a_discovered_device() {
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "configured-coil-read".into(),
+            function_code: 1,
+            start_address: 0,
+            quantity: 8,
+        };
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 2, last_unit_id: 2, page_size: 1,
+        }).unwrap();
+        job.start().unwrap();
+        job.next_probe_request(&strategy).unwrap();
+        assert_eq!(job.record_probe_response(2, &strategy,
+            &crate::protocol::DecodedResponse::Exception {
+                function_code: 1, exception_code: 2,
+            }), Err(DiscoveryError::UnexpectedProbeResponse { function_code: 1 }));
+        assert_eq!(job.discovered_count(), 0);
+        assert_eq!(job.in_flight_unit_id(), Some(2));
+    }
+
+    #[test]
     fn invalid_probe_strategy_does_not_lease_a_unit_id() {
         let strategy = DiscoveryProbeStrategy {
             probe_id: "bad-read".into(), function_code: 3,
