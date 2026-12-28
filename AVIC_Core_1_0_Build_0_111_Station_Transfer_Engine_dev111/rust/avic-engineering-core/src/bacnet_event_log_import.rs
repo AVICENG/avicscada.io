@@ -159,7 +159,7 @@ impl EventLogReadRangeRequest {
     /// ReadRange is not Niagara-compatible and fails on conforming devices.
     pub fn worker_command(&self) -> &'static str {
         if self.property_id == BACNET_EVENT_LOG_BUFFER_PROPERTY {
-            "read_range"
+            "read_history"
         } else {
             "read"
         }
@@ -200,9 +200,9 @@ impl EventLogReadRangeRequest {
                 "object_type": BACNET_EVENT_LOG_OBJECT_TYPE,
                 "object_instance": self.object.object_instance,
                 "property_id": self.property_id,
-                "range_type": BACNET_READ_RANGE_BY_SEQUENCE_NUMBER,
-                "reference_index": self.range_by_sequence,
+                "first_sequence": self.range_by_sequence,
                 "count": self.count,
+                "range_mode": "sequence",
                 "timeout_ms": self.timeout_ms
             })
         } else {
@@ -549,8 +549,9 @@ mod tests {
         let mut cursor = cursor;
         cursor.accept_metadata(10, 4).unwrap();
         let page = cursor.next_page_request(1_000).unwrap();
-        assert_eq!(page.worker_command(), "read_range");
-        assert_eq!(page.worker_payload()["range_type"], BACNET_READ_RANGE_BY_SEQUENCE_NUMBER);
+        assert_eq!(page.worker_command(), "read_history");
+        assert_eq!(page.worker_payload()["first_sequence"], page.range_by_sequence);
+        assert_eq!(page.worker_payload()["range_mode"], "sequence");
         assert!(page.validate().is_ok());
     }
 
