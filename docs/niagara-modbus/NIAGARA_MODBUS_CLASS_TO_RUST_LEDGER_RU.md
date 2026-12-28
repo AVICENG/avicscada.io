@@ -560,3 +560,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлен отдельный Host-level regression test `host_service_discovery_retires_serial_silence_and_finishes_scan`: физический порт возвращает WouldBlock и не отвечает на RTU-запрос; следующий Host pump после request timeout переводит Unit ID в no-response evidence, снимает in-flight lease и завершает однопозиционный Learn scan без ложного создания устройства.
 - Тест дополняет loopback response test: теперь на уровне Serial Host проверяются обе ветви Discover — корректный RTU response и отсутствие ответа/timeout.
 - Источник: `serial_host_lifecycle.rs`; исполнение теста пока не подтверждено, так как локальный Rust toolchain недоступен и GitHub Actions для проверяемого HEAD не вернул runs.
+
+### Discover → Device Manager import transaction (28.12.2026)
+
+- Добавлен `DiscoveryImportMode::{Append, ReplaceExisting}` и `commit_discovered_device_import()` в `discovery.rs`: завершённые observations проходят через существующий `DeviceCreatePlan` и batch commit канонического Modbus Station tree.
+- Append сохраняет уже существующие устройства и добавляет только выбранный набор результатов Learn.
+- ReplaceExisting собирает устройства только внутри указанного Device Manager subtree и выполняет замену на клоне Station tree; live tree заменяется только после успешных удаления и создания. Ошибка валидации/коммита не оставляет частичную замену.
+- ReplaceExisting не удаляет устройство с дочерними Point Manager extensions: такие устройства отклоняются с `DeviceHasChildren`, чтобы не осиротить ProxyExt/точки. Сначала требуется отдельное явное отсоединение точек.
+- Пустой результат Discover является no-op даже в режиме ReplaceExisting и никогда не трактуется как команда удалить все устройства.
+- Добавлены тесты Append, Replace, отказа Replace при дочерних extensions и пустого Replace no-op. Это Station tree transaction; persistence/API/UI integration и исполнение тестов ещё не подтверждены.
