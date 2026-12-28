@@ -2,6 +2,7 @@
 //! Separates scheduling decisions from the Rust transport and Station callbacks.
 
 use crate::enums::RegisterKind;
+use crate::runtime::{build_register_read_plan_with_buffer, build_status_read_plan, ClientReadError, ClientWireMode, ReadChunk};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePollWork {
@@ -85,3 +86,59 @@ pub fn plan_unsubscribed_proxy_reads(proxy_ids: &[u64]) -> Vec<PollGroupAction> 
 /// Niagara catches device poll exceptions at the group boundary, logs timeout,
 /// and does not deliver stale byte arrays as a successful device poll.
 pub fn plan_poll_failure() -> PollGroupAction { PollGroupAction::LogDeviceTimeout }
+
+/// Fully materialized poll work handed to a transport session. The scheduler
+/// decides Niagara's group-level branch; the protocol planner expands each
+/// device span into exact Modbus requests for the selected wire mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollGroupTransportPlan {
+    pub actions: Vec<PollGroupAction>,
+    pub requests: Vec<ReadChunk>,
+    pub register_response_buffer_bytes: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollGroupTransportError {
+    Scheduler(PollGroupError),
+    Protocol(ClientReadError),
+}
+
+impl From<PollGroupError> for PollGroupTransportError {
+    fn from(value: PollGroupError) -> Self { Self::Scheduler(value) }
+}
+impl From<ClientReadError> for PollGroupTransportError {
+    fn from(value: ClientReadError) -> Self { Self::Protocol(value) }
+}
+
+/// Join BModbusClientPollGroup.poll() with BModbusClientDevice.readRegisters()
+/// / readStatusRegisters(). No transport socket is opened here: Station host
+/// takes the ordered chunks and queues them through its TCP or serial session.
+pub fn plan_poll_group_transport(
+    item: &PollGroupItem, mode: ClientWireMode,
+) -> Result<PollGroupTransportPlan, PollGroupTransportError> {
+    let actions = plan_poll_group(item)?;
+    let mut requests = Vec::new();
+    let mut register_response_buffer_bytes = None;
+    for action in &actions {
+        match action {
+            PollGroupAction::ReadRegisters {
+                function_code, start_address, quantity, read_group_size,
+            } => {
+                let plan = build_register_read_plan_with_buffer(
+                    *function_code, *start_address, *quantity, *read_group_size, mode,
+                )?;
+                if register_response_buffer_bytes.replace(plan.response_buffer_bytes).is_some() {
+                    return Err(PollGroupTransportError::Scheduler(PollGroupError::InvalidQuantity));
+                }
+                requests.extend(plan.chunks);
+            }
+            PollGroupAction::ReadStatus { function_code, start_address, quantity } => {
+                requests.extend(build_status_read_plan(
+                    *function_code, *start_address, *quantity, mode,
+                )?);
+            }
+            _ => {}
+        }
+    }
+    Ok(PollGroupTransportPlan { actions, requests, register_response_buffer_bytes })
+}
