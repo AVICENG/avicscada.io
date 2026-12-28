@@ -68,11 +68,11 @@
 | `com.tridium.modbusCore.messages.ModbusOutputStream` | protocol.rs / message codecs | Rust RTU/ASCII/TCP request encoders transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReadExceptionStatusRequest` | protocol.rs / message codecs | Rust FC07 RTU/ASCII/TCP request transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReadExceptionStatusResponse` | protocol.rs / message codecs | Rust FC07 response/status-bit decoder transferred; acceptance pending |
-| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / FileRecordReadRequest | Java constructor and writeRtu/writeAscii/writeTcp/getResponseMsgSize/toResponse bytecode ported: one reference-type-6 subrequest, file number, start record, record length; RTU/ASCII/TCP encoders and strict response reference/byte-count validation; regression tests added; client session queue/correlation and device acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / FileRecordReadRequest | Java constructor and writeRtu/writeAscii/writeTcp/getResponseMsgSize/toResponse bytecode ported: one reference-type-6 subrequest, file number, start record, record length; RTU/ASCII/TCP encoders and strict response reference/byte-count validation; regression tests added; TCP client MBAP session now queues FC20 through the shared transaction allocator, validates MBAP protocol/length/transaction ID, applies the original request's strict FC20 decoder and retires only the matching transaction; RTU/ASCII client session integration and device acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReadRequest` | protocol.rs / message codecs | Rust FC01–04/23 request and response codecs transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReceivedMessage` | protocol.rs / message codecs | Rust decoded response/exception model transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusResponse` | protocol.rs / message codecs | Rust response decoder and exception model transferred; acceptance pending |
-| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / FileRecordWriteRequest | Java constructor and writeRtu/writeAscii/writeTcp/getResponseMsgSize/toResponse bytecode ported: inclusive inputData slice semantics represented as an exact byte payload, reference-type-6 record header, record length/data validation, RTU/ASCII/TCP encoders and strict echo verification; regression tests added; client session queue/correlation and device acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / FileRecordWriteRequest | Java constructor and writeRtu/writeAscii/writeTcp/getResponseMsgSize/toResponse bytecode ported: inclusive inputData slice semantics represented as an exact byte payload, reference-type-6 record header, record length/data validation, RTU/ASCII/TCP encoders and strict echo verification; regression tests added; TCP client MBAP session now queues FC21 through the shared transaction allocator, validates MBAP protocol/length/transaction ID and requires the complete echoed request before retiring the matching transaction; RTU/ASCII client session integration and device acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusWriteRequest` | protocol.rs / message codecs | Rust FC05/06/15/16 encoders and echo decoders transferred; acceptance pending |
 | `com.tridium.modbusCore.point.BEnumBitsPoint` | core.rs / shared runtime service | Rust enum-bits data conversion transferred; Station tree integration pending |
 | `com.tridium.modbusCore.point.BEnumBitsWritable` | core.rs / shared runtime service | Rust enum-bits write conversion transferred; Station command integration pending |
@@ -569,3 +569,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - ReplaceExisting не удаляет устройство с дочерними Point Manager extensions: такие устройства отклоняются с `DeviceHasChildren`, чтобы не осиротить ProxyExt/точки. Сначала требуется отдельное явное отсоединение точек.
 - Пустой результат Discover является no-op даже в режиме ReplaceExisting и никогда не трактуется как команда удалить все устройства.
 - Добавлены тесты Append, Replace, отказа Replace при дочерних extensions и пустого Replace no-op. Это Station tree transaction; persistence/API/UI integration и исполнение тестов ещё не подтверждены.
+
+
+### Дополнение: Niagara client File Record FC20/FC21 в TCP session (28.12.2026)
+
+- `TcpClientSessionManager` получил отдельные pending-типы FC20 Read File Record и FC21 Write File Record; оба используют общий MBAP transaction allocator и общую таблицу pending requests.
+- FC20 ответ проверяется по исходному запросу: transaction ID, protocol ID, MBAP length, Unit ID, function code, reference type 6, внешний и внутренний byte count и точная длина record data.
+- FC21 считается завершённой только после полного эха исходного file/reference/range/data payload. Некорректный запрос снимает выделенный transaction ID и не оставляет pending-запись.
+- Добавлены session regression tests: успешная FC20 корреляция/ответ, FC21 full-echo и отсутствие утечки transaction при invalid request.
+- Это перенос TCP client session layer. Serial RTU/ASCII session queue, привязка FC20/21 к инженерному String Record command lifecycle и реальное устройство остаются следующими участками.
+- Тесты добавлены, но не исполнены: локальный Rust toolchain недоступен; CI для нового HEAD требуется проверить.
