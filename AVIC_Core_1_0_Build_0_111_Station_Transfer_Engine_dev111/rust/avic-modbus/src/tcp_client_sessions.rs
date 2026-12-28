@@ -621,6 +621,22 @@ impl TcpClientStationRuntime {
         change
     }
 
+    /// Niagara ProxyExt changed(dataAddress) update through the canonical Station bridge.
+    pub fn update_client_proxy_config(
+        &mut self,
+        proxy_id: u64,
+        config: crate::runtime::ClientProxyConfig,
+    ) -> Result<(), TcpClientStationError> {
+        if let Some(batch) = self.pending_polls.values().next() {
+            return Err(TcpClientStationError::PollAlreadyPending(batch.span_index));
+        }
+        if let Some(batch) = self.pending_point_polls.values().next() {
+            return Err(TcpClientStationError::PointPollAlreadyPending(batch.proxy_id));
+        }
+        self.bridge.update_client_proxy_config(proxy_id, config, &mut self.device)
+            .map_err(TcpClientStationError::Bridge)
+    }
+
     /// Station equivalent of BModbusClientDevice.changed(baseAddress/devicePollConfig):
     /// update poll spans and rebuild every subscribed ProxyExt assignment atomically
     /// with respect to in-flight read batches.
