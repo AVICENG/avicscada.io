@@ -146,15 +146,27 @@ impl StationModbusBridge {
         self.server_memory.get_mut(&device_id)
     }
 
+    /// Register a client-side point already created by the canonical Station
+    /// model. Modbus proxy registration is not allowed to invent Station IDs.
+    pub fn register_station_client_point(
+        &mut self, station_point_id: u64,
+    ) -> Result<(), BridgeError> {
+        if self.point_images.contains_key(&station_point_id) {
+            return Err(BridgeError::DuplicateStationPoint(station_point_id));
+        }
+        self.point_images.insert(station_point_id, StationPointImage {
+            point_id: station_point_id, value: None, quality: PointQuality::Stale,
+            revision: 0, source: PointValueSource::ModbusClient, error: None,
+        });
+        Ok(())
+    }
+
     pub fn register_client_proxy(
         &mut self, proxy_id: u64, station_point_id: u64, config: ClientProxyConfig,
     ) -> Result<(), BridgeError> {
         if self.client_proxies.contains_key(&proxy_id) { return Err(BridgeError::DuplicateProxy(proxy_id)); }
         if !self.point_images.contains_key(&station_point_id) {
-            self.point_images.insert(station_point_id, StationPointImage {
-                point_id: station_point_id, value: None, quality: PointQuality::Stale,
-                revision: 0, source: PointValueSource::ModbusClient, error: None,
-            });
+            return Err(BridgeError::UnknownPoint(station_point_id));
         }
         self.client_proxies.insert(proxy_id, ClientProxyBinding {
             station_point_id, proxy: ProxyRuntime::new(config),
