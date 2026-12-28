@@ -1995,7 +1995,7 @@ mod managed_client_string_record_serial_dispatch_tests {
         let mut manager = ClientStringRecordManager::default();
         manager.insert(
             9011,
-            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, true).unwrap(),
         ).unwrap();
         manager.insert(
             9012,
