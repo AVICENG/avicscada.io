@@ -20,6 +20,7 @@ pub mod bacnet_niagara_property_catalog;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
 pub mod bacnet_schedule_import;
+pub mod bacnet_schedule_discovery;
 /// Rust-owned BACnet Schedule/Calendar property wire encoder.
 pub mod bacnet_schedule_wire_encode;
 /// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
