@@ -156,6 +156,7 @@ pub enum EventProcessorError {
     CapacityExceeded,
     RevisionOverflow,
     StaleRevision,
+    MissingOwsBinding,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,7 +341,7 @@ impl BacnetEventProcessor {
             let binding = bindings
                 .get(&(summary.object_type, summary.object_instance))
                 .ok_or(EventProcessorError::MissingOwsBinding)?;
-            changed += usize::from(staged.ingest_ows_summary(
+            let was_changed = staged.ingest_ows_summary(
                 initiating_device_instance,
                 binding.process_identifier,
                 binding.alarm_uuid.clone(),
@@ -349,9 +350,10 @@ impl BacnetEventProcessor {
                 binding.message_text.clone(),
                 binding.timestamp.clone(),
                 summary,
-            )?);
+            )?;
+            if was_changed { changed += 1; }
         }
-        staged.validate()?;
+        staged.validate()?
         *self = staged;
         Ok(changed)
     }
