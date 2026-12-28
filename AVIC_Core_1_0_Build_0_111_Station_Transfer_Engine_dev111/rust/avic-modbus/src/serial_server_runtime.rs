@@ -125,6 +125,16 @@ pub enum SerialServerNetworkChange {
         previous_mode: crate::profiles::ModbusDataMode,
         new_mode: crate::profiles::ModbusDataMode,
     },
+    /// The Station config is updated, but the Host must reopen the physical
+    /// UART with the requested port properties before pumping more bytes.
+    PortReopenRequired {
+        previous: crate::profiles::SerialPortConfig,
+        requested: crate::profiles::SerialPortConfig,
+        receiver_reset: bool,
+        dropped_partial_bytes: usize,
+        previous_mode: crate::profiles::ModbusDataMode,
+        new_mode: crate::profiles::ModbusDataMode,
+    },
 }
 
 pub struct SerialServerStationRuntime {
@@ -163,6 +173,8 @@ impl SerialServerStationRuntime {
         next: crate::profiles::SerialSlaveNetworkConfig,
     ) -> Result<SerialServerNetworkChange, crate::serial_server_stream::SerialStreamError> {
         let previous_mode = self.config.data_mode;
+        let previous_port_config = self.config.serial_port_config.clone();
+        let port_config_changed = previous_port_config != next.serial_port_config;
         let framing_changed = previous_mode != next.data_mode
             || self.config.inter_message_delay_ms != next.inter_message_delay_ms
             || self.config.max_rx_inter_character_delay_ms != next.max_rx_inter_character_delay_ms;
@@ -191,7 +203,16 @@ impl SerialServerStationRuntime {
             self.stream.set_rx_priority(next.rx_priority);
         }
         self.config = next.clone();
-        if framing_changed {
+        if port_config_changed {
+            Ok(SerialServerNetworkChange::PortReopenRequired {
+                previous: previous_port_config,
+                requested: next.serial_port_config.clone(),
+                receiver_reset: framing_changed,
+                dropped_partial_bytes,
+                previous_mode,
+                new_mode: next.data_mode,
+            })
+        } else if framing_changed {
             Ok(SerialServerNetworkChange::ReceiverReset {
                 dropped_partial_bytes,
                 previous_mode,
@@ -345,6 +366,29 @@ mod network_change_tests {
         });
         assert_eq!(runtime.buffered_bytes(), 0);
         assert_eq!(runtime.receiver_thread_priority(), 7);
+    }
+
+    #[test]
+    fn niagara_serial_server_port_property_change_requests_host_reopen() {
+        let config = crate::profiles::SerialSlaveNetworkConfig::default();
+        let mut runtime = SerialServerStationRuntime::new(
+            config.clone(),
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap();
+        runtime.stream.feed_byte(1, 10).unwrap();
+
+        let mut next = config;
+        next.serial_port_config.properties.insert("port".to_owned(), "COM4".to_owned());
+        let change = runtime.apply_network_config(next.clone()).unwrap();
+        assert_eq!(change, SerialServerNetworkChange::PortReopenRequired {
+            previous: crate::profiles::SerialPortConfig::default(),
+            requested: next.serial_port_config,
+            receiver_reset: false,
+            dropped_partial_bytes: 0,
+            previous_mode: crate::profiles::ModbusDataMode::Rtu,
+            new_mode: crate::profiles::ModbusDataMode::Rtu,
+        });
+        assert_eq!(runtime.buffered_bytes(), 1);
     }
 
     #[test]
