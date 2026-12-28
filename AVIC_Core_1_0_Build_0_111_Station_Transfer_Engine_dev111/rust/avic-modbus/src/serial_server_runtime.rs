@@ -145,10 +145,10 @@ impl SerialServerStationRuntime {
         let stream = crate::serial_server_stream::SerialServerStream::new(
             crate::serial_server_stream::SerialServerStreamConfig {
                 mode,
-                max_inter_character_delay_ms: 50,
+                max_inter_character_delay_ms: u64::from(config.max_rx_inter_character_delay_ms),
                 inter_message_delay_ms: u64::from(config.inter_message_delay_ms),
                 maximum_frame_bytes: 260,
-                rx_priority: false,
+                rx_priority: config.rx_priority,
             },
         )?;
         Ok(Self { config, devices, stream, diagnostics: crate::diagnostics::NetworkCommunicationCounters::default() })
@@ -164,7 +164,8 @@ impl SerialServerStationRuntime {
     ) -> Result<SerialServerNetworkChange, crate::serial_server_stream::SerialStreamError> {
         let previous_mode = self.config.data_mode;
         let framing_changed = previous_mode != next.data_mode
-            || self.config.inter_message_delay_ms != next.inter_message_delay_ms;
+            || self.config.inter_message_delay_ms != next.inter_message_delay_ms
+            || self.config.max_rx_inter_character_delay_ms != next.max_rx_inter_character_delay_ms;
         let dropped_partial_bytes = if framing_changed { self.stream.buffered_len() } else { 0 };
 
         if self.config.data_order != next.data_order {
@@ -179,12 +180,15 @@ impl SerialServerStationRuntime {
             self.stream = crate::serial_server_stream::SerialServerStream::new(
                 crate::serial_server_stream::SerialServerStreamConfig {
                     mode,
-                    max_inter_character_delay_ms: 50,
+                    max_inter_character_delay_ms: u64::from(next.max_rx_inter_character_delay_ms),
                     inter_message_delay_ms: u64::from(next.inter_message_delay_ms),
                     maximum_frame_bytes: 260,
-                    rx_priority: false,
+                    rx_priority: next.rx_priority,
                 },
             )?;
+        }
+        if !framing_changed && self.config.rx_priority != next.rx_priority {
+            self.stream.set_rx_priority(next.rx_priority);
         }
         self.config = next.clone();
         if framing_changed {
@@ -311,6 +315,36 @@ mod network_change_tests {
         assert_eq!(runtime.device_registry().all_device_spy_snapshots().len(), 0);
 
         assert_eq!(runtime.apply_network_config(next).unwrap(), SerialServerNetworkChange::Unchanged);
+    }
+
+    #[test]
+    fn niagara_serial_server_rx_timing_and_priority_properties_are_applied() {
+        let mut config = crate::profiles::SerialSlaveNetworkConfig::default();
+        config.max_rx_inter_character_delay_ms = 25;
+        let mut runtime = SerialServerStationRuntime::new(
+            config.clone(),
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap();
+        runtime.stream.feed_byte(1, 10).unwrap();
+
+        let mut priority_only = config.clone();
+        priority_only.rx_priority = true;
+        assert_eq!(
+            runtime.apply_network_config(priority_only.clone()).unwrap(),
+            SerialServerNetworkChange::Unchanged
+        );
+        assert_eq!(runtime.buffered_bytes(), 1);
+        assert_eq!(runtime.receiver_thread_priority(), 7);
+
+        priority_only.max_rx_inter_character_delay_ms = 5;
+        let change = runtime.apply_network_config(priority_only).unwrap();
+        assert_eq!(change, SerialServerNetworkChange::ReceiverReset {
+            dropped_partial_bytes: 1,
+            previous_mode: crate::profiles::ModbusDataMode::Rtu,
+            new_mode: crate::profiles::ModbusDataMode::Rtu,
+        });
+        assert_eq!(runtime.buffered_bytes(), 0);
+        assert_eq!(runtime.receiver_thread_priority(), 7);
     }
 
     #[test]
