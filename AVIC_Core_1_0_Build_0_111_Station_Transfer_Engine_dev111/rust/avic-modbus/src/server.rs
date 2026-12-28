@@ -451,7 +451,7 @@ impl ServerDeviceMemory {
                 });
             };
             let expected = component.file_record();
-            if image != &expected {
+            if image.record_count() != usize::from(component.record_length) || image != &expected {
                 return Err(ServerMemoryError::StringRecordImageMismatch {
                     file_number: component.file_number, start_record: component.start_record,
                 });
@@ -761,6 +761,19 @@ mod tests {
             RegisterRangeTable::default(), RegisterRangeTable::default(), &snapshot,
         );
         assert!(matches!(result, Err(ServerMemoryError::MissingStringRecordImage { file_number: 2, start_record: 8 })));
+    }
+
+    #[test]
+    fn persisted_file_record_cannot_wrap_past_last_record_address() {
+        let mut snapshot = ServerPersistedImage::default();
+        snapshot.file_records.push(ServerFileRecord {
+            file_number: 1, start_record: u16::MAX, bytes: vec![0; 4],
+        });
+        let result = ServerDeviceMemory::from_ranges_with_persisted(
+            RegisterRangeTable::default(), RegisterRangeTable::default(),
+            RegisterRangeTable::default(), RegisterRangeTable::default(), &snapshot,
+        );
+        assert!(matches!(result, Err(ServerMemoryError::InvalidPersistedFileRecord { index: 0 })));
     }
 
     #[test]
