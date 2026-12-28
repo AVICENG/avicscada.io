@@ -11,8 +11,14 @@ use std::collections::BTreeMap;
 pub const BACNET_SCHEDULE_OBJECT_TYPE: u16 = 17;
 pub const BACNET_SCHEDULE_DISCOVERY_MAX_OBJECTS: usize = 4096;
 pub const BACNET_SCHEDULE_DISCOVERY_MAX_PROPERTY_BYTES: usize = 65_536;
-pub const BACNET_SCHEDULE_DISCOVERY_PROPERTIES: [u32; 10] =
-    [77, 32, 123, 38, 54, 88, 81, 28, 85, 174];
+/// Niagara BBacnetDiscoverSchedulesJob reads only the schedule discovery
+/// columns; the full Weekly/Exception payload is fetched by Schedule Import.
+pub fn niagara_schedule_discovery_property_ids(protocol_revision: u32) -> &'static [u32] {
+    crate::bacnet_manager_contract::schedule_discovery_property_ids(
+        BACNET_SCHEDULE_OBJECT_TYPE as u32,
+        protocol_revision,
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +86,7 @@ impl BacnetScheduleDiscoveryJob {
         job_id: impl Into<String>,
         device_instance: u32,
         station_generation: u64,
+        protocol_revision: u32,
     ) -> Result<Self, ScheduleDiscoveryError> {
         let job_id = job_id.into();
         if job_id.is_empty()
@@ -98,6 +105,7 @@ impl BacnetScheduleDiscoveryJob {
             job_id,
             device_instance,
             station_generation,
+            protocol_revision,
             phase: ScheduleDiscoveryPhase::Enumerating,
             next_page: 0,
             more_follows: true,
@@ -160,7 +168,7 @@ impl BacnetScheduleDiscoveryJob {
                 continue;
             }
             let completed = self.completed.get(object);
-            for property_id in BACNET_SCHEDULE_DISCOVERY_PROPERTIES {
+            for property_id in niagara_schedule_discovery_property_ids(self.protocol_revision) {
                 if completed.is_some_and(|values| values.contains_key(&property_id)) {
                     continue;
                 }
@@ -186,7 +194,7 @@ impl BacnetScheduleDiscoveryJob {
         if !self.schedules.contains(&object) {
             return Err(ScheduleDiscoveryError::UnknownSchedule);
         }
-        if !BACNET_SCHEDULE_DISCOVERY_PROPERTIES.contains(&property_id) {
+        if !niagara_schedule_discovery_property_ids(self.protocol_revision).contains(&property_id) {
             return Err(ScheduleDiscoveryError::UnsupportedProperty);
         }
         if encoded_value.is_empty() {
@@ -228,7 +236,7 @@ impl BacnetScheduleDiscoveryJob {
         let all_terminal = self.schedules.iter().all(|object| {
             self.failed.contains(object)
                 || self.completed.get(object).is_some_and(|properties| {
-                    BACNET_SCHEDULE_DISCOVERY_PROPERTIES
+                    niagara_schedule_discovery_property_ids(self.protocol_revision)
                         .iter()
                         .all(|property| properties.contains_key(property))
                 })
@@ -249,7 +257,7 @@ impl BacnetScheduleDiscoveryJob {
         }
         Ok(self.schedules.iter().filter_map(|object| {
             let properties = self.completed.get(object)?;
-            if !BACNET_SCHEDULE_DISCOVERY_PROPERTIES
+            if !niagara_schedule_discovery_property_ids(self.protocol_revision)
                 .iter()
                 .all(|property| properties.contains_key(property))
             {
