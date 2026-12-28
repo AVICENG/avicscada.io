@@ -85,12 +85,13 @@ impl DiscoveryRequest {
 impl DiscoveryJob {
     pub fn new(request: DiscoveryRequest) -> Result<Self, DiscoveryError> {
         request.validate()?;
+        let next_probe_unit_id = Some(request.first_unit_id);
         Ok(Self {
             request,
             phase: DiscoveryPhase::Queued,
             devices: BTreeMap::new(),
             failure: None,
-            next_probe_unit_id: Some(request.first_unit_id),
+            next_probe_unit_id,
         })
     }
 
