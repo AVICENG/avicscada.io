@@ -239,6 +239,11 @@ impl SerialServerStationRuntime {
         &mut self.devices
     }
     pub fn data_mode(&self) -> crate::profiles::ModbusDataMode { self.config.data_mode }
+    /// Current physical UART settings used by the Host adapter when deciding
+    /// whether a replacement handle must be opened.
+    pub fn serial_port_config(&self) -> &crate::profiles::SerialPortConfig {
+        &self.config.serial_port_config
+    }
     pub fn buffered_bytes(&self) -> usize { self.stream.buffered_len() }
     pub fn can_transmit(&self, now_ms: u64) -> bool { self.stream.can_transmit(now_ms) }
     pub fn receiver_thread_priority(&self) -> u8 { self.stream.receiver_thread_priority() }
