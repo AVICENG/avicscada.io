@@ -84,6 +84,19 @@ pub trait StationCommandAdmission {
         self.admit_and_execute(commands[0].0, &commands[0].1)
     }
 
+    /// FC23 is one atomic Station operation: execute the complete write set,
+    /// then return the requested holding-register readback from that same
+    /// committed Station transaction. Default behavior is fail-closed; an
+    /// adapter must implement this rather than composing a write and stale read.
+    fn admit_write_read_batch(
+        &mut self,
+        _commands: &[(u64, Vec<u8>)],
+        _read_address: u32,
+        _read_quantity: u16,
+    ) -> Result<Vec<u8>, String> {
+        Err("atomic Station FC23 write/read admission is not configured".to_owned())
+    }
+
     /// File-record writes are one compound Station command. Implementations
     /// must validate and commit the full batch atomically with audit; default
     /// behavior is fail-closed until the Station file-object manager is wired.
@@ -561,6 +574,73 @@ impl StationModbusBridge {
     /// Decode FC05/06/15/16 write intent, resolve it only through the Station
     /// server bindings, then delegate to Station's admission gate. No direct
     /// server-memory mutation occurs on a remote write.
+    /// Niagara Modbus FC23: validate the entire writable holding-register
+    /// range against Station ProxyExt bindings, then ask Station to execute
+    /// writes and return readback atomically. No local server-memory mutation
+    /// or stale pre-write read is used as a substitute for Station readback.
+    pub fn admit_server_write_read(
+        &self,
+        write_address: u32,
+        write_quantity: u16,
+        write_data: &[u8],
+        read_address: u32,
+        read_quantity: u16,
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<Vec<u8>, BridgeError> {
+        if write_quantity == 0 || write_quantity > 121
+            || read_quantity == 0 || read_quantity > 125
+            || write_data.len() != usize::from(write_quantity) * 2
+            || write_address.checked_add(u32::from(write_quantity)).is_none_or(|end| end > 65_536)
+            || read_address.checked_add(u32::from(read_quantity)).is_none_or(|end| end > 65_536)
+        {
+            return Err(BridgeError::InvalidWritePayload);
+        }
+
+        let end = write_address + u32::from(write_quantity);
+        let mut cursor = write_address;
+        let mut commands: Vec<(u64, Vec<u8>)> = Vec::new();
+        while cursor < end {
+            let matches: Vec<_> = self.server_points.values().filter(|point| {
+                point.enabled && point.data_address == cursor
+                    && matches!(point.kind, ServerPointKind::Numeric {
+                        register: crate::enums::RegisterKind::HoldingRegister, ..
+                    })
+            }).collect();
+            let point = match matches.as_slice() {
+                [] => return Err(BridgeError::NoWritableStationBinding {
+                    function_code: 23, address: cursor,
+                }),
+                [point] => *point,
+                _ => return Err(BridgeError::AmbiguousStationBinding {
+                    function_code: 23, address: cursor,
+                }),
+            };
+            let width = u32::from(point.register_quantity());
+            let point_end = cursor.checked_add(width).ok_or(BridgeError::InvalidWritePayload)?;
+            if width == 0 || point_end > end {
+                return Err(BridgeError::InvalidWritePayload);
+            }
+            let first = usize::try_from(cursor - write_address)
+                .map_err(|_| BridgeError::InvalidWritePayload)? * 2;
+            let last = first.checked_add(width as usize * 2)
+                .ok_or(BridgeError::InvalidWritePayload)?;
+            let value = write_data.get(first..last)
+                .ok_or(BridgeError::InvalidWritePayload)?.to_vec();
+            commands.push((point.station_point_id, value));
+            cursor = point_end;
+        }
+        if commands.is_empty() { return Err(BridgeError::InvalidWritePayload); }
+
+        let readback = admission.admit_write_read_batch(
+            &commands, read_address, read_quantity,
+        ).map_err(BridgeError::StationAdmission)?;
+        let expected = usize::from(read_quantity) * 2;
+        if readback.len() != expected {
+            return Err(BridgeError::InvalidWritePayload);
+        }
+        Ok(readback)
+    }
+
     pub fn admit_server_write(
         &self, function_code: u8, address: u32, quantity: u16, data: &[u8],
         admission: &mut impl StationCommandAdmission,
