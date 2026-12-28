@@ -66,6 +66,7 @@ pub enum PointManagerError {
     StringRegisterCountOutOfRange(u16),
     UnexpectedStringRegisterCount,
     NumericTypeNotSupported(DataType),
+    UnsupportedPointKindForManager(ManagedPointKind),
 }
 
 impl PointCreateRequest {
@@ -97,8 +98,12 @@ impl PointCreateRequest {
             }
         }
 
+        if manager == PointManagerKind::Server && matches!(self.kind, ManagedPointKind::EnumBits | ManagedPointKind::NumericBits | ManagedPointKind::String) {
+            return Err(PointManagerError::UnsupportedPointKindForManager(self.kind));
+        }
+
         let register_span = match self.kind {
-            ManagedPointKind::Boolean | ManagedPointKind::EnumBits => {
+            ManagedPointKind::Boolean => {
                 if !self.register_kind.is_bit_access() {
                     return Err(PointManagerError::PointRegisterMismatch(self.kind));
                 }
@@ -111,7 +116,7 @@ impl PointCreateRequest {
                 }
                 1
             }
-            ManagedPointKind::Numeric | ManagedPointKind::NumericBits => {
+            ManagedPointKind::Numeric | ManagedPointKind::NumericBits | ManagedPointKind::EnumBits => {
                 if self.register_kind.is_bit_access() {
                     return Err(PointManagerError::PointRegisterMismatch(self.kind));
                 }
@@ -154,12 +159,6 @@ impl PointCreateRequest {
                 count
             }
         };
-
-        if manager == PointManagerKind::Server && self.register_kind.is_bit_access()
-            && matches!(self.kind, ManagedPointKind::Numeric | ManagedPointKind::NumericBits | ManagedPointKind::RegisterBit | ManagedPointKind::String)
-        {
-            return Err(PointManagerError::PointRegisterMismatch(self.kind));
-        }
 
         Ok(PointCreatePlan {
             manager,
