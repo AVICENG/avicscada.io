@@ -52,10 +52,23 @@ pub struct SerialClientResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Niagara BModbusAsyncNetwork.changed() result. A physical port change is
+/// handed to the Host lifecycle; receiver changes rebuild framing in Station.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsyncSerialNetworkChange {
+    pub receiver_reset: bool,
+    pub port_reopen_required: bool,
+    pub dropped_partial_bytes: usize,
+    pub cancelled_unit_id: Option<u8>,
+    pub previous_mode: ModbusDataMode,
+    pub new_mode: ModbusDataMode,
+}
+
 pub struct AsyncSerialClientSession {
     pub config: AsyncSerialNetworkConfig,
     pub receiver: SerialRx,
     pub bus: SerialBusRuntime,
+    frame_start: u8,
     pending: Option<PendingSerialRequest>,
 }
 
@@ -69,7 +82,49 @@ impl AsyncSerialClientSession {
             config.rx_priority,
             generation,
         );
-        Self { config, receiver, bus, pending: None }
+        Self { config, receiver, bus, frame_start, pending: None }
+    }
+
+    /// Apply Niagara network changed() semantics without replacing the
+    /// Station runtime. Only receiver/framing settings rebuild the RX state;
+    /// data-order-only edits leave an in-progress response untouched.
+    pub fn apply_network_config(
+        &mut self,
+        next: AsyncSerialNetworkConfig,
+    ) -> AsyncSerialNetworkChange {
+        let previous_mode = self.config.data_mode;
+        let receiver_reset = self.config.data_mode != next.data_mode
+            || self.config.max_rx_inter_character_delay_ms != next.max_rx_inter_character_delay_ms
+            || self.config.min_rx_frame_end_ms != next.min_rx_frame_end_ms
+            || self.config.sniffer_mode != next.sniffer_mode
+            || self.config.rtu_sniffer_mode_buffer_size != next.rtu_sniffer_mode_buffer_size;
+        let port_reopen_required = self.config.serial_port_config != next.serial_port_config;
+        let dropped_partial_bytes = if receiver_reset { self.receiver.buffered_len() } else { 0 };
+        let cancelled_unit_id = if receiver_reset { self.pending.as_ref().map(PendingSerialRequest::unit_id) } else { None };
+
+        if receiver_reset {
+            self.pending = None;
+            self.receiver = SerialRx::new(next.receiver_config(self.frame_start));
+        }
+        if receiver_reset || self.config.inter_message_delay_ms != next.inter_message_delay_ms
+            || self.config.rx_priority != next.rx_priority {
+            self.bus = SerialBusRuntime::start_with_timing(
+                next.data_mode,
+                next.inter_message_delay_ms,
+                next.min_rx_frame_end_ms,
+                next.rx_priority,
+                self.bus.generation,
+            );
+        }
+        self.config = next.clone();
+        AsyncSerialNetworkChange {
+            receiver_reset,
+            port_reopen_required,
+            dropped_partial_bytes,
+            cancelled_unit_id,
+            previous_mode,
+            new_mode: next.data_mode,
+        }
     }
 
     /// Queue the next request from a Niagara poll batch. RTU/ASCII shares
