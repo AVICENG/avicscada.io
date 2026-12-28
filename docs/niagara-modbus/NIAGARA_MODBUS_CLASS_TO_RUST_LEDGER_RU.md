@@ -811,3 +811,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `TcpGatewayStationRuntime::try_update_endpoint` теперь возвращает типизированную ошибку и сбрасывает in-flight poll только после валидного изменения endpoint. Старые bool wrappers сохранены для совместимости и при invalid draft не меняют live endpoint.
 - `TcpGatewayEndpointError` экспортирован из crate. Добавлены tests: invalid endpoint не меняет IP/port; IPv4/IPv6/DNS принимаются, malformed hostname отклоняется. Коммиты: `a1a6b758` (runtime + tests), `f7033c91` (crate export).
 - Тесты пока только добавлены и проверены чтением исходника; Cargo/rustfmt/Clippy не исполнены. На текущем HEAD CI run отдельно не подтверждён.
+
+
+### BModbusTcpGateway — отклонение whitespace endpoint draft без обрыва live socket (28.12.2026)
+
+- Повторная проверка `validate_gateway_endpoint` выявила, что прежний `trim()` выполнялся до проверки whitespace, из-за чего ведущие/концевые пробелы фактически нормализовались и принимались.
+- Исправлено: проверяется исходная строка; пустая строка отдельно даёт `EmptyAddress`, любой ведущий/концевой/внутренний whitespace даёт `InvalidAddress`. Endpoint не нормализуется молча.
+- Добавлены `gateway_endpoint_rejects_leading_trailing_and_embedded_whitespace` и `invalid_whitespace_draft_does_not_close_or_replace_open_gateway_session`; второй проверяет сохранение IP/port и состояния `Opened` после невалидного изменения.
+- Коммит `af9c0a9a`. Исходник проверен через GitHub; Cargo tests/rustfmt/Clippy не исполнены, CI для нового HEAD ещё не подтверждён.
