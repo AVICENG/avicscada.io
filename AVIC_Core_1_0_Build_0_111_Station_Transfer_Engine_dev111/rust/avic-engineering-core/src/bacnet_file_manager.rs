@@ -445,7 +445,10 @@ mod tests {
         assert_eq!(candidates[1].exported_object.unwrap().instance, 12);
         assert_eq!(candidates[2].file_ord, "file:^/new-file");
         assert_eq!(candidates[2].exported_object, None);
-        assert_eq!(candidates[2].suggested_object.object_type, BACNET_FILE_OBJECT_TYPE);
+        assert_eq!(
+            candidates[2].suggested_object.object_type,
+            BACNET_FILE_OBJECT_TYPE
+        );
         assert_eq!(candidates[2].suggested_object.instance, 0);
         assert_eq!(candidates[2].default_object_name, "file,0");
     }
