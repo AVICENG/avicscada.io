@@ -152,10 +152,23 @@ impl BacnetAtomicReadCursor {
     pub fn next_request(&self) -> Result<BacnetAtomicReadRequest, BacnetAtomicFileError> {
         if self.completed { return Err(BacnetAtomicFileError::TransferAlreadyComplete); }
         match self.config.access {
-            BacnetAtomicFileAccess::Stream { chunk_octets, .. } =>
-                Ok(BacnetAtomicReadRequest::Stream { file: self.config.file, start_position: self.next_position, requested_octet_count: chunk_octets }),
+            BacnetAtomicFileAccess::Stream { chunk_octets, .. } => {
+                let remaining = self.config.maximum_total_octets.saturating_sub(self.transferred_octets);
+                if remaining == 0 { return Err(BacnetAtomicFileError::TransferLimitExceeded); }
+                let requested = u32::try_from(remaining.min(u64::from(chunk_octets)))
+                    .map_err(|_| BacnetAtomicFileError::TransferLimitExceeded)?;
+                Ok(BacnetAtomicReadRequest::Stream {
+                    file: self.config.file,
+                    start_position: self.next_position,
+                    requested_octet_count: requested,
+                })
+            }
             BacnetAtomicFileAccess::Record { chunk_records, .. } =>
-                Ok(BacnetAtomicReadRequest::Record { file: self.config.file, start_record: self.next_position, requested_record_count: chunk_records }),
+                Ok(BacnetAtomicReadRequest::Record {
+                    file: self.config.file,
+                    start_record: self.next_position,
+                    requested_record_count: chunk_records,
+                }),
         }
     }
 
@@ -175,7 +188,6 @@ impl BacnetAtomicReadCursor {
             (BacnetAtomicFileAccess::Record { chunk_records, .. },
              BacnetAtomicReadAck::Record { file_start_record, file_record_data, end_of_file }) => {
                 if file_record_data.len() > chunk_records as usize { return Err(BacnetAtomicFileError::AckExceedsRequestedChunk); }
-                if file_record_data.iter().any(Vec::is_empty) { return Err(BacnetAtomicFileError::InvalidRecord); }
                 let len = file_record_data.iter().try_fold(0u64, |sum, record| sum.checked_add(record.len() as u64))
                     .ok_or(BacnetAtomicFileError::TransferLimitExceeded)?;
                 let next = file_start_record.checked_add(u32::try_from(file_record_data.len()).map_err(|_| BacnetAtomicFileError::OffsetOverflow)?)
@@ -237,6 +249,18 @@ impl BacnetAtomicWriteCursor {
         if (acknowledged_octets == 0 || acknowledged_units == 0) && !final_chunk {
             return Err(BacnetAtomicFileError::EmptyNonFinalAck);
         }
+        let maximum_units = match self.config.access {
+            BacnetAtomicFileAccess::Stream { chunk_octets, .. } => {
+                if acknowledged_units as u64 != acknowledged_octets {
+                    return Err(BacnetAtomicFileError::AckExceedsRequestedChunk);
+                }
+                chunk_octets
+            }
+            BacnetAtomicFileAccess::Record { chunk_records, .. } => chunk_records,
+        };
+        if acknowledged_units > maximum_units {
+            return Err(BacnetAtomicFileError::AckExceedsRequestedChunk);
+        }
         let total = self.acknowledged_octets.checked_add(acknowledged_octets)
             .ok_or(BacnetAtomicFileError::TransferLimitExceeded)?;
         if total > self.config.maximum_total_octets {
@@ -281,7 +305,6 @@ impl BacnetWriteFileConfig {
         let BacnetAtomicFileAccess::Record { start_record, chunk_records } = self.access else {
             return Err(BacnetAtomicFileError::AccessMethodMismatch);
         };
-        if records.iter().any(Vec::is_empty) { return Err(BacnetAtomicFileError::InvalidRecord); }
         let total = records.iter().try_fold(0u64, |sum, record| sum.checked_add(record.len() as u64))
             .ok_or(BacnetAtomicFileError::TransferLimitExceeded)?;
         if total > self.maximum_total_octets { return Err(BacnetAtomicFileError::TransferLimitExceeded); }
