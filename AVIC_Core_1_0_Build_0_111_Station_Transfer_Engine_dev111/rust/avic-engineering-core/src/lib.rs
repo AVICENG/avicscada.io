@@ -51,6 +51,8 @@ pub mod bacnet_ows;
 pub mod bacnet_aws;
 /// Niagara BACnet AWS Backup/Restore servlet routes and secure Station transfer boundary.
 pub mod bacnet_aws_transfer_http;
+/// Niagara BACnet AWS Device Manager job execution and response settlement.
+pub mod bacnet_aws_device_jobs;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 pub mod bacnet_management_jobs;
