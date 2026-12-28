@@ -1911,17 +1911,43 @@ async function loadDriverInterface(node,host,note) {
       discoveryButton.type="button";
       discoveryButton.className="discovery-action";
       const t=workbenchI18n[workbenchLanguage];
-      discoveryButton.textContent=t.discoverDevices;
+      discoveryButton.textContent=protocol==="bacnet"?t.discoverDevices:"Learn Modbus Devices";
       const discoveryHint=document.createElement("p");
       discoveryHint.className="discovery-hint";
-      discoveryHint.textContent=protocol==="bacnet"?t.discoverBacnetHint:t.discoverModbusHint;
+      discoveryHint.textContent=protocol==="bacnet"?t.discoverBacnetHint:"Modbus Learn требует явной стратегии чтения: адрес и диапазон регистров не угадываются автоматически.";
+      let modbusProbe=null;
+      if(protocol==="modbus") {
+        const strategy=document.createElement("div");strategy.className="manager-command-form modbus-learn-strategy";
+        const functionLabel=document.createElement("label");functionLabel.textContent="Read function";
+        const functionSelect=document.createElement("select");
+        for(const [value,label] of [["1","FC01 · Read Coils"],["2","FC02 · Read Discrete Inputs"],["3","FC03 · Read Holding Registers"],["4","FC04 · Read Input Registers"]]) {
+          const option=document.createElement("option");option.value=value;option.textContent=label;functionSelect.append(option);
+        }
+        const addressLabel=document.createElement("label");addressLabel.textContent="Start address (0–65535)";
+        const addressInput=document.createElement("input");addressInput.type="number";addressInput.min="0";addressInput.max="65535";addressInput.step="1";addressInput.placeholder="Укажите адрес";addressInput.required=true;
+        const countLabel=document.createElement("label");countLabel.textContent="Quantity";
+        const countInput=document.createElement("input");countInput.type="number";countInput.min="1";countInput.step="1";countInput.placeholder="Укажите количество";countInput.required=true;
+        functionSelect.addEventListener("change",()=>{countInput.max=(functionSelect.value==="1"||functionSelect.value==="2")?"2000":"125";});
+        countInput.max="2000";
+        functionLabel.append(functionSelect);addressLabel.append(addressInput);countLabel.append(countInput);
+        strategy.append(functionLabel,addressLabel,addressInput,countLabel,countInput);
+        host.append(strategy);
+        modbusProbe=()=>{
+          const functionCode=Number(functionSelect.value),address=Number(addressInput.value),count=Number(countInput.value);
+          const maximum=(functionCode===1||functionCode===2)?2000:125;
+          if(!Number.isInteger(address)||address<0||address>65535||!Number.isInteger(count)||count<1||count>maximum||address+count>65536) {
+            throw new Error("Некорректная Modbus probe strategy: проверьте адрес и количество для выбранной FC.");
+          }
+          return {protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:functionCode,address,count};
+        };
+      }
       discoveryButton.addEventListener("click",async()=>{
         discoveryButton.disabled=true;
-        discoveryButton.textContent=t.discoverRunning;
+        discoveryButton.textContent=protocol==="bacnet"?t.discoverRunning:"Learning…";
         try {
           const probe=protocol==="bacnet"
             ?{low_device_instance:0,high_device_instance:4194303,timeout_ms:10000,max_devices:128}
-            :{protocol:transport.kind==="serial"?"modbus-rtu":"modbus-tcp",function:3,address:0,count:2};
+            :modbusProbe();
           const transactionId=globalThis.crypto?.randomUUID
             ?globalThis.crypto.randomUUID()
             :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
