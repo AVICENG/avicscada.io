@@ -406,7 +406,8 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
         BacnetDiscoveryJob::Schedules => Some("read_object_list_page"),
         BacnetDiscoveryJob::SchedulePropertyRead => Some("read_property_wire"),
-        BacnetDiscoveryJob::Configuration => None,
+        BacnetDiscoveryJob::ConfigurationDiscover => Some("read_object_all_properties_rpm"),
+        BacnetDiscoveryJob::ConfigurationRead => Some("read_property_wire"),
     }
 }
 
@@ -426,6 +427,12 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::ReadPoint => Some(BacnetDiscoveryJob::PointRead),
         BacnetManagerOperation::PollPoints => Some(BacnetDiscoveryJob::PointPoll),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
+        BacnetManagerOperation::DiscoverConfiguration => {
+            Some(BacnetDiscoveryJob::ConfigurationDiscover)
+        }
+        BacnetManagerOperation::ReadConfiguration => {
+            Some(BacnetDiscoveryJob::ConfigurationRead)
+        }
         BacnetManagerOperation::DiscoverSchedules => Some(BacnetDiscoveryJob::Schedules),
         BacnetManagerOperation::ImportSchedules => Some(BacnetDiscoveryJob::SchedulePropertyRead),
         _ => None,
