@@ -696,6 +696,35 @@ mod tests {
     }
 
     #[test]
+    fn poll_table_niagara_accessors_preserve_possible_active_and_list_semantics() {
+        let enabled = PollConfigEntry::new(
+            true,
+            RegisterKind::HoldingRegister,
+            FlexAddress::new(AddressFormat::Modbus, "40001"),
+            10,
+            1,
+        ).unwrap();
+        let disabled = PollConfigEntry::new(
+            false,
+            RegisterKind::HoldingRegister,
+            FlexAddress::new(AddressFormat::Modbus, "40021"),
+            5,
+            1,
+        ).unwrap();
+        let mut table = PollConfigTable::default();
+        table.set_device_poll_config_list(vec![enabled.clone(), disabled.clone()]);
+
+        assert_eq!(table.device_poll_config_list(), vec![enabled.clone(), disabled.clone()]);
+        assert_eq!(table.possible_holding_register_poll_entries().len(), 2);
+        assert_eq!(table.active_entries(RegisterKind::HoldingRegister).len(), 1);
+        assert!(table.is_register_device_polled(RegisterKind::HoldingRegister, 2, 4).is_some());
+        assert!(table.is_register_device_polled(RegisterKind::HoldingRegister, 20, 2).is_none());
+
+        table.clear_entries();
+        assert!(table.entries().is_empty());
+    }
+
+    #[test]
     fn optimum_poll_planner_groups_contiguous_addresses_by_register_type() {
         let points = [
             OptimumPollPoint::single(RegisterKind::HoldingRegister, 0),
