@@ -97,7 +97,8 @@ impl AsyncSerialClientSession {
             || self.config.max_rx_inter_character_delay_ms != next.max_rx_inter_character_delay_ms
             || self.config.min_rx_frame_end_ms != next.min_rx_frame_end_ms
             || self.config.sniffer_mode != next.sniffer_mode
-            || self.config.rtu_sniffer_mode_buffer_size != next.rtu_sniffer_mode_buffer_size;
+            || self.config.rtu_sniffer_mode_buffer_size != next.rtu_sniffer_mode_buffer_size
+            || self.config.serial_port_config != next.serial_port_config;
         let port_reopen_required = self.config.serial_port_config != next.serial_port_config;
         let dropped_partial_bytes = if receiver_reset { self.receiver.buffered_len() } else { 0 };
         let cancelled_unit_id = if receiver_reset { self.pending.as_ref().map(PendingSerialRequest::unit_id) } else { None };
@@ -652,7 +653,7 @@ mod niagara_network_changed_tests {
         let mut next = session.config.clone();
         next.serial_port_config.properties.insert("baudRate".to_owned(), "19200".to_owned());
         let change = session.apply_network_config(next);
-        assert!(!change.receiver_reset);
+        assert!(change.receiver_reset);
         assert!(change.port_reopen_required);
     }
 }
