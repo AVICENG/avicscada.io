@@ -37,7 +37,7 @@ pub mod tcp_client_host_lifecycle;
 pub use tcp_client_host_lifecycle::{TcpClientHostLifecycle, TcpClientLifecycleError, TcpClientLifecyclePhase, TcpClientHostPumpReport};
 pub mod tcp_gateway;
 pub mod tcp_gateway_host_lifecycle;
-pub use tcp_gateway_host_lifecycle::{TcpGatewayHostError, TcpGatewayHostLifecycle, TcpGatewayHostPhase};
+pub use tcp_gateway_host_lifecycle::{TcpGatewayHostError, TcpGatewayHostLifecycle, TcpGatewayHostPhase, TcpGatewayHostPumpReport};
 pub mod preset;
 pub mod exception_status;
 pub mod comm_status;
