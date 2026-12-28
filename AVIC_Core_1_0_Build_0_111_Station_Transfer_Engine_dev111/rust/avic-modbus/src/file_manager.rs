@@ -116,8 +116,11 @@ impl StationFileManager {
         ) else {
             return Err(FileManagerError::UnknownRecord { file_number, start_record });
         };
-        let expected_revision = record.revision;
         let bytes = record.set_input(value, encoded_input);
+        // Input edits advance the component revision before any asynchronous
+        // write is admitted, fencing ACKs for older input values.
+        record.revision = record.revision.wrapping_add(1);
+        let expected_revision = record.revision;
         Ok(bytes.map(|bytes| FileRecordWriteIntent {
             file_number, start_record, expected_revision, bytes,
         }))
@@ -296,11 +299,13 @@ mod tests {
         StationFileManager::create_string_record(&mut memory, 3, 0, 3, None, true).unwrap();
         let first = StationFileManager::set_input(&mut memory, 3, 0, "one", b"one").unwrap().unwrap();
         let second = StationFileManager::set_input(&mut memory, 3, 0, "two", b"two").unwrap().unwrap();
-        assert_eq!(first.expected_revision, second.expected_revision);
-        StationFileManager::complete_input_write(&mut memory, &first).unwrap();
-        // Both intents share a component revision until the first ACK; the
-        // next assertion verifies the state image remains internally aligned.
-        assert_eq!(memory.read_file_records(3, 0, 3).unwrap(), first.bytes);
+        assert_ne!(first.expected_revision, second.expected_revision);
+        assert!(matches!(
+            StationFileManager::complete_input_write(&mut memory, &first),
+            Err(FileManagerError::StaleWriteIntent { .. })
+        ));
+        StationFileManager::complete_input_write(&mut memory, &second).unwrap();
+        assert_eq!(memory.read_file_records(3, 0, 3).unwrap(), second.bytes);
     }
 
     #[test]
