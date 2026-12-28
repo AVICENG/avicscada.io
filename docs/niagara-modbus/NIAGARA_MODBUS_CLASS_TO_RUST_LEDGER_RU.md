@@ -766,3 +766,10 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 
 - Дополнительно `AsyncSerialClientStationRuntime::queue_preset_batch` подключает курсор к Station-owned session и учитывает каждый реально поставленный кадр в device diagnostics; API не отдаёт пачку кадров для одновременной отправки. Коммит: `c4e754ce`.
 - `ExceptionStatusRuntime` теперь хранит саму Niagara property `poll_frequency` (default Normal); Station `set_exception_status_poll_frequency` синхронно перестраивает Fast/Normal/Slow bucket, а register сохраняет выбранную частоту в компоненте. Добавлены TCP/Serial regression tests на изменение Normal → Fast и новый интервал следующего цикла.
+
+### BModbusClientDevice.changed() — updateProxyPointSubscriptions (28.12.2026)
+
+- По bytecode `BModbusClientDevice.changed()` при изменении `inputRegisterBaseAddress`, `holdingRegisterBaseAddress`, `coilStatusBaseAddress`, `inputStatusBaseAddress` и `devicePollConfig` вызывает `updateProxyPointSubscriptions()`; та обходит все child points и вызывает `BModbusClientProxyExt.adjustPollSubscription()`.
+- Rust `StationModbusBridge::rebuild_all_client_proxy_subscriptions()` теперь делает такой же проход по всем зарегистрированным child ProxyExt и повторно вычисляет PollGroup assignment через канонические Station PollSpans.
+- TCP и Async Serial Station получили `set_device_poll_spans_and_rebuild_proxy_subscriptions()`. Изменение spans отклоняется, если старые point/device read batches ещё in-flight; иначе spans применяются и все ProxyExt assignments пересчитываются одной Station операцией.
+- Добавлены TCP и Serial tests: точка изначально individual PointPoll, после изменения PollSpans становится членом DevicePollGroup с корректным span index. Обновление не смешивает протоколы и не затрагивает BACnet.
