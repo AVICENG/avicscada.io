@@ -374,7 +374,7 @@ mod tests {
     fn fixed_width_string_encoding_truncates_and_pads_like_niagara() {
         assert_eq!(encode_string_bytes(b"ABCD", 2, None), b"ABCD");
         assert_eq!(encode_string_bytes(b"ABCDE", 2, None), b"ABCD");
-        assert_eq!(encode_string_bytes(b"AB", 3, Some(b' ')), b"AB  ");
+        assert_eq!(encode_string_bytes(b"AB", 2, Some(b' ')), b"AB  ");
         assert_eq!(encode_string_bytes(b"", 2, None), [0, 0, 0, 0]);
     }
 
