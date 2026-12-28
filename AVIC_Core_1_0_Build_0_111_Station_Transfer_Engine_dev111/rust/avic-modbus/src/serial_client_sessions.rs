@@ -91,8 +91,8 @@ impl AsyncSerialClientSession {
         self.ensure_transmit_ready(now_ms)?;
         self.receiver.prepare_request(request.unit_id, request.rtu_response_size(), now_ms)?;
         let frame = match self.config.data_mode {
-            ModbusDataMode::Rtu => request.encode_rtu(),
-            ModbusDataMode::Ascii => request.encode_ascii(),
+            ModbusDataMode::Rtu => request.encode_rtu()?,
+            ModbusDataMode::Ascii => request.encode_ascii()?,
         };
         self.pending = Some(PendingSerialRequest::Read { request, sent_at_ms: now_ms });
         Ok(frame)
@@ -104,8 +104,8 @@ impl AsyncSerialClientSession {
         self.ensure_transmit_ready(now_ms)?;
         self.receiver.prepare_request(request.unit_id, request.rtu_response_size(), now_ms)?;
         let frame = match self.config.data_mode {
-            ModbusDataMode::Rtu => request.encode_rtu(),
-            ModbusDataMode::Ascii => request.encode_ascii(),
+            ModbusDataMode::Rtu => request.encode_rtu()?,
+            ModbusDataMode::Ascii => request.encode_ascii()?,
         };
         self.pending = Some(PendingSerialRequest::Write { request, sent_at_ms: now_ms });
         Ok(frame)
@@ -117,8 +117,8 @@ impl AsyncSerialClientSession {
         self.ensure_transmit_ready(now_ms)?;
         self.receiver.prepare_exception_status(request, now_ms)?;
         let frame = match self.config.data_mode {
-            ModbusDataMode::Rtu => request.encode_rtu(),
-            ModbusDataMode::Ascii => request.encode_ascii(),
+            ModbusDataMode::Rtu => request.encode_rtu()?,
+            ModbusDataMode::Ascii => request.encode_ascii()?,
         };
         self.pending = Some(PendingSerialRequest::ExceptionStatus { request, sent_at_ms: now_ms });
         Ok(frame)
@@ -129,7 +129,7 @@ impl AsyncSerialClientSession {
         if self.pending.is_some() { return Err(SerialClientSessionError::RequestAlreadyPending); }
         if !self.bus.transmit_allowed_at(now_ms) {
             let quiet_remaining = self.bus.last_rx_character_ms
-                .map(|last| self.bus.min_rx_frame_end_ms.saturating_sub(now_ms.saturating_sub(last)))
+                .map(|last| u64::from(self.bus.min_rx_frame_end_ms).saturating_sub(now_ms.saturating_sub(last)))
                 .unwrap_or(0);
             let spacing_remaining = self.bus.last_receive_ms
                 .map(|last| u64::from(self.bus.inter_message_delay_ms).saturating_sub(now_ms.saturating_sub(last)))
