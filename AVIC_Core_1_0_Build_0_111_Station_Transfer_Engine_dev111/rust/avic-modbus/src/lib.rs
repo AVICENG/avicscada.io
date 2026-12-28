@@ -23,6 +23,7 @@ pub mod server_dispatch;
 pub mod server_units;
 pub mod tcp_server_runtime;
 pub mod serial_server_runtime;
+pub use serial_server_runtime::SerialServerStationRuntime;
 pub mod serial_server_stream;
 pub mod tcp_server_sessions;
 pub mod tcp_client_sessions;
