@@ -277,6 +277,55 @@ impl Default for BacnetCalendarTable {
 }
 
 impl BacnetCalendarTable {
+    /// Niagara CalendarCreator batch path: validate and stage every proposed
+    /// Calendar before replacing the table. A duplicate object ID/name or an
+    /// invalid Date_List rejects the complete batch.
+    pub fn insert_many(
+        &mut self,
+        descriptors: &[BacnetCalendarDescriptor],
+    ) -> Result<Vec<BacnetObjectId>, BacnetCalendarError> {
+        if descriptors.is_empty() {
+            return Err(BacnetCalendarError::EmptyBatch);
+        }
+        let mut candidate = self.clone();
+        let mut inserted = Vec::with_capacity(descriptors.len());
+        for descriptor in descriptors {
+            candidate.insert(descriptor.clone())?;
+            inserted.push(descriptor.id);
+        }
+        candidate.validate()?;
+        *self = candidate;
+        Ok(inserted)
+    }
+
+    /// Niagara CalendarDeletor batch path. All object revisions are checked
+    /// before the cloned table is changed, so stale/missing rows cannot cause
+    /// a partially deleted manager table.
+    pub fn remove_many_if_revision(
+        &mut self,
+        selections: &[(u32, u64)],
+    ) -> Result<Vec<BacnetCalendarDescriptor>, BacnetCalendarError> {
+        if selections.is_empty() {
+            return Err(BacnetCalendarError::EmptyBatch);
+        }
+        let mut instances = BTreeSet::new();
+        for (instance, expected_revision) in selections {
+            if !instances.insert(*instance) {
+                return Err(BacnetCalendarError::DuplicateObjectId);
+            }
+            self.check_descriptor_revision(*instance, *expected_revision)?;
+        }
+
+        let mut candidate = self.clone();
+        let mut removed = Vec::with_capacity(selections.len());
+        for (instance, _) in selections {
+            removed.push(candidate.remove(*instance)?);
+        }
+        candidate.validate()?;
+        *self = candidate;
+        Ok(removed)
+    }
+
     pub fn insert(
         &mut self,
         descriptor: BacnetCalendarDescriptor,
@@ -503,6 +552,7 @@ pub enum BacnetCalendarError {
     UnsupportedSchemaVersion,
     UnknownCalendar,
     StaleRevision,
+    EmptyBatch,
 }
 
 #[cfg(test)]
@@ -651,6 +701,45 @@ mod tests {
             folder_id: None,
             revision: 1,
         }
+    }
+
+    #[test]
+    fn calendar_creator_batch_is_atomic_for_duplicate_identity_and_name() {
+        let mut table = BacnetCalendarTable::default();
+        let first = descriptor(10, vec![]);
+        let second = descriptor(11, vec![]);
+        assert_eq!(
+            table.insert_many(&[first.clone(), second.clone()]),
+            Ok(vec![first.id, second.id])
+        );
+        let before = table.clone();
+        let duplicate_name = descriptor(12, vec![]);
+        assert_eq!(
+            table.insert_many(&[descriptor(13, vec![]), duplicate_name]),
+            Err(BacnetCalendarError::DuplicateObjectName)
+        );
+        assert_eq!(table, before);
+        assert_eq!(
+            table.insert_many(&[descriptor(10, vec![])]),
+            Err(BacnetCalendarError::DuplicateObjectId)
+        );
+        assert_eq!(table, before);
+    }
+
+    #[test]
+    fn calendar_deletor_batch_checks_all_revisions_before_removal() {
+        let mut table = BacnetCalendarTable::default();
+        table.insert(descriptor(20, vec![])).unwrap();
+        table.insert(descriptor(21, vec![])).unwrap();
+        let before = table.clone();
+        assert_eq!(
+            table.remove_many_if_revision(&[(20, 1), (21, 2)]),
+            Err(BacnetCalendarError::StaleRevision)
+        );
+        assert_eq!(table, before);
+        let removed = table.remove_many_if_revision(&[(20, 1), (21, 1)]).unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(table.descriptors.is_empty());
     }
 
     #[test]
