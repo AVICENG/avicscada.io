@@ -398,9 +398,9 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::WhoHas => Some("who_has"),
         BacnetDiscoveryJob::PointLearn => Some("read_object_list_page"),
         BacnetDiscoveryJob::PointDiscover => Some("read_object_all_properties_rpm"),
-        BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
-        BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
-        BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
+        BacnetDiscoveryJob::PointFacets => Some("read_property_wire"),
+        BacnetDiscoveryJob::PointArrayElements => Some("read_property_wire"),
+        BacnetDiscoveryJob::PriorityArray => Some("read_property_wire"),
         BacnetDiscoveryJob::PointRead => Some("read"),
         BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
@@ -2479,7 +2479,7 @@ mod tests {
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPointArrayElements),
-            Some("discover_point_array_elements")
+            Some("read_property_wire")
         );
         assert_eq!(
             job_for_operation(BacnetManagerOperation::CheckPriorityArray),
@@ -2507,11 +2507,11 @@ mod tests {
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPointFacets),
-            Some("discover_point_facets")
+            Some("read_property_wire")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::CheckPriorityArray),
-            Some("check_point_priority_array")
+            Some("read_property_wire")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverConfiguration),
