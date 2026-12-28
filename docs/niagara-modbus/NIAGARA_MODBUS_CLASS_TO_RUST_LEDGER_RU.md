@@ -357,3 +357,18 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `tcp_client_host_lifecycle.rs`: Host-supplied DNS/connect opener, владение socket adapter, bounded exponential reconnect backoff, немедленное освобождение старого stream при I/O failure, Generation + endpoint config revision fencing и stop.
 - Host обязан передать stream только после успешного реального connect; Rust Modbus не объявляет socket connected по факту запуска retry.
 - Тесты добавлены для bounded queue/RX, partial writes, EOF, connect ownership, reconnect, stale Generation/revision и stop. Проверки выполняются после завершения переноса.
+
+
+## Дополнение: индивидуальный опрос ProxyExt (28.12.2026)
+
+- Niagara BModbusProxyExt.poll() и ветка readUnsubscribed() теперь имеют отдельный Rust planner plan_unsubscribed_proxy_read().
+- Если ProxyExt не попал в активный Poll Config span, planner формирует индивидуальный запрос:
+  - Holding Register → FC03;
+  - Input Register → FC04;
+  - Discrete Coil → FC01;
+  - Discrete Input → FC02.
+- План содержит ReadUnsubscribedProxy / PollPointProxy, transport chunks, готовые ReadRequest PDU и размер буфера для регистров.
+- Невалидный адрес и нулевая ширина отклоняются до постановки в транспортную очередь.
+- Planner не выполняет socket/serial I/O и не меняет Station Point: исполнение и публикация результата остаются за Station session/bridge.
+- Добавлены тесты формирования FC04 и FC02 и отказа для невалидного/нулевого диапазона.
+- Ограничение: этот коммит закрывает построение индивидуального запроса; корреляция ответа с ProxyExt и вызов complete_client_point_poll() из TCP/serial session loop остаются следующим интеграционным шагом.
