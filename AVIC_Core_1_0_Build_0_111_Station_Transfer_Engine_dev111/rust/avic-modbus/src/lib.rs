@@ -34,6 +34,8 @@ pub use tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, Tc
 pub mod tcp_client_host_lifecycle;
 pub use tcp_client_host_lifecycle::{TcpClientHostLifecycle, TcpClientLifecycleError, TcpClientLifecyclePhase};
 pub mod tcp_gateway;
+pub mod tcp_gateway_host_lifecycle;
+pub use tcp_gateway_host_lifecycle::{TcpGatewayHostError, TcpGatewayHostLifecycle, TcpGatewayHostPhase};
 pub mod preset;
 pub mod exception_status;
 pub mod comm_status;
