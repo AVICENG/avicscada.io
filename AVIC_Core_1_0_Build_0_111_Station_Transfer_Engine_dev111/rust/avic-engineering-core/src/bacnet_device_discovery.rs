@@ -217,6 +217,10 @@ pub enum BacnetDeviceDiscoveryError {
     DeviceAlreadyConfigured,
     AddressAlreadyConfigured,
     InvalidPollInterval,
+    InvalidMetadataRequest,
+    DuplicateMetadataResult,
+    InvalidMetadataValue,
+    MetadataDeviceMismatch,
 }
 
 impl BacnetDeviceDiscoveryJob {
@@ -333,4 +337,231 @@ impl BacnetDeviceDiscoveryJob {
         self.rows.clear();
         Ok(())
     }
+}
+
+
+/// Niagara BBacnetDiscoverDevicesJob metadata enrichment runs after I-Am.
+/// Each property is read independently: a device that rejects one optional
+/// property remains discoverable and the missing field stays unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetDiscoveryMetadataProperty {
+    ObjectName,
+    ObjectListCount,
+    ProtocolServicesSupported,
+    VendorName,
+    ModelName,
+    FirmwareRevision,
+    ApplicationSoftwareVersion,
+}
+
+impl BacnetDiscoveryMetadataProperty {
+    pub const fn property_id(self) -> u32 {
+        match self {
+            Self::ObjectName => 77,
+            Self::ObjectListCount => 76,
+            Self::ProtocolServicesSupported => 97,
+            Self::VendorName => 121,
+            Self::ModelName => 70,
+            Self::FirmwareRevision => 44,
+            Self::ApplicationSoftwareVersion => 12,
+        }
+    }
+
+    /// Niagara reads Object_List array index zero, never the full array, just
+    /// to populate the Learn table's object-count column.
+    pub const fn array_index(self) -> Option<u32> {
+        match self {
+            Self::ObjectListCount => Some(0),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDiscoveryMetadataRead {
+    pub device_instance: u32,
+    pub property: BacnetDiscoveryMetadataProperty,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub timeout_ms: u32,
+}
+
+impl BacnetDiscoveryMetadataRead {
+    pub fn new(
+        device_instance: u32,
+        property: BacnetDiscoveryMetadataProperty,
+        timeout_ms: u32,
+    ) -> Result<Self, BacnetDeviceDiscoveryError> {
+        if device_instance > BACNET_DEVICE_DISCOVERY_DEFAULT_HIGH
+            || !(100..=30_000).contains(&timeout_ms)
+        {
+            return Err(BacnetDeviceDiscoveryError::InvalidMetadataRequest);
+        }
+        Ok(Self {
+            device_instance,
+            property,
+            property_id: property.property_id(),
+            array_index: property.array_index(),
+            timeout_ms,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetDiscoveryMetadataValue {
+    CharacterString(String),
+    Unsigned(u32),
+    BitString { bytes: Vec<u8>, unused_bits: u8 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BacnetDiscoveryMetadataResult {
+    Success { value: BacnetDiscoveryMetadataValue },
+    Error { error_class: u16, error_code: u16 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDeviceMetadataEnrichment {
+    pub device_instance: u32,
+    pub results: std::collections::BTreeMap<BacnetDiscoveryMetadataProperty, BacnetDiscoveryMetadataResult>,
+}
+
+impl BacnetDeviceMetadataEnrichment {
+    pub fn new(device_instance: u32) -> Result<Self, BacnetDeviceDiscoveryError> {
+        if device_instance > BACNET_DEVICE_DISCOVERY_DEFAULT_HIGH {
+            return Err(BacnetDeviceDiscoveryError::InvalidIAm);
+        }
+        Ok(Self { device_instance, results: std::collections::BTreeMap::new() })
+    }
+
+    pub fn pending_reads(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Vec<BacnetDiscoveryMetadataRead>, BacnetDeviceDiscoveryError> {
+        [
+            BacnetDiscoveryMetadataProperty::ObjectName,
+            BacnetDiscoveryMetadataProperty::ObjectListCount,
+            BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
+            BacnetDiscoveryMetadataProperty::VendorName,
+            BacnetDiscoveryMetadataProperty::ModelName,
+            BacnetDiscoveryMetadataProperty::FirmwareRevision,
+            BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
+        ].into_iter()
+            .filter(|property| !self.results.contains_key(property))
+            .map(|property| BacnetDiscoveryMetadataRead::new(self.device_instance, property, timeout_ms))
+            .collect()
+    }
+
+    pub fn record(
+        &mut self,
+        property: BacnetDiscoveryMetadataProperty,
+        result: BacnetDiscoveryMetadataResult,
+    ) -> Result<(), BacnetDeviceDiscoveryError> {
+        if self.results.contains_key(&property) {
+            return Err(BacnetDeviceDiscoveryError::DuplicateMetadataResult);
+        }
+        if let BacnetDiscoveryMetadataResult::Success { value } = &result {
+            let valid = match (property, value) {
+                (BacnetDiscoveryMetadataProperty::ObjectName
+                    | BacnetDiscoveryMetadataProperty::VendorName
+                    | BacnetDiscoveryMetadataProperty::ModelName
+                    | BacnetDiscoveryMetadataProperty::FirmwareRevision
+                    | BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
+                    BacnetDiscoveryMetadataValue::CharacterString(text)) => text.len() <= 1024,
+                (BacnetDiscoveryMetadataProperty::ObjectListCount,
+                    BacnetDiscoveryMetadataValue::Unsigned(count)) => *count <= 1_000_000,
+                (BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
+                    BacnetDiscoveryMetadataValue::BitString { bytes, unused_bits }) =>
+                    !bytes.is_empty() && bytes.len() <= 512 && *unused_bits <= 7
+                        && (*unused_bits == 0 || bytes.last().is_some_and(|last| {
+                            last & ((1u8 << unused_bits) - 1) == 0
+                        })),
+                _ => false,
+            };
+            if !valid {
+                return Err(BacnetDeviceDiscoveryError::InvalidMetadataValue);
+            }
+        }
+        self.results.insert(property, result);
+        Ok(())
+    }
+
+    /// Apply only successful metadata. BACnet errors remain explicit in the
+    /// enrichment result and do not fabricate values in the Learn row.
+    pub fn apply_to(
+        &self,
+        device: &mut BacnetDiscoveredDevice,
+    ) -> Result<(), BacnetDeviceDiscoveryError> {
+        if device.device_instance != self.device_instance {
+            return Err(BacnetDeviceDiscoveryError::MetadataDeviceMismatch);
+        }
+        for (property, result) in &self.results {
+            let BacnetDiscoveryMetadataResult::Success { value } = result else { continue };
+            match (property, value) {
+                (BacnetDiscoveryMetadataProperty::ObjectName,
+                    BacnetDiscoveryMetadataValue::CharacterString(value)) => {
+                    // A Niagara component name is never taken verbatim from an
+                    // untrusted remote device name; unsafe names remain unknown.
+                    if valid_discovered_component_name(value) {
+                        device.device_name = Some(value.clone());
+                    }
+                    device.character_set_encoding = Some(0);
+                }
+                (BacnetDiscoveryMetadataProperty::ObjectListCount,
+                    BacnetDiscoveryMetadataValue::Unsigned(value)) =>
+                    device.object_list_size = Some(*value),
+                (BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
+                    BacnetDiscoveryMetadataValue::BitString { bytes, .. }) =>
+                    device.services_supported = bytes.clone(),
+                (BacnetDiscoveryMetadataProperty::VendorName,
+                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
+                    device.vendor_name = Some(value.clone()),
+                (BacnetDiscoveryMetadataProperty::ModelName,
+                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
+                    device.model_name = Some(value.clone()),
+                (BacnetDiscoveryMetadataProperty::FirmwareRevision,
+                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
+                    device.firmware_revision = Some(value.clone()),
+                (BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
+                    BacnetDiscoveryMetadataValue::CharacterString(value)) =>
+                    device.application_software_version = Some(value.clone()),
+                _ => return Err(BacnetDeviceDiscoveryError::InvalidMetadataValue),
+            }
+        }
+        device.validate()
+    }
+
+    pub fn cov_supported(&self) -> Option<bool> {
+        let BacnetDiscoveryMetadataResult::Success {
+            value: BacnetDiscoveryMetadataValue::BitString { bytes, unused_bits: _ }
+        } = self.results.get(&BacnetDiscoveryMetadataProperty::ProtocolServicesSupported)?
+        else { return None };
+        // BACnet bit strings are MSB-first. Niagara's servicesSupported bit
+        // index 5 denotes SubscribeCOV.
+        Some(bytes.get(0).is_some_and(|byte| byte & (1 << 2) != 0))
+    }
+
+    pub fn is_complete(&self) -> bool {
+        [
+            BacnetDiscoveryMetadataProperty::ObjectName,
+            BacnetDiscoveryMetadataProperty::ObjectListCount,
+            BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
+            BacnetDiscoveryMetadataProperty::VendorName,
+            BacnetDiscoveryMetadataProperty::ModelName,
+            BacnetDiscoveryMetadataProperty::FirmwareRevision,
+            BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
+        ].iter().all(|property| self.results.contains_key(property))
+    }
+}
+
+fn valid_discovered_component_name(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= 128
+        && value == value.trim()
+        && value.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.'))
 }
