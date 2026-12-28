@@ -41,12 +41,50 @@ impl BacnetSegmentation {
 pub struct BacnetDeviceCapabilitySnapshot {
     pub max_apdu_length_accepted: u16,
     pub segmentation_supported: BacnetSegmentation,
-    /// Services Supported bit-string, least-significant service index first.
+    /// Services Supported bits indexed by BACnet service choice (wire order is MSB-first).
     pub services_supported: Vec<bool>,
     pub revision: u64,
 }
 
 impl BacnetDeviceCapabilitySnapshot {
+    /// Decode the BACnet Services_Supported bit-string payload. BACnet bit 0
+    /// occupies the most-significant bit of the first octet (unlike Rust's
+    /// native integer bit numbering). The declared bit count is preserved.
+    pub fn services_from_bacnet_bitstring(
+        octets: &[u8],
+        bit_count: usize,
+    ) -> Result<Vec<bool>, BacnetDeviceOverrideError> {
+        if bit_count > BACNET_SERVICE_BITS || octets.len() != bit_count.div_ceil(8) {
+            return Err(BacnetDeviceOverrideError::InvalidServiceBitString);
+        }
+        if bit_count % 8 != 0 && !octets.is_empty() {
+            let unused_mask = (1u8 << (8 - (bit_count % 8))) - 1;
+            if octets[octets.len() - 1] & unused_mask != 0 {
+                return Err(BacnetDeviceOverrideError::InvalidServiceBitString);
+            }
+        }
+        Ok((0..bit_count)
+            .map(|index| octets[index / 8] & (0x80 >> (index % 8)) != 0)
+            .collect())
+    }
+
+    /// Encode service-choice indexed capabilities into BACnet's MSB-first
+    /// bit-string representation. Missing trailing service choices are false.
+    pub fn services_to_bacnet_bitstring(
+        services: &[bool],
+    ) -> Result<[u8; BACNET_SERVICE_BITS / 8], BacnetDeviceOverrideError> {
+        if services.len() > BACNET_SERVICE_BITS {
+            return Err(BacnetDeviceOverrideError::InvalidServiceBitString);
+        }
+        let mut octets = [0u8; BACNET_SERVICE_BITS / 8];
+        for (index, supported) in services.iter().copied().enumerate() {
+            if supported {
+                octets[index / 8] |= 0x80 >> (index % 8);
+            }
+        }
+        Ok(octets)
+    }
+
     pub fn validate(&self) -> Result<(), BacnetDeviceOverrideError> {
         if !valid_apdu_size(self.max_apdu_length_accepted)
             || self.services_supported.len() > BACNET_SERVICE_BITS
@@ -229,6 +267,28 @@ pub enum BacnetDeviceOverrideError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn services_supported_uses_bacnet_msb_first_bit_order() {
+        let services = vec![true, false, true, false, false, false, false, true, true];
+        let wire = BacnetDeviceCapabilitySnapshot::services_to_bacnet_bitstring(&services).unwrap();
+        assert_eq!(wire[0], 0xA1);
+        assert_eq!(wire[1], 0x80);
+        let decoded = BacnetDeviceCapabilitySnapshot::services_from_bacnet_bitstring(&wire[..2], 9).unwrap();
+        assert_eq!(decoded, services);
+    }
+
+    #[test]
+    fn services_supported_rejects_nonzero_unused_bits_and_wrong_length() {
+        assert_eq!(
+            BacnetDeviceCapabilitySnapshot::services_from_bacnet_bitstring(&[0x80, 0x01], 9),
+            Err(BacnetDeviceOverrideError::InvalidServiceBitString)
+        );
+        assert_eq!(
+            BacnetDeviceCapabilitySnapshot::services_from_bacnet_bitstring(&[0x80], 9),
+            Err(BacnetDeviceOverrideError::InvalidServiceBitString)
+        );
+    }
 
     #[test]
     fn patch_is_revision_fenced_and_can_clear_overrides() {
