@@ -1934,6 +1934,32 @@ mod managed_client_string_record_serial_dispatch_tests {
     use crate::client_string_record::{ClientStringRecordManager, ClientStringRecordRuntime};
 
     #[test]
+    fn managed_fc21_serial_echo_updates_exact_station_record_automatically() {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 1, 3, bridge,
+        );
+        let mut manager = ClientStringRecordManager::default();
+        manager.insert(
+            9003,
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+        ).unwrap();
+        let intent = manager.set_input(9003, "OK").unwrap().unwrap();
+        let (_, frame) = station.queue_managed_client_string_record_write(
+            &mut manager, 202, 9003, intent, 0,
+        ).unwrap();
+        for (index, byte) in frame.into_iter().enumerate() {
+            station.receive_byte_with_managed_client_string_records(
+                byte, &mut manager, 40 + index as u64,
+            ).unwrap();
+        }
+        let record = manager.get(9003).unwrap();
+        assert_eq!(record.output, "OK");
+        assert_eq!(record.last_successful_write_ms, Some(47));
+        assert_eq!(manager.pending_operations(), 0);
+    }
+
+    #[test]
     fn managed_fc20_serial_receive_updates_exact_station_record_automatically() {
         let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
         let mut station = AsyncSerialClientStationRuntime::new(
