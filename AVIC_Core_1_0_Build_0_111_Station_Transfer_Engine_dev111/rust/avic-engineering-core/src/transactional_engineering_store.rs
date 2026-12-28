@@ -4,6 +4,8 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
+use crate::bacnet_event_processor::BacnetEventProcessor;
+use crate::bacnet_schedule_manager::NiagaraScheduleManagerState;
 use crate::bacnet_server_contract::{
     BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetPriority, BacnetServerDevice,
     BacnetServerValue,
@@ -21,8 +23,6 @@ use crate::project_model::{decode_project_document, encode_project_document, Sys
 use crate::station_history_manager::{
     StationHistoryDescriptor, StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION,
 };
-use crate::bacnet_schedule_manager::NiagaraScheduleManagerState;
-use crate::bacnet_event_processor::BacnetEventProcessor;
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
@@ -99,7 +99,6 @@ impl StationBacnetEventProcessorSnapshot {
     }
 }
 
-
 impl StationScheduleManagerSnapshot {
     fn validate(&self) -> Result<(), EngineeringSnapshotStoreError> {
         if self.schema_version != STATION_SCHEDULE_MANAGER_SCHEMA_VERSION
@@ -114,9 +113,12 @@ impl StationScheduleManagerSnapshot {
                 "Station Schedule Manager validation failed: {error:?}"
             ))
         })?;
-        if self.manager.jobs.values().any(|job| {
-            job.station_id != self.station_id || job.generation > self.generation
-        }) {
+        if self
+            .manager
+            .jobs
+            .values()
+            .any(|job| job.station_id != self.station_id || job.generation > self.generation)
+        {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Station Schedule Manager contains a job from another Station or a future generation".into(),
             ));
@@ -1947,8 +1949,9 @@ impl TransactionalEngineeringStore {
             }
             schedule_snapshot.generation = next_generation;
             schedule_snapshot.validate()?;
-            let schedule_bytes = serde_json::to_vec(&schedule_snapshot)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+            let schedule_bytes = serde_json::to_vec(&schedule_snapshot).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
             resources.push(ResourceSnapshot {
                 resource_id: schedule_resource_id,
                 revision: next_generation,
@@ -1973,8 +1976,9 @@ impl TransactionalEngineeringStore {
             }
             event_snapshot.generation = next_generation;
             event_snapshot.validate()?;
-            let event_bytes = serde_json::to_vec(&event_snapshot)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+            let event_bytes = serde_json::to_vec(&event_snapshot).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
             resources.push(ResourceSnapshot {
                 resource_id: event_resource_id,
                 revision: next_generation,
@@ -2775,10 +2779,8 @@ impl TransactionalEngineeringStore {
         let Some(resource) = manifest.resources.get(&resource_id) else {
             return Ok(NiagaraScheduleManagerState::default());
         };
-        let snapshot: StationScheduleManagerSnapshot =
-            serde_json::from_slice(&resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
+        let snapshot: StationScheduleManagerSnapshot = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         if snapshot.station_id != station_id || snapshot.generation != metadata.station_generation {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "Station Schedule Manager identity or generation does not match the committed Station".into(),
@@ -2835,9 +2837,7 @@ impl TransactionalEngineeringStore {
             serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
                 EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
             })?;
-        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
-            || metadata.actor.trim().is_empty()
-        {
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "invalid snapshot metadata while committing Station Schedule Manager".into(),
             ));
@@ -2890,16 +2890,23 @@ impl TransactionalEngineeringStore {
                 "Station BACnet Event Processor Station ID is empty".into(),
             ));
         }
-        let manifest = self.inner.load_current()
+        let manifest = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station BACnet Event Processor requires a committed Station snapshot".into(),
-            ))?;
-        let metadata_resource = manifest.resources.get("metadata")
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station BACnet Event Processor requires a committed Station snapshot".into(),
+                )
+            })?;
+        let metadata_resource = manifest
+            .resources
+            .get("metadata")
             .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
         let metadata: EngineeringSnapshotMetadata =
-            serde_json::from_slice(&metadata_resource.bytes)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
         if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "invalid snapshot metadata while loading Station BACnet Event Processor".into(),
@@ -2909,9 +2916,8 @@ impl TransactionalEngineeringStore {
         let Some(resource) = manifest.resources.get(&resource_id) else {
             return Ok(BacnetEventProcessor::default());
         };
-        let snapshot: StationBacnetEventProcessorSnapshot =
-            serde_json::from_slice(&resource.bytes)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let snapshot: StationBacnetEventProcessorSnapshot = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         if snapshot.station_id != station_id || snapshot.generation != metadata.station_generation {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "Station BACnet Event Processor identity or generation does not match the committed Station".into(),
@@ -2943,11 +2949,16 @@ impl TransactionalEngineeringStore {
                 "Station BACnet Event Processor transaction identity is empty".into(),
             ));
         }
-        let current = self.inner.load_current()
+        let current = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station BACnet Event Processor commit requires an existing Station snapshot".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station BACnet Event Processor commit requires an existing Station snapshot"
+                        .into(),
+                )
+            })?;
         if current.transaction_id != expected_parent_transaction {
             return Err(EngineeringSnapshotStoreError::Transaction(
                 TransactionStoreError::Conflict {
@@ -2956,11 +2967,14 @@ impl TransactionalEngineeringStore {
                 },
             ));
         }
-        let metadata_resource = current.resources.get("metadata")
+        let metadata_resource = current
+            .resources
+            .get("metadata")
             .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
         let metadata: EngineeringSnapshotMetadata =
-            serde_json::from_slice(&metadata_resource.bytes)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
         if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "invalid snapshot metadata while committing Station BACnet Event Processor".into(),
@@ -2983,7 +2997,9 @@ impl TransactionalEngineeringStore {
             ));
         }
         let resource_id = format!("station-bacnet-events.{}", hex_id(station_id));
-        let mut resources: Vec<ResourceSnapshot> = current.resources.values()
+        let mut resources: Vec<ResourceSnapshot> = current
+            .resources
+            .values()
             .filter(|resource| resource.resource_id != resource_id)
             .cloned()
             .collect();
@@ -2992,9 +3008,11 @@ impl TransactionalEngineeringStore {
             revision: metadata.station_generation.max(1),
             bytes: encoded,
         });
-        self.inner.commit(transaction_id, Some(expected_parent_transaction), resources)
+        self.inner
+            .commit(transaction_id, Some(expected_parent_transaction), resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
-        self.inner.load_transaction(transaction_id)
+        self.inner
+            .load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 

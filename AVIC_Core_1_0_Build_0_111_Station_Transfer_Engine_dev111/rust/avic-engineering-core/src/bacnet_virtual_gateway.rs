@@ -66,7 +66,9 @@ impl BacnetVirtualPropertyBinding {
             return Err(BacnetVirtualError::InvalidBinding);
         }
         if self.property_id > 4_194_303
-            || self.array_index.is_some_and(|index| index > BACNET_VIRTUAL_MAX_ARRAY_ELEMENTS)
+            || self
+                .array_index
+                .is_some_and(|index| index > BACNET_VIRTUAL_MAX_ARRAY_ELEMENTS)
         {
             return Err(BacnetVirtualError::InvalidPropertyReference);
         }
@@ -112,7 +114,10 @@ impl BacnetVirtualProperty {
         self.value = Some(value);
         self.quality = quality;
         self.read_fault = None;
-        self.revision = self.revision.checked_add(1).ok_or(BacnetVirtualError::RevisionExhausted)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetVirtualError::RevisionExhausted)?;
         Ok(())
     }
 
@@ -123,7 +128,10 @@ impl BacnetVirtualProperty {
         }
         self.read_fault = Some(reason);
         self.quality = BacnetVirtualQuality::Fault;
-        self.revision = self.revision.checked_add(1).ok_or(BacnetVirtualError::RevisionExhausted)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetVirtualError::RevisionExhausted)?;
         Ok(())
     }
 
@@ -133,7 +141,10 @@ impl BacnetVirtualProperty {
             return Err(BacnetVirtualError::InvalidFaultText);
         }
         self.write_fault = Some(reason);
-        self.revision = self.revision.checked_add(1).ok_or(BacnetVirtualError::RevisionExhausted)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetVirtualError::RevisionExhausted)?;
         Ok(())
     }
 
@@ -141,7 +152,10 @@ impl BacnetVirtualProperty {
         self.value = Some(value);
         self.write_fault = None;
         self.quality = BacnetVirtualQuality::Ok;
-        self.revision = self.revision.checked_add(1).ok_or(BacnetVirtualError::RevisionExhausted)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetVirtualError::RevisionExhausted)?;
         Ok(())
     }
 }
@@ -167,7 +181,10 @@ impl BacnetVirtualObject {
             || self.revision == 0
             || !(1..=16).contains(&self.write_priority)
             || self.properties.len() > BACNET_VIRTUAL_MAX_PROPERTIES
-            || self.tuning_policy_name.as_ref().is_some_and(|s| s.len() > 128)
+            || self
+                .tuning_policy_name
+                .as_ref()
+                .is_some_and(|s| s.len() > 128)
         {
             return Err(BacnetVirtualError::InvalidObject);
         }
@@ -180,22 +197,32 @@ impl BacnetVirtualObject {
         Ok(())
     }
 
-    pub fn upsert_property(&mut self, property: BacnetVirtualProperty) -> Result<(), BacnetVirtualError> {
+    pub fn upsert_property(
+        &mut self,
+        property: BacnetVirtualProperty,
+    ) -> Result<(), BacnetVirtualError> {
         property.validate()?;
         if self.properties.len() >= BACNET_VIRTUAL_MAX_PROPERTIES
             && !self.properties.contains_key(&property.binding.property_id)
         {
             return Err(BacnetVirtualError::PropertyCapacity);
         }
-        self.properties.insert(property.binding.property_id, property);
-        self.revision = self.revision.checked_add(1).ok_or(BacnetVirtualError::RevisionExhausted)?;
+        self.properties
+            .insert(property.binding.property_id, property);
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetVirtualError::RevisionExhausted)?;
         Ok(())
     }
 
     pub fn remove_property(&mut self, property_id: u32) -> Result<bool, BacnetVirtualError> {
         let removed = self.properties.remove(&property_id).is_some();
         if removed {
-            self.revision = self.revision.checked_add(1).ok_or(BacnetVirtualError::RevisionExhausted)?;
+            self.revision = self
+                .revision
+                .checked_add(1)
+                .ok_or(BacnetVirtualError::RevisionExhausted)?;
         }
         Ok(removed)
     }
@@ -214,9 +241,12 @@ pub struct BacnetVirtualGateway {
 
 impl BacnetVirtualGateway {
     pub fn validate(&self) -> Result<(), BacnetVirtualError> {
-        if self.gateway_id.is_empty() || self.gateway_id.len() > 128
-            || self.station_id.is_empty() || self.station_id.len() > 128
-            || self.generation == 0 || self.revision == 0
+        if self.gateway_id.is_empty()
+            || self.gateway_id.len() > 128
+            || self.station_id.is_empty()
+            || self.station_id.len() > 128
+            || self.generation == 0
+            || self.revision == 0
             || self.objects.len() > BACNET_VIRTUAL_MAX_OBJECTS
         {
             return Err(BacnetVirtualError::InvalidGateway);
@@ -250,7 +280,10 @@ impl BacnetVirtualGateway {
     }
 
     fn bump_revision(&mut self) -> Result<(), BacnetVirtualError> {
-        self.revision = self.revision.checked_add(1).ok_or(BacnetVirtualError::RevisionExhausted)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetVirtualError::RevisionExhausted)?;
         Ok(())
     }
 
@@ -272,8 +305,14 @@ impl BacnetVirtualGateway {
         if active_generation != self.generation {
             return Err(BacnetVirtualError::StaleGeneration);
         }
-        let object = self.objects.get(&object_id).ok_or(BacnetVirtualError::UnknownObject)?;
-        let property = object.properties.get(&property_id).ok_or(BacnetVirtualError::UnknownProperty)?;
+        let object = self
+            .objects
+            .get(&object_id)
+            .ok_or(BacnetVirtualError::UnknownObject)?;
+        let property = object
+            .properties
+            .get(&property_id)
+            .ok_or(BacnetVirtualError::UnknownProperty)?;
         if !property.binding.writable {
             return Err(BacnetVirtualError::ReadOnlyProperty);
         }

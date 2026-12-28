@@ -2101,8 +2101,7 @@ fn decode_niagara_schedule_creator(
     use avic_engineering_core::bacnet_server_schedule::{
         infer_niagara_schedule_value_type, BacnetScheduleWireDailyProgram,
         BacnetScheduleWireException, BacnetScheduleWireProgram, BacnetScheduleWireWeeklyProgram,
-        ScheduleDateRange, ScheduleValueType,
-        NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES,
+        ScheduleDateRange, ScheduleValueType, NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES,
     };
     use std::collections::BTreeMap;
 
@@ -6466,9 +6465,9 @@ fn encode_rust_schedule_calendar_property(
             (38, None) => wire::encode_exception_schedule(program),
             (38, Some(0)) | (54, Some(0)) | (123, Some(0)) => return Ok(None),
             (38, Some(index)) => wire::encode_exception_schedule_entry(program, index),
-            (54, None) => wire::encode_object_property_references(
-                &program.list_of_object_property_references,
-            ),
+            (54, None) => {
+                wire::encode_object_property_references(&program.list_of_object_property_references)
+            }
             (54, Some(index)) => wire::encode_object_property_reference_entry(
                 &program.list_of_object_property_references,
                 index,
@@ -6485,11 +6484,12 @@ fn encode_rust_schedule_calendar_property(
         return Ok(None);
     };
     if property_id == 38 {
-        let calendar_exists = |instance: u32| {
-            device.calendars.descriptors.values().any(|calendar| {
-                calendar.id.object_type == 6 && calendar.id.instance == instance
-            })
-        };
+        let calendar_exists =
+            |instance: u32| {
+                device.calendars.descriptors.values().any(|calendar| {
+                    calendar.id.object_type == 6 && calendar.id.instance == instance
+                })
+            };
         if program.calendar_reference.is_some_and(|instance| !calendar_exists(instance))
             || program.exception_schedule.iter().flat_map(|event| &event.dates).any(|date| {
                 matches!(
@@ -6502,12 +6502,14 @@ fn encode_rust_schedule_calendar_property(
             return Err(());
         }
     }
-    wire::encode_legacy_schedule_property(program, property_id, array_index)
-        .map_err(|_| ())
+    wire::encode_legacy_schedule_property(program, property_id, array_index).map_err(|_| ())
 }
 
 fn encoded_property_value(bytes: Vec<u8>) -> Value {
-    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let hex = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     serde_json::json!({
         "kind": "bacnet_encoded_property",
         "value": hex,
@@ -6542,9 +6544,14 @@ fn serialize_bacnet_server_ack(
                 .and_then(|ack| ack.get_mut("results"))
                 .and_then(Value::as_array_mut)
                 .ok_or(())?;
-            if results.len() != read_ack.results.len() { return Err(()); }
+            if results.len() != read_ack.results.len() {
+                return Err(());
+            }
             for (index, result) in read_ack.results.iter().enumerate() {
-                let avic_engineering_core::bacnet_server_read::BacnetReadPropertyResult::Value { ack } = result else {
+                let avic_engineering_core::bacnet_server_read::BacnetReadPropertyResult::Value {
+                    ack,
+                } = result
+                else {
                     continue;
                 };
                 if let Some(bytes) = encode_rust_schedule_calendar_property(
@@ -8357,7 +8364,10 @@ mod tests {
             Some(ScheduleValueType::Real)
         );
         let double = BacnetCreatorNode::Value(Value::Double(12.5));
-        assert_eq!(schedule_value_from_node(&double, ScheduleValueType::Real), None);
+        assert_eq!(
+            schedule_value_from_node(&double, ScheduleValueType::Real),
+            None
+        );
 
         let real = BacnetCreatorNode::Value(Value::Real(12.5));
         assert_eq!(
@@ -8382,8 +8392,7 @@ mod tests {
             })
         );
 
-        let partially_unspecified =
-            BacnetCreatorNode::Value(Value::Date([126, 255, 1, 255]));
+        let partially_unspecified = BacnetCreatorNode::Value(Value::Date([126, 255, 1, 255]));
         assert_eq!(schedule_date_from_node(&partially_unspecified), None);
     }
 

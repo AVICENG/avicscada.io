@@ -79,7 +79,8 @@ use avic_engineering_core::bacnet_server_history::{
     BacnetLogTimestamp,
 };
 use avic_engineering_core::bacnet_server_resources::{
-    BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable, BacnetTrendLogKind,
+    BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable,
+    BacnetTrendLogKind,
 };
 use avic_engineering_core::station_history_manager::{
     StationHistoryDescriptor, StationHistoryError as StationHistoryManagerError,
@@ -1068,11 +1069,9 @@ impl StationRuntime {
         {
             return Err(StationFbdError::InvalidOutputBinding);
         }
-        Ok(self.bacnet_poll_scheduler.retry_failed_poll_list(
-            list,
-            failed_count,
-            split_count,
-        ))
+        Ok(self
+            .bacnet_poll_scheduler
+            .retry_failed_poll_list(list, failed_count, split_count))
     }
 
     /// Drain DIBS first, then take at most one due PollList per Fast/Normal/Slow
@@ -3384,11 +3383,15 @@ impl StationRuntime {
         &mut self,
         descriptor: StationHistoryDescriptor,
     ) -> Result<(), StationHistoryError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         let mut next = self.station_history_manager.clone();
-        next.register(descriptor).map_err(StationHistoryError::Manager)?;
+        next.register(descriptor)
+            .map_err(StationHistoryError::Manager)?;
         self.station_history_manager = next;
         Ok(())
     }
@@ -3399,11 +3402,15 @@ impl StationRuntime {
         expected_revision: u64,
         enabled: bool,
     ) -> Result<u64, StationHistoryError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         let mut next = self.station_history_manager.clone();
-        let revision = next.update_enabled(history_id, expected_revision, enabled)
+        let revision = next
+            .update_enabled(history_id, expected_revision, enabled)
             .map_err(StationHistoryError::Manager)?;
         self.station_history_manager = next;
         Ok(revision)
@@ -3414,11 +3421,15 @@ impl StationRuntime {
         history_id: &str,
         expected_revision: u64,
     ) -> Result<StationHistoryDescriptor, StationHistoryError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         let mut next = self.station_history_manager.clone();
-        let descriptor = next.remove(history_id, expected_revision)
+        let descriptor = next
+            .remove(history_id, expected_revision)
             .map_err(StationHistoryError::Manager)?;
         self.station_history_manager = next;
         Ok(descriptor)
@@ -3444,15 +3455,22 @@ impl StationRuntime {
             }) {
                 return Err(StationHistoryError::InvalidStationBinding);
             }
-            manager.validate_bindings(&descriptor.histories)
+            manager
+                .validate_bindings(&descriptor.histories)
                 .map_err(StationHistoryError::Manager)?;
             trend_logs.push((
                 device_instance,
                 descriptor.object_instance,
-                descriptor.histories.iter().map(|binding| binding.history_id.clone()).collect(),
+                descriptor
+                    .histories
+                    .iter()
+                    .map(|binding| binding.history_id.clone())
+                    .collect(),
             ));
         }
-        manager.synchronize_trend_logs(&trend_logs).map_err(StationHistoryError::Manager)?;
+        manager
+            .synchronize_trend_logs(&trend_logs)
+            .map_err(StationHistoryError::Manager)?;
         let mut next = BacnetHistoryRuntimeTable::default();
         next.insert_export_table_with_station_manager(exports, &manager)
             .map_err(StationHistoryError::History)?;
@@ -3472,7 +3490,9 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
-        descriptor.validate().map_err(StationHistoryError::Resource)?;
+        descriptor
+            .validate()
+            .map_err(StationHistoryError::Resource)?;
         if descriptor.log_kind != BacnetTrendLogKind::TrendLog {
             return Err(StationHistoryError::UnsupportedLogKind);
         }
@@ -3481,20 +3501,21 @@ impl StationRuntime {
         }) {
             return Err(StationHistoryError::InvalidStationBinding);
         }
-        let history_ids = descriptor.histories.iter()
+        let history_ids = descriptor
+            .histories
+            .iter()
             .map(|binding| binding.history_id.clone())
             .collect::<Vec<_>>();
         let mut manager = self.station_history_manager.clone();
-        let resolved = manager.attach_trend_log(
-            device_instance,
-            descriptor.object_instance,
-            &history_ids,
-        ).map_err(StationHistoryError::Manager)?;
+        let resolved = manager
+            .attach_trend_log(device_instance, descriptor.object_instance, &history_ids)
+            .map_err(StationHistoryError::Manager)?;
         if resolved != descriptor.histories {
             return Err(StationHistoryError::InvalidStationBinding);
         }
         let mut history = self.bacnet_history.clone();
-        history.insert_descriptor_with_station_manager(descriptor, &manager)
+        history
+            .insert_descriptor_with_station_manager(descriptor, &manager)
             .map_err(StationHistoryError::History)?;
         self.station_history_manager = manager;
         self.bacnet_history = history;
@@ -3520,26 +3541,35 @@ impl StationRuntime {
         {
             return Err(StationHistoryError::InvalidStationBinding);
         }
-        descriptor.validate().map_err(StationHistoryError::Resource)?;
-        let history_ids = descriptor.histories.iter()
+        descriptor
+            .validate()
+            .map_err(StationHistoryError::Resource)?;
+        let history_ids = descriptor
+            .histories
+            .iter()
             .map(|binding| binding.history_id.clone())
             .collect::<Vec<_>>();
         let mut manager = self.station_history_manager.clone();
-        manager.detach_trend_log(device_instance, object_instance)
+        manager
+            .detach_trend_log(device_instance, object_instance)
             .map_err(StationHistoryError::Manager)?;
-        let resolved = manager.attach_trend_log(
-            device_instance,
-            object_instance,
-            &history_ids,
-        ).map_err(StationHistoryError::Manager)?;
+        let resolved = manager
+            .attach_trend_log(device_instance, object_instance, &history_ids)
+            .map_err(StationHistoryError::Manager)?;
         if resolved != descriptor.histories {
             return Err(StationHistoryError::InvalidStationBinding);
         }
-        let old_kind = if old_object_type == 20 { BacnetTrendLogKind::TrendLog }
-            else { return Err(StationHistoryError::UnsupportedLogKind); };
+        let old_kind = if old_object_type == 20 {
+            BacnetTrendLogKind::TrendLog
+        } else {
+            return Err(StationHistoryError::UnsupportedLogKind);
+        };
         let mut history = self.bacnet_history.clone();
-        history.remove(old_kind, object_instance).map_err(StationHistoryError::History)?;
-        history.insert_descriptor_with_station_manager(descriptor, &manager)
+        history
+            .remove(old_kind, object_instance)
+            .map_err(StationHistoryError::History)?;
+        history
+            .insert_descriptor_with_station_manager(descriptor, &manager)
             .map_err(StationHistoryError::History)?;
         self.station_history_manager = manager;
         self.bacnet_history = history;
@@ -3560,8 +3590,11 @@ impl StationRuntime {
             27 => BacnetTrendLogKind::TrendLogMultiple,
             _ => return Err(StationHistoryError::UnsupportedLogKind),
         };
-        self.bacnet_history.get_mut(kind, object_instance)
-            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+        self.bacnet_history
+            .get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer,
+            ))?
             .set_enabled(enabled)
             .map_err(StationHistoryError::History)
     }
@@ -3579,8 +3612,11 @@ impl StationRuntime {
             27 => BacnetTrendLogKind::TrendLogMultiple,
             _ => return Err(StationHistoryError::UnsupportedLogKind),
         };
-        self.bacnet_history.get_mut(kind, object_instance)
-            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+        self.bacnet_history
+            .get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer,
+            ))?
             .clear()
             .map_err(StationHistoryError::History)
     }
@@ -3598,8 +3634,11 @@ impl StationRuntime {
             27 => BacnetTrendLogKind::TrendLogMultiple,
             _ => return Err(StationHistoryError::UnsupportedLogKind),
         };
-        self.bacnet_history.get_mut(kind, object_instance)
-            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+        self.bacnet_history
+            .get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer,
+            ))?
             .stop()
             .map_err(StationHistoryError::History)
     }
@@ -3617,8 +3656,11 @@ impl StationRuntime {
             27 => BacnetTrendLogKind::TrendLogMultiple,
             _ => return Err(StationHistoryError::UnsupportedLogKind),
         };
-        self.bacnet_history.get_mut(kind, object_instance)
-            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?
+        self.bacnet_history
+            .get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer,
+            ))?
             .resume()
             .map_err(StationHistoryError::History)
     }
@@ -3632,13 +3674,19 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
-        let kind = if object_type == 20 { BacnetTrendLogKind::TrendLog }
-            else { return Err(StationHistoryError::UnsupportedLogKind); };
+        let kind = if object_type == 20 {
+            BacnetTrendLogKind::TrendLog
+        } else {
+            return Err(StationHistoryError::UnsupportedLogKind);
+        };
         let mut manager = self.station_history_manager.clone();
-        manager.detach_trend_log(device_instance, object_instance)
+        manager
+            .detach_trend_log(device_instance, object_instance)
             .map_err(StationHistoryError::Manager)?;
         let mut history = self.bacnet_history.clone();
-        history.remove(kind, object_instance).map_err(StationHistoryError::History)?;
+        history
+            .remove(kind, object_instance)
+            .map_err(StationHistoryError::History)?;
         self.station_history_manager = manager;
         self.bacnet_history = history;
         Ok(())
@@ -5444,14 +5492,18 @@ mod tests {
             .unwrap();
 
         let mut station = StationRuntime::new("station-a", 1).unwrap();
-        station.register_station_history(StationHistoryDescriptor {
-            history_id: "space.temp".into(),
-            point_id: "point.space.temp".into(),
-            generation: 1,
-            revision: 1,
-            enabled: true,
-        }).unwrap();
-        station.configure_bacnet_history_exports(0, &exports).unwrap();
+        station
+            .register_station_history(StationHistoryDescriptor {
+                history_id: "space.temp".into(),
+                point_id: "point.space.temp".into(),
+                generation: 1,
+                revision: 1,
+                enabled: true,
+            })
+            .unwrap();
+        station
+            .configure_bacnet_history_exports(0, &exports)
+            .unwrap();
         station.start().unwrap();
 
         let timestamp = BacnetLogTimestamp {

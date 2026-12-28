@@ -75,28 +75,58 @@ pub struct BacnetTrafficMonitor {
 
 impl Default for BacnetTrafficMonitor {
     fn default() -> Self {
-        Self { counters: BacnetTrafficCounters::default(), last_sample: None, rates: BacnetTrafficRates::default(), sample_count: 0 }
+        Self {
+            counters: BacnetTrafficCounters::default(),
+            last_sample: None,
+            rates: BacnetTrafficRates::default(),
+            sample_count: 0,
+        }
     }
 }
 
 impl BacnetTrafficMonitor {
-    pub fn sample(&mut self, monotonic_time_ms: u64) -> Result<BacnetTrafficRates, BacnetDiagnosticsError> {
+    pub fn sample(
+        &mut self,
+        monotonic_time_ms: u64,
+    ) -> Result<BacnetTrafficRates, BacnetDiagnosticsError> {
         if let Some(previous) = self.last_sample {
-            let elapsed = monotonic_time_ms.checked_sub(previous.monotonic_time_ms)
+            let elapsed = monotonic_time_ms
+                .checked_sub(previous.monotonic_time_ms)
                 .filter(|elapsed| *elapsed > 0)
                 .ok_or(BacnetDiagnosticsError::NonMonotonicClock)?;
             let seconds = elapsed as f64 / 1_000.0;
             let delta = |current: u64, old: u64| current.saturating_sub(old) as f64 / seconds;
             self.rates = BacnetTrafficRates {
-                received_bytes_per_second: delta(self.counters.received_bytes, previous.counters.received_bytes),
-                sent_bytes_per_second: delta(self.counters.sent_bytes, previous.counters.sent_bytes),
-                received_messages_per_second: delta(self.counters.received_messages, previous.counters.received_messages),
-                sent_messages_per_second: delta(self.counters.sent_messages, previous.counters.sent_messages),
-                received_tokens_per_second: delta(self.counters.received_tokens, previous.counters.received_tokens),
-                generated_tokens_per_second: delta(self.counters.generated_tokens, previous.counters.generated_tokens),
+                received_bytes_per_second: delta(
+                    self.counters.received_bytes,
+                    previous.counters.received_bytes,
+                ),
+                sent_bytes_per_second: delta(
+                    self.counters.sent_bytes,
+                    previous.counters.sent_bytes,
+                ),
+                received_messages_per_second: delta(
+                    self.counters.received_messages,
+                    previous.counters.received_messages,
+                ),
+                sent_messages_per_second: delta(
+                    self.counters.sent_messages,
+                    previous.counters.sent_messages,
+                ),
+                received_tokens_per_second: delta(
+                    self.counters.received_tokens,
+                    previous.counters.received_tokens,
+                ),
+                generated_tokens_per_second: delta(
+                    self.counters.generated_tokens,
+                    previous.counters.generated_tokens,
+                ),
             };
         }
-        self.last_sample = Some(BacnetTrafficSample { monotonic_time_ms, counters: self.counters });
+        self.last_sample = Some(BacnetTrafficSample {
+            monotonic_time_ms,
+            counters: self.counters,
+        });
         self.sample_count = self.sample_count.saturating_add(1);
         Ok(self.rates)
     }
@@ -119,13 +149,16 @@ impl BacnetTrafficMonitor {
         match (self.sample_count, self.last_sample) {
             (0, None) => Ok(()),
             (0, Some(_)) | (_, None) => Err(BacnetDiagnosticsError::InvalidTrafficSnapshot),
-            (_, Some(sample)) if
-                sample.counters.received_bytes <= self.counters.received_bytes
-                && sample.counters.sent_bytes <= self.counters.sent_bytes
-                && sample.counters.received_messages <= self.counters.received_messages
-                && sample.counters.sent_messages <= self.counters.sent_messages
-                && sample.counters.received_tokens <= self.counters.received_tokens
-                && sample.counters.generated_tokens <= self.counters.generated_tokens => Ok(()),
+            (_, Some(sample))
+                if sample.counters.received_bytes <= self.counters.received_bytes
+                    && sample.counters.sent_bytes <= self.counters.sent_bytes
+                    && sample.counters.received_messages <= self.counters.received_messages
+                    && sample.counters.sent_messages <= self.counters.sent_messages
+                    && sample.counters.received_tokens <= self.counters.received_tokens
+                    && sample.counters.generated_tokens <= self.counters.generated_tokens =>
+            {
+                Ok(())
+            }
             _ => Err(BacnetDiagnosticsError::InvalidTrafficSnapshot),
         }
     }
@@ -150,14 +183,22 @@ pub struct BacnetAverageLatency {
 
 impl Default for BacnetAverageLatency {
     fn default() -> Self {
-        Self { alpha: 0.5, min_ms: None, max_ms: None, count: 0, average_ms: 0.0 }
+        Self {
+            alpha: 0.5,
+            min_ms: None,
+            max_ms: None,
+            count: 0,
+            average_ms: 0.0,
+        }
     }
 }
 
 impl BacnetAverageLatency {
     pub fn validate(&self) -> Result<(), BacnetDiagnosticsError> {
-        if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha)
-            || !self.average_ms.is_finite() || self.average_ms < 0.0
+        if !self.alpha.is_finite()
+            || !(0.0..=1.0).contains(&self.alpha)
+            || !self.average_ms.is_finite()
+            || self.average_ms < 0.0
         {
             return Err(BacnetDiagnosticsError::InvalidLatencyConfig);
         }
@@ -175,7 +216,10 @@ impl BacnetAverageLatency {
         } else {
             latency_ms as f64 * self.alpha + self.average_ms * (1.0 - self.alpha)
         };
-        self.count = self.count.checked_add(1).ok_or(BacnetDiagnosticsError::CounterExhausted)?;
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or(BacnetDiagnosticsError::CounterExhausted)?;
         Ok(())
     }
 
@@ -185,9 +229,13 @@ impl BacnetAverageLatency {
         match (self.count, self.min_ms, self.max_ms) {
             (0, None, None) if self.average_ms == 0.0 => Ok(()),
             (0, _, _) => Err(BacnetDiagnosticsError::InvalidLatencySnapshot),
-            (_, Some(minimum), Some(maximum)) if minimum <= maximum
-                && self.average_ms >= minimum as f64
-                && self.average_ms <= maximum as f64 => Ok(()),
+            (_, Some(minimum), Some(maximum))
+                if minimum <= maximum
+                    && self.average_ms >= minimum as f64
+                    && self.average_ms <= maximum as f64 =>
+            {
+                Ok(())
+            }
             _ => Err(BacnetDiagnosticsError::InvalidLatencySnapshot),
         }
     }
@@ -228,9 +276,16 @@ impl BacnetWiretapConfig {
         }
         matches!(
             (self.direction, direction),
-            (BacnetWiretapDirection::Both, BacnetWiretapDirection::Incoming | BacnetWiretapDirection::Outgoing)
-                | (BacnetWiretapDirection::Incoming, BacnetWiretapDirection::Incoming)
-                | (BacnetWiretapDirection::Outgoing, BacnetWiretapDirection::Outgoing)
+            (
+                BacnetWiretapDirection::Both,
+                BacnetWiretapDirection::Incoming | BacnetWiretapDirection::Outgoing
+            ) | (
+                BacnetWiretapDirection::Incoming,
+                BacnetWiretapDirection::Incoming
+            ) | (
+                BacnetWiretapDirection::Outgoing,
+                BacnetWiretapDirection::Outgoing
+            )
         )
     }
 
@@ -238,7 +293,10 @@ impl BacnetWiretapConfig {
         if self.port == 0 || self.generation == 0 {
             return Err(BacnetDiagnosticsError::InvalidWiretapConfig);
         }
-        if self.destination.is_multicast() || self.destination.is_unspecified() || self.destination == IpAddr::V4(std::net::Ipv4Addr::BROADCAST) {
+        if self.destination.is_multicast()
+            || self.destination.is_unspecified()
+            || self.destination == IpAddr::V4(std::net::Ipv4Addr::BROADCAST)
+        {
             return Err(BacnetDiagnosticsError::InvalidWiretapDestination);
         }
         Ok(())
@@ -260,8 +318,11 @@ pub struct BacnetWiretapFrame {
 
 impl BacnetWiretapFrame {
     pub fn validate(&self) -> Result<(), BacnetDiagnosticsError> {
-        if self.sequence == 0 || self.port_id.is_empty() || self.port_id.len() > 128
-            || self.frame.is_empty() || self.frame.len() > BACNET_WIRETAP_MAX_FRAME_BYTES
+        if self.sequence == 0
+            || self.port_id.is_empty()
+            || self.port_id.len() > 128
+            || self.frame.is_empty()
+            || self.frame.len() > BACNET_WIRETAP_MAX_FRAME_BYTES
             || self.source.as_ref().is_some_and(|s| s.len() > 128)
             || self.destination.as_ref().is_some_and(|s| s.len() > 128)
         {
@@ -324,8 +385,11 @@ impl BacnetWiretapBuffer {
             previous = Some(frame);
         }
         if let Some(last) = self.frames.back() {
-            if self.last_sequence.is_some_and(|sequence| sequence < last.sequence)
-                || self.last_monotonic_time_ms
+            if self
+                .last_sequence
+                .is_some_and(|sequence| sequence < last.sequence)
+                || self
+                    .last_monotonic_time_ms
                     .is_some_and(|timestamp| timestamp < last.monotonic_time_ms)
             {
                 return Err(BacnetDiagnosticsError::InvalidWiretapSnapshot);
@@ -341,8 +405,12 @@ impl BacnetWiretapBuffer {
 
     pub fn push(&mut self, frame: BacnetWiretapFrame) -> Result<(), BacnetDiagnosticsError> {
         frame.validate()?;
-        let previous_sequence = self.last_sequence.or_else(|| self.frames.back().map(|f| f.sequence));
-        let previous_time = self.last_monotonic_time_ms.or_else(|| self.frames.back().map(|f| f.monotonic_time_ms));
+        let previous_sequence = self
+            .last_sequence
+            .or_else(|| self.frames.back().map(|f| f.sequence));
+        let previous_time = self
+            .last_monotonic_time_ms
+            .or_else(|| self.frames.back().map(|f| f.monotonic_time_ms));
         if previous_sequence.is_some_and(|sequence| frame.sequence <= sequence)
             || previous_time.is_some_and(|timestamp| frame.monotonic_time_ms < timestamp)
         {
@@ -399,7 +467,7 @@ pub enum BacnetDiagnosticsError {
     NonMonotonicWiretapFrame,
     InvalidWiretapSnapshot,
 }
- 
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,8 +498,14 @@ mod tests {
             average_ms: 20.0,
         };
         assert!(valid.validate_snapshot().is_ok());
-        let invalid = BacnetAverageLatency { average_ms: 50.0, ..valid };
-        assert_eq!(invalid.validate_snapshot(), Err(BacnetDiagnosticsError::InvalidLatencySnapshot));
+        let invalid = BacnetAverageLatency {
+            average_ms: 50.0,
+            ..valid
+        };
+        assert_eq!(
+            invalid.validate_snapshot(),
+            Err(BacnetDiagnosticsError::InvalidLatencySnapshot)
+        );
     }
 
     #[test]
@@ -442,10 +516,16 @@ mod tests {
         monitor.counters.receive(20);
         assert!(monitor.validate_snapshot().is_ok());
         monitor.counters.received_bytes = 99;
-        assert_eq!(monitor.validate_snapshot(), Err(BacnetDiagnosticsError::InvalidTrafficSnapshot));
+        assert_eq!(
+            monitor.validate_snapshot(),
+            Err(BacnetDiagnosticsError::InvalidTrafficSnapshot)
+        );
         monitor.counters.received_bytes = 120;
         monitor.rates.received_bytes_per_second = f64::NAN;
-        assert_eq!(monitor.validate_snapshot(), Err(BacnetDiagnosticsError::InvalidTrafficSnapshot));
+        assert_eq!(
+            monitor.validate_snapshot(),
+            Err(BacnetDiagnosticsError::InvalidTrafficSnapshot)
+        );
     }
 
     #[test]
@@ -469,9 +549,18 @@ mod tests {
             frame: vec![1, 2, 3],
         };
         let mut buffer = BacnetWiretapBuffer::new(4).unwrap();
-        assert_eq!(buffer.push_configured(&config, 6, frame(1, false)), Err(BacnetDiagnosticsError::StaleWiretapGeneration));
-        assert_eq!(buffer.push_configured(&config, 7, frame(1, true)), Ok(false));
-        assert_eq!(buffer.push_configured(&config, 7, frame(2, false)), Ok(true));
+        assert_eq!(
+            buffer.push_configured(&config, 6, frame(1, false)),
+            Err(BacnetDiagnosticsError::StaleWiretapGeneration)
+        );
+        assert_eq!(
+            buffer.push_configured(&config, 7, frame(1, true)),
+            Ok(false)
+        );
+        assert_eq!(
+            buffer.push_configured(&config, 7, frame(2, false)),
+            Ok(true)
+        );
         assert_eq!(buffer.frames.len(), 1);
     }
 
@@ -529,16 +618,18 @@ mod tests {
     #[test]
     fn wiretap_rejects_inconsistent_persisted_watermarks() {
         let mut buffer = BacnetWiretapBuffer::new(2).unwrap();
-        buffer.push(BacnetWiretapFrame {
-            sequence: 4,
-            monotonic_time_ms: 40,
-            port_id: "ip/eth0".to_string(),
-            direction: BacnetWiretapDirection::Incoming,
-            source: None,
-            destination: None,
-            forwarded: false,
-            frame: vec![1],
-        }).unwrap();
+        buffer
+            .push(BacnetWiretapFrame {
+                sequence: 4,
+                monotonic_time_ms: 40,
+                port_id: "ip/eth0".to_string(),
+                direction: BacnetWiretapDirection::Incoming,
+                source: None,
+                destination: None,
+                forwarded: false,
+                frame: vec![1],
+            })
+            .unwrap();
         buffer.last_sequence = Some(3);
         assert_eq!(
             buffer.validate_snapshot(),

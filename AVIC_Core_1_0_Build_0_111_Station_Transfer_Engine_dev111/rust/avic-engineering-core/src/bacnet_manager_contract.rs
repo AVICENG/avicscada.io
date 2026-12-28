@@ -67,13 +67,16 @@ impl BacnetEffectiveCapabilities {
         services_supported.extend(service.services_supported.iter().map(|(k, v)| (*k, *v)));
         services_supported.extend(device.services_supported.iter().map(|(k, v)| (*k, *v)));
         Self {
-            max_apdu_length: device.max_apdu_length
+            max_apdu_length: device
+                .max_apdu_length
                 .or(service.max_apdu_length)
                 .or(discovered.max_apdu_length),
-            rpm_enabled: device.rpm_enabled
+            rpm_enabled: device
+                .rpm_enabled
                 .or(service.rpm_enabled)
                 .or(discovered.rpm_enabled),
-            segmentation: device.segmentation
+            segmentation: device
+                .segmentation
                 .or(service.segmentation)
                 .or(discovered.segmentation),
             services_supported,
@@ -81,7 +84,10 @@ impl BacnetEffectiveCapabilities {
     }
 
     pub fn supports_service(&self, service_choice: u8) -> bool {
-        self.services_supported.get(&service_choice).copied().unwrap_or(false)
+        self.services_supported
+            .get(&service_choice)
+            .copied()
+            .unwrap_or(false)
     }
 }
 
@@ -124,8 +130,7 @@ impl BacnetRuntimeMetrics {
     }
 
     pub fn average_latency_micros(&self) -> Option<u64> {
-        (self.latency_samples != 0)
-            .then(|| self.latency_total_micros / self.latency_samples)
+        (self.latency_samples != 0).then(|| self.latency_total_micros / self.latency_samples)
     }
 }
 
@@ -579,9 +584,7 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::DiscoverConfiguration => {
             Some(BacnetDiscoveryJob::ConfigurationDiscover)
         }
-        BacnetManagerOperation::ReadConfiguration => {
-            Some(BacnetDiscoveryJob::ConfigurationRead)
-        }
+        BacnetManagerOperation::ReadConfiguration => Some(BacnetDiscoveryJob::ConfigurationRead),
         BacnetManagerOperation::DiscoverSchedules => Some(BacnetDiscoveryJob::Schedules),
         BacnetManagerOperation::ImportSchedules => Some(BacnetDiscoveryJob::SchedulePropertyRead),
         _ => None,
@@ -2896,7 +2899,10 @@ pub fn point_facet_probe_property_ids(object_type: u32) -> Vec<u32> {
         "stateText" => 0,
         _ => 255,
     });
-    properties.into_iter().map(|property| property.property_id).collect()
+    properties
+        .into_iter()
+        .map(|property| property.property_id)
+        .collect()
 }
 
 pub const BACNET_PROPERTY_PRIORITY_ARRAY: u32 = 87;
@@ -3477,8 +3483,7 @@ impl NiagaraPollScheduler {
         failed_count: u32,
         split_count: u32,
     ) -> bool {
-        let Some((left, right)) =
-            niagara_split_failed_poll_list(list, failed_count, split_count)
+        let Some((left, right)) = niagara_split_failed_poll_list(list, failed_count, split_count)
         else {
             return false;
         };
@@ -3653,11 +3658,19 @@ mod niagara_poll_scheduler_contract_tests {
         let first = scheduler.pop_dibs().unwrap();
         let second = scheduler.pop_dibs().unwrap();
         assert_eq!(
-            first.entries.iter().map(|e| e.point_id.as_str()).collect::<Vec<_>>(),
+            first
+                .entries
+                .iter()
+                .map(|e| e.point_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["p1", "p2"]
         );
         assert_eq!(
-            second.entries.iter().map(|e| e.point_id.as_str()).collect::<Vec<_>>(),
+            second
+                .entries
+                .iter()
+                .map(|e| e.point_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["p3", "p4", "p5"]
         );
         assert_eq!(first.estimated_data_size, 22);
@@ -6058,8 +6071,14 @@ mod niagara_device_manager_job_contract_tests {
             station_operation_for_manager_operation(BacnetManagerOperation::DiscoverDevices),
             None
         );
-        assert_eq!(worker_ipc_kind_for_operation(BacnetManagerOperation::ReadBdt), None);
-        assert_eq!(worker_ipc_kind_for_operation(BacnetManagerOperation::WriteFdt), None);
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::ReadBdt),
+            None
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::WriteFdt),
+            None
+        );
     }
 
     #[test]
@@ -6182,8 +6201,14 @@ mod niagara_device_manager_job_contract_tests {
 
     #[test]
     fn niagara_rpm_reject_decodes_bacnet_reject_reason_octet() {
-        assert_eq!(NiagaraRpmReject::from_bacnet_reason(1), NiagaraRpmReject::BufferOverflow);
-        assert_eq!(NiagaraRpmReject::from_bacnet_reason(9), NiagaraRpmReject::UnrecognizedService);
+        assert_eq!(
+            NiagaraRpmReject::from_bacnet_reason(1),
+            NiagaraRpmReject::BufferOverflow
+        );
+        assert_eq!(
+            NiagaraRpmReject::from_bacnet_reason(9),
+            NiagaraRpmReject::UnrecognizedService
+        );
         for reason in [0, 2, 3, 4, 5, 6, 7, 8, 10, 255] {
             let decoded = NiagaraRpmReject::from_bacnet_reason(reason);
             assert_eq!(decoded, NiagaraRpmReject::Other(reason));

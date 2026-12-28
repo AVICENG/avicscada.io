@@ -27,19 +27,23 @@ impl BacnetAwsDeviceJobOperation {
     fn validate(&self, generation: u64) -> Result<(), BacnetAwsDeviceJobError> {
         let target_generation = match self {
             Self::CommunicationControl(plan) => {
-                plan.validate().map_err(BacnetAwsDeviceJobError::PlanRejected)?;
+                plan.validate()
+                    .map_err(BacnetAwsDeviceJobError::PlanRejected)?;
                 plan.target.generation
             }
             Self::Reinitialize(plan) => {
-                plan.validate().map_err(BacnetAwsDeviceJobError::PlanRejected)?;
+                plan.validate()
+                    .map_err(BacnetAwsDeviceJobError::PlanRejected)?;
                 plan.target.generation
             }
             Self::CreateObjects(plan) => {
-                plan.validate().map_err(BacnetAwsDeviceJobError::PlanRejected)?;
+                plan.validate()
+                    .map_err(BacnetAwsDeviceJobError::PlanRejected)?;
                 plan.target.generation
             }
             Self::DeleteObjects(plan) => {
-                plan.validate().map_err(BacnetAwsDeviceJobError::PlanRejected)?;
+                plan.validate()
+                    .map_err(BacnetAwsDeviceJobError::PlanRejected)?;
                 plan.target.generation
             }
         };
@@ -134,8 +138,16 @@ pub enum BacnetAwsDeviceJobCommandKind {
         character_set: crate::bacnet_aws::BacnetAwsCharacterSet,
         secret_ref: Option<String>,
     },
-    CreateObject { object_type: u16, instance: u32, object_name: String },
-    DeleteObject { object_type: u16, instance: u32, station_component_id: String },
+    CreateObject {
+        object_type: u16,
+        instance: u32,
+        object_name: String,
+    },
+    DeleteObject {
+        object_type: u16,
+        instance: u32,
+        station_component_id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,14 +168,17 @@ impl BacnetAwsDeviceJobCommand {
         &self,
         timeout_ms: u64,
     ) -> Result<serde_json::Value, BacnetAwsDeviceJobError> {
-        if timeout_ms < 100 || timeout_ms > 30_000
+        if timeout_ms < 100
+            || timeout_ms > 30_000
             || self.station_generation == 0
             || self.worker_generation == 0
             || self.target.generation != self.station_generation
         {
             return Err(BacnetAwsDeviceJobError::StaleGeneration);
         }
-        self.target.validate().map_err(BacnetAwsDeviceJobError::PlanRejected)?;
+        self.target
+            .validate()
+            .map_err(BacnetAwsDeviceJobError::PlanRejected)?;
         if self.command_id.is_empty() || self.command_id.len() > 128 {
             return Err(BacnetAwsDeviceJobError::InvalidCommandIdentity);
         }
@@ -174,7 +189,10 @@ impl BacnetAwsDeviceJobCommand {
         });
         let mut payload = match &self.operation {
             BacnetAwsDeviceJobCommandKind::DeviceCommunicationControl {
-                command, duration_minutes, secret_ref, ..
+                command,
+                duration_minutes,
+                secret_ref,
+                ..
             } => {
                 if secret_ref.is_some() {
                     return Err(BacnetAwsDeviceJobError::SecretBrokerRequired);
@@ -190,7 +208,9 @@ impl BacnetAwsDeviceJobCommand {
                 })
             }
             BacnetAwsDeviceJobCommandKind::ReinitializeDevice {
-                command, secret_ref, ..
+                command,
+                secret_ref,
+                ..
             } => {
                 if secret_ref.is_some() {
                     return Err(BacnetAwsDeviceJobError::SecretBrokerRequired);
@@ -204,22 +224,31 @@ impl BacnetAwsDeviceJobCommand {
                 })
             }
             BacnetAwsDeviceJobCommandKind::CreateObject {
-                object_type, instance, ..
+                object_type,
+                instance,
+                ..
             } => serde_json::json!({
                 "action": "create_object",
                 "object_type": object_type,
                 "object_instance": instance
             }),
             BacnetAwsDeviceJobCommandKind::DeleteObject {
-                object_type, instance, ..
+                object_type,
+                instance,
+                ..
             } => serde_json::json!({
                 "action": "delete_object",
                 "object_type": object_type,
                 "object_instance": instance
             }),
         };
-        let object = payload.as_object_mut().ok_or(BacnetAwsDeviceJobError::InvalidOperation)?;
-        for (key, value) in base.as_object().ok_or(BacnetAwsDeviceJobError::InvalidOperation)? {
+        let object = payload
+            .as_object_mut()
+            .ok_or(BacnetAwsDeviceJobError::InvalidOperation)?;
+        for (key, value) in base
+            .as_object()
+            .ok_or(BacnetAwsDeviceJobError::InvalidOperation)?
+        {
             object.insert(key.clone(), value.clone());
         }
         Ok(payload)
@@ -247,8 +276,11 @@ impl BacnetAwsDeviceJob {
         operation: BacnetAwsDeviceJobOperation,
     ) -> Result<Self, BacnetAwsDeviceJobError> {
         let job_id = job_id.into();
-        if job_id.is_empty() || job_id.len() > 128
-            || !job_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+        if job_id.is_empty()
+            || job_id.len() > 128
+            || !job_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
             || generation == 0
         {
             return Err(BacnetAwsDeviceJobError::InvalidJobIdentity);
@@ -286,8 +318,11 @@ impl BacnetAwsDeviceJob {
             return Err(BacnetAwsDeviceJobError::StaleGeneration);
         }
         let command_id = command_id.into();
-        if command_id.is_empty() || command_id.len() > 128
-            || !command_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+        if command_id.is_empty()
+            || command_id.len() > 128
+            || !command_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
         {
             return Err(BacnetAwsDeviceJobError::InvalidCommandIdentity);
         }
@@ -314,7 +349,9 @@ impl BacnetAwsDeviceJob {
                 }
             }
             BacnetAwsDeviceJobOperation::CreateObjects(plan) => {
-                let item = plan.objects.get(self.next_item_index)
+                let item = plan
+                    .objects
+                    .get(self.next_item_index)
                     .ok_or(BacnetAwsDeviceJobError::InvalidOperation)?;
                 BacnetAwsDeviceJobCommandKind::CreateObject {
                     object_type: item.object_type,
@@ -323,7 +360,9 @@ impl BacnetAwsDeviceJob {
                 }
             }
             BacnetAwsDeviceJobOperation::DeleteObjects(plan) => {
-                let item = plan.objects.get(self.next_item_index)
+                let item = plan
+                    .objects
+                    .get(self.next_item_index)
                     .ok_or(BacnetAwsDeviceJobError::InvalidOperation)?;
                 BacnetAwsDeviceJobCommandKind::DeleteObject {
                     object_type: item.object_type,
@@ -365,7 +404,8 @@ impl BacnetAwsDeviceJob {
             self.phase = BacnetAwsDeviceJobPhase::ReconciliationRequired;
             self.failure = Some(BacnetAwsDeviceJobFailure {
                 code: "stale_generation".to_owned(),
-                message: "BACnet response arrived after Station or Worker generation changed".to_owned(),
+                message: "BACnet response arrived after Station or Worker generation changed"
+                    .to_owned(),
                 item_index: self.next_item_index,
             });
             self.clear_pending();
@@ -374,16 +414,28 @@ impl BacnetAwsDeviceJob {
 
         match outcome {
             BacnetAwsDeviceServiceOutcome::Timeout => {
-                self.fail_reconciliation("response_timeout", "Confirmed BACnet request timed out; remote state is ambiguous");
+                self.fail_reconciliation(
+                    "response_timeout",
+                    "Confirmed BACnet request timed out; remote state is ambiguous",
+                );
             }
-            BacnetAwsDeviceServiceOutcome::Error { error_class, error_code } => {
-                self.fail("bacnet_error", format!("BACnet Error class={error_class} code={error_code}"));
+            BacnetAwsDeviceServiceOutcome::Error {
+                error_class,
+                error_code,
+            } => {
+                self.fail(
+                    "bacnet_error",
+                    format!("BACnet Error class={error_class} code={error_code}"),
+                );
             }
             BacnetAwsDeviceServiceOutcome::Reject { reason } => {
                 self.fail("bacnet_reject", format!("BACnet Reject reason={reason}"));
             }
             BacnetAwsDeviceServiceOutcome::Abort { reason } => {
-                self.fail_reconciliation("bacnet_abort", format!("BACnet Abort reason={reason}; remote execution may be ambiguous"));
+                self.fail_reconciliation(
+                    "bacnet_abort",
+                    format!("BACnet Abort reason={reason}; remote execution may be ambiguous"),
+                );
             }
             BacnetAwsDeviceServiceOutcome::SimpleAck => {
                 match &self.operation {
@@ -394,7 +446,9 @@ impl BacnetAwsDeviceJob {
                         self.clear_pending();
                     }
                     BacnetAwsDeviceJobOperation::DeleteObjects(plan) => {
-                        let item = plan.objects.get(self.next_item_index)
+                        let item = plan
+                            .objects
+                            .get(self.next_item_index)
                             .ok_or(BacnetAwsDeviceJobError::InvalidOperation)?;
                         self.confirmed_objects.push(BacnetAwsConfirmedObject {
                             object_type: item.object_type,
@@ -409,10 +463,15 @@ impl BacnetAwsDeviceJob {
                     }
                 }
             }
-            BacnetAwsDeviceServiceOutcome::CreateObjectAck { object_type, instance } => {
+            BacnetAwsDeviceServiceOutcome::CreateObjectAck {
+                object_type,
+                instance,
+            } => {
                 match &self.operation {
                     BacnetAwsDeviceJobOperation::CreateObjects(plan) => {
-                        let item = plan.objects.get(self.next_item_index)
+                        let item = plan
+                            .objects
+                            .get(self.next_item_index)
                             .ok_or(BacnetAwsDeviceJobError::InvalidOperation)?;
                         if item.object_type != object_type || item.instance != instance {
                             self.fail_reconciliation("created_object_identity_mismatch", "CreateObject ComplexACK did not match the requested ObjectIdentifier");
@@ -426,7 +485,10 @@ impl BacnetAwsDeviceJob {
                             self.confirm_item();
                         }
                     }
-                    _ => self.fail_reconciliation("unexpected_create_object_ack", "CreateObject ComplexACK received for a different operation"),
+                    _ => self.fail_reconciliation(
+                        "unexpected_create_object_ack",
+                        "CreateObject ComplexACK received for a different operation",
+                    ),
                 }
             }
         }
@@ -448,12 +510,17 @@ impl BacnetAwsDeviceJob {
     }
 
     pub fn validate(&self) -> Result<(), BacnetAwsDeviceJobError> {
-        if self.job_id.is_empty() || self.generation == 0
+        if self.job_id.is_empty()
+            || self.generation == 0
             || self.next_item_index > self.operation.item_count()
             || self.confirmed_objects.len() > BACNET_AWS_DEVICE_JOB_MAX_ITEMS
-            || self.failure.as_ref().is_some_and(|failure| failure.code.is_empty()
-                || failure.code.len() > 128 || failure.message.is_empty()
-                || failure.message.len() > 512 || failure.item_index > self.operation.item_count())
+            || self.failure.as_ref().is_some_and(|failure| {
+                failure.code.is_empty()
+                    || failure.code.len() > 128
+                    || failure.message.is_empty()
+                    || failure.message.len() > 512
+                    || failure.item_index > self.operation.item_count()
+            })
         {
             return Err(BacnetAwsDeviceJobError::InvalidOperation);
         }
@@ -486,7 +553,9 @@ impl BacnetAwsDeviceJob {
     fn fail(&mut self, code: &str, message: String) {
         self.phase = BacnetAwsDeviceJobPhase::Failed;
         self.failure = Some(BacnetAwsDeviceJobFailure {
-            code: code.to_owned(), message, item_index: self.next_item_index,
+            code: code.to_owned(),
+            message,
+            item_index: self.next_item_index,
         });
         self.clear_pending();
     }
@@ -494,7 +563,9 @@ impl BacnetAwsDeviceJob {
     fn fail_reconciliation(&mut self, code: &str, message: impl Into<String>) {
         self.phase = BacnetAwsDeviceJobPhase::ReconciliationRequired;
         self.failure = Some(BacnetAwsDeviceJobFailure {
-            code: code.to_owned(), message: message.into(), item_index: self.next_item_index,
+            code: code.to_owned(),
+            message: message.into(),
+            item_index: self.next_item_index,
         });
         self.clear_pending();
     }

@@ -23,20 +23,29 @@ pub const BACNET_AWS_NO_CACHE: &str = "no-store, no-cache, must-revalidate";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetAwsHttpMethod { Get, Post }
+pub enum BacnetAwsHttpMethod {
+    Get,
+    Post,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "route", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetAwsTransferHttpRoute {
     Backup,
     Restore,
-    Download { transfer_id: String, file_name: String },
+    Download {
+        transfer_id: String,
+        file_name: String,
+    },
 }
 
 impl BacnetAwsTransferHttpRoute {
     /// Match Niagara servlet route shapes without accepting extra path
     /// segments, encoded separators, query fragments or ambiguous filenames.
-    pub fn parse(method: BacnetAwsHttpMethod, path: &str) -> Result<Self, BacnetAwsTransferHttpError> {
+    pub fn parse(
+        method: BacnetAwsHttpMethod,
+        path: &str,
+    ) -> Result<Self, BacnetAwsTransferHttpError> {
         if path.is_empty() || path.chars().any(|ch| matches!(ch, '?' | '#' | '\\' | '%')) {
             return Err(BacnetAwsTransferHttpError::InvalidRoute);
         }
@@ -45,12 +54,22 @@ impl BacnetAwsTransferHttpRoute {
             (BacnetAwsHttpMethod::Post, BACNET_AWS_RESTORE_ROUTE) => Ok(Self::Restore),
             (BacnetAwsHttpMethod::Get, value) if value.starts_with(BACNET_AWS_DOWNLOAD_PREFIX) => {
                 let mut parts = value[BACNET_AWS_DOWNLOAD_PREFIX.len()..].split('/');
-                let transfer_id = parts.next().ok_or(BacnetAwsTransferHttpError::InvalidRoute)?;
-                let file_name = parts.next().ok_or(BacnetAwsTransferHttpError::InvalidRoute)?;
-                if parts.next().is_some() || !valid_transfer_id(transfer_id) || !valid_file_name(file_name) {
+                let transfer_id = parts
+                    .next()
+                    .ok_or(BacnetAwsTransferHttpError::InvalidRoute)?;
+                let file_name = parts
+                    .next()
+                    .ok_or(BacnetAwsTransferHttpError::InvalidRoute)?;
+                if parts.next().is_some()
+                    || !valid_transfer_id(transfer_id)
+                    || !valid_file_name(file_name)
+                {
                     return Err(BacnetAwsTransferHttpError::InvalidRoute);
                 }
-                Ok(Self::Download { transfer_id: transfer_id.to_owned(), file_name: file_name.to_owned() })
+                Ok(Self::Download {
+                    transfer_id: transfer_id.to_owned(),
+                    file_name: file_name.to_owned(),
+                })
             }
             _ => Err(BacnetAwsTransferHttpError::NotFound),
         }
@@ -67,16 +86,26 @@ pub struct BacnetAwsTransferHttpContext {
 }
 
 impl BacnetAwsTransferHttpContext {
-    fn validate_authorization(&self, authorization: &BacnetAwsAuthorization, required_permission: &str, secret_ref: Option<&str>) -> Result<(), BacnetAwsTransferHttpError> {
-        if self.principal_id.is_empty() || self.principal_id.len() > 256
-            || self.audit_correlation_id.is_empty() || self.audit_correlation_id.len() > 128
-            || self.active_generation == 0 {
+    fn validate_authorization(
+        &self,
+        authorization: &BacnetAwsAuthorization,
+        required_permission: &str,
+        secret_ref: Option<&str>,
+    ) -> Result<(), BacnetAwsTransferHttpError> {
+        if self.principal_id.is_empty()
+            || self.principal_id.len() > 256
+            || self.audit_correlation_id.is_empty()
+            || self.audit_correlation_id.len() > 128
+            || self.active_generation == 0
+        {
             return Err(BacnetAwsTransferHttpError::InvalidContext);
         }
-        if !authorization.authorized || authorization.permission != required_permission
+        if !authorization.authorized
+            || authorization.permission != required_permission
             || authorization.principal_id != self.principal_id
             || authorization.audit_correlation_id != self.audit_correlation_id
-            || authorization.generation != self.active_generation {
+            || authorization.generation != self.active_generation
+        {
             return Err(BacnetAwsTransferHttpError::Unauthorized);
         }
         if secret_ref.is_some() && !self.https {
@@ -102,8 +131,10 @@ impl BacnetAwsRestoreUpload {
         if self.part_name != BACNET_AWS_RESTORE_PART_NAME
             || self.content_type != BACNET_AWS_TRANSFER_CONTENT_TYPE
             || !valid_file_name(&self.file_name)
-            || self.byte_length == 0 || self.byte_length > BACNET_AWS_MAX_RESTORE_BYTES
-            || !valid_sha256(&self.sha256) {
+            || self.byte_length == 0
+            || self.byte_length > BACNET_AWS_MAX_RESTORE_BYTES
+            || !valid_sha256(&self.sha256)
+        {
             return Err(BacnetAwsTransferHttpError::InvalidUpload);
         }
         Ok(())
@@ -124,14 +155,24 @@ pub enum BacnetAwsTransferHttpOperation {
         plan: BacnetAwsRestorePlan,
         upload: BacnetAwsRestoreUpload,
     },
-    DownloadCommitted { transfer_id: String, file_name: String, generation: u64 },
+    DownloadCommitted {
+        transfer_id: String,
+        file_name: String,
+        generation: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "body", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetAwsTransferHttpBody {
-    Accepted { transfer_id: String, device_directory_name: Option<String> },
-    DownloadStream { transfer_id: String, file_name: String },
+    Accepted {
+        transfer_id: String,
+        device_directory_name: Option<String>,
+    },
+    DownloadStream {
+        transfer_id: String,
+        file_name: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,8 +186,13 @@ pub struct BacnetAwsTransferHttpResponse {
 }
 
 impl BacnetAwsTransferHttpResponse {
-    pub fn accepted(transfer_id: &str, device_directory_name: Option<&str>) -> Result<Self, BacnetAwsTransferHttpError> {
-        if !valid_transfer_id(transfer_id) || device_directory_name.is_some_and(|name| !valid_file_name(name)) {
+    pub fn accepted(
+        transfer_id: &str,
+        device_directory_name: Option<&str>,
+    ) -> Result<Self, BacnetAwsTransferHttpError> {
+        if !valid_transfer_id(transfer_id)
+            || device_directory_name.is_some_and(|name| !valid_file_name(name))
+        {
             return Err(BacnetAwsTransferHttpError::InvalidTransferId);
         }
         Ok(Self {
@@ -161,7 +207,10 @@ impl BacnetAwsTransferHttpResponse {
         })
     }
 
-    pub fn download(transfer_id: &str, file_name: &str) -> Result<Self, BacnetAwsTransferHttpError> {
+    pub fn download(
+        transfer_id: &str,
+        file_name: &str,
+    ) -> Result<Self, BacnetAwsTransferHttpError> {
         if !valid_transfer_id(transfer_id) || !valid_file_name(file_name) {
             return Err(BacnetAwsTransferHttpError::InvalidDownloadName);
         }
@@ -171,7 +220,8 @@ impl BacnetAwsTransferHttpResponse {
             cache_control: BACNET_AWS_NO_CACHE.to_owned(),
             content_disposition: Some(format!("attachment; filename=\"{file_name}\"")),
             body: BacnetAwsTransferHttpBody::DownloadStream {
-                transfer_id: transfer_id.to_owned(), file_name: file_name.to_owned(),
+                transfer_id: transfer_id.to_owned(),
+                file_name: file_name.to_owned(),
             },
         })
     }
@@ -191,11 +241,19 @@ pub fn prepare_backup(
     if !valid_file_name(download_file_name) || !valid_file_name(device_directory_name) {
         return Err(BacnetAwsTransferHttpError::InvalidDownloadName);
     }
-    context.validate_authorization(&plan.authorization, "bacnet.device.backup", plan.secret_ref.as_deref())?;
-    if plan.generation != context.active_generation { return Err(BacnetAwsTransferHttpError::StaleGeneration); }
-    plan.validate().map_err(BacnetAwsTransferHttpError::PlanRejected)?;
+    context.validate_authorization(
+        &plan.authorization,
+        "bacnet.device.backup",
+        plan.secret_ref.as_deref(),
+    )?;
+    if plan.generation != context.active_generation {
+        return Err(BacnetAwsTransferHttpError::StaleGeneration);
+    }
+    plan.validate()
+        .map_err(BacnetAwsTransferHttpError::PlanRejected)?;
     Ok(BacnetAwsTransferHttpOperation::SubmitBackup {
-        transfer_id: transfer_id.to_owned(), plan,
+        transfer_id: transfer_id.to_owned(),
+        plan,
         download_file_name: download_file_name.to_owned(),
         device_directory_name: device_directory_name.to_owned(),
     })
@@ -210,11 +268,22 @@ pub fn prepare_restore(
     upload: BacnetAwsRestoreUpload,
 ) -> Result<BacnetAwsTransferHttpOperation, BacnetAwsTransferHttpError> {
     validate_transfer_id(transfer_id)?;
-    context.validate_authorization(&plan.authorization, "bacnet.device.restore", plan.secret_ref.as_deref())?;
-    if plan.generation != context.active_generation { return Err(BacnetAwsTransferHttpError::StaleGeneration); }
-    plan.validate().map_err(BacnetAwsTransferHttpError::PlanRejected)?;
+    context.validate_authorization(
+        &plan.authorization,
+        "bacnet.device.restore",
+        plan.secret_ref.as_deref(),
+    )?;
+    if plan.generation != context.active_generation {
+        return Err(BacnetAwsTransferHttpError::StaleGeneration);
+    }
+    plan.validate()
+        .map_err(BacnetAwsTransferHttpError::PlanRejected)?;
     upload.validate()?;
-    Ok(BacnetAwsTransferHttpOperation::SubmitRestore { transfer_id: transfer_id.to_owned(), plan, upload })
+    Ok(BacnetAwsTransferHttpOperation::SubmitRestore {
+        transfer_id: transfer_id.to_owned(),
+        plan,
+        upload,
+    })
 }
 
 /// Niagara waited synchronously for a live BackupJob in a request thread.
@@ -227,29 +296,52 @@ pub fn prepare_download(
     file_name: &str,
 ) -> Result<BacnetAwsTransferHttpOperation, BacnetAwsTransferHttpError> {
     context.validate_authorization(authorization, "bacnet.device.backup", None)?;
-    transfer.validate().map_err(BacnetAwsTransferHttpError::PlanRejected)?;
-    if transfer.expected_generation != context.active_generation { return Err(BacnetAwsTransferHttpError::StaleGeneration); }
-    if transfer.phase != BacnetAwsTransferPhase::Completed { return Err(BacnetAwsTransferHttpError::TransferNotCommitted); }
-    if !valid_file_name(file_name) { return Err(BacnetAwsTransferHttpError::InvalidDownloadName); }
+    transfer
+        .validate()
+        .map_err(BacnetAwsTransferHttpError::PlanRejected)?;
+    if transfer.expected_generation != context.active_generation {
+        return Err(BacnetAwsTransferHttpError::StaleGeneration);
+    }
+    if transfer.phase != BacnetAwsTransferPhase::Completed {
+        return Err(BacnetAwsTransferHttpError::TransferNotCommitted);
+    }
+    if !valid_file_name(file_name) {
+        return Err(BacnetAwsTransferHttpError::InvalidDownloadName);
+    }
     Ok(BacnetAwsTransferHttpOperation::DownloadCommitted {
-        transfer_id: transfer.transfer_id.clone(), file_name: file_name.to_owned(),
+        transfer_id: transfer.transfer_id.clone(),
+        file_name: file_name.to_owned(),
         generation: context.active_generation,
     })
 }
 
 pub fn validate_transfer_id(value: &str) -> Result<(), BacnetAwsTransferHttpError> {
-    if valid_transfer_id(value) { Ok(()) } else { Err(BacnetAwsTransferHttpError::InvalidTransferId) }
+    if valid_transfer_id(value) {
+        Ok(())
+    } else {
+        Err(BacnetAwsTransferHttpError::InvalidTransferId)
+    }
 }
 
 fn valid_transfer_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
 }
 
 fn valid_file_name(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && value != "." && value != ".."
-        && !value.starts_with('.') && !value.ends_with('.') && !value.ends_with(' ')
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_. ".contains(&byte))
+    !value.is_empty()
+        && value.len() <= 128
+        && value != "."
+        && value != ".."
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && !value.ends_with(' ')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_. ".contains(&byte))
 }
 
 fn valid_sha256(value: &str) -> bool {

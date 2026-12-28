@@ -75,7 +75,9 @@ impl BacnetDeviceManagerRecord {
         device: &crate::bacnet_device_discovery::BacnetDiscoveredDevice,
         name: String,
     ) -> Result<Self, BacnetDeviceManagerError> {
-        device.validate().map_err(|_| BacnetDeviceManagerError::InvalidRecord)?;
+        device
+            .validate()
+            .map_err(|_| BacnetDeviceManagerError::InvalidRecord)?;
         if !device.accepted {
             return Err(BacnetDeviceManagerError::DeviceNotAccepted);
         }
@@ -112,28 +114,50 @@ impl BacnetDeviceManagerRecord {
     pub const fn columns() -> &'static [BacnetDeviceManagerColumn] {
         use BacnetDeviceManagerColumn::*;
         &[
-            Name, Extensions, DeviceId, Status, NetworkNumber, MacAddress,
-            MaxApdu, Segmentation, VendorName, ModelName, FirmwareRevision,
-            ApplicationSoftwareVersion, CharacterSet, Enabled, Health,
-            UseCov, MaxCovSubscriptions, CurrentCovSubscriptions,
+            Name,
+            Extensions,
+            DeviceId,
+            Status,
+            NetworkNumber,
+            MacAddress,
+            MaxApdu,
+            Segmentation,
+            VendorName,
+            ModelName,
+            FirmwareRevision,
+            ApplicationSoftwareVersion,
+            CharacterSet,
+            Enabled,
+            Health,
+            UseCov,
+            MaxCovSubscriptions,
+            CurrentCovSubscriptions,
         ]
     }
 
     pub fn validate(&self) -> Result<(), BacnetDeviceManagerError> {
-        if self.schema_version != 1 || self.revision == 0
+        if self.schema_version != 1
+            || self.revision == 0
             || self.device_instance > 4_194_302
-            || self.name.trim().is_empty() || self.name.len() > 255
+            || self.name.trim().is_empty()
+            || self.name.len() > 255
             || self.name.chars().any(char::is_control)
             || self.extensions.len() > BACNET_DEVICE_MANAGER_MAX_EXTENSIONS
-            || self.extensions.iter().any(|v| v.trim().is_empty() || v.len() > 512)
+            || self
+                .extensions
+                .iter()
+                .any(|v| v.trim().is_empty() || v.len() > 512)
             || self.max_cov_subscriptions > BACNET_DEVICE_MANAGER_MAX_COV_SUBSCRIPTIONS
             || self.current_cov_subscriptions > BACNET_DEVICE_MANAGER_MAX_COV_SUBSCRIPTIONS
             || !(50..=1_476).contains(&self.max_apdu_length_accepted)
-            || self.status.len() > 128 || self.status.chars().any(char::is_control)
+            || self.status.len() > 128
+            || self.status.chars().any(char::is_control)
         {
             return Err(BacnetDeviceManagerError::InvalidRecord);
         }
-        self.address.validate().map_err(|_| BacnetDeviceManagerError::InvalidAddress)?;
+        self.address
+            .validate()
+            .map_err(|_| BacnetDeviceManagerError::InvalidAddress)?;
         if !self.use_cov && self.max_cov_subscriptions != 0 {
             return Err(BacnetDeviceManagerError::CovConfigurationMismatch);
         }
@@ -142,8 +166,14 @@ impl BacnetDeviceManagerRecord {
         }
         if self.vendor_name.as_ref().is_some_and(|v| v.len() > 255)
             || self.model_name.as_ref().is_some_and(|v| v.len() > 255)
-            || self.firmware_revision.as_ref().is_some_and(|v| v.len() > 255)
-            || self.application_software_version.as_ref().is_some_and(|v| v.len() > 255)
+            || self
+                .firmware_revision
+                .as_ref()
+                .is_some_and(|v| v.len() > 255)
+            || self
+                .application_software_version
+                .as_ref()
+                .is_some_and(|v| v.len() > 255)
             || self.character_set_encoding.is_some_and(|v| v > 5)
         {
             return Err(BacnetDeviceManagerError::InvalidMetadata);
@@ -163,10 +193,18 @@ impl BacnetDeviceManagerRecord {
             return Err(BacnetDeviceManagerError::StaleRevision);
         }
         let mut candidate = self.clone();
-        if let Some(name) = patch.name { candidate.name = name; }
-        if let Some(address) = patch.address { candidate.address = address; }
-        if let Some(enabled) = patch.enabled { candidate.enabled = enabled; }
-        if let Some(use_cov) = patch.use_cov { candidate.use_cov = use_cov; }
+        if let Some(name) = patch.name {
+            candidate.name = name;
+        }
+        if let Some(address) = patch.address {
+            candidate.address = address;
+        }
+        if let Some(enabled) = patch.enabled {
+            candidate.enabled = enabled;
+        }
+        if let Some(use_cov) = patch.use_cov {
+            candidate.use_cov = use_cov;
+        }
         if let Some(max_cov_subscriptions) = patch.max_cov_subscriptions {
             candidate.max_cov_subscriptions = max_cov_subscriptions;
         }
@@ -176,7 +214,9 @@ impl BacnetDeviceManagerRecord {
         if let Some(segmentation_supported) = patch.segmentation_supported {
             candidate.segmentation_supported = segmentation_supported;
         }
-        candidate.revision = candidate.revision.checked_add(1)
+        candidate.revision = candidate
+            .revision
+            .checked_add(1)
             .ok_or(BacnetDeviceManagerError::RevisionExhausted)?;
         candidate.validate()?;
         let next_revision = candidate.revision;

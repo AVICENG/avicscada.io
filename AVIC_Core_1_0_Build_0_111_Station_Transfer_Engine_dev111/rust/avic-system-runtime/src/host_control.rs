@@ -1671,7 +1671,10 @@ fn audit_bacnet_point_admission_denied(
     let digest = Sha256::digest(seed.as_bytes());
     let event_id = format!(
         "bacnet-admission-{}",
-        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
     );
     deps.audit_chain
         .append(AuditEvent {
@@ -3494,29 +3497,47 @@ fn validate_bacnet_ows_event_query_probe(
 ) -> Result<(), HostControlError> {
     let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
     let allow_continuation = operation == "ows_get_event_information";
-    if !matches!(operation, "ows_get_event_information" | "ows_get_alarm_summary")
-        || object.keys().any(|key| !matches!(
+    if !matches!(
+        operation,
+        "ows_get_event_information" | "ows_get_alarm_summary"
+    ) || object.keys().any(|key| {
+        !matches!(
             key.as_str(),
             "device_instance" | "timeout_ms" | "last_received_object_identifier"
-        ))
-        || (allow_continuation && object.len() > 3)
+        )
+    }) || (allow_continuation && object.len() > 3)
         || (!allow_continuation && object.len() != 2)
     {
         return Err(HostControlError::InvalidPayload);
     }
-    let device = object.get("device_instance").and_then(Value::as_u64)
+    let device = object
+        .get("device_instance")
+        .and_then(Value::as_u64)
         .ok_or(HostControlError::InvalidPayload)?;
-    let timeout = object.get("timeout_ms").and_then(Value::as_u64)
+    let timeout = object
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
         .ok_or(HostControlError::InvalidPayload)?;
     if device > 4_194_302 || !(100..=30_000).contains(&timeout) {
         return Err(HostControlError::InvalidPayload);
     }
     if let Some(continuation) = object.get("last_received_object_identifier") {
-        let identity = continuation.as_object().ok_or(HostControlError::InvalidPayload)?;
-        if !allow_continuation || identity.len() != 2
-            || identity.keys().any(|key| !matches!(key.as_str(), "object_type" | "instance"))
-            || identity.get("object_type").and_then(Value::as_u64).is_none_or(|value| value > 1_023)
-            || identity.get("instance").and_then(Value::as_u64).is_none_or(|value| value > 4_194_302)
+        let identity = continuation
+            .as_object()
+            .ok_or(HostControlError::InvalidPayload)?;
+        if !allow_continuation
+            || identity.len() != 2
+            || identity
+                .keys()
+                .any(|key| !matches!(key.as_str(), "object_type" | "instance"))
+            || identity
+                .get("object_type")
+                .and_then(Value::as_u64)
+                .is_none_or(|value| value > 1_023)
+            || identity
+                .get("instance")
+                .and_then(Value::as_u64)
+                .is_none_or(|value| value > 4_194_302)
         {
             return Err(HostControlError::InvalidPayload);
         }
@@ -8860,14 +8881,22 @@ impl HostControlRequest {
                     .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty() && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let probe = payload.get("probe").filter(|value| value.is_object())
-                    .cloned().ok_or(HostControlError::InvalidPayload)?;
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_ows_event_query_probe(&probe, operation)?;
                 HostControlOperation::BacnetOwsEventQuery {
                     installation_id: identifier("installation_id")?,

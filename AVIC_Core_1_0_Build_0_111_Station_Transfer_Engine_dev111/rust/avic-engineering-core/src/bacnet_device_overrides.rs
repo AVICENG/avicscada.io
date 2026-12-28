@@ -29,7 +29,10 @@ impl BacnetSegmentation {
         let peer_can_receive = matches!(self, SegmentedReceive | SegmentedBoth);
         let worker_can_receive = matches!(worker, SegmentedReceive | SegmentedBoth);
         let worker_can_transmit = matches!(worker, SegmentedTransmit | SegmentedBoth);
-        match (peer_can_transmit && worker_can_receive, peer_can_receive && worker_can_transmit) {
+        match (
+            peer_can_transmit && worker_can_receive,
+            peer_can_receive && worker_can_transmit,
+        ) {
             (true, true) => SegmentedBoth,
             (true, false) => SegmentedTransmit,
             (false, true) => SegmentedReceive,
@@ -114,8 +117,13 @@ pub struct BacnetDeviceOverrideConfig {
 impl BacnetDeviceOverrideConfig {
     pub fn validate(&self) -> Result<(), BacnetDeviceOverrideError> {
         if self.revision == 0
-            || self.max_apdu_length_accepted.is_some_and(|size| !valid_apdu_size(size))
-            || self.protocol_services_supported.as_ref().is_some_and(|bits| bits.len() > BACNET_SERVICE_BITS)
+            || self
+                .max_apdu_length_accepted
+                .is_some_and(|size| !valid_apdu_size(size))
+            || self
+                .protocol_services_supported
+                .as_ref()
+                .is_some_and(|bits| bits.len() > BACNET_SERVICE_BITS)
         {
             return Err(BacnetDeviceOverrideError::InvalidOverride);
         }
@@ -135,21 +143,26 @@ impl BacnetDeviceOverrideConfig {
         worker.validate()?;
 
         let requested_apdu = if self.enabled {
-            self.max_apdu_length_accepted.unwrap_or(device.max_apdu_length_accepted)
+            self.max_apdu_length_accepted
+                .unwrap_or(device.max_apdu_length_accepted)
         } else {
             device.max_apdu_length_accepted
         };
         let max_apdu_length_accepted = requested_apdu.min(worker.max_apdu_length_accepted);
 
         let requested_segmentation = if self.enabled {
-            self.segmentation_supported.unwrap_or(device.segmentation_supported)
+            self.segmentation_supported
+                .unwrap_or(device.segmentation_supported)
         } else {
             device.segmentation_supported
         };
-        let segmentation_supported = requested_segmentation.intersect(worker.segmentation_supported);
+        let segmentation_supported =
+            requested_segmentation.intersect(worker.segmentation_supported);
 
         let base_services = if self.enabled {
-            self.protocol_services_supported.as_ref().unwrap_or(&device.services_supported)
+            self.protocol_services_supported
+                .as_ref()
+                .unwrap_or(&device.services_supported)
         } else {
             &device.services_supported
         };
@@ -157,7 +170,11 @@ impl BacnetDeviceOverrideConfig {
         let mut services_supported = Vec::with_capacity(max_bits);
         for index in 0..max_bits {
             let requested = base_services.get(index).copied().unwrap_or(false);
-            let executable = worker.services_supported.get(index).copied().unwrap_or(false);
+            let executable = worker
+                .services_supported
+                .get(index)
+                .copied()
+                .unwrap_or(false);
             services_supported.push(requested && executable);
         }
 
@@ -166,8 +183,12 @@ impl BacnetDeviceOverrideConfig {
                 if services_supported.len() <= BACNET_SERVICE_READ_PROPERTY_MULTIPLE {
                     services_supported.resize(BACNET_SERVICE_READ_PROPERTY_MULTIPLE + 1, false);
                 }
-                services_supported[BACNET_SERVICE_READ_PROPERTY_MULTIPLE] &=
-                    use_rpm && worker.services_supported.get(BACNET_SERVICE_READ_PROPERTY_MULTIPLE).copied().unwrap_or(false);
+                services_supported[BACNET_SERVICE_READ_PROPERTY_MULTIPLE] &= use_rpm
+                    && worker
+                        .services_supported
+                        .get(BACNET_SERVICE_READ_PROPERTY_MULTIPLE)
+                        .copied()
+                        .unwrap_or(false);
             }
         }
 
@@ -191,14 +212,26 @@ impl BacnetDeviceOverrideConfig {
         if self.revision != expected_revision {
             return Err(BacnetDeviceOverrideError::StaleRevision);
         }
-        let next_revision = self.revision.checked_add(1)
+        let next_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetDeviceOverrideError::RevisionExhausted)?;
         let mut candidate = self.clone();
-        if let Some(value) = patch.enabled { candidate.enabled = value; }
-        if let Some(value) = patch.max_apdu_length_accepted { candidate.max_apdu_length_accepted = value; }
-        if let Some(value) = patch.segmentation_supported { candidate.segmentation_supported = value; }
-        if let Some(value) = patch.protocol_services_supported { candidate.protocol_services_supported = value; }
-        if let Some(value) = patch.use_rpm { candidate.use_rpm = value; }
+        if let Some(value) = patch.enabled {
+            candidate.enabled = value;
+        }
+        if let Some(value) = patch.max_apdu_length_accepted {
+            candidate.max_apdu_length_accepted = value;
+        }
+        if let Some(value) = patch.segmentation_supported {
+            candidate.segmentation_supported = value;
+        }
+        if let Some(value) = patch.protocol_services_supported {
+            candidate.protocol_services_supported = value;
+        }
+        if let Some(value) = patch.use_rpm {
+            candidate.use_rpm = value;
+        }
         candidate.revision = next_revision;
         candidate.validate()?;
         *self = candidate;
@@ -208,10 +241,18 @@ impl BacnetDeviceOverrideConfig {
     /// Niagara BServicesSupportedOverride.reset(): restore the Device Object's
     /// configured service bit-string; if no Device Object exists, clear all.
     /// Revision overflow is checked before any field is changed.
-    pub fn reset_services_from_device(&mut self, device_services: Option<Vec<bool>>) -> Result<(), BacnetDeviceOverrideError> {
-        let next_revision = self.revision.checked_add(1)
+    pub fn reset_services_from_device(
+        &mut self,
+        device_services: Option<Vec<bool>>,
+    ) -> Result<(), BacnetDeviceOverrideError> {
+        let next_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetDeviceOverrideError::RevisionExhausted)?;
-        if device_services.as_ref().is_some_and(|bits| bits.len() > BACNET_SERVICE_BITS) {
+        if device_services
+            .as_ref()
+            .is_some_and(|bits| bits.len() > BACNET_SERVICE_BITS)
+        {
             return Err(BacnetDeviceOverrideError::InvalidOverride);
         }
         self.protocol_services_supported = Some(device_services.unwrap_or_default());
@@ -270,7 +311,6 @@ pub enum BacnetDeviceOverrideError {
     InconsistentEffectiveCapabilities,
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,7 +321,8 @@ mod tests {
         let wire = BacnetDeviceCapabilitySnapshot::services_to_bacnet_bitstring(&services).unwrap();
         assert_eq!(wire[0], 0xA1);
         assert_eq!(wire[1], 0x80);
-        let decoded = BacnetDeviceCapabilitySnapshot::services_from_bacnet_bitstring(&wire[..2], 9).unwrap();
+        let decoded =
+            BacnetDeviceCapabilitySnapshot::services_from_bacnet_bitstring(&wire[..2], 9).unwrap();
         assert_eq!(decoded, services);
     }
 
@@ -300,13 +341,21 @@ mod tests {
     #[test]
     fn patch_is_revision_fenced_and_can_clear_overrides() {
         let mut config = BacnetDeviceOverrideConfig {
-            max_apdu_length_accepted: Some(480), use_rpm: Some(false), enabled: true,
-            revision: 4, ..Default::default()
+            max_apdu_length_accepted: Some(480),
+            use_rpm: Some(false),
+            enabled: true,
+            revision: 4,
+            ..Default::default()
         };
         let patch = BacnetDeviceOverridePatch {
-            max_apdu_length_accepted: Some(None), use_rpm: Some(None), ..Default::default()
+            max_apdu_length_accepted: Some(None),
+            use_rpm: Some(None),
+            ..Default::default()
         };
-        assert_eq!(config.apply_patch(3, patch.clone()), Err(BacnetDeviceOverrideError::StaleRevision));
+        assert_eq!(
+            config.apply_patch(3, patch.clone()),
+            Err(BacnetDeviceOverrideError::StaleRevision)
+        );
         assert_eq!(config.max_apdu_length_accepted, Some(480));
         assert_eq!(config.apply_patch(4, patch), Ok(5));
         assert_eq!(config.max_apdu_length_accepted, None);
@@ -315,22 +364,36 @@ mod tests {
 
     #[test]
     fn invalid_patch_does_not_partially_mutate_config() {
-        let mut config = BacnetDeviceOverrideConfig { enabled: false, revision: 1, ..Default::default() };
+        let mut config = BacnetDeviceOverrideConfig {
+            enabled: false,
+            revision: 1,
+            ..Default::default()
+        };
         let before = config.clone();
         let patch = BacnetDeviceOverridePatch {
-            enabled: Some(true), max_apdu_length_accepted: Some(Some(999)), ..Default::default()
+            enabled: Some(true),
+            max_apdu_length_accepted: Some(Some(999)),
+            ..Default::default()
         };
-        assert_eq!(config.apply_patch(1, patch), Err(BacnetDeviceOverrideError::InvalidOverride));
+        assert_eq!(
+            config.apply_patch(1, patch),
+            Err(BacnetDeviceOverrideError::InvalidOverride)
+        );
         assert_eq!(config, before);
     }
 
     #[test]
     fn reset_checks_overflow_before_mutating_any_field() {
         let mut config = BacnetDeviceOverrideConfig {
-            protocol_services_supported: Some(vec![true]), revision: u64::MAX, ..Default::default()
+            protocol_services_supported: Some(vec![true]),
+            revision: u64::MAX,
+            ..Default::default()
         };
         let before = config.clone();
-        assert_eq!(config.reset_services_from_device(None), Err(BacnetDeviceOverrideError::RevisionExhausted));
+        assert_eq!(
+            config.reset_services_from_device(None),
+            Err(BacnetDeviceOverrideError::RevisionExhausted)
+        );
         assert_eq!(config, before);
     }
 
@@ -352,8 +415,14 @@ mod tests {
             9,
             capability(1, true, 1476),
             capability(1, false, 480),
-            BacnetDeviceOverrideConfig { enabled: true, revision: 1, use_rpm: Some(true), ..Default::default() },
-        ).unwrap();
+            BacnetDeviceOverrideConfig {
+                enabled: true,
+                revision: 1,
+                use_rpm: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(runtime.max_apdu_length_accepted(), 480);
         assert_eq!(runtime.read_strategy(), BacnetReadStrategy::ReadProperty);
         assert!(runtime.validate_snapshot(9).is_ok());
@@ -362,11 +431,22 @@ mod tests {
     #[test]
     fn tuning_patch_is_generation_and_revision_fenced_and_atomic() {
         let mut runtime = BacnetDeviceTuningRuntime::new(
-            "device-1".into(), 9, capability(1, true, 1476), capability(1, true, 1024),
-            BacnetDeviceOverrideConfig { enabled: true, revision: 2, ..Default::default() },
-        ).unwrap();
+            "device-1".into(),
+            9,
+            capability(1, true, 1476),
+            capability(1, true, 1024),
+            BacnetDeviceOverrideConfig {
+                enabled: true,
+                revision: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let before = runtime.clone();
-        let patch = BacnetDeviceOverridePatch { use_rpm: Some(Some(false)), ..Default::default() };
+        let patch = BacnetDeviceOverridePatch {
+            use_rpm: Some(Some(false)),
+            ..Default::default()
+        };
         assert_eq!(
             runtime.apply_override_patch(8, 2, patch.clone()),
             Err(BacnetDeviceOverrideError::StaleGeneration)
@@ -384,16 +464,29 @@ mod tests {
     #[test]
     fn niagara_rpm_rejects_downgrade_only_the_affected_device() {
         use crate::bacnet_manager_contract::{NiagaraRpmRecovery, NiagaraRpmReject};
-        let make_runtime = || BacnetDeviceTuningRuntime::new(
-            "device-1".into(), 9, capability(1, true, 480), capability(1, true, 480),
-            BacnetDeviceOverrideConfig { enabled: true, revision: 1, ..Default::default() },
-        ).unwrap();
+        let make_runtime = || {
+            BacnetDeviceTuningRuntime::new(
+                "device-1".into(),
+                9,
+                capability(1, true, 480),
+                capability(1, true, 480),
+                BacnetDeviceOverrideConfig {
+                    enabled: true,
+                    revision: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
         let mut unsupported = make_runtime();
         assert_eq!(
             unsupported.apply_rpm_reject(NiagaraRpmReject::UnrecognizedService),
             NiagaraRpmRecovery::UseReadPropertyFallback
         );
-        assert_eq!(unsupported.read_strategy(), BacnetReadStrategy::ReadProperty);
+        assert_eq!(
+            unsupported.read_strategy(),
+            BacnetReadStrategy::ReadProperty
+        );
 
         let mut overflow = make_runtime();
         assert_eq!(
@@ -401,7 +494,10 @@ mod tests {
             NiagaraRpmRecovery::ReduceApduAndRetry
         );
         assert_eq!(overflow.max_apdu_length_accepted(), 475);
-        assert_eq!(overflow.read_strategy(), BacnetReadStrategy::ReadPropertyMultiple);
+        assert_eq!(
+            overflow.read_strategy(),
+            BacnetReadStrategy::ReadPropertyMultiple
+        );
         assert_eq!(
             overflow.apply_rpm_reject(NiagaraRpmReject::Other(7)),
             NiagaraRpmRecovery::NoAutomaticFallback
@@ -413,9 +509,17 @@ mod tests {
     fn raw_bacnet_reject_reason_drives_niagara_per_device_recovery() {
         use crate::bacnet_manager_contract::NiagaraRpmRecovery;
         let mut runtime = BacnetDeviceTuningRuntime::new(
-            "device-1".into(), 9, capability(1, true, 480), capability(1, true, 480),
-            BacnetDeviceOverrideConfig { enabled: true, revision: 1, ..Default::default() },
-        ).unwrap();
+            "device-1".into(),
+            9,
+            capability(1, true, 480),
+            capability(1, true, 480),
+            BacnetDeviceOverrideConfig {
+                enabled: true,
+                revision: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(
             runtime.apply_bacnet_reject_reason(1),
             NiagaraRpmRecovery::ReduceApduAndRetry
@@ -435,9 +539,17 @@ mod tests {
     #[test]
     fn tuning_refresh_rejects_stale_discovery_and_tampered_snapshot() {
         let mut runtime = BacnetDeviceTuningRuntime::new(
-            "device-1".into(), 9, capability(2, true, 1024), capability(3, true, 1024),
-            BacnetDeviceOverrideConfig { enabled: true, revision: 1, ..Default::default() },
-        ).unwrap();
+            "device-1".into(),
+            9,
+            capability(2, true, 1024),
+            capability(3, true, 1024),
+            BacnetDeviceOverrideConfig {
+                enabled: true,
+                revision: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let before = runtime.clone();
         assert_eq!(
             runtime.refresh_capabilities(9, capability(2, false, 480), capability(3, true, 1024)),
@@ -450,10 +562,7 @@ mod tests {
             Err(BacnetDeviceOverrideError::InconsistentEffectiveCapabilities)
         );
     }
-
-
 }
-
 
 /// Station-owned runtime aggregate for Niagara Device Tuning. It binds the
 /// Device Object's observed capabilities, the actual Worker capability ceiling
@@ -518,10 +627,8 @@ impl BacnetDeviceTuningRuntime {
         }
         let mut candidate = self.overrides.clone();
         let revision = candidate.apply_patch(expected_revision, patch)?;
-        let effective = candidate.effective(
-            &self.device_capabilities,
-            &self.worker_capabilities,
-        )?;
+        let effective =
+            candidate.effective(&self.device_capabilities, &self.worker_capabilities)?;
         self.overrides = candidate;
         self.effective = effective;
         Ok(revision)
@@ -609,20 +716,24 @@ impl BacnetDeviceTuningRuntime {
 
     /// Validate persisted Station state and reject a tampered/stale derived
     /// capability view rather than trusting serialized effective values.
-    pub fn validate_snapshot(&self, expected_generation: u64) -> Result<(), BacnetDeviceOverrideError> {
-        if self.device_id.is_empty() || self.device_id.len() > 128
-            || self.generation == 0 || self.generation != expected_generation
+    pub fn validate_snapshot(
+        &self,
+        expected_generation: u64,
+    ) -> Result<(), BacnetDeviceOverrideError> {
+        if self.device_id.is_empty()
+            || self.device_id.len() > 128
+            || self.generation == 0
+            || self.generation != expected_generation
         {
             return Err(BacnetDeviceOverrideError::InvalidRuntimeIdentity);
         }
-        let effective = self.overrides.effective(
-            &self.device_capabilities,
-            &self.worker_capabilities,
-        )?;
+        let effective = self
+            .overrides
+            .effective(&self.device_capabilities, &self.worker_capabilities)?;
         if effective != self.effective
-            || self.max_apdu_after_reject.is_some_and(|limit| {
-                limit > self.effective.max_apdu_length_accepted
-            })
+            || self
+                .max_apdu_after_reject
+                .is_some_and(|limit| limit > self.effective.max_apdu_length_accepted)
             || (self.rpm_disabled_after_reject
                 && self.read_strategy() != BacnetReadStrategy::ReadProperty)
         {

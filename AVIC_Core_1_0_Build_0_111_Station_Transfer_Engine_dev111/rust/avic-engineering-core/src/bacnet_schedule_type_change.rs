@@ -113,12 +113,26 @@ fn add_write(
     present: bool,
     value: &Option<Vec<u8>>,
 ) -> Result<(), ScheduleTypeChangeError> {
-    if !changed { return Ok(()); }
-    if !present { return Err(ScheduleTypeChangeError::UnexpectedAbsentSchedule(property)); }
-    let bytes = value.as_ref().ok_or(ScheduleTypeChangeError::MissingChangedValue(property))?;
-    if bytes.is_empty() { return Err(ScheduleTypeChangeError::MissingChangedValue(property)); }
-    if bytes.len() > MAX_ENCODED_VALUE { return Err(ScheduleTypeChangeError::ValueTooLarge(property)); }
-    writes.push(ScheduleTypeChangeWrite { property, property_id: property.property_id(), encoded_value: bytes.clone() });
+    if !changed {
+        return Ok(());
+    }
+    if !present {
+        return Err(ScheduleTypeChangeError::UnexpectedAbsentSchedule(property));
+    }
+    let bytes = value
+        .as_ref()
+        .ok_or(ScheduleTypeChangeError::MissingChangedValue(property))?;
+    if bytes.is_empty() {
+        return Err(ScheduleTypeChangeError::MissingChangedValue(property));
+    }
+    if bytes.len() > MAX_ENCODED_VALUE {
+        return Err(ScheduleTypeChangeError::ValueTooLarge(property));
+    }
+    writes.push(ScheduleTypeChangeWrite {
+        property,
+        property_id: property.property_id(),
+        encoded_value: bytes.clone(),
+    });
     Ok(())
 }
 
@@ -128,8 +142,11 @@ impl ScheduleTypeChangeParameters {
         current_device_generation: u64,
         current_export_revision: u64,
     ) -> Result<ScheduleTypeChangePlan, ScheduleTypeChangeError> {
-        if self.target.device_instance > 4_194_302 || self.target.schedule_instance > 4_194_302
-            || self.target.device_generation == 0 || self.target.export_revision == 0 {
+        if self.target.device_instance > 4_194_302
+            || self.target.schedule_instance > 4_194_302
+            || self.target.device_generation == 0
+            || self.target.export_revision == 0
+        {
             return Err(ScheduleTypeChangeError::InvalidTarget);
         }
         if self.target.device_generation != current_device_generation {
@@ -144,19 +161,43 @@ impl ScheduleTypeChangeParameters {
 
         let mut writes = Vec::with_capacity(4);
         // Exact order observed in BBacnetScheduleTypeChangeJob.run().
-        add_write(&mut writes, ScheduleTypeChangeProperty::ObjectPropertyReferences,
-            self.object_property_references_changed, true, &self.object_property_references_asn)?;
-        add_write(&mut writes, ScheduleTypeChangeProperty::ScheduleDefault,
-            self.schedule_default_changed, true, &self.schedule_default_asn)?;
-        add_write(&mut writes, ScheduleTypeChangeProperty::WeeklySchedule,
-            self.weekly_schedule_changed, self.weekly_schedule_present, &self.weekly_schedule_asn)?;
-        add_write(&mut writes, ScheduleTypeChangeProperty::ExceptionSchedule,
-            self.exception_schedule_changed, self.exception_schedule_present, &self.exception_schedule_asn)?;
+        add_write(
+            &mut writes,
+            ScheduleTypeChangeProperty::ObjectPropertyReferences,
+            self.object_property_references_changed,
+            true,
+            &self.object_property_references_asn,
+        )?;
+        add_write(
+            &mut writes,
+            ScheduleTypeChangeProperty::ScheduleDefault,
+            self.schedule_default_changed,
+            true,
+            &self.schedule_default_asn,
+        )?;
+        add_write(
+            &mut writes,
+            ScheduleTypeChangeProperty::WeeklySchedule,
+            self.weekly_schedule_changed,
+            self.weekly_schedule_present,
+            &self.weekly_schedule_asn,
+        )?;
+        add_write(
+            &mut writes,
+            ScheduleTypeChangeProperty::ExceptionSchedule,
+            self.exception_schedule_changed,
+            self.exception_schedule_present,
+            &self.exception_schedule_asn,
+        )?;
         if writes.is_empty() && !self.supervisor_changed {
             return Err(ScheduleTypeChangeError::EmptyChange);
         }
-        if self.supervisor_changed && self.supervisor_ordinal.as_ref()
-            .is_some_and(|v| v.is_empty() || v.len() > 1024) {
+        if self.supervisor_changed
+            && self
+                .supervisor_ordinal
+                .as_ref()
+                .is_some_and(|v| v.is_empty() || v.len() > 1024)
+        {
             return Err(ScheduleTypeChangeError::InvalidDataType);
         }
         Ok(ScheduleTypeChangePlan {
@@ -181,15 +222,33 @@ pub struct ScheduleTypeChangeExecution {
 
 impl ScheduleTypeChangeExecution {
     pub fn new(plan: ScheduleTypeChangePlan) -> Self {
-        Self { plan, outcomes: Vec::new(), local_supervisor_updated: false, local_data_type_updated: false }
+        Self {
+            plan,
+            outcomes: Vec::new(),
+            local_supervisor_updated: false,
+            local_data_type_updated: false,
+        }
     }
 
     /// Mirror Niagara's ordering: local SupervisorOrd/DataType are updated
     /// after the first two optional wire writes, before Weekly/Exception.
-    pub fn apply_local_metadata_after_default_phase(&mut self) -> Result<(), ScheduleTypeChangeError> {
-        for property in [ScheduleTypeChangeProperty::ObjectPropertyReferences, ScheduleTypeChangeProperty::ScheduleDefault] {
-            if self.plan.writes.iter().any(|write| write.property == property) {
-                let result = self.outcomes.iter().find(|(candidate, _)| *candidate == property)
+    pub fn apply_local_metadata_after_default_phase(
+        &mut self,
+    ) -> Result<(), ScheduleTypeChangeError> {
+        for property in [
+            ScheduleTypeChangeProperty::ObjectPropertyReferences,
+            ScheduleTypeChangeProperty::ScheduleDefault,
+        ] {
+            if self
+                .plan
+                .writes
+                .iter()
+                .any(|write| write.property == property)
+            {
+                let result = self
+                    .outcomes
+                    .iter()
+                    .find(|(candidate, _)| *candidate == property)
                     .ok_or(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged)?;
                 if result.1 != ScheduleTypeChangeWriteResult::Acknowledged {
                     return Err(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged);
@@ -225,17 +284,28 @@ impl ScheduleTypeChangeExecution {
     }
 
     pub fn missing_results(&self) -> Vec<ScheduleTypeChangeProperty> {
-        self.plan.writes.iter().filter(|w| !self.outcomes.iter().any(|(p, _)| *p == w.property))
-            .map(|w| w.property).collect()
+        self.plan
+            .writes
+            .iter()
+            .filter(|w| !self.outcomes.iter().any(|(p, _)| *p == w.property))
+            .map(|w| w.property)
+            .collect()
     }
 
     pub fn ensure_all_attempted(&self) -> Result<(), ScheduleTypeChangeError> {
-        if self.missing_results().is_empty() { Ok(()) } else { Err(ScheduleTypeChangeError::MissingResult) }
+        if self.missing_results().is_empty() {
+            Ok(())
+        } else {
+            Err(ScheduleTypeChangeError::MissingResult)
+        }
     }
 
     pub fn all_wire_writes_acknowledged(&self) -> bool {
         self.ensure_all_attempted().is_ok()
-            && self.outcomes.iter().all(|(_, r)| *r == ScheduleTypeChangeWriteResult::Acknowledged)
+            && self
+                .outcomes
+                .iter()
+                .all(|(_, r)| *r == ScheduleTypeChangeWriteResult::Acknowledged)
     }
 }
 
@@ -244,35 +314,74 @@ mod tests {
     use super::*;
     fn params() -> ScheduleTypeChangeParameters {
         ScheduleTypeChangeParameters {
-            target: ScheduleTypeChangeTarget { device_instance: 100, device_generation: 7, schedule_instance: 3, export_revision: 9 },
-            data_type: "numeric".into(), supervisor_ordinal: Some("station:schedules/ahu".into()),
-            object_property_references_changed: true, object_property_references_asn: Some(vec![1]),
-            schedule_default_changed: true, schedule_default_asn: Some(vec![2]), supervisor_changed: true,
-            weekly_schedule_present: true, weekly_schedule_changed: true, weekly_schedule_asn: Some(vec![3]),
-            exception_schedule_present: true, exception_schedule_changed: true, exception_schedule_asn: Some(vec![4]),
+            target: ScheduleTypeChangeTarget {
+                device_instance: 100,
+                device_generation: 7,
+                schedule_instance: 3,
+                export_revision: 9,
+            },
+            data_type: "numeric".into(),
+            supervisor_ordinal: Some("station:schedules/ahu".into()),
+            object_property_references_changed: true,
+            object_property_references_asn: Some(vec![1]),
+            schedule_default_changed: true,
+            schedule_default_asn: Some(vec![2]),
+            supervisor_changed: true,
+            weekly_schedule_present: true,
+            weekly_schedule_changed: true,
+            weekly_schedule_asn: Some(vec![3]),
+            exception_schedule_present: true,
+            exception_schedule_changed: true,
+            exception_schedule_asn: Some(vec![4]),
         }
     }
     #[test]
     fn exact_niagara_wire_property_order() {
         let p = params().build_plan(7, 9).unwrap();
-        assert_eq!(p.writes.iter().map(|w| w.property_id).collect::<Vec<_>>(), vec![54, 174, 123, 38]);
+        assert_eq!(
+            p.writes.iter().map(|w| w.property_id).collect::<Vec<_>>(),
+            vec![54, 174, 123, 38]
+        );
     }
     #[test]
     fn stale_generation_and_revision_are_rejected() {
-        assert_eq!(params().build_plan(8, 9), Err(ScheduleTypeChangeError::StaleDeviceGeneration));
-        assert_eq!(params().build_plan(7, 10), Err(ScheduleTypeChangeError::StaleExportRevision));
+        assert_eq!(
+            params().build_plan(8, 9),
+            Err(ScheduleTypeChangeError::StaleDeviceGeneration)
+        );
+        assert_eq!(
+            params().build_plan(7, 10),
+            Err(ScheduleTypeChangeError::StaleExportRevision)
+        );
     }
     #[test]
     fn per_property_failures_do_not_suppress_later_attempts() {
         let plan = params().build_plan(7, 9).unwrap();
         let mut exec = ScheduleTypeChangeExecution::new(plan);
         for (p, r) in [
-            (ScheduleTypeChangeProperty::ObjectPropertyReferences, ScheduleTypeChangeWriteResult::Acknowledged),
-            (ScheduleTypeChangeProperty::ScheduleDefault, ScheduleTypeChangeWriteResult::TimedOut),
-            (ScheduleTypeChangeProperty::WeeklySchedule, ScheduleTypeChangeWriteResult::Acknowledged),
-            (ScheduleTypeChangeProperty::ExceptionSchedule, ScheduleTypeChangeWriteResult::Acknowledged),
-        ] { exec.record_result(p, r, 7, 9).unwrap(); }
-        assert_eq!(exec.apply_local_metadata_after_default_phase(), Err(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged));
+            (
+                ScheduleTypeChangeProperty::ObjectPropertyReferences,
+                ScheduleTypeChangeWriteResult::Acknowledged,
+            ),
+            (
+                ScheduleTypeChangeProperty::ScheduleDefault,
+                ScheduleTypeChangeWriteResult::TimedOut,
+            ),
+            (
+                ScheduleTypeChangeProperty::WeeklySchedule,
+                ScheduleTypeChangeWriteResult::Acknowledged,
+            ),
+            (
+                ScheduleTypeChangeProperty::ExceptionSchedule,
+                ScheduleTypeChangeWriteResult::Acknowledged,
+            ),
+        ] {
+            exec.record_result(p, r, 7, 9).unwrap();
+        }
+        assert_eq!(
+            exec.apply_local_metadata_after_default_phase(),
+            Err(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged)
+        );
         assert!(exec.ensure_all_attempted().is_ok());
         assert!(!exec.all_wire_writes_acknowledged());
         assert!(!exec.local_data_type_updated);

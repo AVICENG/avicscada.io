@@ -16,11 +16,19 @@ pub const BACNET_MAX_EVENT_INSTANCE: u32 = 4_194_302;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AlarmEventState { Normal, Offnormal, Fault }
+pub enum AlarmEventState {
+    Normal,
+    Offnormal,
+    Fault,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AlarmNotifyType { Alarm, Event, AckNotification }
+pub enum AlarmNotifyType {
+    Alarm,
+    Event,
+    AckNotification,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,8 +46,13 @@ impl AlarmCorrelationKey {
         if self.initiating_device_instance > BACNET_MAX_EVENT_INSTANCE
             || self.event_object_type > 1_023
             || self.event_object_instance > BACNET_MAX_EVENT_INSTANCE
-            || self.alarm_uuid.as_ref().is_some_and(|v| v.trim().is_empty() || v.len() > 128)
-        { return Err(EventProcessorError::InvalidIdentity); }
+            || self
+                .alarm_uuid
+                .as_ref()
+                .is_some_and(|v| v.trim().is_empty() || v.len() > 128)
+        {
+            return Err(EventProcessorError::InvalidIdentity);
+        }
         Ok(())
     }
 }
@@ -67,10 +80,17 @@ impl AlarmEventTimestamp {
             2 => 28,
             _ => 0,
         };
-        if self.year > 9_999 || self.day == 0 || self.day > days
+        if self.year > 9_999
+            || self.day == 0
+            || self.day > days
             || (self.weekday != 255 && !(1..=7).contains(&self.weekday))
-            || self.hour > 23 || self.minute > 59 || self.second > 59 || self.hundredth > 99
-        { return Err(EventProcessorError::InvalidTimestamp); }
+            || self.hour > 23
+            || self.minute > 59
+            || self.second > 59
+            || self.hundredth > 99
+        {
+            return Err(EventProcessorError::InvalidTimestamp);
+        }
         Ok(())
     }
 }
@@ -96,11 +116,20 @@ impl AlarmEventNotification {
     pub fn validate(&self) -> Result<(), EventProcessorError> {
         self.key.validate()?;
         self.timestamp.validate()?;
-        if !(1..=16).contains(&self.priority) || self.notification_class > BACNET_MAX_EVENT_INSTANCE
-            || self.message_text.as_ref().is_some_and(|v| v.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
-            || self.payload_digest.is_empty() || self.payload_digest.len() > 256
-        { return Err(EventProcessorError::InvalidNotification); }
-        if self.from_state == self.to_state { return Err(EventProcessorError::InvalidTransition); }
+        if !(1..=16).contains(&self.priority)
+            || self.notification_class > BACNET_MAX_EVENT_INSTANCE
+            || self
+                .message_text
+                .as_ref()
+                .is_some_and(|v| v.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
+            || self.payload_digest.is_empty()
+            || self.payload_digest.len() > 256
+        {
+            return Err(EventProcessorError::InvalidNotification);
+        }
+        if self.from_state == self.to_state {
+            return Err(EventProcessorError::InvalidTransition);
+        }
         if self.notify_type == AlarmNotifyType::AckNotification && self.ack_required {
             return Err(EventProcessorError::InvalidNotification);
         }
@@ -110,7 +139,13 @@ impl AlarmEventNotification {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AlarmAcknowledgementState { NotRequired, Required, DispatchPending, Acknowledged, DispatchFailed }
+pub enum AlarmAcknowledgementState {
+    NotRequired,
+    Required,
+    DispatchPending,
+    Acknowledged,
+    DispatchFailed,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,16 +209,26 @@ impl BacnetEventProcessor {
     /// idempotent; a new state transition is accepted only when its fromState
     /// matches the Station's current state. The correlation key includes all
     /// Niagara identity facets, not merely the event object identifier.
-    pub fn ingest(&mut self, notification: AlarmEventNotification) -> Result<bool, EventProcessorError> {
+    pub fn ingest(
+        &mut self,
+        notification: AlarmEventNotification,
+    ) -> Result<bool, EventProcessorError> {
         notification.validate()?;
         let payload_digest = notification.payload_digest.clone();
-        if self.seen_payload_digests.contains(&payload_digest) { return Ok(false); }
+        if self.seen_payload_digests.contains(&payload_digest) {
+            return Ok(false);
+        }
         if let Some(existing) = self.alarms.get_mut(&notification.key) {
-            if existing.last_payload_digest == notification.payload_digest { return Ok(false); }
+            if existing.last_payload_digest == notification.payload_digest {
+                return Ok(false);
+            }
             if existing.current_state != notification.from_state {
                 return Err(EventProcessorError::InvalidTransition);
             }
-            let next_revision = existing.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+            let next_revision = existing
+                .revision
+                .checked_add(1)
+                .ok_or(EventProcessorError::RevisionOverflow)?;
             existing.current_state = notification.to_state;
             existing.last_seen = notification.timestamp;
             existing.notification_class = notification.notification_class;
@@ -202,22 +247,25 @@ impl BacnetEventProcessor {
         if self.alarms.len() >= BACNET_EVENT_PROCESSOR_MAX_ALARMS {
             return Err(EventProcessorError::CapacityExceeded);
         }
-        self.alarms.insert(notification.key.clone(), StationAlarmRecord {
-            key: notification.key,
-            first_seen: notification.timestamp.clone(),
-            last_seen: notification.timestamp,
-            current_state: notification.to_state,
-            notification_class: notification.notification_class,
-            priority: notification.priority,
-            message_text: notification.message_text,
-            acknowledgement: if notification.ack_required {
-                AlarmAcknowledgementState::Required
-            } else {
-                AlarmAcknowledgementState::NotRequired
+        self.alarms.insert(
+            notification.key.clone(),
+            StationAlarmRecord {
+                key: notification.key,
+                first_seen: notification.timestamp.clone(),
+                last_seen: notification.timestamp,
+                current_state: notification.to_state,
+                notification_class: notification.notification_class,
+                priority: notification.priority,
+                message_text: notification.message_text,
+                acknowledgement: if notification.ack_required {
+                    AlarmAcknowledgementState::Required
+                } else {
+                    AlarmAcknowledgementState::NotRequired
+                },
+                last_payload_digest: payload_digest.clone(),
+                revision: 1,
             },
-            last_payload_digest: payload_digest.clone(),
-            revision: 1,
-        });
+        );
         self.remember_payload_digest(&payload_digest);
         Ok(true)
     }
@@ -237,11 +285,15 @@ impl BacnetEventProcessor {
         timestamp: AlarmEventTimestamp,
         summary: &crate::bacnet_ows::BacnetOwsEventSummary,
     ) -> Result<bool, EventProcessorError> {
-        summary.validate().map_err(|_| EventProcessorError::InvalidNotification)?;
+        summary
+            .validate()
+            .map_err(|_| EventProcessorError::InvalidNotification)?;
         timestamp.validate()?;
         if initiating_device_instance > BACNET_MAX_EVENT_INSTANCE
             || notification_class > BACNET_MAX_EVENT_INSTANCE
-            || message_text.as_ref().is_some_and(|value| value.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
+            || message_text
+                .as_ref()
+                .is_some_and(|value| value.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
         {
             return Err(EventProcessorError::InvalidNotification);
         }
@@ -251,14 +303,21 @@ impl BacnetEventProcessor {
             crate::bacnet_ows::BacnetOwsEventStateFilter::Offnormal
             | crate::bacnet_ows::BacnetOwsEventStateFilter::HighLimit
             | crate::bacnet_ows::BacnetOwsEventStateFilter::LowLimit
-            | crate::bacnet_ows::BacnetOwsEventStateFilter::LifeSafetyAlarm => AlarmEventState::Offnormal,
+            | crate::bacnet_ows::BacnetOwsEventStateFilter::LifeSafetyAlarm => {
+                AlarmEventState::Offnormal
+            }
             crate::bacnet_ows::BacnetOwsEventStateFilter::All
-            | crate::bacnet_ows::BacnetOwsEventStateFilter::Other(_) =>
-                return Err(EventProcessorError::InvalidNotification),
+            | crate::bacnet_ows::BacnetOwsEventStateFilter::Other(_) => {
+                return Err(EventProcessorError::InvalidNotification)
+            }
         };
-        let priority = summary.priority_for_current_state().or(priority_override)
+        let priority = summary
+            .priority_for_current_state()
+            .or(priority_override)
             .ok_or(EventProcessorError::InvalidNotification)?;
-        if !(1..=16).contains(&priority) { return Err(EventProcessorError::InvalidNotification); }
+        if !(1..=16).contains(&priority) {
+            return Err(EventProcessorError::InvalidNotification);
+        }
         let key = AlarmCorrelationKey {
             initiating_device_instance,
             event_object_type: summary.object_type,
@@ -273,13 +332,24 @@ impl BacnetEventProcessor {
             AlarmAcknowledgementState::Required
         };
         let canonical = serde_json::to_vec(&(
-            &key, summary, notification_class, priority, &message_text, &timestamp,
-        )).map_err(|_| EventProcessorError::InvalidNotification)?;
+            &key,
+            summary,
+            notification_class,
+            priority,
+            &message_text,
+            &timestamp,
+        ))
+        .map_err(|_| EventProcessorError::InvalidNotification)?;
         let digest = stable_event_fingerprint(&canonical);
-        if self.seen_payload_digests.contains(&digest) { return Ok(false); }
+        if self.seen_payload_digests.contains(&digest) {
+            return Ok(false);
+        }
 
         if let Some(existing) = self.alarms.get_mut(&key) {
-            let next_revision = existing.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+            let next_revision = existing
+                .revision
+                .checked_add(1)
+                .ok_or(EventProcessorError::RevisionOverflow)?;
             existing.current_state = current_state;
             existing.last_seen = timestamp;
             existing.notification_class = notification_class;
@@ -292,18 +362,21 @@ impl BacnetEventProcessor {
             if self.alarms.len() >= BACNET_EVENT_PROCESSOR_MAX_ALARMS {
                 return Err(EventProcessorError::CapacityExceeded);
             }
-            self.alarms.insert(key.clone(), StationAlarmRecord {
-                key,
-                first_seen: timestamp.clone(),
-                last_seen: timestamp,
-                current_state,
-                notification_class,
-                priority,
-                message_text,
-                acknowledgement: ack_state,
-                last_payload_digest: digest.clone(),
-                revision: 1,
-            });
+            self.alarms.insert(
+                key.clone(),
+                StationAlarmRecord {
+                    key,
+                    first_seen: timestamp.clone(),
+                    last_seen: timestamp,
+                    current_state,
+                    notification_class,
+                    priority,
+                    message_text,
+                    acknowledgement: ack_state,
+                    last_payload_digest: digest.clone(),
+                    revision: 1,
+                },
+            );
         }
         self.remember_payload_digest(&digest);
         Ok(true)
@@ -326,7 +399,9 @@ impl BacnetEventProcessor {
         }
         let mut identities = BTreeSet::new();
         for summary in summaries {
-            summary.validate().map_err(|_| EventProcessorError::InvalidNotification)?;
+            summary
+                .validate()
+                .map_err(|_| EventProcessorError::InvalidNotification)?;
             if !identities.insert((summary.object_type, summary.object_instance)) {
                 return Err(EventProcessorError::InvalidIdentity);
             }
@@ -351,7 +426,9 @@ impl BacnetEventProcessor {
                 binding.timestamp.clone(),
                 summary,
             )?;
-            if was_changed { changed += 1; }
+            if was_changed {
+                changed += 1;
+            }
         }
         staged.validate()?;
         *self = staged;
@@ -375,14 +452,24 @@ impl BacnetEventProcessor {
         key: &AlarmCorrelationKey,
         expected_revision: u64,
     ) -> Result<StationAlarmRecord, EventProcessorError> {
-        let record = self.alarms.get(key).ok_or(EventProcessorError::UnknownAlarm)?;
-        if record.revision != expected_revision { return Err(EventProcessorError::StaleRevision); }
+        let record = self
+            .alarms
+            .get(key)
+            .ok_or(EventProcessorError::UnknownAlarm)?;
+        if record.revision != expected_revision {
+            return Err(EventProcessorError::StaleRevision);
+        }
         if record.current_state != AlarmEventState::Normal
-            || !matches!(record.acknowledgement, AlarmAcknowledgementState::Acknowledged | AlarmAcknowledgementState::NotRequired)
+            || !matches!(
+                record.acknowledgement,
+                AlarmAcknowledgementState::Acknowledged | AlarmAcknowledgementState::NotRequired
+            )
         {
             return Err(EventProcessorError::AlarmNotResolved);
         }
-        self.alarms.remove(key).ok_or(EventProcessorError::UnknownAlarm)
+        self.alarms
+            .remove(key)
+            .ok_or(EventProcessorError::UnknownAlarm)
     }
 
     pub fn get(&self, key: &AlarmCorrelationKey) -> Option<&StationAlarmRecord> {
@@ -401,19 +488,34 @@ impl BacnetEventProcessor {
         ack_source_name: &str,
         ack_timestamp: AlarmEventTimestamp,
     ) -> Result<AcknowledgeAlarmRequest, EventProcessorError> {
-        let record = self.alarms.get_mut(key).ok_or(EventProcessorError::UnknownAlarm)?;
-        if record.revision != expected_revision { return Err(EventProcessorError::StaleRevision); }
-        match record.acknowledgement {
-            AlarmAcknowledgementState::Required | AlarmAcknowledgementState::DispatchFailed => {},
-            AlarmAcknowledgementState::NotRequired => return Err(EventProcessorError::AcknowledgementNotRequired),
-            AlarmAcknowledgementState::DispatchPending => return Err(EventProcessorError::AcknowledgementAlreadyPending),
-            AlarmAcknowledgementState::Acknowledged => return Err(EventProcessorError::AcknowledgementAlreadyCompleted),
+        let record = self
+            .alarms
+            .get_mut(key)
+            .ok_or(EventProcessorError::UnknownAlarm)?;
+        if record.revision != expected_revision {
+            return Err(EventProcessorError::StaleRevision);
         }
-        let address = current_device_address.filter(|v| !v.trim().is_empty() && v.len() <= 256)
+        match record.acknowledgement {
+            AlarmAcknowledgementState::Required | AlarmAcknowledgementState::DispatchFailed => {}
+            AlarmAcknowledgementState::NotRequired => {
+                return Err(EventProcessorError::AcknowledgementNotRequired)
+            }
+            AlarmAcknowledgementState::DispatchPending => {
+                return Err(EventProcessorError::AcknowledgementAlreadyPending)
+            }
+            AlarmAcknowledgementState::Acknowledged => {
+                return Err(EventProcessorError::AcknowledgementAlreadyCompleted)
+            }
+        }
+        let address = current_device_address
+            .filter(|v| !v.trim().is_empty() && v.len() <= 256)
             .ok_or(EventProcessorError::InvalidDeviceAddress)?;
         if ack_source_device_instance > BACNET_MAX_EVENT_INSTANCE
-            || ack_source_name.trim().is_empty() || ack_source_name.len() > 255
-        { return Err(EventProcessorError::InvalidNotification); }
+            || ack_source_name.trim().is_empty()
+            || ack_source_name.len() > 255
+        {
+            return Err(EventProcessorError::InvalidNotification);
+        }
         ack_timestamp.validate()?;
         let request = AcknowledgeAlarmRequest {
             destination_device_instance: record.key.initiating_device_instance,
@@ -427,7 +529,10 @@ impl BacnetEventProcessor {
             ack_source_name: ack_source_name.to_owned(),
             ack_timestamp,
         };
-        let next_revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+        let next_revision = record
+            .revision
+            .checked_add(1)
+            .ok_or(EventProcessorError::RevisionOverflow)?;
         record.acknowledgement = AlarmAcknowledgementState::DispatchPending;
         record.revision = next_revision;
         Ok(request)
@@ -439,12 +544,20 @@ impl BacnetEventProcessor {
         expected_revision: u64,
         accepted: bool,
     ) -> Result<u64, EventProcessorError> {
-        let record = self.alarms.get_mut(key).ok_or(EventProcessorError::UnknownAlarm)?;
-        if record.revision != expected_revision { return Err(EventProcessorError::StaleRevision); }
+        let record = self
+            .alarms
+            .get_mut(key)
+            .ok_or(EventProcessorError::UnknownAlarm)?;
+        if record.revision != expected_revision {
+            return Err(EventProcessorError::StaleRevision);
+        }
         if record.acknowledgement != AlarmAcknowledgementState::DispatchPending {
             return Err(EventProcessorError::AcknowledgementAlreadyCompleted);
         }
-        let next_revision = record.revision.checked_add(1).ok_or(EventProcessorError::RevisionOverflow)?;
+        let next_revision = record
+            .revision
+            .checked_add(1)
+            .ok_or(EventProcessorError::RevisionOverflow)?;
         record.acknowledgement = if accepted {
             AlarmAcknowledgementState::Acknowledged
         } else {
@@ -459,7 +572,11 @@ impl BacnetEventProcessor {
             || self.seen_payload_digests.len() > BACNET_EVENT_PROCESSOR_MAX_EVENT_DIGESTS
             || self.digest_order.len() != self.seen_payload_digests.len()
             || self.digest_order.iter().collect::<BTreeSet<_>>().len() != self.digest_order.len()
-            || self.digest_order.iter().any(|digest| !self.seen_payload_digests.contains(digest) || digest.is_empty() || digest.len() > 256)
+            || self.digest_order.iter().any(|digest| {
+                !self.seen_payload_digests.contains(digest)
+                    || digest.is_empty()
+                    || digest.len() > 256
+            })
         {
             return Err(EventProcessorError::CapacityExceeded);
         }
@@ -467,10 +584,18 @@ impl BacnetEventProcessor {
             key.validate()?;
             record.first_seen.validate()?;
             record.last_seen.validate()?;
-            if key != &record.key || record.revision == 0 || !(1..=16).contains(&record.priority)
-                || record.message_text.as_ref().is_some_and(|v| v.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
-                || record.last_payload_digest.is_empty() || record.last_payload_digest.len() > 256
-            { return Err(EventProcessorError::InvalidNotification); }
+            if key != &record.key
+                || record.revision == 0
+                || !(1..=16).contains(&record.priority)
+                || record
+                    .message_text
+                    .as_ref()
+                    .is_some_and(|v| v.len() > BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES)
+                || record.last_payload_digest.is_empty()
+                || record.last_payload_digest.len() > 256
+            {
+                return Err(EventProcessorError::InvalidNotification);
+            }
         }
         Ok(())
     }
@@ -493,7 +618,9 @@ pub struct AcknowledgeAlarmRequest {
 }
 
 impl AcknowledgeAlarmRequest {
-    pub fn worker_command(&self) -> &'static str { "acknowledge_alarm" }
+    pub fn worker_command(&self) -> &'static str {
+        "acknowledge_alarm"
+    }
 }
 
 /// Stable bounded fingerprint for the Niagara hashed event buffer. This is a
@@ -507,8 +634,6 @@ fn stable_event_fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,8 +641,14 @@ mod tests {
 
     fn timestamp() -> AlarmEventTimestamp {
         AlarmEventTimestamp {
-            year: 2026, month: 12, day: 28, weekday: 1,
-            hour: 12, minute: 0, second: 0, hundredth: 0,
+            year: 2026,
+            month: 12,
+            day: 28,
+            weekday: 1,
+            hour: 12,
+            minute: 0,
+            second: 0,
+            hundredth: 0,
         }
     }
 

@@ -24,18 +24,29 @@ pub const DEFAULT_COV_RENEWAL_MARGIN_MS: u64 = 5_000;
 pub const MIN_POLL_INTERVAL_MS: u64 = 250;
 pub const MAX_POLL_INTERVAL_MS: u64 = 86_400_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrendLogKind {
+    TrendLog,
+    TrendLogMultiple,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TrendLogKind { TrendLog, TrendLogMultiple }
+pub enum TrendLogPhase {
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+    Failed,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TrendLogPhase { Stopped, Starting, Running, Stopping, Failed }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TrendLogAcquisition { Cov, Polling }
+pub enum TrendLogAcquisition {
+    Cov,
+    Polling,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,18 +72,34 @@ pub struct TrendLogRemoteConfig {
 
 impl TrendLogRemoteConfig {
     pub fn validate(&self) -> Result<(), TrendLogError> {
-        if self.history_id.trim().is_empty() || self.history_id.len() > MAX_TREND_LOG_ID_BYTES
-            || self.device_instance > 4_194_302 || self.object_instance > 4_194_302
+        if self.history_id.trim().is_empty()
+            || self.history_id.len() > MAX_TREND_LOG_ID_BYTES
+            || self.device_instance > 4_194_302
+            || self.object_instance > 4_194_302
             || self.station_generation == 0
-            || !matches!(self.object_type, BACNET_TREND_LOG_OBJECT_TYPE | BACNET_TREND_LOG_MULTIPLE_OBJECT_TYPE)
+            || !matches!(
+                self.object_type,
+                BACNET_TREND_LOG_OBJECT_TYPE | BACNET_TREND_LOG_MULTIPLE_OBJECT_TYPE
+            )
             || !(MIN_POLL_INTERVAL_MS..=MAX_POLL_INTERVAL_MS).contains(&self.poll_interval_ms)
             || self.cov_lifetime_seconds > 86_400
-            || self.change_tolerance.as_ref().is_some_and(|v| v.len() > 128)
-            || self.active_period_start.as_ref().is_some_and(|v| v.len() > 128)
-            || self.active_period_end.as_ref().is_some_and(|v| v.len() > 128)
+            || self
+                .change_tolerance
+                .as_ref()
+                .is_some_and(|v| v.len() > 128)
+            || self
+                .active_period_start
+                .as_ref()
+                .is_some_and(|v| v.len() > 128)
+            || self
+                .active_period_end
+                .as_ref()
+                .is_some_and(|v| v.len() > 128)
             || self.total_record_count.is_some_and(|v| v > u32::MAX as u64)
             || self.record_count.is_some_and(|v| v > u32::MAX as u64)
-        { return Err(TrendLogError::InvalidConfig); }
+        {
+            return Err(TrendLogError::InvalidConfig);
+        }
         if self.object_type == BACNET_TREND_LOG_OBJECT_TYPE && self.object_instance > 4_194_302 {
             return Err(TrendLogError::InvalidConfig);
         }
@@ -80,7 +107,11 @@ impl TrendLogRemoteConfig {
     }
 
     pub fn kind(&self) -> TrendLogKind {
-        if self.object_type == BACNET_TREND_LOG_MULTIPLE_OBJECT_TYPE { TrendLogKind::TrendLogMultiple } else { TrendLogKind::TrendLog }
+        if self.object_type == BACNET_TREND_LOG_MULTIPLE_OBJECT_TYPE {
+            TrendLogKind::TrendLogMultiple
+        } else {
+            TrendLogKind::TrendLog
+        }
     }
 }
 
@@ -119,12 +150,19 @@ pub struct TrendLogRecordEnvelope {
 
 impl TrendLogRecordEnvelope {
     pub fn validate(&self) -> Result<(), TrendLogError> {
-        if self.generation == 0 || self.sequence_number.is_some_and(|v| v == 0 || v > u32::MAX as u64)
-            || self.timestamp.is_empty() || self.timestamp.len() > 128
+        if self.generation == 0
+            || self
+                .sequence_number
+                .is_some_and(|v| v == 0 || v > u32::MAX as u64)
+            || self.timestamp.is_empty()
+            || self.timestamp.len() > 128
             || self.encoded_value.len() > 65_536
             || self.status_flags & !0x0f != 0
-            || self.digest.is_empty() || self.digest.len() > 256
-        { return Err(TrendLogError::InvalidRecord); }
+            || self.digest.is_empty()
+            || self.digest.len() > 256
+        {
+            return Err(TrendLogError::InvalidRecord);
+        }
         Ok(())
     }
 }
@@ -166,8 +204,13 @@ impl TrendLogRemoteRuntime {
         config.validate()?;
         let generation = config.station_generation;
         Ok(Self {
-            config, phase: TrendLogPhase::Stopped, acquisition: None, generation,
-            lifecycle_revision: 1, subscription: None, last_committed_sequence: None,
+            config,
+            phase: TrendLogPhase::Stopped,
+            acquisition: None,
+            generation,
+            lifecycle_revision: 1,
+            subscription: None,
+            last_committed_sequence: None,
             last_poll_due_at_ms: None,
             accepted_record_digests: BTreeSet::new(),
             accepted_digest_order: VecDeque::new(),
@@ -178,7 +221,11 @@ impl TrendLogRemoteRuntime {
 
     /// Begin Niagara remote-extension activation. COV is preferred only when
     /// the device advertised support; otherwise the first poll is scheduled.
-    pub fn start(&mut self, expected_revision: u64, now_ms: u64) -> Result<TrendLogStartPlan, TrendLogError> {
+    pub fn start(
+        &mut self,
+        expected_revision: u64,
+        now_ms: u64,
+    ) -> Result<TrendLogStartPlan, TrendLogError> {
         self.check_revision(expected_revision)?;
         if !matches!(self.phase, TrendLogPhase::Stopped | TrendLogPhase::Failed) {
             return Err(TrendLogError::WrongPhase);
@@ -189,7 +236,11 @@ impl TrendLogRemoteRuntime {
         self.accepted_record_digests.clear();
         self.accepted_digest_order.clear();
         self.pending_record_digests.clear();
-        let acquisition = if self.config.cov_supported { TrendLogAcquisition::Cov } else { TrendLogAcquisition::Polling };
+        let acquisition = if self.config.cov_supported {
+            TrendLogAcquisition::Cov
+        } else {
+            TrendLogAcquisition::Polling
+        };
         self.acquisition = Some(acquisition);
         self.phase = TrendLogPhase::Starting;
         self.last_poll_due_at_ms = (acquisition == TrendLogAcquisition::Polling)
@@ -197,9 +248,15 @@ impl TrendLogRemoteRuntime {
         Ok(TrendLogStartPlan {
             generation: self.generation,
             acquisition,
-            cov_lifetime_seconds: (acquisition == TrendLogAcquisition::Cov)
-                .then_some(if self.config.cov_lifetime_seconds == 0 { 600 } else { self.config.cov_lifetime_seconds }),
-            poll_interval_ms: (acquisition == TrendLogAcquisition::Polling).then_some(self.config.poll_interval_ms),
+            cov_lifetime_seconds: (acquisition == TrendLogAcquisition::Cov).then_some(
+                if self.config.cov_lifetime_seconds == 0 {
+                    600
+                } else {
+                    self.config.cov_lifetime_seconds
+                },
+            ),
+            poll_interval_ms: (acquisition == TrendLogAcquisition::Polling)
+                .then_some(self.config.poll_interval_ms),
             read_log_device_object_property: true,
             read_log_interval_and_logging_type: true,
         })
@@ -207,24 +264,46 @@ impl TrendLogRemoteRuntime {
 
     /// Mark the remote extension active only after the first subscription ACK
     /// or a successful initial poll has been correlated by the caller.
-    pub fn confirm_started(&mut self, generation: u64, now_ms: u64, process_identifier: Option<u32>) -> Result<(), TrendLogError> {
+    pub fn confirm_started(
+        &mut self,
+        generation: u64,
+        now_ms: u64,
+        process_identifier: Option<u32>,
+    ) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase != TrendLogPhase::Starting { return Err(TrendLogError::WrongPhase); }
+        if self.phase != TrendLogPhase::Starting {
+            return Err(TrendLogError::WrongPhase);
+        }
         match self.acquisition.ok_or(TrendLogError::WrongPhase)? {
             TrendLogAcquisition::Cov => {
                 let pid = process_identifier.ok_or(TrendLogError::InvalidSubscription)?;
-                let lifetime = if self.config.cov_lifetime_seconds == 0 { 600 } else { self.config.cov_lifetime_seconds };
-                if lifetime == 0 { return Err(TrendLogError::InvalidSubscription); }
-                let lifetime_ms = u64::from(lifetime).checked_mul(1_000).ok_or(TrendLogError::CounterOverflow)?;
-                let expires = now_ms.checked_add(lifetime_ms).ok_or(TrendLogError::CounterOverflow)?;
-                let renew = expires.saturating_sub(DEFAULT_COV_RENEWAL_MARGIN_MS.min(lifetime_ms / 2));
+                let lifetime = if self.config.cov_lifetime_seconds == 0 {
+                    600
+                } else {
+                    self.config.cov_lifetime_seconds
+                };
+                if lifetime == 0 {
+                    return Err(TrendLogError::InvalidSubscription);
+                }
+                let lifetime_ms = u64::from(lifetime)
+                    .checked_mul(1_000)
+                    .ok_or(TrendLogError::CounterOverflow)?;
+                let expires = now_ms
+                    .checked_add(lifetime_ms)
+                    .ok_or(TrendLogError::CounterOverflow)?;
+                let renew =
+                    expires.saturating_sub(DEFAULT_COV_RENEWAL_MARGIN_MS.min(lifetime_ms / 2));
                 self.subscription = Some(TrendLogCovSubscription {
-                    process_identifier: pid, lifetime_seconds: lifetime, confirmed: true,
-                    expires_at_ms: expires, renewal_due_at_ms: renew,
+                    process_identifier: pid,
+                    lifetime_seconds: lifetime,
+                    confirmed: true,
+                    expires_at_ms: expires,
+                    renewal_due_at_ms: renew,
                 });
             }
             TrendLogAcquisition::Polling => {
-                self.last_poll_due_at_ms = Some(now_ms.saturating_add(self.config.poll_interval_ms));
+                self.last_poll_due_at_ms =
+                    Some(now_ms.saturating_add(self.config.poll_interval_ms));
             }
         }
         self.phase = TrendLogPhase::Running;
@@ -233,40 +312,78 @@ impl TrendLogRemoteRuntime {
 
     pub fn cov_renewal_due(&self, generation: u64, now_ms: u64) -> Result<bool, TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
-        let sub = self.subscription.as_ref().ok_or(TrendLogError::InvalidSubscription)?;
+        if self.phase != TrendLogPhase::Running {
+            return Err(TrendLogError::WrongPhase);
+        }
+        let sub = self
+            .subscription
+            .as_ref()
+            .ok_or(TrendLogError::InvalidSubscription)?;
         Ok(now_ms >= sub.renewal_due_at_ms)
     }
 
     /// Renew only the currently-owned subscription. The caller sends the
     /// returned process ID/lifetime through the BACnet Worker and then records
     /// its correlated result with renew_result().
-    pub fn renewal_request(&self, generation: u64, now_ms: u64) -> Result<(u32, u32), TrendLogError> {
+    pub fn renewal_request(
+        &self,
+        generation: u64,
+        now_ms: u64,
+    ) -> Result<(u32, u32), TrendLogError> {
         self.check_generation(generation)?;
-        let sub = self.subscription.as_ref().ok_or(TrendLogError::InvalidSubscription)?;
+        let sub = self
+            .subscription
+            .as_ref()
+            .ok_or(TrendLogError::InvalidSubscription)?;
         if self.phase != TrendLogPhase::Running || now_ms < sub.renewal_due_at_ms {
             return Err(TrendLogError::WrongPhase);
         }
-        if now_ms >= sub.expires_at_ms { return Err(TrendLogError::SubscriptionExpired); }
+        if now_ms >= sub.expires_at_ms {
+            return Err(TrendLogError::SubscriptionExpired);
+        }
         Ok((sub.process_identifier, sub.lifetime_seconds))
     }
 
     /// A failed renewal falls back to polling rather than silently losing
     /// history. The old subscription is invalidated before polling is enabled.
-    pub fn renewal_result(&mut self, generation: u64, process_identifier: u32, now_ms: u64, renewed: bool) -> Result<(), TrendLogError> {
+    pub fn renewal_result(
+        &mut self,
+        generation: u64,
+        process_identifier: u32,
+        now_ms: u64,
+        renewed: bool,
+    ) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase != TrendLogPhase::Running || self.acquisition != Some(TrendLogAcquisition::Cov) {
+        if self.phase != TrendLogPhase::Running
+            || self.acquisition != Some(TrendLogAcquisition::Cov)
+        {
             return Err(TrendLogError::WrongPhase);
         }
         if renewed {
-            let sub = self.subscription.as_mut().ok_or(TrendLogError::InvalidSubscription)?;
-            if sub.process_identifier != process_identifier { return Err(TrendLogError::InvalidSubscription); }
-            let lifetime_ms = u64::from(sub.lifetime_seconds).checked_mul(1_000).ok_or(TrendLogError::CounterOverflow)?;
-            sub.expires_at_ms = now_ms.checked_add(lifetime_ms).ok_or(TrendLogError::CounterOverflow)?;
-            sub.renewal_due_at_ms = sub.expires_at_ms.saturating_sub(DEFAULT_COV_RENEWAL_MARGIN_MS.min(lifetime_ms / 2));
+            let sub = self
+                .subscription
+                .as_mut()
+                .ok_or(TrendLogError::InvalidSubscription)?;
+            if sub.process_identifier != process_identifier {
+                return Err(TrendLogError::InvalidSubscription);
+            }
+            let lifetime_ms = u64::from(sub.lifetime_seconds)
+                .checked_mul(1_000)
+                .ok_or(TrendLogError::CounterOverflow)?;
+            sub.expires_at_ms = now_ms
+                .checked_add(lifetime_ms)
+                .ok_or(TrendLogError::CounterOverflow)?;
+            sub.renewal_due_at_ms = sub
+                .expires_at_ms
+                .saturating_sub(DEFAULT_COV_RENEWAL_MARGIN_MS.min(lifetime_ms / 2));
         } else {
-            let sub = self.subscription.as_ref().ok_or(TrendLogError::InvalidSubscription)?;
-            if sub.process_identifier != process_identifier { return Err(TrendLogError::InvalidSubscription); }
+            let sub = self
+                .subscription
+                .as_ref()
+                .ok_or(TrendLogError::InvalidSubscription)?;
+            if sub.process_identifier != process_identifier {
+                return Err(TrendLogError::InvalidSubscription);
+            }
             self.subscription = None;
             self.acquisition = Some(TrendLogAcquisition::Polling);
             self.last_poll_due_at_ms = Some(now_ms);
@@ -276,19 +393,30 @@ impl TrendLogRemoteRuntime {
 
     pub fn poll_due(&self, generation: u64, now_ms: u64) -> Result<bool, TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase != TrendLogPhase::Running || self.acquisition != Some(TrendLogAcquisition::Polling) {
+        if self.phase != TrendLogPhase::Running
+            || self.acquisition != Some(TrendLogAcquisition::Polling)
+        {
             return Err(TrendLogError::WrongPhase);
         }
         Ok(self.last_poll_due_at_ms.is_some_and(|due| now_ms >= due))
     }
 
-    pub fn confirm_poll(&mut self, generation: u64, now_ms: u64, success: bool) -> Result<(), TrendLogError> {
+    pub fn confirm_poll(
+        &mut self,
+        generation: u64,
+        now_ms: u64,
+        success: bool,
+    ) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase != TrendLogPhase::Running || self.acquisition != Some(TrendLogAcquisition::Polling) {
+        if self.phase != TrendLogPhase::Running
+            || self.acquisition != Some(TrendLogAcquisition::Polling)
+        {
             return Err(TrendLogError::WrongPhase);
         }
         self.last_poll_due_at_ms = Some(now_ms.saturating_add(self.config.poll_interval_ms));
-        if !success { self.failure = Some("poll_failed".into()); }
+        if !success {
+            self.failure = Some("poll_failed".into());
+        }
         Ok(())
     }
 
@@ -297,8 +425,12 @@ impl TrendLogRemoteRuntime {
     pub fn admit_record(&mut self, record: &TrendLogRecordEnvelope) -> Result<(), TrendLogError> {
         record.validate()?;
         self.check_generation(record.generation)?;
-        if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
-        if self.accepted_record_digests.contains(&record.digest) || self.pending_record_digests.contains_key(&record.digest) {
+        if self.phase != TrendLogPhase::Running {
+            return Err(TrendLogError::WrongPhase);
+        }
+        if self.accepted_record_digests.contains(&record.digest)
+            || self.pending_record_digests.contains_key(&record.digest)
+        {
             return Err(TrendLogError::DuplicateRecord);
         }
         if !self.pending_record_digests.is_empty() {
@@ -308,22 +440,40 @@ impl TrendLogRemoteRuntime {
             return Err(TrendLogError::DigestCapacity);
         }
         if let (Some(last), Some(next)) = (self.last_committed_sequence, record.sequence_number) {
-            if next != next_sequence(last) { return Err(TrendLogError::InvalidRecord); }
+            if next != next_sequence(last) {
+                return Err(TrendLogError::InvalidRecord);
+            }
         }
-        self.pending_record_digests.insert(record.digest.clone(), record.sequence_number);
+        self.pending_record_digests
+            .insert(record.digest.clone(), record.sequence_number);
         Ok(())
     }
 
     /// Call only after durable archive append succeeds. A failed append leaves
     /// the digest pending; the caller can explicitly release it for retry.
-    pub fn confirm_record_committed(&mut self, generation: u64, digest: &str, sequence: Option<u64>) -> Result<(), TrendLogError> {
+    pub fn confirm_record_committed(
+        &mut self,
+        generation: u64,
+        digest: &str,
+        sequence: Option<u64>,
+    ) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
-        let admitted_sequence = self.pending_record_digests.get(digest).copied().ok_or(TrendLogError::DuplicateRecord)?;
-        if admitted_sequence != sequence { return Err(TrendLogError::InvalidRecord); }
+        if self.phase != TrendLogPhase::Running {
+            return Err(TrendLogError::WrongPhase);
+        }
+        let admitted_sequence = self
+            .pending_record_digests
+            .get(digest)
+            .copied()
+            .ok_or(TrendLogError::DuplicateRecord)?;
+        if admitted_sequence != sequence {
+            return Err(TrendLogError::InvalidRecord);
+        }
         if let Some(value) = sequence {
             if let Some(last) = self.last_committed_sequence {
-                if value != next_sequence(last) { return Err(TrendLogError::InvalidRecord); }
+                if value != next_sequence(last) {
+                    return Err(TrendLogError::InvalidRecord);
+                }
             }
         }
         self.pending_record_digests.remove(digest);
@@ -334,14 +484,24 @@ impl TrendLogRemoteRuntime {
         }
         self.accepted_record_digests.insert(digest.to_owned());
         self.accepted_digest_order.push_back(digest.to_owned());
-        if let Some(value) = sequence { self.last_committed_sequence = Some(value); }
+        if let Some(value) = sequence {
+            self.last_committed_sequence = Some(value);
+        }
         Ok(())
     }
 
-    pub fn release_uncommitted_record(&mut self, generation: u64, digest: &str) -> Result<(), TrendLogError> {
+    pub fn release_uncommitted_record(
+        &mut self,
+        generation: u64,
+        digest: &str,
+    ) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
-        if self.pending_record_digests.remove(digest).is_none() { return Err(TrendLogError::DuplicateRecord); }
+        if self.phase != TrendLogPhase::Running {
+            return Err(TrendLogError::WrongPhase);
+        }
+        if self.pending_record_digests.remove(digest).is_none() {
+            return Err(TrendLogError::DuplicateRecord);
+        }
         Ok(())
     }
 
@@ -361,7 +521,10 @@ impl TrendLogRemoteRuntime {
         {
             return Err(TrendLogError::WrongPhase);
         }
-        let next_revision = self.lifecycle_revision.checked_add(1).ok_or(TrendLogError::CounterOverflow)?;
+        let next_revision = self
+            .lifecycle_revision
+            .checked_add(1)
+            .ok_or(TrendLogError::CounterOverflow)?;
         self.generation = next_generation;
         self.config.station_generation = next_generation;
         self.phase = TrendLogPhase::Stopped;
@@ -376,8 +539,13 @@ impl TrendLogRemoteRuntime {
 
     pub fn stop(&mut self, expected_revision: u64) -> Result<u64, TrendLogError> {
         self.check_revision(expected_revision)?;
-        if self.phase == TrendLogPhase::Stopped { return Ok(self.lifecycle_revision); }
-        let next_generation = self.generation.checked_add(1).ok_or(TrendLogError::CounterOverflow)?;
+        if self.phase == TrendLogPhase::Stopped {
+            return Ok(self.lifecycle_revision);
+        }
+        let next_generation = self
+            .generation
+            .checked_add(1)
+            .ok_or(TrendLogError::CounterOverflow)?;
         self.bump_revision()?;
         self.phase = TrendLogPhase::Stopping;
         self.pending_record_digests.clear();
@@ -389,9 +557,15 @@ impl TrendLogRemoteRuntime {
         Ok(self.lifecycle_revision)
     }
 
-    pub fn fail(&mut self, generation: u64, reason: impl Into<String>) -> Result<(), TrendLogError> {
+    pub fn fail(
+        &mut self,
+        generation: u64,
+        reason: impl Into<String>,
+    ) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
-        if self.phase == TrendLogPhase::Stopped { return Err(TrendLogError::WrongPhase); }
+        if self.phase == TrendLogPhase::Stopped {
+            return Err(TrendLogError::WrongPhase);
+        }
         self.phase = TrendLogPhase::Failed;
         self.pending_record_digests.clear();
         self.acquisition = None;
@@ -404,56 +578,98 @@ impl TrendLogRemoteRuntime {
 
     pub fn validate(&self) -> Result<(), TrendLogError> {
         self.config.validate()?;
-        if self.generation == 0 || self.lifecycle_revision == 0
+        if self.generation == 0
+            || self.lifecycle_revision == 0
             || self.accepted_record_digests.len() > MAX_TREND_LOG_RECORD_DIGESTS
             || self.pending_record_digests.len() > MAX_TREND_LOG_RECORD_DIGESTS
             || self.accepted_digest_order.len() != self.accepted_record_digests.len()
-            || self.accepted_digest_order.iter().collect::<BTreeSet<_>>().len() != self.accepted_digest_order.len()
-            || self.accepted_digest_order.iter().any(|digest| !self.accepted_record_digests.contains(digest))
-            || self.accepted_record_digests.iter().any(|v| v.is_empty() || v.len() > 256)
+            || self
+                .accepted_digest_order
+                .iter()
+                .collect::<BTreeSet<_>>()
+                .len()
+                != self.accepted_digest_order.len()
+            || self
+                .accepted_digest_order
+                .iter()
+                .any(|digest| !self.accepted_record_digests.contains(digest))
+            || self
+                .accepted_record_digests
+                .iter()
+                .any(|v| v.is_empty() || v.len() > 256)
             || self.pending_record_digests.iter().any(|(v, sequence)| {
-                v.is_empty() || v.len() > 256
+                v.is_empty()
+                    || v.len() > 256
                     || sequence.is_some_and(|n| n == 0 || n > u32::MAX as u64)
             })
-        { return Err(TrendLogError::InvalidConfig); }
+        {
+            return Err(TrendLogError::InvalidConfig);
+        }
         if let Some(sub) = &self.subscription {
-            if sub.lifetime_seconds == 0 || sub.lifetime_seconds > 86_400
+            if sub.lifetime_seconds == 0
+                || sub.lifetime_seconds > 86_400
                 || sub.renewal_due_at_ms > sub.expires_at_ms
                 || self.acquisition != Some(TrendLogAcquisition::Cov)
                 || !matches!(self.phase, TrendLogPhase::Starting | TrendLogPhase::Running)
-            { return Err(TrendLogError::InvalidSubscription); }
+            {
+                return Err(TrendLogError::InvalidSubscription);
+            }
         }
         if self.phase == TrendLogPhase::Running {
             match self.acquisition {
-                Some(TrendLogAcquisition::Cov) if self.subscription.is_none() =>
-                    return Err(TrendLogError::InvalidSubscription),
-                Some(TrendLogAcquisition::Polling) if self.last_poll_due_at_ms.is_none() =>
-                    return Err(TrendLogError::InvalidConfig),
+                Some(TrendLogAcquisition::Cov) if self.subscription.is_none() => {
+                    return Err(TrendLogError::InvalidSubscription)
+                }
+                Some(TrendLogAcquisition::Polling) if self.last_poll_due_at_ms.is_none() => {
+                    return Err(TrendLogError::InvalidConfig)
+                }
                 None => return Err(TrendLogError::InvalidConfig),
                 _ => {}
             }
         }
         if matches!(self.phase, TrendLogPhase::Stopped | TrendLogPhase::Failed)
-            && (self.subscription.is_some() || self.last_poll_due_at_ms.is_some() || self.acquisition.is_some())
-        { return Err(TrendLogError::InvalidConfig); }
-        if self.last_committed_sequence.is_some_and(|v| v == 0 || v > u32::MAX as u64) {
+            && (self.subscription.is_some()
+                || self.last_poll_due_at_ms.is_some()
+                || self.acquisition.is_some())
+        {
+            return Err(TrendLogError::InvalidConfig);
+        }
+        if self
+            .last_committed_sequence
+            .is_some_and(|v| v == 0 || v > u32::MAX as u64)
+        {
             return Err(TrendLogError::InvalidRecord);
         }
         Ok(())
     }
 
     fn check_generation(&self, generation: u64) -> Result<(), TrendLogError> {
-        if generation == 0 || generation != self.generation { Err(TrendLogError::StaleGeneration) } else { Ok(()) }
+        if generation == 0 || generation != self.generation {
+            Err(TrendLogError::StaleGeneration)
+        } else {
+            Ok(())
+        }
     }
     fn check_revision(&self, revision: u64) -> Result<(), TrendLogError> {
-        if revision != self.lifecycle_revision { Err(TrendLogError::StaleRevision) } else { Ok(()) }
+        if revision != self.lifecycle_revision {
+            Err(TrendLogError::StaleRevision)
+        } else {
+            Ok(())
+        }
     }
     fn bump_revision(&mut self) -> Result<(), TrendLogError> {
-        self.lifecycle_revision = self.lifecycle_revision.checked_add(1).ok_or(TrendLogError::CounterOverflow)?;
+        self.lifecycle_revision = self
+            .lifecycle_revision
+            .checked_add(1)
+            .ok_or(TrendLogError::CounterOverflow)?;
         Ok(())
     }
 }
 
 pub fn next_sequence(sequence: u64) -> u64 {
-    if sequence >= u32::MAX as u64 { 1 } else { sequence + 1 }
+    if sequence >= u32::MAX as u64 {
+        1
+    } else {
+        sequence + 1
+    }
 }

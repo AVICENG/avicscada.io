@@ -287,20 +287,32 @@ impl BacnetHistoryBuffer {
     }
 
     pub fn stop(&mut self) -> Result<(), BacnetHistoryError> {
-        if self.stopped { return Ok(()); }
-        let next_revision = self.revision.checked_add(1).ok_or(BacnetHistoryError::CounterOverflow)?;
+        if self.stopped {
+            return Ok(());
+        }
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetHistoryError::CounterOverflow)?;
         self.stopped = true;
         self.revision = next_revision;
         Ok(())
     }
 
     pub fn resume(&mut self) -> Result<(), BacnetHistoryError> {
-        if !self.enabled { return Err(BacnetHistoryError::LoggingDisabled); }
-        if !self.stopped { return Ok(()); }
+        if !self.enabled {
+            return Err(BacnetHistoryError::LoggingDisabled);
+        }
+        if !self.stopped {
+            return Ok(());
+        }
         if self.stop_when_full && self.records.len() >= self.buffer_size as usize {
             return Err(BacnetHistoryError::BufferFull);
         }
-        let next_revision = self.revision.checked_add(1).ok_or(BacnetHistoryError::CounterOverflow)?;
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetHistoryError::CounterOverflow)?;
         self.stopped = false;
         self.revision = next_revision;
         Ok(())
@@ -572,7 +584,8 @@ impl BacnetHistoryRuntimeTable {
         if self.buffers.contains_key(&key) {
             return Err(BacnetHistoryError::DuplicateBuffer);
         }
-        let buffer = BacnetHistoryBuffer::from_descriptor_with_station_manager(descriptor, manager)?;
+        let buffer =
+            BacnetHistoryBuffer::from_descriptor_with_station_manager(descriptor, manager)?;
         self.buffers.insert(key, buffer);
         Ok(())
     }
@@ -584,7 +597,9 @@ impl BacnetHistoryRuntimeTable {
         exports: &BacnetHistoryExportTable,
         manager: &crate::station_history_manager::StationHistoryManager,
     ) -> Result<(), BacnetHistoryError> {
-        exports.validate().map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
+        exports
+            .validate()
+            .map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
         let mut next = self.clone();
         for descriptor in exports.descriptors.values() {
             let key = format!(
@@ -595,7 +610,8 @@ impl BacnetHistoryRuntimeTable {
             if next.buffers.contains_key(&key) {
                 return Err(BacnetHistoryError::DuplicateBuffer);
             }
-            let buffer = BacnetHistoryBuffer::from_descriptor_with_station_manager(descriptor, manager)?;
+            let buffer =
+                BacnetHistoryBuffer::from_descriptor_with_station_manager(descriptor, manager)?;
             next.buffers.insert(key, buffer);
         }
         *self = next;
@@ -786,7 +802,8 @@ impl BacnetHistoryRuntimeTable {
 
             let mut previous = None;
             for record in &buffer.records {
-                record.validate(buffer.expected_values)
+                record
+                    .validate(buffer.expected_values)
                     .map_err(|_| BacnetHistoryError::CorruptSnapshot)?;
                 if previous.is_some_and(|sequence| {
                     !bacnet_sequence_after(record.sequence_number, sequence)

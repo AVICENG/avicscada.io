@@ -144,11 +144,7 @@ pub fn decode_creator_values(
 }
 
 pub fn decode_creator_value(bytes: &[u8]) -> Result<BacnetCreatorNode, BacnetCreatorDecodeError> {
-    let values = decode_application_values_with_limits(
-        bytes,
-        65_536,
-        BACNET_CREATOR_MAX_NODES,
-    )?;
+    let values = decode_application_values_with_limits(bytes, 65_536, BACNET_CREATOR_MAX_NODES)?;
     decode_creator_values(&values)
 }
 
@@ -249,14 +245,7 @@ mod tests {
         for _day in 0..7 {
             encoded.push(0x0e);
             for index in 0..48u8 {
-                encoded.extend_from_slice(&[
-                    0xb4,
-                    index / 2,
-                    (index % 2) * 30,
-                    0,
-                    0,
-                    0x11,
-                ]);
+                encoded.extend_from_slice(&[0xb4, index / 2, (index % 2) * 30, 0, 0, 0x11]);
             }
             encoded.push(0x0f);
         }

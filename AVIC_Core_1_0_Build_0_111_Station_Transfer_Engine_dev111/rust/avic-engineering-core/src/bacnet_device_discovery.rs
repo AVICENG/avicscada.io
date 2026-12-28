@@ -99,7 +99,10 @@ pub struct BacnetDiscoveryAddress {
 
 impl BacnetDiscoveryAddress {
     pub fn validate(&self) -> Result<(), BacnetDeviceDiscoveryError> {
-        if self.network_number > 65_534 || self.mac_address.is_empty() || self.mac_address.len() > 32 {
+        if self.network_number > 65_534
+            || self.mac_address.is_empty()
+            || self.mac_address.len() > 32
+        {
             return Err(BacnetDeviceDiscoveryError::InvalidAddress);
         }
         Ok(())
@@ -140,7 +143,10 @@ pub struct BacnetDiscoveredDevice {
 impl BacnetDiscoveredDevice {
     pub fn validate(&self) -> Result<(), BacnetDeviceDiscoveryError> {
         if self.device_instance > BACNET_DEVICE_DISCOVERY_DEFAULT_HIGH
-            || !matches!(self.max_apdu_length_accepted, 50 | 128 | 206 | 480 | 1024 | 1476)
+            || !matches!(
+                self.max_apdu_length_accepted,
+                50 | 128 | 206 | 480 | 1024 | 1476
+            )
             || self.object_list_size.is_some_and(|size| size > 1_000_000)
             || self.services_supported.len() > 512
         {
@@ -153,7 +159,10 @@ impl BacnetDiscoveredDevice {
             self.model_name.as_deref(),
             self.firmware_revision.as_deref(),
             self.application_software_version.as_deref(),
-        ].into_iter().flatten() {
+        ]
+        .into_iter()
+        .flatten()
+        {
             if value.len() > 1024 {
                 return Err(BacnetDeviceDiscoveryError::InvalidText);
             }
@@ -229,8 +238,11 @@ impl BacnetDeviceDiscoveryJob {
         config: BacnetDeviceDiscoveryConfig,
     ) -> Result<Self, BacnetDeviceDiscoveryError> {
         let job_id = job_id.into();
-        if job_id.is_empty() || job_id.len() > 128
-            || !job_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:. ".contains(&b))
+        if job_id.is_empty()
+            || job_id.len() > 128
+            || !job_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:. ".contains(&b))
         {
             return Err(BacnetDeviceDiscoveryError::InvalidJobId);
         }
@@ -258,14 +270,20 @@ impl BacnetDeviceDiscoveryJob {
             self.ignored_invalid = self.ignored_invalid.saturating_add(1);
             return Ok(false);
         }
-        if !self.config.includes(candidate.device_instance, candidate.address.network_number) {
+        if !self
+            .config
+            .includes(candidate.device_instance, candidate.address.network_number)
+        {
             self.ignored_out_of_range = self.ignored_out_of_range.saturating_add(1);
             return Ok(false);
         }
         if self.rows.len() >= BACNET_DEVICE_DISCOVERY_MAX_ROWS {
             return Err(BacnetDeviceDiscoveryError::Capacity);
         }
-        let duplicate = self.rows.iter().any(|row| row.identity() == candidate.identity());
+        let duplicate = self
+            .rows
+            .iter()
+            .any(|row| row.identity() == candidate.identity());
         let mut candidate = candidate;
         candidate.duplicate |= duplicate;
         if duplicate {
@@ -300,9 +318,17 @@ impl BacnetDeviceDiscoveryJob {
         if self.phase != BacnetDeviceDiscoveryPhase::Completed {
             return Err(BacnetDeviceDiscoveryError::WrongPhase);
         }
-        let row = self.rows.iter().find(|row| row.device_instance == device_instance)
+        let row = self
+            .rows
+            .iter()
+            .find(|row| row.device_instance == device_instance)
             .ok_or(BacnetDeviceDiscoveryError::UnknownDevice)?;
-        if self.rows.iter().filter(|row| row.device_instance == device_instance).count() > 1
+        if self
+            .rows
+            .iter()
+            .filter(|row| row.device_instance == device_instance)
+            .count()
+            > 1
             || row.duplicate
         {
             return Err(BacnetDeviceDiscoveryError::DuplicateDeviceInstance);
@@ -338,7 +364,6 @@ impl BacnetDeviceDiscoveryJob {
         Ok(())
     }
 }
-
 
 /// Niagara BBacnetDiscoverDevicesJob metadata enrichment runs after I-Am.
 /// Each property is read independently: a device that rejects one optional
@@ -428,7 +453,8 @@ pub enum BacnetDiscoveryMetadataResult {
 #[serde(deny_unknown_fields)]
 pub struct BacnetDeviceMetadataEnrichment {
     pub device_instance: u32,
-    pub results: std::collections::BTreeMap<BacnetDiscoveryMetadataProperty, BacnetDiscoveryMetadataResult>,
+    pub results:
+        std::collections::BTreeMap<BacnetDiscoveryMetadataProperty, BacnetDiscoveryMetadataResult>,
 }
 
 impl BacnetDeviceMetadataEnrichment {
@@ -436,7 +462,10 @@ impl BacnetDeviceMetadataEnrichment {
         if device_instance > BACNET_DEVICE_DISCOVERY_DEFAULT_HIGH {
             return Err(BacnetDeviceDiscoveryError::InvalidIAm);
         }
-        Ok(Self { device_instance, results: std::collections::BTreeMap::new() })
+        Ok(Self {
+            device_instance,
+            results: std::collections::BTreeMap::new(),
+        })
     }
 
     pub fn pending_reads(
@@ -451,10 +480,13 @@ impl BacnetDeviceMetadataEnrichment {
             BacnetDiscoveryMetadataProperty::ModelName,
             BacnetDiscoveryMetadataProperty::FirmwareRevision,
             BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
-        ].into_iter()
-            .filter(|property| !self.results.contains_key(property))
-            .map(|property| BacnetDiscoveryMetadataRead::new(self.device_instance, property, timeout_ms))
-            .collect()
+        ]
+        .into_iter()
+        .filter(|property| !self.results.contains_key(property))
+        .map(|property| {
+            BacnetDiscoveryMetadataRead::new(self.device_instance, property, timeout_ms)
+        })
+        .collect()
     }
 
     pub fn record(
@@ -467,20 +499,30 @@ impl BacnetDeviceMetadataEnrichment {
         }
         if let BacnetDiscoveryMetadataResult::Success { value } = &result {
             let valid = match (property, value) {
-                (BacnetDiscoveryMetadataProperty::ObjectName
+                (
+                    BacnetDiscoveryMetadataProperty::ObjectName
                     | BacnetDiscoveryMetadataProperty::VendorName
                     | BacnetDiscoveryMetadataProperty::ModelName
                     | BacnetDiscoveryMetadataProperty::FirmwareRevision
                     | BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
-                    BacnetDiscoveryMetadataValue::CharacterString { text, encoding }) => text.len() <= 1024 && *encoding <= 5,
-                (BacnetDiscoveryMetadataProperty::ObjectListCount,
-                    BacnetDiscoveryMetadataValue::Unsigned(count)) => *count <= 1_000_000,
-                (BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
-                    BacnetDiscoveryMetadataValue::BitString { bytes, unused_bits }) =>
-                    !bytes.is_empty() && bytes.len() <= 512 && *unused_bits <= 7
-                        && (*unused_bits == 0 || bytes.last().is_some_and(|last| {
-                            last & ((1u8 << unused_bits) - 1) == 0
-                        })),
+                    BacnetDiscoveryMetadataValue::CharacterString { text, encoding },
+                ) => text.len() <= 1024 && *encoding <= 5,
+                (
+                    BacnetDiscoveryMetadataProperty::ObjectListCount,
+                    BacnetDiscoveryMetadataValue::Unsigned(count),
+                ) => *count <= 1_000_000,
+                (
+                    BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
+                    BacnetDiscoveryMetadataValue::BitString { bytes, unused_bits },
+                ) => {
+                    !bytes.is_empty()
+                        && bytes.len() <= 512
+                        && *unused_bits <= 7
+                        && (*unused_bits == 0
+                            || bytes
+                                .last()
+                                .is_some_and(|last| last & ((1u8 << unused_bits) - 1) == 0))
+                }
                 _ => false,
             };
             if !valid {
@@ -501,10 +543,14 @@ impl BacnetDeviceMetadataEnrichment {
             return Err(BacnetDeviceDiscoveryError::MetadataDeviceMismatch);
         }
         for (property, result) in &self.results {
-            let BacnetDiscoveryMetadataResult::Success { value } = result else { continue };
+            let BacnetDiscoveryMetadataResult::Success { value } = result else {
+                continue;
+            };
             match (property, value) {
-                (BacnetDiscoveryMetadataProperty::ObjectName,
-                    BacnetDiscoveryMetadataValue::CharacterString { text, encoding }) => {
+                (
+                    BacnetDiscoveryMetadataProperty::ObjectName,
+                    BacnetDiscoveryMetadataValue::CharacterString { text, encoding },
+                ) => {
                     // A Niagara component name is never taken verbatim from an
                     // untrusted remote device name; unsafe names remain unknown.
                     if valid_discovered_component_name(text) {
@@ -512,24 +558,30 @@ impl BacnetDeviceMetadataEnrichment {
                     }
                     device.character_set_encoding = Some(*encoding);
                 }
-                (BacnetDiscoveryMetadataProperty::ObjectListCount,
-                    BacnetDiscoveryMetadataValue::Unsigned(value)) =>
-                    device.object_list_size = Some(*value),
-                (BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
-                    BacnetDiscoveryMetadataValue::BitString { bytes, .. }) =>
-                    device.services_supported = bytes.clone(),
-                (BacnetDiscoveryMetadataProperty::VendorName,
-                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
-                    device.vendor_name = Some(text.clone()),
-                (BacnetDiscoveryMetadataProperty::ModelName,
-                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
-                    device.model_name = Some(text.clone()),
-                (BacnetDiscoveryMetadataProperty::FirmwareRevision,
-                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
-                    device.firmware_revision = Some(text.clone()),
-                (BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
-                    BacnetDiscoveryMetadataValue::CharacterString { text, .. }) =>
-                    device.application_software_version = Some(text.clone()),
+                (
+                    BacnetDiscoveryMetadataProperty::ObjectListCount,
+                    BacnetDiscoveryMetadataValue::Unsigned(value),
+                ) => device.object_list_size = Some(*value),
+                (
+                    BacnetDiscoveryMetadataProperty::ProtocolServicesSupported,
+                    BacnetDiscoveryMetadataValue::BitString { bytes, .. },
+                ) => device.services_supported = bytes.clone(),
+                (
+                    BacnetDiscoveryMetadataProperty::VendorName,
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. },
+                ) => device.vendor_name = Some(text.clone()),
+                (
+                    BacnetDiscoveryMetadataProperty::ModelName,
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. },
+                ) => device.model_name = Some(text.clone()),
+                (
+                    BacnetDiscoveryMetadataProperty::FirmwareRevision,
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. },
+                ) => device.firmware_revision = Some(text.clone()),
+                (
+                    BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
+                    BacnetDiscoveryMetadataValue::CharacterString { text, .. },
+                ) => device.application_software_version = Some(text.clone()),
                 _ => return Err(BacnetDeviceDiscoveryError::InvalidMetadataValue),
             }
         }
@@ -538,9 +590,17 @@ impl BacnetDeviceMetadataEnrichment {
 
     pub fn cov_supported(&self) -> Option<bool> {
         let BacnetDiscoveryMetadataResult::Success {
-            value: BacnetDiscoveryMetadataValue::BitString { bytes, unused_bits: _ }
-        } = self.results.get(&BacnetDiscoveryMetadataProperty::ProtocolServicesSupported)?
-        else { return None };
+            value:
+                BacnetDiscoveryMetadataValue::BitString {
+                    bytes,
+                    unused_bits: _,
+                },
+        } = self
+            .results
+            .get(&BacnetDiscoveryMetadataProperty::ProtocolServicesSupported)?
+        else {
+            return None;
+        };
         // BACnet bit strings are MSB-first. Niagara's servicesSupported bit
         // index 5 denotes SubscribeCOV.
         Some(bytes.get(0).is_some_and(|byte| byte & (1 << 2) != 0))
@@ -555,7 +615,9 @@ impl BacnetDeviceMetadataEnrichment {
             BacnetDiscoveryMetadataProperty::ModelName,
             BacnetDiscoveryMetadataProperty::FirmwareRevision,
             BacnetDiscoveryMetadataProperty::ApplicationSoftwareVersion,
-        ].iter().all(|property| self.results.contains_key(property))
+        ]
+        .iter()
+        .all(|property| self.results.contains_key(property))
     }
 }
 
@@ -563,9 +625,10 @@ fn valid_discovered_component_name(value: &str) -> bool {
     !value.trim().is_empty()
         && value.len() <= 128
         && value == value.trim()
-        && value.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        && value
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.'))
 }
-
 
 /// Niagara BBacnetDeviceManager Learn table projection. The row is derived
 /// from the discovery job and never becomes a Station Device until the
@@ -573,8 +636,20 @@ fn valid_discovered_component_name(value: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDeviceManagerColumn {
-    DeviceInstance, DeviceName, Network, LinkLayer, Address, Vendor, Model,
-    ObjectCount, MaxApdu, Segmentation, Services, CharacterSet, Duplicate, Status,
+    DeviceInstance,
+    DeviceName,
+    Network,
+    LinkLayer,
+    Address,
+    Vendor,
+    Model,
+    ObjectCount,
+    MaxApdu,
+    Segmentation,
+    Services,
+    CharacterSet,
+    Duplicate,
+    Status,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -604,7 +679,10 @@ impl BacnetDiscoveredDevice {
     /// conflicts are checked again by acceptance() at commit time.
     pub fn manager_row(&self) -> Result<BacnetDeviceManagerRow, BacnetDeviceDiscoveryError> {
         self.validate()?;
-        let address = self.address.mac_address.iter()
+        let address = self
+            .address
+            .mac_address
+            .iter()
             .map(|octet| format!("{octet:02X}"))
             .collect::<Vec<_>>()
             .join(":");
@@ -627,7 +705,9 @@ impl BacnetDiscoveredDevice {
             object_count: self.object_list_size,
             max_apdu_length_accepted: self.max_apdu_length_accepted,
             segmentation_supported: self.segmentation_supported,
-            supported_service_count: self.services_supported.iter()
+            supported_service_count: self
+                .services_supported
+                .iter()
                 .map(|byte| byte.count_ones() as usize)
                 .sum(),
             character_set_encoding: self.character_set_encoding,
@@ -643,12 +723,17 @@ impl BacnetDeviceDiscoveryJob {
     /// Stable, sorted Learn-table projection. Duplicate announcements remain
     /// separate rows for operator inspection.
     pub fn manager_rows(&self) -> Result<Vec<BacnetDeviceManagerRow>, BacnetDeviceDiscoveryError> {
-        let mut rows = self.rows.iter()
+        let mut rows = self
+            .rows
+            .iter()
             .map(BacnetDiscoveredDevice::manager_row)
             .collect::<Result<Vec<_>, _>>()?;
         rows.sort_by(|left, right| {
-            (left.device_instance, left.network_number, &left.address)
-                .cmp(&(right.device_instance, right.network_number, &right.address))
+            (left.device_instance, left.network_number, &left.address).cmp(&(
+                right.device_instance,
+                right.network_number,
+                &right.address,
+            ))
         });
         Ok(rows)
     }

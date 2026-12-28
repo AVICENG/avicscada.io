@@ -21,8 +21,7 @@ pub const BACNET_CALENDAR_WILDCARD: u8 = 255;
 pub const NIAGARA_CALENDAR_CREATOR_INITIAL_PROPERTIES: [u32; 3] = [77, 28, 23];
 
 /// Exact BCalendarCreator.getSupportedProperty() property sequence.
-pub const NIAGARA_CALENDAR_CREATOR_SUPPORTED_PROPERTIES: [u32; 7] =
-    [77, 28, 23, 75, 79, 85, 371];
+pub const NIAGARA_CALENDAR_CREATOR_SUPPORTED_PROPERTIES: [u32; 7] = [77, 28, 23, 75, 79, 85, 371];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -450,7 +449,10 @@ impl BacnetCalendarTable {
         expected_revision: u64,
     ) -> Result<(), BacnetCalendarError> {
         let key = format!("6:{instance}");
-        let descriptor = self.descriptors.get(&key).ok_or(BacnetCalendarError::UnknownCalendar)?;
+        let descriptor = self
+            .descriptors
+            .get(&key)
+            .ok_or(BacnetCalendarError::UnknownCalendar)?;
         if descriptor.revision != expected_revision {
             return Err(BacnetCalendarError::StaleRevision);
         }

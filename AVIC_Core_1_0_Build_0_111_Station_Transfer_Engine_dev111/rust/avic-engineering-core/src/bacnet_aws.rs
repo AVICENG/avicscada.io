@@ -46,11 +46,15 @@ pub struct BacnetAwsDeviceTarget {
 
 impl BacnetAwsDeviceTarget {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
-        if self.device_component_id.is_empty() || self.device_component_id.len() > 256
+        if self.device_component_id.is_empty()
+            || self.device_component_id.len() > 256
             || self.device_instance > 4_194_302
-            || self.network_id.is_empty() || self.network_id.len() > 128
-            || self.port_id.is_empty() || self.port_id.len() > 128
-            || self.address.is_empty() || self.address.len() > 128
+            || self.network_id.is_empty()
+            || self.network_id.len() > 128
+            || self.port_id.is_empty()
+            || self.port_id.len() > 128
+            || self.address.is_empty()
+            || self.address.len() > 128
             || self.generation == 0
         {
             return Err(BacnetAwsError::InvalidTarget);
@@ -74,7 +78,8 @@ impl BacnetAwsAuthorization {
         if !self.authorized || self.permission != required_permission {
             return Err(BacnetAwsError::Unauthorized);
         }
-        if self.principal_id.is_empty() || self.audit_correlation_id.is_empty()
+        if self.principal_id.is_empty()
+            || self.audit_correlation_id.is_empty()
             || self.generation != generation
         {
             return Err(BacnetAwsError::StaleAuthorization);
@@ -96,10 +101,15 @@ pub struct BacnetAwsReinitializePlan {
 impl BacnetAwsReinitializePlan {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.target.validate()?;
-        if self.secret_ref.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256) {
+        if self
+            .secret_ref
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > 256)
+        {
             return Err(BacnetAwsError::InvalidSecretReference);
         }
-        self.authorization.validate("bacnet.device.reinitialize", self.target.generation)
+        self.authorization
+            .validate("bacnet.device.reinitialize", self.target.generation)
     }
 }
 
@@ -118,10 +128,17 @@ pub struct BacnetAwsCommunicationControlPlan {
 impl BacnetAwsCommunicationControlPlan {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.target.validate()?;
-        if self.secret_ref.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256) {
+        if self
+            .secret_ref
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > 256)
+        {
             return Err(BacnetAwsError::InvalidSecretReference);
         }
-        self.authorization.validate("bacnet.device.communication_control", self.target.generation)
+        self.authorization.validate(
+            "bacnet.device.communication_control",
+            self.target.generation,
+        )
     }
 }
 
@@ -136,8 +153,10 @@ pub struct BacnetAwsObjectCreateItem {
 
 impl BacnetAwsObjectCreateItem {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
-        if self.object_type > 1_023 || self.instance > 4_194_302
-            || self.object_name.trim().is_empty() || self.object_name.len() > 255
+        if self.object_type > 1_023
+            || self.instance > 4_194_302
+            || self.object_name.trim().is_empty()
+            || self.object_name.len() > 255
             || self.initial_properties.len() > 256
         {
             return Err(BacnetAwsError::InvalidObjectParameters);
@@ -159,8 +178,10 @@ pub struct BacnetAwsCreateObjectsPlan {
 impl BacnetAwsCreateObjectsPlan {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.target.validate()?;
-        if self.parent_station_component_id.is_empty() || self.parent_station_component_id.len() > 256
-            || self.objects.is_empty() || self.objects.len() > 512
+        if self.parent_station_component_id.is_empty()
+            || self.parent_station_component_id.len() > 256
+            || self.objects.is_empty()
+            || self.objects.len() > 512
         {
             return Err(BacnetAwsError::InvalidObjectParameters);
         }
@@ -168,11 +189,14 @@ impl BacnetAwsCreateObjectsPlan {
         let mut names = BTreeSet::new();
         for object in &self.objects {
             object.validate()?;
-            if !ids.insert((object.object_type, object.instance)) || !names.insert(object.object_name.to_lowercase()) {
+            if !ids.insert((object.object_type, object.instance))
+                || !names.insert(object.object_name.to_lowercase())
+            {
                 return Err(BacnetAwsError::DuplicateObject);
             }
         }
-        self.authorization.validate("bacnet.object.create", self.target.generation)
+        self.authorization
+            .validate("bacnet.object.create", self.target.generation)
     }
 }
 
@@ -200,14 +224,17 @@ impl BacnetAwsDeleteObjectsPlan {
         }
         let mut ids = BTreeSet::new();
         for object in &self.objects {
-            if object.object_type > 1_023 || object.instance > 4_194_302
-                || object.station_component_id.is_empty() || object.station_component_id.len() > 256
+            if object.object_type > 1_023
+                || object.instance > 4_194_302
+                || object.station_component_id.is_empty()
+                || object.station_component_id.len() > 256
                 || !ids.insert((object.object_type, object.instance))
             {
                 return Err(BacnetAwsError::InvalidObjectParameters);
             }
         }
-        self.authorization.validate("bacnet.object.delete", self.target.generation)
+        self.authorization
+            .validate("bacnet.object.delete", self.target.generation)
     }
 }
 
@@ -243,10 +270,15 @@ impl BacnetAwsBackupPlan {
         if self.device_object_instance > 4_194_302 || self.generation != self.target.generation {
             return Err(BacnetAwsError::InvalidTransferPlan);
         }
-        if self.secret_ref.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256) {
+        if self
+            .secret_ref
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > 256)
+        {
             return Err(BacnetAwsError::InvalidSecretReference);
         }
-        self.authorization.validate("bacnet.device.backup", self.generation)
+        self.authorization
+            .validate("bacnet.device.backup", self.generation)
     }
 }
 
@@ -269,10 +301,15 @@ impl BacnetAwsRestorePlan {
         if self.device_object_instance > 4_194_302 || self.generation != self.target.generation {
             return Err(BacnetAwsError::InvalidTransferPlan);
         }
-        if self.secret_ref.as_ref().is_some_and(|s| s.is_empty() || s.len() > 256) {
+        if self
+            .secret_ref
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > 256)
+        {
             return Err(BacnetAwsError::InvalidSecretReference);
         }
-        self.authorization.validate("bacnet.device.restore", self.generation)
+        self.authorization
+            .validate("bacnet.device.restore", self.generation)
     }
 }
 
@@ -288,47 +325,84 @@ pub struct BacnetAwsTransferState {
 }
 
 impl BacnetAwsTransferState {
-    pub fn advance(&mut self, next: BacnetAwsTransferPhase, generation: u64) -> Result<(), BacnetAwsError> {
+    pub fn advance(
+        &mut self,
+        next: BacnetAwsTransferPhase,
+        generation: u64,
+    ) -> Result<(), BacnetAwsError> {
         if generation != self.expected_generation {
             return Err(BacnetAwsError::StaleGeneration);
         }
-        if matches!(self.phase, BacnetAwsTransferPhase::Completed | BacnetAwsTransferPhase::Failed | BacnetAwsTransferPhase::Cancelled) {
+        if matches!(
+            self.phase,
+            BacnetAwsTransferPhase::Completed
+                | BacnetAwsTransferPhase::Failed
+                | BacnetAwsTransferPhase::Cancelled
+        ) {
             return Err(BacnetAwsError::InvalidTransferTransition);
         }
         let valid = matches!(
             (self.phase, next),
-            (BacnetAwsTransferPhase::Prepared, BacnetAwsTransferPhase::RequestingRemoteFile)
-                | (BacnetAwsTransferPhase::RequestingRemoteFile, BacnetAwsTransferPhase::Transferring)
-                | (BacnetAwsTransferPhase::Transferring, BacnetAwsTransferPhase::Transferring)
-                | (BacnetAwsTransferPhase::Transferring, BacnetAwsTransferPhase::Verifying)
-                | (BacnetAwsTransferPhase::Verifying, BacnetAwsTransferPhase::Committing)
-                | (BacnetAwsTransferPhase::Committing, BacnetAwsTransferPhase::Completed)
-                | (_, BacnetAwsTransferPhase::Failed)
+            (
+                BacnetAwsTransferPhase::Prepared,
+                BacnetAwsTransferPhase::RequestingRemoteFile
+            ) | (
+                BacnetAwsTransferPhase::RequestingRemoteFile,
+                BacnetAwsTransferPhase::Transferring
+            ) | (
+                BacnetAwsTransferPhase::Transferring,
+                BacnetAwsTransferPhase::Transferring
+            ) | (
+                BacnetAwsTransferPhase::Transferring,
+                BacnetAwsTransferPhase::Verifying
+            ) | (
+                BacnetAwsTransferPhase::Verifying,
+                BacnetAwsTransferPhase::Committing
+            ) | (
+                BacnetAwsTransferPhase::Committing,
+                BacnetAwsTransferPhase::Completed
+            ) | (_, BacnetAwsTransferPhase::Failed)
                 | (_, BacnetAwsTransferPhase::Cancelled)
         );
-        if !valid { return Err(BacnetAwsError::InvalidTransferTransition); }
+        if !valid {
+            return Err(BacnetAwsError::InvalidTransferTransition);
+        }
         self.phase = next;
         Ok(())
     }
 
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
-        if self.transfer_id.is_empty() || self.transfer_id.len() > 128
+        if self.transfer_id.is_empty()
+            || self.transfer_id.len() > 128
             || self.expected_generation == 0
-            || self.total_bytes.is_some_and(|total| self.bytes_transferred > total)
-            || self.last_error.as_ref().is_some_and(|error| error.is_empty() || error.len() > 512)
+            || self
+                .total_bytes
+                .is_some_and(|total| self.bytes_transferred > total)
+            || self
+                .last_error
+                .as_ref()
+                .is_some_and(|error| error.is_empty() || error.len() > 512)
             || (self.phase == BacnetAwsTransferPhase::Completed
-                && self.total_bytes.is_some_and(|total| total != self.bytes_transferred))
+                && self
+                    .total_bytes
+                    .is_some_and(|total| total != self.bytes_transferred))
         {
             return Err(BacnetAwsError::InvalidTransferProgress);
         }
         Ok(())
     }
 
-    pub fn record_progress(&mut self, bytes: u64, total: Option<u64>) -> Result<(), BacnetAwsError> {
+    pub fn record_progress(
+        &mut self,
+        bytes: u64,
+        total: Option<u64>,
+    ) -> Result<(), BacnetAwsError> {
         if self.phase != BacnetAwsTransferPhase::Transferring
             || total.is_some_and(|value| bytes > value)
             || bytes < self.bytes_transferred
-            || self.total_bytes.is_some_and(|old| total.is_some_and(|new| old != new))
+            || self
+                .total_bytes
+                .is_some_and(|old| total.is_some_and(|new| old != new))
         {
             return Err(BacnetAwsError::InvalidTransferProgress);
         }
@@ -336,21 +410,27 @@ impl BacnetAwsTransferState {
             return Err(BacnetAwsError::InvalidTransferProgress);
         }
         self.bytes_transferred = bytes;
-        if total.is_some() { self.total_bytes = total; }
+        if total.is_some() {
+            self.total_bytes = total;
+        }
         Ok(())
     }
 }
 
 fn validate_relative_path(path: &str) -> Result<(), BacnetAwsError> {
-    if path.is_empty() || path.len() > 512 || path.starts_with('/')
-        || path.starts_with('\\') || path.contains(':')
-        || path.split(['/', '\\']).any(|part| part == ".." || part.is_empty())
+    if path.is_empty()
+        || path.len() > 512
+        || path.starts_with('/')
+        || path.starts_with('\\')
+        || path.contains(':')
+        || path
+            .split(['/', '\\'])
+            .any(|part| part == ".." || part.is_empty())
     {
         return Err(BacnetAwsError::InvalidTransferPath);
     }
     Ok(())
 }
-
 
 /// Niagara AWS object configuration family. Numeric enum values are kept
 /// losslessly where Niagara's enum catalogs are device/version dependent.
@@ -383,7 +463,9 @@ impl BacnetAwsShedLevel {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         match self {
             Self::Percent(value) if *value > 100 => Err(BacnetAwsError::InvalidSpecializedObject),
-            Self::Amount(value) if !value.is_finite() => Err(BacnetAwsError::InvalidSpecializedObject),
+            Self::Amount(value) if !value.is_finite() => {
+                Err(BacnetAwsError::InvalidSpecializedObject)
+            }
             _ => Ok(()),
         }
     }
@@ -414,10 +496,16 @@ pub struct BacnetAwsAccumulatorRecord {
 impl BacnetAwsAccumulatorConfig {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.object.validate()?;
-        if self.object.object_type != 23 || self.scale_choice > 1
+        if self.object.object_type != 23
+            || self.scale_choice > 1
             || !self.scale.is_finite()
-            || self.max_present_value.is_some_and(|limit| self.present_value > limit)
-            || self.logging_record.as_ref().is_some_and(|record| record.timestamp.is_empty() || record.timestamp.len() > 64)
+            || self
+                .max_present_value
+                .is_some_and(|limit| self.present_value > limit)
+            || self
+                .logging_record
+                .as_ref()
+                .is_some_and(|record| record.timestamp.is_empty() || record.timestamp.len() > 64)
         {
             return Err(BacnetAwsError::InvalidSpecializedObject);
         }
@@ -440,10 +528,14 @@ pub struct BacnetAwsPulseConverterConfig {
 impl BacnetAwsPulseConverterConfig {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.object.validate()?;
-        if self.object.object_type != 24 || !self.scale_factor.is_finite()
+        if self.object.object_type != 24
+            || !self.scale_factor.is_finite()
             || !self.adjust_value.is_finite()
             || self.update_time.as_ref().is_some_and(|v| v.len() > 64)
-            || self.count_change_time.as_ref().is_some_and(|v| v.len() > 64)
+            || self
+                .count_change_time
+                .as_ref()
+                .is_some_and(|v| v.len() > 64)
         {
             return Err(BacnetAwsError::InvalidSpecializedObject);
         }
@@ -466,7 +558,8 @@ pub struct BacnetAwsEventLogConfig {
 impl BacnetAwsEventLogConfig {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.object.validate()?;
-        if self.object.object_type != 25 || self.buffer_size == 0
+        if self.object.object_type != 25
+            || self.buffer_size == 0
             || self.record_count > self.buffer_size
             || self.log_buffer_property != 131
         {
@@ -495,7 +588,8 @@ pub struct BacnetAwsAccessDoorConfig {
 impl BacnetAwsAccessDoorConfig {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.object.validate()?;
-        if self.object.object_type != 30 || self.status_flags & !0x0f != 0
+        if self.object.object_type != 30
+            || self.status_flags & !0x0f != 0
             || self.priority_array.len() != 16
         {
             return Err(BacnetAwsError::InvalidSpecializedObject);
@@ -528,7 +622,8 @@ impl BacnetAwsLoadControlConfig {
         self.requested_shed_level.validate()?;
         self.expected_shed_level.validate()?;
         self.actual_shed_level.validate()?;
-        if self.object.object_type != 28 || self.status_flags & !0x0f != 0
+        if self.object.object_type != 28
+            || self.status_flags & !0x0f != 0
             || self.shed_levels.len() != self.shed_level_descriptions.len()
             || self.shed_levels.len() > 256
             || self.shed_level_descriptions.iter().any(|v| v.len() > 255)
@@ -556,7 +651,9 @@ pub struct BacnetAwsCommandAction {
 impl BacnetAwsCommandAction {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         self.object.validate()?;
-        if let Some(device) = self.device_identifier { device.validate()?; }
+        if let Some(device) = self.device_identifier {
+            device.validate()?;
+        }
         if self.priority.is_some_and(|v| !(1..=16).contains(&v))
             || self.array_index.is_some_and(|v| v > 4_194_303)
         {
@@ -582,7 +679,9 @@ impl BacnetAwsCommandConfig {
         if self.object.object_type != 0 || self.action.is_empty() || self.action.len() > 256 {
             return Err(BacnetAwsError::InvalidSpecializedObject);
         }
-        for action in &self.action { action.validate()?; }
+        for action in &self.action {
+            action.validate()?;
+        }
         Ok(())
     }
 }
@@ -601,7 +700,9 @@ impl BacnetAwsStructuredViewConfig {
         if self.object.object_type != 29 || self.subordinate_list.len() > 4096 {
             return Err(BacnetAwsError::InvalidSpecializedObject);
         }
-        for subordinate in &self.subordinate_list { subordinate.validate()?; }
+        for subordinate in &self.subordinate_list {
+            subordinate.validate()?;
+        }
         Ok(())
     }
 }
@@ -626,7 +727,6 @@ pub enum BacnetAwsError {
     InvalidSpecializedObject,
 }
 
-
 #[cfg(test)]
 mod specialized_object_tests {
     use super::*;
@@ -634,23 +734,45 @@ mod specialized_object_tests {
     #[test]
     fn specialized_object_ids_match_niagara_aws_family() {
         let accumulator = BacnetAwsAccumulatorConfig {
-            object: BacnetAwsObjectReference { object_type: 23, instance: 1 },
-            present_value: 10, scale_choice: 0, scale: 1.0, units: 95,
-            max_present_value: Some(100), out_of_service: false, logging_record: None,
+            object: BacnetAwsObjectReference {
+                object_type: 23,
+                instance: 1,
+            },
+            present_value: 10,
+            scale_choice: 0,
+            scale: 1.0,
+            units: 95,
+            max_present_value: Some(100),
+            out_of_service: false,
+            logging_record: None,
         };
         assert!(accumulator.validate().is_ok());
 
         let pulse = BacnetAwsPulseConverterConfig {
-            object: BacnetAwsObjectReference { object_type: 24, instance: 2 },
-            scale_factor: 1.0, adjust_value: 0.0, count: 42,
-            update_time: None, count_change_time: None, count_before_change: None,
+            object: BacnetAwsObjectReference {
+                object_type: 24,
+                instance: 2,
+            },
+            scale_factor: 1.0,
+            adjust_value: 0.0,
+            count: 42,
+            update_time: None,
+            count_change_time: None,
+            count_before_change: None,
         };
         assert!(pulse.validate().is_ok());
 
         let event_log = BacnetAwsEventLogConfig {
-            object: BacnetAwsObjectReference { object_type: 25, instance: 3 },
-            enable: true, stop_when_full: false, buffer_size: 100,
-            record_count: 4, total_record_count: 10, log_buffer_property: 131,
+            object: BacnetAwsObjectReference {
+                object_type: 25,
+                instance: 3,
+            },
+            enable: true,
+            stop_when_full: false,
+            buffer_size: 100,
+            record_count: 4,
+            total_record_count: 10,
+            log_buffer_property: 131,
         };
         assert!(event_log.validate().is_ok());
     }
@@ -665,11 +787,20 @@ mod specialized_object_tests {
     #[test]
     fn access_door_requires_exact_priority_array_shape() {
         let door = BacnetAwsAccessDoorConfig {
-            object: BacnetAwsObjectReference { object_type: 30, instance: 4 },
-            present_value: 0, status_flags: 0, event_state: 0, reliability: 0,
-            out_of_service: false, priority_array: vec![None; 16],
-            relinquish_default: 0, door_pulse_time: 1,
-            door_extended_pulse_time: 2, door_open_too_long_time: 3,
+            object: BacnetAwsObjectReference {
+                object_type: 30,
+                instance: 4,
+            },
+            present_value: 0,
+            status_flags: 0,
+            event_state: 0,
+            reliability: 0,
+            out_of_service: false,
+            priority_array: vec![None; 16],
+            relinquish_default: 0,
+            door_pulse_time: 1,
+            door_extended_pulse_time: 2,
+            door_open_too_long_time: 3,
         };
         assert!(door.validate().is_ok());
         let mut invalid = door;
@@ -681,27 +812,43 @@ mod specialized_object_tests {
     fn command_actions_and_structured_view_validate_references() {
         let action = BacnetAwsCommandAction {
             device_identifier: None,
-            object: BacnetAwsObjectReference { object_type: 2, instance: 8 },
-            property_id: 85, array_index: None, priority: Some(8),
-            post_delay_seconds: 0, quit_on_failure: true,
+            object: BacnetAwsObjectReference {
+                object_type: 2,
+                instance: 8,
+            },
+            property_id: 85,
+            array_index: None,
+            priority: Some(8),
+            post_delay_seconds: 0,
+            quit_on_failure: true,
             write_value: serde_json::json!({"kind":"real","value":21.5}),
         };
         let command = BacnetAwsCommandConfig {
-            object: BacnetAwsObjectReference { object_type: 0, instance: 9 },
-            present_value: 1, in_process: false, all_writes_successful: true,
+            object: BacnetAwsObjectReference {
+                object_type: 0,
+                instance: 9,
+            },
+            present_value: 1,
+            in_process: false,
+            all_writes_successful: true,
             action: vec![action],
         };
         assert!(command.validate().is_ok());
 
         let view = BacnetAwsStructuredViewConfig {
-            object: BacnetAwsObjectReference { object_type: 29, instance: 10 },
+            object: BacnetAwsObjectReference {
+                object_type: 29,
+                instance: 10,
+            },
             node_type: 0,
-            subordinate_list: vec![BacnetAwsObjectReference { object_type: 2, instance: 8 }],
+            subordinate_list: vec![BacnetAwsObjectReference {
+                object_type: 2,
+                instance: 8,
+            }],
         };
         assert!(view.validate().is_ok());
     }
 }
-
 
 /// Durable Station-side ledger for Niagara AWS backup/restore byte streams.
 /// The C Worker transports chunks only; Station verifies the complete digest
@@ -749,16 +896,24 @@ impl BacnetAwsTransferLedger {
     ) -> Result<Self, BacnetAwsError> {
         let transfer_id = transfer_id.into();
         let expected_sha256 = expected_sha256.into();
-        if transfer_id.is_empty() || transfer_id.len() > 128 || generation == 0
-            || expected_total_bytes == 0 || expected_total_bytes > 1_073_741_824
+        if transfer_id.is_empty()
+            || transfer_id.len() > 128
+            || generation == 0
+            || expected_total_bytes == 0
+            || expected_total_bytes > 1_073_741_824
             || !valid_sha256(&expected_sha256)
         {
             return Err(BacnetAwsError::InvalidTransferPlan);
         }
         Ok(Self {
-            transfer_id, generation, phase: BacnetAwsDurableTransferPhase::Prepared,
-            expected_total_bytes, expected_sha256: expected_sha256.to_ascii_lowercase(),
-            next_offset: 0, chunks: std::collections::BTreeMap::new(), failure: None,
+            transfer_id,
+            generation,
+            phase: BacnetAwsDurableTransferPhase::Prepared,
+            expected_total_bytes,
+            expected_sha256: expected_sha256.to_ascii_lowercase(),
+            next_offset: 0,
+            chunks: std::collections::BTreeMap::new(),
+            failure: None,
         })
     }
 
@@ -780,7 +935,8 @@ impl BacnetAwsTransferLedger {
     ) -> Result<bool, BacnetAwsError> {
         self.check_generation(active_generation)?;
         if self.phase != BacnetAwsDurableTransferPhase::Transferring
-            || chunk.byte_length == 0 || chunk.byte_length > 65_536
+            || chunk.byte_length == 0
+            || chunk.byte_length > 65_536
             || !valid_sha256(&chunk.sha256)
         {
             return Err(BacnetAwsError::InvalidTransferProgress);
@@ -797,7 +953,9 @@ impl BacnetAwsTransferLedger {
         if self.chunks.len() >= 16_384 {
             return Err(BacnetAwsError::TransferChunkCapacityExceeded);
         }
-        let next = self.next_offset.checked_add(u64::from(chunk.byte_length))
+        let next = self
+            .next_offset
+            .checked_add(u64::from(chunk.byte_length))
             .filter(|value| *value <= self.expected_total_bytes)
             .ok_or(BacnetAwsError::InvalidTransferProgress)?;
         self.chunks.insert(chunk.offset, chunk);
@@ -848,8 +1006,13 @@ impl BacnetAwsTransferLedger {
 
     pub fn fail(&mut self, active_generation: u64, reason: &str) -> Result<(), BacnetAwsError> {
         self.check_generation(active_generation)?;
-        if matches!(self.phase, BacnetAwsDurableTransferPhase::Committed | BacnetAwsDurableTransferPhase::Failed | BacnetAwsDurableTransferPhase::Cancelled)
-            || reason.trim().is_empty() || reason.len() > 512
+        if matches!(
+            self.phase,
+            BacnetAwsDurableTransferPhase::Committed
+                | BacnetAwsDurableTransferPhase::Failed
+                | BacnetAwsDurableTransferPhase::Cancelled
+        ) || reason.trim().is_empty()
+            || reason.len() > 512
         {
             return Err(BacnetAwsError::InvalidTransferTransition);
         }
@@ -860,7 +1023,12 @@ impl BacnetAwsTransferLedger {
 
     pub fn cancel(&mut self, active_generation: u64) -> Result<(), BacnetAwsError> {
         self.check_generation(active_generation)?;
-        if matches!(self.phase, BacnetAwsDurableTransferPhase::Committed | BacnetAwsDurableTransferPhase::Failed | BacnetAwsDurableTransferPhase::Cancelled) {
+        if matches!(
+            self.phase,
+            BacnetAwsDurableTransferPhase::Committed
+                | BacnetAwsDurableTransferPhase::Failed
+                | BacnetAwsDurableTransferPhase::Cancelled
+        ) {
             return Err(BacnetAwsError::InvalidTransferTransition);
         }
         self.phase = BacnetAwsDurableTransferPhase::Cancelled;
@@ -868,9 +1036,12 @@ impl BacnetAwsTransferLedger {
     }
 
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
-        if self.transfer_id.is_empty() || self.transfer_id.len() > 128
-            || self.generation == 0 || !valid_sha256(&self.expected_sha256)
-            || self.expected_total_bytes == 0 || self.expected_total_bytes > 1_073_741_824
+        if self.transfer_id.is_empty()
+            || self.transfer_id.len() > 128
+            || self.generation == 0
+            || !valid_sha256(&self.expected_sha256)
+            || self.expected_total_bytes == 0
+            || self.expected_total_bytes > 1_073_741_824
             || self.next_offset > self.expected_total_bytes
             || self.chunks.len() > 16_384
         {
@@ -878,16 +1049,25 @@ impl BacnetAwsTransferLedger {
         }
         let mut offset = 0_u64;
         for (key, chunk) in &self.chunks {
-            if *key != offset || chunk.offset != offset || chunk.byte_length == 0
-                || chunk.byte_length > 65_536 || !valid_sha256(&chunk.sha256)
+            if *key != offset
+                || chunk.offset != offset
+                || chunk.byte_length == 0
+                || chunk.byte_length > 65_536
+                || !valid_sha256(&chunk.sha256)
             {
                 return Err(BacnetAwsError::InvalidTransferProgress);
             }
-            offset = offset.checked_add(u64::from(chunk.byte_length))
+            offset = offset
+                .checked_add(u64::from(chunk.byte_length))
                 .ok_or(BacnetAwsError::InvalidTransferProgress)?;
         }
         if offset != self.next_offset
-            || (matches!(self.phase, BacnetAwsDurableTransferPhase::Verifying | BacnetAwsDurableTransferPhase::ReadyToCommit | BacnetAwsDurableTransferPhase::Committed) && offset != self.expected_total_bytes)
+            || (matches!(
+                self.phase,
+                BacnetAwsDurableTransferPhase::Verifying
+                    | BacnetAwsDurableTransferPhase::ReadyToCommit
+                    | BacnetAwsDurableTransferPhase::Committed
+            ) && offset != self.expected_total_bytes)
         {
             return Err(BacnetAwsError::InvalidTransferProgress);
         }
@@ -895,7 +1075,11 @@ impl BacnetAwsTransferLedger {
     }
 
     fn check_generation(&self, active_generation: u64) -> Result<(), BacnetAwsError> {
-        if self.generation != active_generation { Err(BacnetAwsError::StaleGeneration) } else { Ok(()) }
+        if self.generation != active_generation {
+            Err(BacnetAwsError::StaleGeneration)
+        } else {
+            Ok(())
+        }
     }
 }
 

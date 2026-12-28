@@ -136,7 +136,12 @@ impl StationHistoryManager {
         expected_revision: u64,
         enabled: bool,
     ) -> Result<u64, StationHistoryError> {
-        if !enabled && self.trend_log_bindings.values().any(|ids| ids.contains(history_id)) {
+        if !enabled
+            && self
+                .trend_log_bindings
+                .values()
+                .any(|ids| ids.contains(history_id))
+        {
             return Err(StationHistoryError::HistoryInUse);
         }
         let history = self
@@ -189,14 +194,19 @@ impl StationHistoryManager {
         if !valid_history_id(point_id) {
             return Err(StationHistoryError::InvalidIdentity);
         }
-        let mut matches = self.histories.values()
+        let mut matches = self
+            .histories
+            .values()
             .filter(|history| history.point_id == point_id && history.enabled);
         let history = matches.next().ok_or(StationHistoryError::HistoryNotFound)?;
         if matches.next().is_some() {
             return Err(StationHistoryError::AmbiguousPointHistory);
         }
         let bindings = self.resolve_bindings(std::slice::from_ref(&history.history_id))?;
-        bindings.into_iter().next().ok_or(StationHistoryError::HistoryNotFound)
+        bindings
+            .into_iter()
+            .next()
+            .ok_or(StationHistoryError::HistoryNotFound)
     }
 
     pub fn resolve_bindings(

@@ -7,7 +7,10 @@ pub const BACNET_MAX_DEVICE_INSTANCE: u32 = 4_194_302;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetTimeSyncMode { Utc, Local }
+pub enum BacnetTimeSyncMode {
+    Utc,
+    Local,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,9 +29,15 @@ impl BacnetWhoHasConfig {
                 return Err(BacnetManagementJobError::InvalidInstanceRange);
             }
         }
-        if self.low_device_instance.is_some_and(|value| value > BACNET_MAX_DEVICE_INSTANCE)
-            || self.high_device_instance.is_some_and(|value| value > BACNET_MAX_DEVICE_INSTANCE)
-            || self.object_instance.is_some_and(|value| value > BACNET_MAX_DEVICE_INSTANCE)
+        if self
+            .low_device_instance
+            .is_some_and(|value| value > BACNET_MAX_DEVICE_INSTANCE)
+            || self
+                .high_device_instance
+                .is_some_and(|value| value > BACNET_MAX_DEVICE_INSTANCE)
+            || self
+                .object_instance
+                .is_some_and(|value| value > BACNET_MAX_DEVICE_INSTANCE)
             || self.object_type.is_some_and(|value| value >= 64)
         {
             return Err(BacnetManagementJobError::InvalidObjectIdentity);
@@ -36,7 +45,11 @@ impl BacnetWhoHasConfig {
         if self.object_type.is_some() != self.object_instance.is_some() {
             return Err(BacnetManagementJobError::IncompleteObjectIdentity);
         }
-        if self.network_scope.as_ref().is_some_and(|scope| scope.trim().is_empty()) {
+        if self
+            .network_scope
+            .as_ref()
+            .is_some_and(|scope| scope.trim().is_empty())
+        {
             return Err(BacnetManagementJobError::InvalidNetworkScope);
         }
         Ok(())
@@ -55,7 +68,10 @@ pub struct BacnetTimeSyncConfig {
 
 impl BacnetTimeSyncConfig {
     pub fn validate(&self) -> Result<(), BacnetManagementJobError> {
-        if self.target_device_instance.is_some_and(|id| id > BACNET_MAX_DEVICE_INSTANCE) {
+        if self
+            .target_device_instance
+            .is_some_and(|id| id > BACNET_MAX_DEVICE_INSTANCE)
+        {
             return Err(BacnetManagementJobError::InvalidObjectIdentity);
         }
         if !self.time_synchronization_permission {
@@ -140,11 +156,20 @@ pub enum BacnetManagementJobError {
 /// devices may legitimately answer the same object query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetWhoHasPhase { Collecting, Completed, Cancelled }
+pub enum BacnetWhoHasPhase {
+    Collecting,
+    Completed,
+    Cancelled,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetLinkLayer { Ip, Ethernet, Mstp, Other }
+pub enum BacnetLinkLayer {
+    Ip,
+    Ethernet,
+    Mstp,
+    Other,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -164,7 +189,10 @@ impl BacnetWhoHasResponse {
             || self.object_type >= 64
             || self.source_address.trim().is_empty()
             || self.source_address.len() > 256
-            || self.network_scope.as_ref().is_some_and(|s| s.trim().is_empty() || s.len() > 128)
+            || self
+                .network_scope
+                .as_ref()
+                .is_some_and(|s| s.trim().is_empty() || s.len() > 128)
         {
             return Err(BacnetManagementJobError::InvalidWhoHasResponse);
         }
@@ -185,32 +213,55 @@ pub struct BacnetWhoHasJob {
 }
 
 impl BacnetWhoHasJob {
-    pub fn new(job_id: impl Into<String>, config: BacnetWhoHasConfig) -> Result<Self, BacnetManagementJobError> {
+    pub fn new(
+        job_id: impl Into<String>,
+        config: BacnetWhoHasConfig,
+    ) -> Result<Self, BacnetManagementJobError> {
         config.validate()?;
         let job_id = job_id.into();
         if !valid_management_job_id(&job_id) {
             return Err(BacnetManagementJobError::InvalidJobId);
         }
         Ok(Self {
-            job_id, config, phase: BacnetWhoHasPhase::Collecting,
-            responses: Vec::new(), rejected_responses: 0,
+            job_id,
+            config,
+            phase: BacnetWhoHasPhase::Collecting,
+            responses: Vec::new(),
+            rejected_responses: 0,
         })
     }
 
     /// Apply Niagara's Who-Has object and device-instance filters. Out-of-scope
     /// replies are counted and ignored; duplicate matching replies are retained.
-    pub fn record_response(&mut self, response: BacnetWhoHasResponse) -> Result<bool, BacnetManagementJobError> {
+    pub fn record_response(
+        &mut self,
+        response: BacnetWhoHasResponse,
+    ) -> Result<bool, BacnetManagementJobError> {
         if self.phase != BacnetWhoHasPhase::Collecting {
             return Err(BacnetManagementJobError::WrongJobPhase);
         }
         response.validate()?;
-        let in_range = self.config.low_device_instance.map_or(true, |low| response.device_instance >= low)
-            && self.config.high_device_instance.map_or(true, |high| response.device_instance <= high);
-        let object_matches = self.config.object_type.map_or(true, |kind| response.object_type == kind)
-            && self.config.object_instance.map_or(true, |instance| response.object_instance == instance);
-        let network_matches = self.config.network_scope.as_ref().map_or(true, |scope| {
-            response.network_scope.as_ref() == Some(scope)
-        });
+        let in_range = self
+            .config
+            .low_device_instance
+            .map_or(true, |low| response.device_instance >= low)
+            && self
+                .config
+                .high_device_instance
+                .map_or(true, |high| response.device_instance <= high);
+        let object_matches = self
+            .config
+            .object_type
+            .map_or(true, |kind| response.object_type == kind)
+            && self
+                .config
+                .object_instance
+                .map_or(true, |instance| response.object_instance == instance);
+        let network_matches = self
+            .config
+            .network_scope
+            .as_ref()
+            .map_or(true, |scope| response.network_scope.as_ref() == Some(scope));
         if !in_range || !object_matches || !network_matches {
             self.rejected_responses = self.rejected_responses.saturating_add(1);
             return Ok(false);
@@ -245,7 +296,11 @@ impl BacnetWhoHasJob {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetTimeSyncJobPhase {
-    AwaitingConfirmation, ReadyToDispatch, Sent, SendFailed, Cancelled,
+    AwaitingConfirmation,
+    ReadyToDispatch,
+    Sent,
+    SendFailed,
+    Cancelled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,14 +313,19 @@ pub struct BacnetTimeSyncJob {
 }
 
 impl BacnetTimeSyncJob {
-    pub fn new(job_id: impl Into<String>, config: BacnetTimeSyncConfig) -> Result<Self, BacnetManagementJobError> {
+    pub fn new(
+        job_id: impl Into<String>,
+        config: BacnetTimeSyncConfig,
+    ) -> Result<Self, BacnetManagementJobError> {
         config.validate()?;
         let job_id = job_id.into();
         if !valid_management_job_id(&job_id) {
             return Err(BacnetManagementJobError::InvalidJobId);
         }
         Ok(Self {
-            job_id, config, phase: BacnetTimeSyncJobPhase::AwaitingConfirmation,
+            job_id,
+            config,
+            phase: BacnetTimeSyncJobPhase::AwaitingConfirmation,
             failure_code: None,
         })
     }
@@ -284,7 +344,10 @@ impl BacnetTimeSyncJob {
 
     /// Success means the Worker emitted the unconfirmed request on the link;
     /// it does not imply remote acknowledgement or property readback.
-    pub fn record_send_result(&mut self, send_succeeded: bool) -> Result<(), BacnetManagementJobError> {
+    pub fn record_send_result(
+        &mut self,
+        send_succeeded: bool,
+    ) -> Result<(), BacnetManagementJobError> {
         if self.phase != BacnetTimeSyncJobPhase::ReadyToDispatch {
             return Err(BacnetManagementJobError::WrongJobPhase);
         }
@@ -298,7 +361,10 @@ impl BacnetTimeSyncJob {
     }
 
     pub fn cancel(&mut self) -> Result<(), BacnetManagementJobError> {
-        if !matches!(self.phase, BacnetTimeSyncJobPhase::AwaitingConfirmation | BacnetTimeSyncJobPhase::ReadyToDispatch) {
+        if !matches!(
+            self.phase,
+            BacnetTimeSyncJobPhase::AwaitingConfirmation | BacnetTimeSyncJobPhase::ReadyToDispatch
+        ) {
             return Err(BacnetManagementJobError::WrongJobPhase);
         }
         self.phase = BacnetTimeSyncJobPhase::Cancelled;
@@ -307,6 +373,9 @@ impl BacnetTimeSyncJob {
 }
 
 fn valid_management_job_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:. ".contains(&b))
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:. ".contains(&b))
 }

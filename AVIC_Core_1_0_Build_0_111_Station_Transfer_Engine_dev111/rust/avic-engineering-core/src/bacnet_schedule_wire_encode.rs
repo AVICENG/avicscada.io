@@ -4,9 +4,8 @@
 //! is intended to receive these bytes unchanged and only place them in APDUs.
 use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetCalendarEntry};
 use crate::bacnet_server_schedule::{
-    BacnetScheduleWireDailyProgram, BacnetScheduleWireException,
-    BacnetScheduleWireProgram, BacnetScheduleWireTimeValue, ScheduleExceptionDate,
-    ScheduleValue, ScheduleValueType,
+    BacnetScheduleWireDailyProgram, BacnetScheduleWireException, BacnetScheduleWireProgram,
+    BacnetScheduleWireTimeValue, ScheduleExceptionDate, ScheduleValue, ScheduleValueType,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,21 +70,39 @@ fn signed_bytes(value: i32) -> Vec<u8> {
     bytes[first..].to_vec()
 }
 
-fn application_value(value: &ScheduleValue, expected: ScheduleValueType, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
+fn application_value(
+    value: &ScheduleValue,
+    expected: ScheduleValueType,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
     match value {
         ScheduleValue::Null => out.push(0x00),
-        ScheduleValue::Boolean(v) if expected == ScheduleValueType::Boolean => out.push(0x10 | u8::from(*v)),
-        ScheduleValue::Unsigned(v) if matches!(expected, ScheduleValueType::Unsigned | ScheduleValueType::Enumerated) => {
+        ScheduleValue::Boolean(v) if expected == ScheduleValueType::Boolean => {
+            out.push(0x10 | u8::from(*v))
+        }
+        ScheduleValue::Unsigned(v)
+            if matches!(
+                expected,
+                ScheduleValueType::Unsigned | ScheduleValueType::Enumerated
+            ) =>
+        {
             let bytes = unsigned_bytes(*v);
             push_len(out, 2, bytes.len())?;
             out.extend_from_slice(&bytes);
         }
-        ScheduleValue::Signed(v) if matches!(expected, ScheduleValueType::Signed | ScheduleValueType::Enumerated) => {
+        ScheduleValue::Signed(v)
+            if matches!(
+                expected,
+                ScheduleValueType::Signed | ScheduleValueType::Enumerated
+            ) =>
+        {
             let bytes = signed_bytes(*v);
             push_len(out, 3, bytes.len())?;
             out.extend_from_slice(&bytes);
         }
-        ScheduleValue::Real(v) if expected == ScheduleValueType::Real && v.is_finite() && (*v as f32).is_finite() => {
+        ScheduleValue::Real(v)
+            if expected == ScheduleValueType::Real && v.is_finite() && (*v as f32).is_finite() =>
+        {
             out.push(0x44);
             out.extend_from_slice(&(*v as f32).to_bits().to_be_bytes());
         }
@@ -94,7 +111,11 @@ fn application_value(value: &ScheduleValue, expected: ScheduleValueType, out: &m
             push_len(out, 9, bytes.len())?;
             out.extend_from_slice(&bytes);
         }
-        ScheduleValue::String(v) if expected == ScheduleValueType::String && v.len() <= 4096 && !v.as_bytes().contains(&0) => {
+        ScheduleValue::String(v)
+            if expected == ScheduleValueType::String
+                && v.len() <= 4096
+                && !v.as_bytes().contains(&0) =>
+        {
             let mut bytes = Vec::with_capacity(v.len() + 1);
             bytes.push(5); // UTF-8 character set
             bytes.extend_from_slice(v.as_bytes());
@@ -103,21 +124,42 @@ fn application_value(value: &ScheduleValue, expected: ScheduleValueType, out: &m
         }
         _ => return Err(ScheduleEncodeError::InvalidValue),
     }
-    if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    if out.len() > MAX_PROPERTY_BYTES {
+        return Err(ScheduleEncodeError::CapacityExceeded);
+    }
     Ok(())
 }
 
-fn time_value(value: &BacnetScheduleWireTimeValue, expected: ScheduleValueType, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
-    value.validate(expected).map_err(|_| ScheduleEncodeError::InvalidValue)?;
+fn time_value(
+    value: &BacnetScheduleWireTimeValue,
+    expected: ScheduleValueType,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
+    value
+        .validate(expected)
+        .map_err(|_| ScheduleEncodeError::InvalidValue)?;
     out.push(0xb4); // application TIME, four octets
-    out.extend_from_slice(&[value.time.hour, value.time.minute, value.time.second, value.time.hundredths]);
+    out.extend_from_slice(&[
+        value.time.hour,
+        value.time.minute,
+        value.time.second,
+        value.time.hundredths,
+    ]);
     application_value(&value.value, expected, out)
 }
 
-fn daily(value: &BacnetScheduleWireDailyProgram, expected: ScheduleValueType, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
-    value.validate(expected).map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+fn daily(
+    value: &BacnetScheduleWireDailyProgram,
+    expected: ScheduleValueType,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
+    value
+        .validate(expected)
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     context_open(out, 0);
-    for entry in &value.entries { time_value(entry, expected, out)?; }
+    for entry in &value.entries {
+        time_value(entry, expected, out)?;
+    }
     context_close(out, 0);
     Ok(())
 }
@@ -129,8 +171,12 @@ pub fn encode_weekly_schedule_day(
     program: &BacnetScheduleWireProgram,
     one_based_index: u32,
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
-    if !(1..=7).contains(&one_based_index) { return Err(ScheduleEncodeError::InvalidProgram); }
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    if !(1..=7).contains(&one_based_index) {
+        return Err(ScheduleEncodeError::InvalidProgram);
+    }
     let mut out = Vec::new();
     daily(
         &program.weekly_schedule.days[(one_based_index - 1) as usize],
@@ -140,11 +186,19 @@ pub fn encode_weekly_schedule_day(
     Ok(out)
 }
 
-pub fn encode_weekly_schedule(program: &BacnetScheduleWireProgram) -> Result<Vec<u8>, ScheduleEncodeError> {
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+pub fn encode_weekly_schedule(
+    program: &BacnetScheduleWireProgram,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     let mut out = Vec::new();
-    for day in &program.weekly_schedule.days { daily(day, program.value_type, &mut out)?; }
-    if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    for day in &program.weekly_schedule.days {
+        daily(day, program.value_type, &mut out)?;
+    }
+    if out.len() > MAX_PROPERTY_BYTES {
+        return Err(ScheduleEncodeError::CapacityExceeded);
+    }
     Ok(out)
 }
 
@@ -158,28 +212,24 @@ fn application_date_range(
     out: &mut Vec<u8>,
 ) -> Result<(), ScheduleEncodeError> {
     fn year_octet(year: u16) -> Result<u8, ScheduleEncodeError> {
-        if year == 2155 { Ok(255) }
-        else if (1900..=2154).contains(&year) { Ok((year - 1900) as u8) }
-        else { Err(ScheduleEncodeError::InvalidProgram) }
+        if year == 2155 {
+            Ok(255)
+        } else if (1900..=2154).contains(&year) {
+            Ok((year - 1900) as u8)
+        } else {
+            Err(ScheduleEncodeError::InvalidProgram)
+        }
     }
     // Niagara ScheduleSupport0.encodeDateRange(..., AsnOutput) writes
     // two application Date values directly (it does not emit the extended
     // application DateRange tag). CalendarEntry.DateRange uses context tag 1.
     out.push(0xa4);
-    out.extend_from_slice(&[
-        year_octet(start.year)?,
-        start.month,
-        start.day,
-        255,
-    ]);
+    out.extend_from_slice(&[year_octet(start.year)?, start.month, start.day, 255]);
     out.push(0xa4);
-    out.extend_from_slice(&[
-        year_octet(end.year)?,
-        end.month,
-        end.day,
-        255,
-    ]);
-    if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    out.extend_from_slice(&[year_octet(end.year)?, end.month, end.day, 255]);
+    if out.len() > MAX_PROPERTY_BYTES {
+        return Err(ScheduleEncodeError::CapacityExceeded);
+    }
     Ok(())
 }
 
@@ -187,21 +237,30 @@ fn application_date_range(
 pub fn encode_effective_period(
     program: &BacnetScheduleWireProgram,
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     let mut out = Vec::with_capacity(11);
-    application_date_range(program.effective_period.start, program.effective_period.end, &mut out)?;
+    application_date_range(
+        program.effective_period.start,
+        program.effective_period.end,
+        &mut out,
+    )?;
     Ok(out)
 }
-
 
 /// Encode one one-based Calendar.Date_List array element.
 pub fn encode_calendar_date_list_entry(
     entries: &[BacnetCalendarEntry],
     one_based_index: u32,
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
-    if one_based_index == 0 { return Err(ScheduleEncodeError::InvalidProgram); }
-    let entry = entries.get((one_based_index - 1) as usize)
-        .copied().ok_or(ScheduleEncodeError::InvalidProgram)?;
+    if one_based_index == 0 {
+        return Err(ScheduleEncodeError::InvalidProgram);
+    }
+    let entry = entries
+        .get((one_based_index - 1) as usize)
+        .copied()
+        .ok_or(ScheduleEncodeError::InvalidProgram)?;
     let mut out = Vec::new();
     calendar_entry(entry, &mut out)?;
     Ok(out)
@@ -211,31 +270,43 @@ pub fn encode_calendar_date_list_entry(
 pub fn encode_calendar_date_list(
     entries: &[BacnetCalendarEntry],
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
-    if entries.len() > 4096 { return Err(ScheduleEncodeError::CapacityExceeded); }
+    if entries.len() > 4096 {
+        return Err(ScheduleEncodeError::CapacityExceeded);
+    }
     let mut out = Vec::new();
     for entry in entries {
         calendar_entry(*entry, &mut out)?;
-        if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+        if out.len() > MAX_PROPERTY_BYTES {
+            return Err(ScheduleEncodeError::CapacityExceeded);
+        }
     }
     Ok(out)
 }
 
-fn encode_unsigned_application(value: u32, tag: u8, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
+fn encode_unsigned_application(
+    value: u32,
+    tag: u8,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
     let bytes = unsigned_bytes(value);
     push_len(out, tag, bytes.len())?;
     out.extend_from_slice(&bytes);
-    if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+    if out.len() > MAX_PROPERTY_BYTES {
+        return Err(ScheduleEncodeError::CapacityExceeded);
+    }
     Ok(())
 }
-
 
 /// Encode one one-based Schedule.List_Of_Object_Property_References element.
 pub fn encode_object_property_reference_entry(
     references: &[crate::bacnet_server_schedule::ScheduleObjectPropertyReference],
     one_based_index: u32,
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
-    if one_based_index == 0 { return Err(ScheduleEncodeError::InvalidProgram); }
-    let reference = references.get((one_based_index - 1) as usize)
+    if one_based_index == 0 {
+        return Err(ScheduleEncodeError::InvalidProgram);
+    }
+    let reference = references
+        .get((one_based_index - 1) as usize)
         .ok_or(ScheduleEncodeError::InvalidProgram)?;
     encode_object_property_references(std::slice::from_ref(reference))
 }
@@ -261,7 +332,9 @@ pub fn encode_object_property_references(
             let bytes = unsigned_bytes(index);
             context_primitive(&mut out, 2, &bytes)?;
         }
-        if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+        if out.len() > MAX_PROPERTY_BYTES {
+            return Err(ScheduleEncodeError::CapacityExceeded);
+        }
     }
     Ok(out)
 }
@@ -271,7 +344,9 @@ pub fn encode_schedule_scalar_property(
     program: &BacnetScheduleWireProgram,
     property_id: u32,
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     let mut out = Vec::new();
     match property_id {
         85 => application_value(&program.present_value, program.value_type, &mut out)?,
@@ -282,8 +357,13 @@ pub fn encode_schedule_scalar_property(
     Ok(out)
 }
 
-fn calendar_entry(entry: BacnetCalendarEntry, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
-    entry.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+fn calendar_entry(
+    entry: BacnetCalendarEntry,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
+    entry
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     match entry {
         BacnetCalendarEntry::Date { date } => context_primitive(out, 0, &date_octets(date))?,
         BacnetCalendarEntry::DateRange { start, end } => {
@@ -294,7 +374,11 @@ fn calendar_entry(entry: BacnetCalendarEntry, out: &mut Vec<u8>) -> Result<(), S
             out.extend_from_slice(&date_octets(end));
             context_close(out, 1);
         }
-        BacnetCalendarEntry::WeekNDay { month, week, weekday } => {
+        BacnetCalendarEntry::WeekNDay {
+            month,
+            week,
+            weekday,
+        } => {
             context_primitive(out, 2, &[month, week, weekday])?;
         }
     }
@@ -314,11 +398,21 @@ fn schedule_date_octets(
     Ok([year, date.month, date.day, 255])
 }
 
-fn special_event(event: &BacnetScheduleWireException, expected: ScheduleValueType, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
-    if event.dates.is_empty() || event.dates.len() > 256 || !(1..=16).contains(&event.event_priority) {
+fn special_event(
+    event: &BacnetScheduleWireException,
+    expected: ScheduleValueType,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
+    if event.dates.is_empty()
+        || event.dates.len() > 256
+        || !(1..=16).contains(&event.event_priority)
+    {
         return Err(ScheduleEncodeError::InvalidProgram);
     }
-    event.daily_program.validate(expected).map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    event
+        .daily_program
+        .validate(expected)
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     context_open(out, 0); // SpecialEvent.period
     for date in &event.dates {
         match date {
@@ -347,21 +441,34 @@ fn special_event(event: &BacnetScheduleWireException, expected: ScheduleValueTyp
     Ok(())
 }
 
-fn daily_entries(value: &BacnetScheduleWireDailyProgram, expected: ScheduleValueType, out: &mut Vec<u8>) -> Result<(), ScheduleEncodeError> {
-    value.validate(expected).map_err(|_| ScheduleEncodeError::InvalidProgram)?;
-    for entry in &value.entries { time_value(entry, expected, out)?; }
+fn daily_entries(
+    value: &BacnetScheduleWireDailyProgram,
+    expected: ScheduleValueType,
+    out: &mut Vec<u8>,
+) -> Result<(), ScheduleEncodeError> {
+    value
+        .validate(expected)
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    for entry in &value.entries {
+        time_value(entry, expected, out)?;
+    }
     Ok(())
 }
-
 
 /// Encode one one-based Exception_Schedule array element.
 pub fn encode_exception_schedule_entry(
     program: &BacnetScheduleWireProgram,
     one_based_index: u32,
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
-    if one_based_index == 0 { return Err(ScheduleEncodeError::InvalidProgram); }
-    let event = program.exception_schedule.get((one_based_index - 1) as usize)
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    if one_based_index == 0 {
+        return Err(ScheduleEncodeError::InvalidProgram);
+    }
+    let event = program
+        .exception_schedule
+        .get((one_based_index - 1) as usize)
         .ok_or(ScheduleEncodeError::InvalidProgram)?;
     let mut out = Vec::new();
     special_event(event, program.value_type, &mut out)?;
@@ -369,16 +476,21 @@ pub fn encode_exception_schedule_entry(
 }
 
 /// Encode Exception_Schedule's SpecialEvent sequence.
-pub fn encode_exception_schedule(program: &BacnetScheduleWireProgram) -> Result<Vec<u8>, ScheduleEncodeError> {
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+pub fn encode_exception_schedule(
+    program: &BacnetScheduleWireProgram,
+) -> Result<Vec<u8>, ScheduleEncodeError> {
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     let mut out = Vec::new();
     for event in &program.exception_schedule {
         special_event(event, program.value_type, &mut out)?;
-        if out.len() > MAX_PROPERTY_BYTES { return Err(ScheduleEncodeError::CapacityExceeded); }
+        if out.len() > MAX_PROPERTY_BYTES {
+            return Err(ScheduleEncodeError::CapacityExceeded);
+        }
     }
     Ok(out)
 }
-
 
 /// Port the legacy minute-resolution Schedule descriptor to the same Rust
 /// wire encoder. Sub-minute precision is explicitly zero because the legacy
@@ -392,20 +504,28 @@ pub fn encode_legacy_schedule_property(
         BacnetScheduleTime, BacnetScheduleWireDailyProgram, BacnetScheduleWireException,
         BacnetScheduleWireProgram, BacnetScheduleWireTimeValue,
     };
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
-    if array_index == Some(0) { return Ok(None); }
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    if array_index == Some(0) {
+        return Ok(None);
+    }
     let daily = |source: &crate::bacnet_server_schedule::ScheduleDailyProgram| {
         BacnetScheduleWireDailyProgram {
-            entries: source.entries.iter().map(|entry| BacnetScheduleWireTimeValue {
-                time: BacnetScheduleTime {
-                    hour: (entry.minute_of_day / 60) as u8,
-                    minute: (entry.minute_of_day % 60) as u8,
-                    second: 0,
-                    hundredths: 0,
-                    unspecified: false,
-                },
-                value: entry.value.clone(),
-            }).collect(),
+            entries: source
+                .entries
+                .iter()
+                .map(|entry| BacnetScheduleWireTimeValue {
+                    time: BacnetScheduleTime {
+                        hour: (entry.minute_of_day / 60) as u8,
+                        minute: (entry.minute_of_day % 60) as u8,
+                        second: 0,
+                        hundredths: 0,
+                        unspecified: false,
+                    },
+                    value: entry.value.clone(),
+                })
+                .collect(),
         }
     };
     let wire = BacnetScheduleWireProgram {
@@ -416,13 +536,15 @@ pub fn encode_legacy_schedule_property(
         weekly_schedule: crate::bacnet_server_schedule::BacnetScheduleWireWeeklyProgram {
             days: std::array::from_fn(|index| daily(&program.weekly_schedule[index])),
         },
-        exception_schedule: program.exception_schedule.iter().map(|event| {
-            BacnetScheduleWireException {
+        exception_schedule: program
+            .exception_schedule
+            .iter()
+            .map(|event| BacnetScheduleWireException {
                 dates: event.dates.clone(),
                 daily_program: daily(&event.daily_program),
                 event_priority: event.event_priority,
-            }
-        }).collect(),
+            })
+            .collect(),
         schedule_default: program.schedule_default.clone(),
         list_of_object_property_references: program.list_of_object_property_references.clone(),
         priority_for_writing: program.priority_for_writing,
@@ -433,7 +555,9 @@ pub fn encode_legacy_schedule_property(
         (38, None) => encode_exception_schedule(&wire)?,
         (38, Some(index)) => encode_exception_schedule_entry(&wire, index)?,
         (54, None) => encode_object_property_references(&wire.list_of_object_property_references)?,
-        (54, Some(index)) => encode_object_property_reference_entry(&wire.list_of_object_property_references, index)?,
+        (54, Some(index)) => {
+            encode_object_property_reference_entry(&wire.list_of_object_property_references, index)?
+        }
         (88 | 174, None) => encode_schedule_scalar_property(&wire, property_id)?,
         (123, None) => encode_weekly_schedule(&wire)?,
         (123, Some(index)) => encode_weekly_schedule_day(&wire, index)?,
@@ -470,7 +594,9 @@ pub fn build_niagara_schedule_remote_write_plan(
     protocol_revision: u8,
     skip_write_properties: &[u32],
 ) -> Result<BacnetScheduleRemoteWritePlan, ScheduleEncodeError> {
-    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    program
+        .validate()
+        .map_err(|_| ScheduleEncodeError::InvalidProgram)?;
     let skipped = |property_id: u32| skip_write_properties.contains(&property_id);
     let mut plan = BacnetScheduleRemoteWritePlan::default();
 
@@ -489,11 +615,12 @@ pub fn build_niagara_schedule_remote_write_plan(
             encoded_value: encode_weekly_schedule(program)?,
         });
         for index in 1..=7 {
-            plan.weekly_fallback.push(BacnetScheduleRemotePropertyWrite {
-                property_id: 123,
-                array_index: Some(index),
-                encoded_value: encode_weekly_schedule_day(program, index)?,
-            });
+            plan.weekly_fallback
+                .push(BacnetScheduleRemotePropertyWrite {
+                    property_id: 123,
+                    array_index: Some(index),
+                    encoded_value: encode_weekly_schedule_day(program, index)?,
+                });
         }
     }
 
@@ -505,17 +632,19 @@ pub fn build_niagara_schedule_remote_write_plan(
         });
         let mut count = Vec::new();
         encode_unsigned_application(program.exception_schedule.len() as u32, 2, &mut count)?;
-        plan.exception_fallback.push(BacnetScheduleRemotePropertyWrite {
-            property_id: 38,
-            array_index: Some(0),
-            encoded_value: count,
-        });
-        for index in 1..=program.exception_schedule.len() as u32 {
-            plan.exception_fallback.push(BacnetScheduleRemotePropertyWrite {
+        plan.exception_fallback
+            .push(BacnetScheduleRemotePropertyWrite {
                 property_id: 38,
-                array_index: Some(index),
-                encoded_value: encode_exception_schedule_entry(program, index)?,
+                array_index: Some(0),
+                encoded_value: count,
             });
+        for index in 1..=program.exception_schedule.len() as u32 {
+            plan.exception_fallback
+                .push(BacnetScheduleRemotePropertyWrite {
+                    property_id: 38,
+                    array_index: Some(index),
+                    encoded_value: encode_exception_schedule_entry(program, index)?,
+                });
         }
     }
     Ok(plan)
@@ -540,21 +669,37 @@ mod tests {
     };
 
     fn sample() -> BacnetScheduleWireProgram {
-        let daily = BacnetScheduleWireDailyProgram { entries: vec![
-            BacnetScheduleWireTimeValue {
-                time: BacnetScheduleTime { hour: 6, minute: 30, second: 15, hundredths: 25, unspecified: false },
+        let daily = BacnetScheduleWireDailyProgram {
+            entries: vec![BacnetScheduleWireTimeValue {
+                time: BacnetScheduleTime {
+                    hour: 6,
+                    minute: 30,
+                    second: 15,
+                    hundredths: 25,
+                    unspecified: false,
+                },
                 value: ScheduleValue::Boolean(true),
-            }
-        ]};
+            }],
+        };
         BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
             present_value: ScheduleValue::Boolean(false),
             out_of_service: false,
             effective_period: ScheduleDateRange {
-                start: ScheduleDate { year: 2026, month: 1, day: 1 },
-                end: ScheduleDate { year: 2026, month: 12, day: 31 },
+                start: ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: ScheduleDate {
+                    year: 2026,
+                    month: 12,
+                    day: 31,
+                },
             },
-            weekly_schedule: BacnetScheduleWireWeeklyProgram { days: std::array::from_fn(|_| daily.clone()) },
+            weekly_schedule: BacnetScheduleWireWeeklyProgram {
+                days: std::array::from_fn(|_| daily.clone()),
+            },
             exception_schedule: vec![],
             schedule_default: ScheduleValue::Boolean(false),
             list_of_object_property_references: vec![
@@ -581,19 +726,39 @@ mod tests {
     fn calendar_date_list_encodes_all_three_niagara_choices() {
         let entries = [
             BacnetCalendarEntry::Date {
-                date: BacnetCalendarDate { year: 126, month: 12, day: 24, weekday: 4 },
+                date: BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 24,
+                    weekday: 4,
+                },
             },
             BacnetCalendarEntry::DateRange {
-                start: BacnetCalendarDate { year: 126, month: 12, day: 24, weekday: 255 },
-                end: BacnetCalendarDate { year: 126, month: 12, day: 26, weekday: 255 },
+                start: BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 24,
+                    weekday: 255,
+                },
+                end: BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 26,
+                    weekday: 255,
+                },
             },
-            BacnetCalendarEntry::WeekNDay { month: 12, week: 3, weekday: 5 },
+            BacnetCalendarEntry::WeekNDay {
+                month: 12,
+                week: 3,
+                weekday: 5,
+            },
         ];
         let encoded = encode_calendar_date_list(&entries).unwrap();
         assert_eq!(&encoded[..5], &[0x04, 126, 12, 24, 4]);
-        assert_eq!(&encoded[5..17], &[
-            0x1e, 0xa4, 126, 12, 24, 255, 0xa4, 126, 12, 26, 255, 0x1f
-        ]);
+        assert_eq!(
+            &encoded[5..17],
+            &[0x1e, 0xa4, 126, 12, 24, 255, 0xa4, 126, 12, 26, 255, 0x1f]
+        );
         assert_eq!(&encoded[17..], &[0x23, 12, 3, 5]);
     }
 
@@ -601,10 +766,15 @@ mod tests {
     fn effective_period_uses_application_date_range_and_open_boundary_sentinel() {
         let mut program = sample();
         program.effective_period.start = crate::bacnet_server_schedule::ScheduleDate {
-            year: 2155, month: 255, day: 255,
+            year: 2155,
+            month: 255,
+            day: 255,
         };
         let encoded = encode_effective_period(&program).unwrap();
-        assert_eq!(encoded, vec![0xa4, 255, 255, 255, 255, 0xa4, 126, 12, 31, 255]);
+        assert_eq!(
+            encoded,
+            vec![0xa4, 255, 255, 255, 255, 0xa4, 126, 12, 31, 255]
+        );
     }
 
     #[test]
@@ -614,12 +784,14 @@ mod tests {
             encode_schedule_scalar_property(&program, 174).unwrap(),
             vec![0x10]
         );
-        let references = [crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
-            object_type: 0,
-            object_instance: 3,
-            property_id: 85,
-            array_index: Some(2),
-        }];
+        let references = [
+            crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
+                object_type: 0,
+                object_instance: 3,
+                property_id: 85,
+                array_index: Some(2),
+            },
+        ];
         assert_eq!(
             encode_object_property_references(&references).unwrap(),
             vec![0x0c, 0, 0, 0, 3, 0x11, 85, 0x21, 2]
@@ -629,24 +801,25 @@ mod tests {
     #[test]
     fn exception_encoder_matches_niagara_special_event_context_sequence() {
         let mut program = sample();
-        program.exception_schedule.push(BacnetScheduleWireException {
-            dates: vec![ScheduleExceptionDate::CalendarEntry {
-                entry: BacnetCalendarEntry::Date {
-                    date: BacnetCalendarDate {
-                        year: 126, month: 12, day: 24, weekday: 4,
+        program
+            .exception_schedule
+            .push(BacnetScheduleWireException {
+                dates: vec![ScheduleExceptionDate::CalendarEntry {
+                    entry: BacnetCalendarEntry::Date {
+                        date: BacnetCalendarDate {
+                            year: 126,
+                            month: 12,
+                            day: 24,
+                            weekday: 4,
+                        },
                     },
-                },
-            }],
-            daily_program: program.weekly_schedule.days[0].clone(),
-            event_priority: 2,
-        });
+                }],
+                daily_program: program.weekly_schedule.days[0].clone(),
+                event_priority: 2,
+            });
         assert_eq!(
             encode_exception_schedule(&program).unwrap(),
-            vec![
-                0x0e, 0x04, 126, 12, 24, 4, 0x0f,
-                0x2e, 0xb4, 6, 30, 15, 25, 0x11, 0x2f,
-                0x31, 2,
-            ]
+            vec![0x0e, 0x04, 126, 12, 24, 4, 0x0f, 0x2e, 0xb4, 6, 30, 15, 25, 0x11, 0x2f, 0x31, 2,]
         );
     }
 
@@ -655,7 +828,10 @@ mod tests {
         let program = sample();
         let plan = build_niagara_schedule_remote_write_plan(&program, 4, &[]).unwrap();
         assert_eq!(
-            plan.bulk_writes.iter().map(|write| write.property_id).collect::<Vec<_>>(),
+            plan.bulk_writes
+                .iter()
+                .map(|write| write.property_id)
+                .collect::<Vec<_>>(),
             vec![174, 123, 38]
         );
         assert_eq!(plan.weekly_fallback.len(), 7);
@@ -664,12 +840,20 @@ mod tests {
 
         let old_revision = build_niagara_schedule_remote_write_plan(&program, 3, &[]).unwrap();
         assert_eq!(
-            old_revision.bulk_writes.iter().map(|write| write.property_id).collect::<Vec<_>>(),
+            old_revision
+                .bulk_writes
+                .iter()
+                .map(|write| write.property_id)
+                .collect::<Vec<_>>(),
             vec![123, 38]
         );
         let skipped = build_niagara_schedule_remote_write_plan(&program, 4, &[123, 38]).unwrap();
         assert_eq!(
-            skipped.bulk_writes.iter().map(|write| write.property_id).collect::<Vec<_>>(),
+            skipped
+                .bulk_writes
+                .iter()
+                .map(|write| write.property_id)
+                .collect::<Vec<_>>(),
             vec![174]
         );
         assert!(skipped.weekly_fallback.is_empty());
@@ -679,7 +863,12 @@ mod tests {
     #[test]
     fn niagara_calendar_remote_write_targets_date_list_property() {
         let entry = BacnetCalendarEntry::Date {
-            date: BacnetCalendarDate { year: 126, month: 12, day: 24, weekday: 4 },
+            date: BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 24,
+                weekday: 4,
+            },
         };
         let write = build_niagara_calendar_remote_write(&[entry]).unwrap();
         assert_eq!(write.property_id, 23);
@@ -690,11 +879,16 @@ mod tests {
     #[test]
     fn exception_encoder_rejects_invalid_priority() {
         let mut program = sample();
-        program.exception_schedule.push(BacnetScheduleWireException {
-            dates: vec![ScheduleExceptionDate::CalendarReference { instance: 1 }],
-            daily_program: program.weekly_schedule.days[0].clone(),
-            event_priority: 0,
-        });
-        assert_eq!(encode_exception_schedule(&program), Err(ScheduleEncodeError::InvalidProgram));
+        program
+            .exception_schedule
+            .push(BacnetScheduleWireException {
+                dates: vec![ScheduleExceptionDate::CalendarReference { instance: 1 }],
+                daily_program: program.weekly_schedule.days[0].clone(),
+                event_priority: 0,
+            });
+        assert_eq!(
+            encode_exception_schedule(&program),
+            Err(ScheduleEncodeError::InvalidProgram)
+        );
     }
 }

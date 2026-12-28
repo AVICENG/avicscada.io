@@ -206,7 +206,6 @@ pub struct BacnetScheduleDiscoveryJob {
     pub failed: Vec<RemoteScheduleObjectId>,
 }
 
-
 /// Niagara BBacnetScheduleImportManager expands one selected Schedule after
 /// the discovery table is populated. The C Worker receives only these generic
 /// ReadProperty requests; Rust owns count paging and import lifecycle.
@@ -263,16 +262,15 @@ impl ScheduleProgramReadPlan {
         if !(100..=30_000).contains(&timeout_ms) {
             return Err(ScheduleDiscoveryError::InvalidTimeout);
         }
-        Ok([
-            (123, None),
-            (32, None),
-            (38, Some(0)),
-        ].into_iter().map(|(property_id, array_index)| ScheduleDiscoveryReadRequest {
-            object: self.object,
-            property_id,
-            array_index,
-            timeout_ms,
-        }).collect())
+        Ok([(123, None), (32, None), (38, Some(0))]
+            .into_iter()
+            .map(|(property_id, array_index)| ScheduleDiscoveryReadRequest {
+                object: self.object,
+                property_id,
+                array_index,
+                timeout_ms,
+            })
+            .collect())
     }
 
     pub fn set_exception_count_wire_hex(
@@ -300,7 +298,9 @@ impl ScheduleProgramReadPlan {
         limit: u32,
         timeout_ms: u32,
     ) -> Result<Vec<ScheduleDiscoveryReadRequest>, ScheduleDiscoveryError> {
-        let count = self.exception_count.ok_or(ScheduleDiscoveryError::WrongPhase)?;
+        let count = self
+            .exception_count
+            .ok_or(ScheduleDiscoveryError::WrongPhase)?;
         if self.complete || limit == 0 || limit > 16 {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
@@ -308,14 +308,14 @@ impl ScheduleProgramReadPlan {
             return Err(ScheduleDiscoveryError::InvalidTimeout);
         }
         let end = self.next_exception_offset.saturating_add(limit).min(count);
-        Ok(((self.next_exception_offset + 1)..=end).map(|index| {
-            ScheduleDiscoveryReadRequest {
+        Ok(((self.next_exception_offset + 1)..=end)
+            .map(|index| ScheduleDiscoveryReadRequest {
                 object: self.object,
                 property_id: 38,
                 array_index: Some(index),
                 timeout_ms,
-            }
-        }).collect())
+            })
+            .collect())
     }
 
     /// Decode raw event octets in Rust before advancing the indexed page cursor.
@@ -327,7 +327,8 @@ impl ScheduleProgramReadPlan {
         if wire_values.is_empty() || wire_values.len() > 16 {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
-        let decoded = wire_values.iter()
+        let decoded = wire_values
+            .iter()
             .map(|hex| decode_wire_hex(hex))
             .collect::<Result<Vec<_>, _>>()?;
         let complete = self.accept_exception_page(offset, decoded.len() as u32)?;
@@ -339,7 +340,9 @@ impl ScheduleProgramReadPlan {
         offset: u32,
         item_count: u32,
     ) -> Result<bool, ScheduleDiscoveryError> {
-        let count = self.exception_count.ok_or(ScheduleDiscoveryError::WrongPhase)?;
+        let count = self
+            .exception_count
+            .ok_or(ScheduleDiscoveryError::WrongPhase)?;
         if self.complete
             || offset != self.next_exception_offset
             || item_count == 0
@@ -371,10 +374,7 @@ impl CalendarDateListReadPlan {
         device_instance: u32,
         object: RemoteScheduleObjectId,
     ) -> Result<Self, ScheduleDiscoveryError> {
-        if device_instance > 4_194_302
-            || object.object_type != 6
-            || object.instance > 4_194_302
-        {
+        if device_instance > 4_194_302 || object.object_type != 6 || object.instance > 4_194_302 {
             return Err(ScheduleDiscoveryError::InvalidScheduleIdentity);
         }
         Ok(Self {
@@ -386,7 +386,10 @@ impl CalendarDateListReadPlan {
         })
     }
 
-    pub fn count_read(&self, timeout_ms: u32) -> Result<ScheduleDiscoveryReadRequest, ScheduleDiscoveryError> {
+    pub fn count_read(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<ScheduleDiscoveryReadRequest, ScheduleDiscoveryError> {
         if self.complete || !(100..=30_000).contains(&timeout_ms) {
             return Err(ScheduleDiscoveryError::InvalidTimeout);
         }
@@ -427,12 +430,14 @@ impl CalendarDateListReadPlan {
             return Err(ScheduleDiscoveryError::InvalidTimeout);
         }
         let end = self.next_offset.saturating_add(limit).min(count);
-        Ok(((self.next_offset + 1)..=end).map(|index| ScheduleDiscoveryReadRequest {
-            object: self.object,
-            property_id: 23,
-            array_index: Some(index),
-            timeout_ms,
-        }).collect())
+        Ok(((self.next_offset + 1)..=end)
+            .map(|index| ScheduleDiscoveryReadRequest {
+                object: self.object,
+                property_id: 23,
+                array_index: Some(index),
+                timeout_ms,
+            })
+            .collect())
     }
 
     /// Decode raw Date_List CalendarEntry octets in Rust before advancing.
@@ -444,7 +449,8 @@ impl CalendarDateListReadPlan {
         if wire_values.is_empty() || wire_values.len() > 32 {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
-        let decoded = wire_values.iter()
+        let decoded = wire_values
+            .iter()
             .map(|hex| decode_wire_hex(hex))
             .collect::<Result<Vec<_>, _>>()?;
         let complete = self.accept_page(offset, decoded.len() as u32)?;
@@ -472,7 +478,10 @@ impl CalendarDateListReadPlan {
 }
 
 fn decode_wire_hex(hex: &str) -> Result<Vec<u8>, ScheduleDiscoveryError> {
-    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > BACNET_SCHEDULE_DISCOVERY_MAX_PROPERTY_BYTES * 2 {
+    if hex.is_empty()
+        || hex.len() % 2 != 0
+        || hex.len() > BACNET_SCHEDULE_DISCOVERY_MAX_PROPERTY_BYTES * 2
+    {
         return Err(ScheduleDiscoveryError::InvalidWireResponse);
     }
     let mut bytes = Vec::with_capacity(hex.len() / 2);
@@ -499,7 +508,9 @@ impl BacnetScheduleDiscoveryJob {
         let job_id = job_id.into();
         if job_id.is_empty()
             || job_id.len() > 128
-            || !job_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
+            || !job_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
         {
             return Err(ScheduleDiscoveryError::InvalidJobId);
         }
@@ -568,32 +579,42 @@ impl BacnetScheduleDiscoveryJob {
         &mut self,
         payload: &serde_json::Value,
     ) -> Result<(), ScheduleDiscoveryError> {
-        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+        if payload
+            .get("device_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
         {
             return Err(ScheduleDiscoveryError::InvalidWireResponse);
         }
-        let offset = payload.get("page_offset")
+        let offset = payload
+            .get("page_offset")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
-        let complete = payload.get("complete")
+        let complete = payload
+            .get("complete")
             .and_then(serde_json::Value::as_bool)
             .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
-        let objects = payload.get("objects")
+        let objects = payload
+            .get("objects")
             .and_then(serde_json::Value::as_array)
             .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
         let mut decoded = Vec::with_capacity(objects.len());
         for object in objects {
-            let object_type = object.get("object_type")
+            let object_type = object
+                .get("object_type")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u16::try_from(value).ok())
                 .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
-            let instance = object.get("instance")
+            let instance = object
+                .get("instance")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
-            decoded.push(RemoteScheduleObjectId { object_type, instance });
+            decoded.push(RemoteScheduleObjectId {
+                object_type,
+                instance,
+            });
         }
         self.accept_object_page(offset, &decoded, complete)
     }
@@ -605,20 +626,28 @@ impl BacnetScheduleDiscoveryJob {
         object: RemoteScheduleObjectId,
         payload: &serde_json::Value,
     ) -> Result<bool, ScheduleDiscoveryError> {
-        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+        if payload
+            .get("device_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
-            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(object.object_type))
-            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(object.instance))
         {
             return Err(ScheduleDiscoveryError::InvalidWireResponse);
         }
-        let property_id = payload.get("property_id")
+        let property_id = payload
+            .get("property_id")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
-        let wire_hex = payload.get("wire_hex")
+        let wire_hex = payload
+            .get("wire_hex")
             .and_then(serde_json::Value::as_str)
             .ok_or(ScheduleDiscoveryError::InvalidWireResponse)?;
         self.record_property(object, property_id, decode_wire_hex(wire_hex)?)
@@ -673,7 +702,9 @@ impl BacnetScheduleDiscoveryJob {
         if offset != self.next_object_offset || object_ids.len() > 32 {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
-        let next_offset = self.next_object_offset.checked_add(object_ids.len() as u32)
+        let next_offset = self
+            .next_object_offset
+            .checked_add(object_ids.len() as u32)
             .filter(|value| *value <= 4096)
             .ok_or(ScheduleDiscoveryError::TooManyObjects)?;
         if !complete && object_ids.is_empty() {
@@ -725,7 +756,12 @@ impl BacnetScheduleDiscoveryJob {
         if active_generation != self.station_generation {
             return Err(ScheduleDiscoveryError::StaleGeneration);
         }
-        if matches!(self.phase, ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial | ScheduleDiscoveryPhase::Cancelled) {
+        if matches!(
+            self.phase,
+            ScheduleDiscoveryPhase::Ready
+                | ScheduleDiscoveryPhase::Partial
+                | ScheduleDiscoveryPhase::Cancelled
+        ) {
             return Err(ScheduleDiscoveryError::WrongPhase);
         }
         self.phase = ScheduleDiscoveryPhase::Cancelled;
@@ -753,7 +789,8 @@ impl BacnetScheduleDiscoveryJob {
         if !(100..=30_000).contains(&timeout_ms) {
             return Err(ScheduleDiscoveryError::InvalidTimeout);
         }
-        let revision = self.protocol_revision
+        let revision = self
+            .protocol_revision
             .ok_or(ScheduleDiscoveryError::ProtocolRevisionUnavailable)?;
         let mut requests = Vec::new();
         for object in self.schedules.iter().chain(self.calendars.iter()) {
@@ -763,7 +800,11 @@ impl BacnetScheduleDiscoveryJob {
             let completed = self.completed.get(object);
             let properties: Vec<u32> = if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
                 std::iter::once(BACNET_PROPERTY_OBJECT_NAME)
-                    .chain(niagara_schedule_discovery_property_ids(revision).iter().copied())
+                    .chain(
+                        niagara_schedule_discovery_property_ids(revision)
+                            .iter()
+                            .copied(),
+                    )
                     .collect()
             } else {
                 vec![BACNET_PROPERTY_OBJECT_NAME, 28]
@@ -796,7 +837,8 @@ impl BacnetScheduleDiscoveryJob {
         if !self.schedules.contains(&object) && !self.calendars.contains(&object) {
             return Err(ScheduleDiscoveryError::UnknownSchedule);
         }
-        let revision = self.protocol_revision
+        let revision = self
+            .protocol_revision
             .ok_or(ScheduleDiscoveryError::ProtocolRevisionUnavailable)?;
         let supported = if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
             niagara_schedule_discovery_property_ids(revision).contains(&property_id)
@@ -818,7 +860,10 @@ impl BacnetScheduleDiscoveryJob {
         }
         properties.insert(property_id, encoded_value);
         self.refresh_phase();
-        Ok(matches!(self.phase, ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial))
+        Ok(matches!(
+            self.phase,
+            ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial
+        ))
     }
 
     /// A failed read excludes this descriptor from promotion but does not
@@ -838,7 +883,10 @@ impl BacnetScheduleDiscoveryJob {
             self.failed.push(object);
         }
         self.refresh_phase();
-        Ok(matches!(self.phase, ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial))
+        Ok(matches!(
+            self.phase,
+            ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial
+        ))
     }
 
     fn refresh_phase(&mut self) {
@@ -868,30 +916,40 @@ impl BacnetScheduleDiscoveryJob {
     }
 
     /// Only fully read remote objects are eligible for Niagara Schedule import.
-    pub fn ready_descriptors(&self) -> Result<Vec<DiscoveredScheduleProperties>, ScheduleDiscoveryError> {
-        if !matches!(self.phase, ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial) {
+    pub fn ready_descriptors(
+        &self,
+    ) -> Result<Vec<DiscoveredScheduleProperties>, ScheduleDiscoveryError> {
+        if !matches!(
+            self.phase,
+            ScheduleDiscoveryPhase::Ready | ScheduleDiscoveryPhase::Partial
+        ) {
             return Err(ScheduleDiscoveryError::WrongPhase);
         }
-        Ok(self.schedules.iter().chain(self.calendars.iter()).filter_map(|object| {
-            let properties = self.completed.get(object)?;
-            let complete = properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
-                && if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
-                    self.protocol_revision.is_some_and(|revision| {
-                        niagara_schedule_discovery_property_ids(revision)
-                            .iter()
-                            .all(|property| properties.contains_key(property))
-                    })
-                } else {
-                    properties.contains_key(&28)
-                };
-            if !complete {
-                return None;
-            }
-            Some(DiscoveredScheduleProperties {
-                object: *object,
-                properties: properties.clone(),
+        Ok(self
+            .schedules
+            .iter()
+            .chain(self.calendars.iter())
+            .filter_map(|object| {
+                let properties = self.completed.get(object)?;
+                let complete = properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
+                    && if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+                        self.protocol_revision.is_some_and(|revision| {
+                            niagara_schedule_discovery_property_ids(revision)
+                                .iter()
+                                .all(|property| properties.contains_key(property))
+                        })
+                    } else {
+                        properties.contains_key(&28)
+                    };
+                if !complete {
+                    return None;
+                }
+                Some(DiscoveredScheduleProperties {
+                    object: *object,
+                    properties: properties.clone(),
+                })
             })
-        }).collect())
+            .collect())
     }
 
     pub fn failed_objects(&self) -> &[RemoteScheduleObjectId] {

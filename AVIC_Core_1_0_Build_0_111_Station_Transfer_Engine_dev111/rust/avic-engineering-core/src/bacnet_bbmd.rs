@@ -29,7 +29,9 @@ pub struct BacnetIpEndpoint {
 
 impl BacnetIpEndpoint {
     pub fn validate(self) -> Result<Self, BacnetBbmdError> {
-        if self.port == 0 || self.address.is_unspecified() || self.address.is_multicast()
+        if self.port == 0
+            || self.address.is_unspecified()
+            || self.address.is_multicast()
             || self.address == Ipv4Addr::BROADCAST
         {
             return Err(BacnetBbmdError::InvalidEndpoint);
@@ -104,13 +106,18 @@ pub struct BacnetBdt {
 
 impl Default for BacnetBdt {
     fn default() -> Self {
-        Self { schema_version: BACNET_BBMD_SCHEMA_VERSION, revision: 1, entries: Vec::new() }
+        Self {
+            schema_version: BACNET_BBMD_SCHEMA_VERSION,
+            revision: 1,
+            entries: Vec::new(),
+        }
     }
 }
 
 impl BacnetBdt {
     pub fn validate(&self) -> Result<(), BacnetBbmdError> {
-        if self.schema_version != BACNET_BBMD_SCHEMA_VERSION || self.revision == 0
+        if self.schema_version != BACNET_BBMD_SCHEMA_VERSION
+            || self.revision == 0
             || self.entries.len() > BACNET_BBMD_MAX_BDT_ENTRIES
         {
             return Err(BacnetBbmdError::InvalidBdt);
@@ -145,7 +152,9 @@ impl BacnetBdt {
         if candidate.entries == self.entries {
             return Ok(());
         }
-        let next_revision = self.revision.checked_add(1)
+        let next_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetBbmdError::RevisionExhausted)?;
         self.entries = candidate.entries;
         self.revision = next_revision;
@@ -162,9 +171,16 @@ impl BacnetBdt {
 
     pub fn upsert(&mut self, entry: BacnetBdtEntry) -> Result<(), BacnetBbmdError> {
         let entry = entry.validate()?;
-        if let Some(existing) = self.entries.iter_mut().find(|item| item.endpoint == entry.endpoint) {
+        if let Some(existing) = self
+            .entries
+            .iter_mut()
+            .find(|item| item.endpoint == entry.endpoint)
+        {
             if *existing != entry {
-                let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+                let next_revision = self
+                    .revision
+                    .checked_add(1)
+                    .ok_or(BacnetBbmdError::RevisionExhausted)?;
                 *existing = entry;
                 self.revision = next_revision;
             }
@@ -173,7 +189,10 @@ impl BacnetBdt {
         if self.entries.len() >= BACNET_BBMD_MAX_BDT_ENTRIES {
             return Err(BacnetBbmdError::BdtCapacity);
         }
-        let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
         self.entries.push(entry);
         self.entries.sort_by_key(|item| item.endpoint);
         self.revision = next_revision;
@@ -183,7 +202,10 @@ impl BacnetBdt {
     pub fn remove(&mut self, endpoint: BacnetIpEndpoint) -> Result<bool, BacnetBbmdError> {
         let before = self.entries.len();
         if self.entries.iter().any(|entry| entry.endpoint == endpoint) {
-            let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+            let next_revision = self
+                .revision
+                .checked_add(1)
+                .ok_or(BacnetBbmdError::RevisionExhausted)?;
             self.entries.retain(|entry| entry.endpoint != endpoint);
             self.revision = next_revision;
             Ok(true)
@@ -193,7 +215,10 @@ impl BacnetBdt {
     }
 
     fn bump_revision(&mut self) -> Result<(), BacnetBbmdError> {
-        self.revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
         Ok(())
     }
 }
@@ -209,13 +234,18 @@ pub struct BacnetFdt {
 
 impl Default for BacnetFdt {
     fn default() -> Self {
-        Self { schema_version: BACNET_BBMD_SCHEMA_VERSION, revision: 1, entries: BTreeMap::new() }
+        Self {
+            schema_version: BACNET_BBMD_SCHEMA_VERSION,
+            revision: 1,
+            entries: BTreeMap::new(),
+        }
     }
 }
 
 impl BacnetFdt {
     pub fn validate(&self) -> Result<(), BacnetBbmdError> {
-        if self.schema_version != BACNET_BBMD_SCHEMA_VERSION || self.revision == 0
+        if self.schema_version != BACNET_BBMD_SCHEMA_VERSION
+            || self.revision == 0
             || self.entries.len() > BACNET_BBMD_MAX_FDT_ENTRIES
         {
             return Err(BacnetBbmdError::InvalidFdt);
@@ -260,7 +290,9 @@ impl BacnetFdt {
         if next.entries == self.entries {
             return Ok(());
         }
-        let revision = self.revision.checked_add(1)
+        let revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetBbmdError::RevisionExhausted)?;
         self.entries = next.entries;
         self.revision = revision;
@@ -279,21 +311,39 @@ impl BacnetFdt {
         if !(1..=BACNET_FDT_MAX_TTL_SECONDS).contains(&ttl_seconds) || now_unix_seconds == 0 {
             return Err(BacnetBbmdError::InvalidRegistration);
         }
-        if !self.entries.contains_key(&endpoint) && self.entries.len() >= BACNET_BBMD_MAX_FDT_ENTRIES {
+        if !self.entries.contains_key(&endpoint)
+            && self.entries.len() >= BACNET_BBMD_MAX_FDT_ENTRIES
+        {
             return Err(BacnetBbmdError::FdtCapacity);
         }
-        let effective_ttl = ttl_seconds.saturating_add(BACNET_FDT_PURGE_GRACE_SECONDS)
+        let effective_ttl = ttl_seconds
+            .saturating_add(BACNET_FDT_PURGE_GRACE_SECONDS)
             .min(BACNET_FDT_MAX_TTL_SECONDS);
-        let expires_at = now_unix_seconds.checked_add(u64::from(effective_ttl))
+        let expires_at = now_unix_seconds
+            .checked_add(u64::from(effective_ttl))
             .ok_or(BacnetBbmdError::TimeOverflow)?;
-        let next = BacnetFdtEntry { endpoint, time_to_live_seconds: ttl_seconds, expires_at_unix_seconds: expires_at };
+        let next = BacnetFdtEntry {
+            endpoint,
+            time_to_live_seconds: ttl_seconds,
+            expires_at_unix_seconds: expires_at,
+        };
         let changed = self.entries.get(&endpoint) != Some(&next);
         let next_revision = if changed {
-            Some(self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?)
-        } else { None };
+            Some(
+                self.revision
+                    .checked_add(1)
+                    .ok_or(BacnetBbmdError::RevisionExhausted)?,
+            )
+        } else {
+            None
+        };
         self.entries.insert(endpoint, next);
-        if let Some(revision) = next_revision { self.revision = revision; }
-        self.entries.get(&endpoint).ok_or(BacnetBbmdError::InvalidFdt)
+        if let Some(revision) = next_revision {
+            self.revision = revision;
+        }
+        self.entries
+            .get(&endpoint)
+            .ok_or(BacnetBbmdError::InvalidFdt)
     }
 
     /// Restore a persisted FDT snapshot after process restart. Expired
@@ -324,7 +374,9 @@ impl BacnetFdt {
         if now_unix_seconds == 0 {
             return Err(BacnetBbmdError::InvalidFdt);
         }
-        Ok(self.entries.values()
+        Ok(self
+            .entries
+            .values()
             .filter(|entry| !entry.is_expired_at(now_unix_seconds))
             .cloned()
             .collect())
@@ -332,7 +384,10 @@ impl BacnetFdt {
 
     pub fn unregister(&mut self, endpoint: BacnetIpEndpoint) -> Result<bool, BacnetBbmdError> {
         if self.entries.contains_key(&endpoint) {
-            let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+            let next_revision = self
+                .revision
+                .checked_add(1)
+                .ok_or(BacnetBbmdError::RevisionExhausted)?;
             self.entries.remove(&endpoint);
             self.revision = next_revision;
             Ok(true)
@@ -343,20 +398,34 @@ impl BacnetFdt {
 
     /// Expire registrations at the exact expiry instant. Returns the removed
     /// endpoints so the transport owner can reconcile any pending forwarding.
-    pub fn purge_expired(&mut self, now_unix_seconds: u64) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
-        let expired: Vec<_> = self.entries.iter()
+    pub fn purge_expired(
+        &mut self,
+        now_unix_seconds: u64,
+    ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        let expired: Vec<_> = self
+            .entries
+            .iter()
             .filter(|(_, entry)| entry.is_expired_at(now_unix_seconds))
-            .map(|(endpoint, _)| *endpoint).collect();
+            .map(|(endpoint, _)| *endpoint)
+            .collect();
         if !expired.is_empty() {
-            let next_revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
-            for endpoint in &expired { self.entries.remove(endpoint); }
+            let next_revision = self
+                .revision
+                .checked_add(1)
+                .ok_or(BacnetBbmdError::RevisionExhausted)?;
+            for endpoint in &expired {
+                self.entries.remove(endpoint);
+            }
             self.revision = next_revision;
         }
         Ok(expired)
     }
 
     fn bump_revision(&mut self) -> Result<(), BacnetBbmdError> {
-        self.revision = self.revision.checked_add(1).ok_or(BacnetBbmdError::RevisionExhausted)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
         Ok(())
     }
 }
@@ -437,7 +506,10 @@ impl BacnetBbmdTableSnapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetBvllForwardKind { BdtSubnetBroadcast, FdtForeignDeviceUnicast }
+pub enum BacnetBvllForwardKind {
+    BdtSubnetBroadcast,
+    FdtForeignDeviceUnicast,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -470,7 +542,10 @@ pub fn plan_broadcast_forwarding(
             // the peer subnet. Sending to the BBMD unicast address bypasses
             // the subnet distribution behavior.
             targets.push(BacnetBvllForwardTarget {
-                endpoint: BacnetIpEndpoint { address: peer.directed_broadcast(), port: peer.endpoint.port },
+                endpoint: BacnetIpEndpoint {
+                    address: peer.directed_broadcast(),
+                    port: peer.endpoint.port,
+                },
                 kind: BacnetBvllForwardKind::BdtSubnetBroadcast,
             });
         }
@@ -502,9 +577,10 @@ pub fn plan_forwarded_npdu_to_foreign_devices(
     if now_unix_seconds == 0 {
         return Err(BacnetBbmdError::InvalidFdt);
     }
-    let mut targets: Vec<_> = fdt.entries.values()
-        .filter(|entry| !entry.is_expired_at(now_unix_seconds)
-            && entry.endpoint != source_bbmd)
+    let mut targets: Vec<_> = fdt
+        .entries
+        .values()
+        .filter(|entry| !entry.is_expired_at(now_unix_seconds) && entry.endpoint != source_bbmd)
         .map(|entry| BacnetBvllForwardTarget {
             endpoint: entry.endpoint,
             kind: BacnetBvllForwardKind::FdtForeignDeviceUnicast,
@@ -534,12 +610,22 @@ impl BacnetForeignDeviceRegistrationConfig {
 
     /// Niagara registration ticket is renewed before TTL expiry. The exact
     /// transport retry policy remains owned by the Station/Worker supervisor.
-    pub fn renewal_due_at(&self, registered_at_unix_seconds: u64) -> Result<Option<u64>, BacnetBbmdError> {
+    pub fn renewal_due_at(
+        &self,
+        registered_at_unix_seconds: u64,
+    ) -> Result<Option<u64>, BacnetBbmdError> {
         self.validate()?;
-        if !self.enabled { return Ok(None); }
+        if !self.enabled {
+            return Ok(None);
+        }
         let ttl = u64::from(self.lifetime_seconds);
-        registered_at_unix_seconds.checked_add(ttl.saturating_sub(u64::from(BACNET_FDT_RENEW_OVERLAP_SECONDS)).max(30))
-            .map(Some).ok_or(BacnetBbmdError::TimeOverflow)
+        registered_at_unix_seconds
+            .checked_add(
+                ttl.saturating_sub(u64::from(BACNET_FDT_RENEW_OVERLAP_SECONDS))
+                    .max(30),
+            )
+            .map(Some)
+            .ok_or(BacnetBbmdError::TimeOverflow)
     }
 }
 
@@ -650,8 +736,9 @@ impl BacnetForeignDeviceRegistrationRuntime {
                     return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
                 }
             }
-            (BacnetForeignDevicePhase::InFlight, None)
-            | (_, Some(_)) => return Err(BacnetBbmdError::InvalidRuntimeSnapshot),
+            (BacnetForeignDevicePhase::InFlight, None) | (_, Some(_)) => {
+                return Err(BacnetBbmdError::InvalidRuntimeSnapshot)
+            }
             (BacnetForeignDevicePhase::Registered, None) => {
                 if !self.config.enabled
                     || self.registered_at_unix_seconds.is_none()
@@ -670,10 +757,8 @@ impl BacnetForeignDeviceRegistrationRuntime {
             }
             (BacnetForeignDevicePhase::Due | BacnetForeignDevicePhase::Backoff, None) => {
                 if self.next_action_at_unix_seconds.is_none()
-                    || (self.phase == BacnetForeignDevicePhase::Backoff
-                        && self.retry_attempt == 0)
-                    || (self.phase == BacnetForeignDevicePhase::Due
-                        && self.retry_attempt != 0)
+                    || (self.phase == BacnetForeignDevicePhase::Backoff && self.retry_attempt == 0)
+                    || (self.phase == BacnetForeignDevicePhase::Due && self.retry_attempt != 0)
                 {
                     return Err(BacnetBbmdError::InvalidRuntimeSnapshot);
                 }
@@ -711,9 +796,10 @@ impl BacnetForeignDeviceRegistrationRuntime {
         if generation <= self.generation || now_unix_seconds == 0 {
             return Err(BacnetBbmdError::StaleGeneration);
         }
-        let registration_may_have_reached_bbmd = self.pending.as_ref().is_some_and(|action| {
-            action.operation == BacnetForeignDeviceOperation::Register
-        });
+        let registration_may_have_reached_bbmd = self
+            .pending
+            .as_ref()
+            .is_some_and(|action| action.operation == BacnetForeignDeviceOperation::Register);
         self.config.enabled = enabled;
         self.generation = generation;
         self.pending = None;
@@ -772,7 +858,8 @@ impl BacnetForeignDeviceRegistrationRuntime {
             BacnetForeignDeviceOperation::Register
         };
         let request_id = self.next_request_id;
-        self.next_request_id = self.next_request_id
+        self.next_request_id = self
+            .next_request_id
             .checked_add(1)
             .ok_or(BacnetBbmdError::RevisionExhausted)?;
         let action = BacnetForeignDeviceAction {
@@ -785,8 +872,9 @@ impl BacnetForeignDeviceRegistrationRuntime {
         };
         self.pending = Some(action.clone());
         self.pending_deadline_unix_seconds = Some(
-            now_unix_seconds.checked_add(BACNET_BVLL_RESULT_TIMEOUT_SECONDS)
-                .ok_or(BacnetBbmdError::TimeOverflow)?
+            now_unix_seconds
+                .checked_add(BACNET_BVLL_RESULT_TIMEOUT_SECONDS)
+                .ok_or(BacnetBbmdError::TimeOverflow)?,
         );
         self.phase = BacnetForeignDevicePhase::InFlight;
         self.next_action_at_unix_seconds = None;
@@ -828,7 +916,9 @@ impl BacnetForeignDeviceRegistrationRuntime {
             .unwrap_or(60)
             .min(60);
         self.next_action_at_unix_seconds = Some(
-            now_unix_seconds.checked_add(delay).ok_or(BacnetBbmdError::TimeOverflow)?
+            now_unix_seconds
+                .checked_add(delay)
+                .ok_or(BacnetBbmdError::TimeOverflow)?,
         );
         self.phase = BacnetForeignDevicePhase::Backoff;
         self.bump_revision()?;
@@ -850,16 +940,14 @@ impl BacnetForeignDeviceRegistrationRuntime {
         if source != self.config.bbmd {
             return Err(BacnetBbmdError::UnexpectedBbmdResponse);
         }
-        let pending = self.pending.as_ref().ok_or(BacnetBbmdError::NoPendingAction)?;
+        let pending = self
+            .pending
+            .as_ref()
+            .ok_or(BacnetBbmdError::NoPendingAction)?;
         if pending.operation != BacnetForeignDeviceOperation::Register {
             return Err(BacnetBbmdError::UnexpectedBbmdResponse);
         }
-        self.complete(
-            request_id,
-            generation,
-            result_code == 0,
-            now_unix_seconds,
-        )
+        self.complete(request_id, generation, result_code == 0, now_unix_seconds)
     }
 
     /// Correlate a decoded BVLC result with both request id and Station
@@ -890,7 +978,10 @@ impl BacnetForeignDeviceRegistrationRuntime {
         if now_unix_seconds == 0 || generation != self.generation {
             return Err(BacnetBbmdError::StaleGeneration);
         }
-        let pending = self.pending.as_ref().ok_or(BacnetBbmdError::NoPendingAction)?;
+        let pending = self
+            .pending
+            .as_ref()
+            .ok_or(BacnetBbmdError::NoPendingAction)?;
         if pending.request_id != request_id || pending.generation != generation {
             return Err(BacnetBbmdError::StaleResponse);
         }
@@ -904,7 +995,9 @@ impl BacnetForeignDeviceRegistrationRuntime {
                 .unwrap_or(60)
                 .min(60);
             self.next_action_at_unix_seconds = Some(
-                now_unix_seconds.checked_add(delay).ok_or(BacnetBbmdError::TimeOverflow)?
+                now_unix_seconds
+                    .checked_add(delay)
+                    .ok_or(BacnetBbmdError::TimeOverflow)?,
             );
             self.phase = BacnetForeignDevicePhase::Backoff;
             return self.bump_revision();
@@ -914,8 +1007,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
         match operation {
             BacnetForeignDeviceOperation::Register => {
                 self.registered_at_unix_seconds = Some(now_unix_seconds);
-                self.next_action_at_unix_seconds = self.config
-                    .renewal_due_at(now_unix_seconds)?;
+                self.next_action_at_unix_seconds = self.config.renewal_due_at(now_unix_seconds)?;
                 self.phase = BacnetForeignDevicePhase::Registered;
             }
             BacnetForeignDeviceOperation::Unregister => {
@@ -928,7 +1020,9 @@ impl BacnetForeignDeviceRegistrationRuntime {
     }
 
     fn bump_revision(&mut self) -> Result<(), BacnetBbmdError> {
-        self.revision = self.revision.checked_add(1)
+        self.revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetBbmdError::RevisionExhausted)?;
         Ok(())
     }
@@ -965,14 +1059,30 @@ mod tests {
     use super::*;
 
     fn endpoint(last: u8) -> BacnetIpEndpoint {
-        BacnetIpEndpoint { address: Ipv4Addr::new(192, 0, 2, last), port: 47808 }
+        BacnetIpEndpoint {
+            address: Ipv4Addr::new(192, 0, 2, last),
+            port: 47808,
+        }
     }
 
     #[test]
     fn bdt_validates_masks_and_computes_directed_broadcast() {
-        let entry = BacnetBdtEntry { endpoint: endpoint(10), broadcast_mask: Ipv4Addr::new(255,255,255,0) };
-        assert_eq!(entry.validate().unwrap().directed_broadcast(), Ipv4Addr::new(192,0,2,255));
-        assert_eq!(BacnetBdtEntry { broadcast_mask: Ipv4Addr::new(255,0,255,0), ..entry }.validate(), Err(BacnetBbmdError::InvalidBroadcastMask));
+        let entry = BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        assert_eq!(
+            entry.validate().unwrap().directed_broadcast(),
+            Ipv4Addr::new(192, 0, 2, 255)
+        );
+        assert_eq!(
+            BacnetBdtEntry {
+                broadcast_mask: Ipv4Addr::new(255, 0, 255, 0),
+                ..entry
+            }
+            .validate(),
+            Err(BacnetBbmdError::InvalidBroadcastMask)
+        );
     }
 
     #[test]
@@ -1009,11 +1119,15 @@ mod tests {
             Err(BacnetBbmdError::DuplicateFdtEndpoint)
         );
         assert_eq!(fdt, before);
-        fdt.replace_entries(2, vec![BacnetFdtEntry {
-            endpoint: second,
-            time_to_live_seconds: 240,
-            expires_at_unix_seconds: 1_500,
-        }]).unwrap();
+        fdt.replace_entries(
+            2,
+            vec![BacnetFdtEntry {
+                endpoint: second,
+                time_to_live_seconds: 240,
+                expires_at_unix_seconds: 1_500,
+            }],
+        )
+        .unwrap();
         assert_eq!(fdt.revision, 3);
         assert_eq!(fdt.entries.len(), 1);
         assert!(fdt.entries.contains_key(&second));
@@ -1038,7 +1152,12 @@ mod tests {
 
         assert_eq!(
             BacnetBbmdTableSnapshot::replace_tables(
-                &mut bdt, &mut fdt, 1, vec![peer], 99, vec![foreign.clone()]
+                &mut bdt,
+                &mut fdt,
+                1,
+                vec![peer],
+                99,
+                vec![foreign.clone()]
             ),
             Err(BacnetBbmdError::RevisionConflict)
         );
@@ -1047,7 +1166,11 @@ mod tests {
 
         assert_eq!(
             BacnetBbmdTableSnapshot::replace_tables(
-                &mut bdt, &mut fdt, 1, vec![peer], 1,
+                &mut bdt,
+                &mut fdt,
+                1,
+                vec![peer],
+                1,
                 vec![BacnetFdtEntry {
                     time_to_live_seconds: 0,
                     ..foreign.clone()
@@ -1059,8 +1182,14 @@ mod tests {
         assert_eq!(fdt, before_fdt);
 
         BacnetBbmdTableSnapshot::replace_tables(
-            &mut bdt, &mut fdt, 1, vec![peer], 1, vec![foreign]
-        ).unwrap();
+            &mut bdt,
+            &mut fdt,
+            1,
+            vec![peer],
+            1,
+            vec![foreign],
+        )
+        .unwrap();
         assert_eq!(bdt.revision, 2);
         assert_eq!(fdt.revision, 2);
         assert_eq!(bdt.entries, vec![peer]);
@@ -1070,7 +1199,11 @@ mod tests {
     #[test]
     fn forwarding_excludes_source_and_expired_foreign_devices() {
         let mut bdt = BacnetBdt::default();
-        bdt.upsert(BacnetBdtEntry { endpoint: endpoint(10), broadcast_mask: Ipv4Addr::new(255,255,255,0) }).unwrap();
+        bdt.upsert(BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        })
+        .unwrap();
         let mut fdt = BacnetFdt::default();
         fdt.register(endpoint(20), 30, 100).unwrap();
         let targets = plan_broadcast_forwarding(&bdt, &fdt, Some(endpoint(10)), 130).unwrap();
@@ -1083,14 +1216,18 @@ mod tests {
         bdt.upsert(BacnetBdtEntry {
             endpoint: endpoint(10),
             broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
-        }).unwrap();
+        })
+        .unwrap();
         let fdt = BacnetFdt::default();
         let targets = plan_broadcast_forwarding(&bdt, &fdt, None, 100).unwrap();
         assert_eq!(targets.len(), 1);
-        assert_eq!(targets[0].endpoint, BacnetIpEndpoint {
-            address: Ipv4Addr::new(192, 0, 2, 255),
-            port: 47808,
-        });
+        assert_eq!(
+            targets[0].endpoint,
+            BacnetIpEndpoint {
+                address: Ipv4Addr::new(192, 0, 2, 255),
+                port: 47808,
+            }
+        );
         assert_eq!(targets[0].kind, BacnetBvllForwardKind::BdtSubnetBroadcast);
     }
 
@@ -1100,7 +1237,8 @@ mod tests {
         bdt.upsert(BacnetBdtEntry {
             endpoint: endpoint(10),
             broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
-        }).unwrap();
+        })
+        .unwrap();
         let mut fdt = BacnetFdt::default();
         fdt.register(endpoint(20), 120, 100).unwrap();
         fdt.register(endpoint(21), 120, 100).unwrap();
@@ -1147,7 +1285,8 @@ mod tests {
         bdt.upsert(BacnetBdtEntry {
             endpoint: endpoint(10),
             broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
-        }).unwrap();
+        })
+        .unwrap();
         let mut fdt = BacnetFdt::default();
         fdt.register(endpoint(20), 30, 100).unwrap();
         fdt.register(endpoint(21), 60, 100).unwrap();
@@ -1155,7 +1294,9 @@ mod tests {
 
         let mut restored_bdt = BacnetBdt::default();
         let mut restored_fdt = BacnetFdt::default();
-        let expired = snapshot.restore(&mut restored_bdt, &mut restored_fdt, 160).unwrap();
+        let expired = snapshot
+            .restore(&mut restored_bdt, &mut restored_fdt, 160)
+            .unwrap();
         assert_eq!(expired, vec![endpoint(20)]);
         assert_eq!(restored_bdt.entries, bdt.entries);
         assert!(restored_fdt.entries.contains_key(&endpoint(21)));
@@ -1193,7 +1334,9 @@ mod tests {
         );
         assert_eq!(runtime.phase, BacnetForeignDevicePhase::InFlight);
 
-        runtime.complete_bvll_result(action.request_id, 7, endpoint(1), 0, 1_002).unwrap();
+        runtime
+            .complete_bvll_result(action.request_id, 7, endpoint(1), 0, 1_002)
+            .unwrap();
         assert_eq!(runtime.phase, BacnetForeignDevicePhase::Registered);
         assert_eq!(runtime.registered_at_unix_seconds, Some(1_002));
     }
@@ -1207,7 +1350,10 @@ mod tests {
         };
         let mut runtime = BacnetForeignDeviceRegistrationRuntime::new(config, 7, 1_000).unwrap();
         let action = runtime.begin_due_action(1_000).unwrap().unwrap();
-        assert_eq!(runtime.pending_deadline_unix_seconds, Some(1_000 + BACNET_BVLL_RESULT_TIMEOUT_SECONDS));
+        assert_eq!(
+            runtime.pending_deadline_unix_seconds,
+            Some(1_000 + BACNET_BVLL_RESULT_TIMEOUT_SECONDS)
+        );
         assert!(!runtime.expire_pending_result(1_004).unwrap());
         assert_eq!(runtime.phase, BacnetForeignDevicePhase::InFlight);
         assert!(runtime.expire_pending_result(1_005).unwrap());
@@ -1231,7 +1377,9 @@ mod tests {
         };
         let mut runtime = BacnetForeignDeviceRegistrationRuntime::new(config, 7, 1_000).unwrap();
         let action = runtime.begin_due_action(1_000).unwrap().unwrap();
-        runtime.complete_bvll_result(action.request_id, 7, endpoint(1), 0x0030, 1_001).unwrap();
+        runtime
+            .complete_bvll_result(action.request_id, 7, endpoint(1), 0x0030, 1_001)
+            .unwrap();
         assert_eq!(runtime.phase, BacnetForeignDevicePhase::Backoff);
         assert_eq!(runtime.registered_at_unix_seconds, None);
         assert_eq!(runtime.next_action_at_unix_seconds, Some(1_002));
@@ -1239,9 +1387,16 @@ mod tests {
 
     #[test]
     fn foreign_device_renewal_precedes_expiry() {
-        let cfg = BacnetForeignDeviceRegistrationConfig { enabled: true, bbmd: endpoint(1), lifetime_seconds: 300 };
+        let cfg = BacnetForeignDeviceRegistrationConfig {
+            enabled: true,
+            bbmd: endpoint(1),
+            lifetime_seconds: 300,
+        };
         assert_eq!(cfg.renewal_due_at(1_000).unwrap(), Some(1_270));
-        let disabled = BacnetForeignDeviceRegistrationConfig { enabled: false, ..cfg };
+        let disabled = BacnetForeignDeviceRegistrationConfig {
+            enabled: false,
+            ..cfg
+        };
         assert_eq!(disabled.renewal_due_at(1_000).unwrap(), None);
     }
 }

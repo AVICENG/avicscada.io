@@ -225,7 +225,7 @@ impl BacnetCalendarEntry {
                     return true;
                 }
                 (start.year, start.month, start.day) <= (end.year, end.month, end.day)
-            },
+            }
             Self::WeekNDay {
                 month,
                 week_of_month,
@@ -693,12 +693,10 @@ pub fn schedule_value_matches_component(
         }
         BacnetSchedulePrimitiveValue::Double(_) => false,
         BacnetSchedulePrimitiveValue::Unsigned(value) => {
-            component_kind == BacnetScheduleComponentKind::EnumSchedule
-                && *value <= i32::MAX as u64
+            component_kind == BacnetScheduleComponentKind::EnumSchedule && *value <= i32::MAX as u64
         }
         BacnetSchedulePrimitiveValue::Enumerated(value) => {
-            component_kind == BacnetScheduleComponentKind::EnumSchedule
-                && *value <= i32::MAX as u32
+            component_kind == BacnetScheduleComponentKind::EnumSchedule && *value <= i32::MAX as u32
         }
         BacnetSchedulePrimitiveValue::Signed(_) => {
             component_kind == BacnetScheduleComponentKind::EnumSchedule
@@ -781,13 +779,17 @@ impl BacnetScheduleDetailsAccumulator {
         if next > exception_count || exception_count as usize > MAX_SCHEDULE_EXCEPTION_EVENTS {
             return Err(CalendarEntryError::TooManyEntries);
         }
-        let rows = exception_wire_hexes.iter().enumerate().map(|(index, wire_hex)| {
-            serde_json::json!({
-                "array_index": exception_offset + index as u32 + 1,
-                "status": "success",
-                "typed_value": { "wire_hex": wire_hex }
+        let rows = exception_wire_hexes
+            .iter()
+            .enumerate()
+            .map(|(index, wire_hex)| {
+                serde_json::json!({
+                    "array_index": exception_offset + index as u32 + 1,
+                    "status": "success",
+                    "typed_value": { "wire_hex": wire_hex }
+                })
             })
-        }).collect::<Vec<_>>();
+            .collect::<Vec<_>>();
         let mut payload = serde_json::json!({
             "device_instance": self.binding.device_instance,
             "object_instance": self.binding.object_instance,
@@ -830,18 +832,17 @@ impl BacnetScheduleDetailsAccumulator {
             .get("typed_value")
             .ok_or(CalendarEntryError::MissingValue)?;
         let decoded_weekly;
-        let weekly_value = if let Some(raw_hex) =
-            weekly_value.get("wire_hex").and_then(Value::as_str)
-        {
-            decoded_weekly = wire::decode_weekly(
-                raw_hex,
-                self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
-            )
-            .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
-            &decoded_weekly
-        } else {
-            weekly_value
-        };
+        let weekly_value =
+            if let Some(raw_hex) = weekly_value.get("wire_hex").and_then(Value::as_str) {
+                decoded_weekly = wire::decode_weekly(
+                    raw_hex,
+                    self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
+                )
+                .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                &decoded_weekly
+            } else {
+                weekly_value
+            };
         let mut parsed_weekly = BacnetWeeklySchedule::from_worker_typed_value(weekly_value)?;
         for day in &mut parsed_weekly.days {
             for item in day {
@@ -892,9 +893,7 @@ impl BacnetScheduleDetailsAccumulator {
         }
         let mut page_events = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
-            if row.get("array_index").and_then(Value::as_u64)
-                != Some((offset + index + 1) as u64)
-            {
+            if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
             }
             if row.get("status").and_then(Value::as_str) != Some("success") {
@@ -904,18 +903,17 @@ impl BacnetScheduleDetailsAccumulator {
                 .get("typed_value")
                 .ok_or(CalendarEntryError::MissingValue)?;
             let decoded_event;
-            let typed_event = if let Some(raw_hex) =
-                typed_event.get("wire_hex").and_then(Value::as_str)
-            {
-                decoded_event = wire::decode_special_event(
-                    raw_hex,
-                    self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
-                )
-                .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
-                &decoded_event
-            } else {
-                typed_event
-            };
+            let typed_event =
+                if let Some(raw_hex) = typed_event.get("wire_hex").and_then(Value::as_str) {
+                    decoded_event = wire::decode_special_event(
+                        raw_hex,
+                        self.component_kind == BacnetScheduleComponentKind::BooleanSchedule,
+                    )
+                    .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                    &decoded_event
+                } else {
+                    typed_event
+                };
             let mut event = BacnetSpecialEvent::from_worker_typed_value(typed_event)?;
             for item in &mut event.time_values {
                 item.value =
@@ -929,9 +927,7 @@ impl BacnetScheduleDetailsAccumulator {
             }
             Some(value) => {
                 let decoded;
-                let value = if let Some(raw_hex) =
-                    value.get("wire_hex").and_then(Value::as_str)
-                {
+                let value = if let Some(raw_hex) = value.get("wire_hex").and_then(Value::as_str) {
                     decoded = wire::decode_effective_period(raw_hex)
                         .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
                     &decoded
@@ -1010,7 +1006,10 @@ impl BacnetScheduleImportRecord {
             | (17, BacnetScheduleComponentKind::NumericSchedule)
             | (17, BacnetScheduleComponentKind::EnumSchedule)
             | (17, BacnetScheduleComponentKind::StringSchedule) => {
-                if self.effective_period.as_ref().is_some_and(|period| !period.is_valid())
+                if self
+                    .effective_period
+                    .as_ref()
+                    .is_some_and(|period| !period.is_valid())
                     || !self.calendar_entries.is_empty()
                     || self
                         .weekly_schedule
@@ -1148,13 +1147,17 @@ impl BacnetCalendarImportAccumulator {
         if next > entry_count || entry_count as usize > MAX_CALENDAR_ENTRIES {
             return Err(CalendarEntryError::TooManyEntries);
         }
-        let rows = wire_hexes.iter().enumerate().map(|(index, wire_hex)| {
-            serde_json::json!({
-                "array_index": entry_offset + index as u32 + 1,
-                "status": "success",
-                "typed_value": { "wire_hex": wire_hex }
+        let rows = wire_hexes
+            .iter()
+            .enumerate()
+            .map(|(index, wire_hex)| {
+                serde_json::json!({
+                    "array_index": entry_offset + index as u32 + 1,
+                    "status": "success",
+                    "typed_value": { "wire_hex": wire_hex }
+                })
             })
-        }).collect::<Vec<_>>();
+            .collect::<Vec<_>>();
         let payload = serde_json::json!({
             "device_instance": self.binding.device_instance,
             "object_instance": self.binding.object_instance,
@@ -1212,9 +1215,7 @@ impl BacnetCalendarImportAccumulator {
         }
         let mut page_entries = Vec::with_capacity(rows.len());
         for (index, row) in rows.iter().enumerate() {
-            if row.get("array_index").and_then(Value::as_u64)
-                != Some((offset + index + 1) as u64)
-            {
+            if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
             }
             if row.get("status").and_then(Value::as_str) != Some("success") {
@@ -1224,15 +1225,14 @@ impl BacnetCalendarImportAccumulator {
                 .get("typed_value")
                 .ok_or(CalendarEntryError::MissingValue)?;
             let decoded_entry;
-            let typed_value = if let Some(raw_hex) =
-                typed_value.get("wire_hex").and_then(Value::as_str)
-            {
-                decoded_entry = wire::decode_calendar_entry(raw_hex)
-                    .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
-                &decoded_entry
-            } else {
-                typed_value
-            };
+            let typed_value =
+                if let Some(raw_hex) = typed_value.get("wire_hex").and_then(Value::as_str) {
+                    decoded_entry = wire::decode_calendar_entry(raw_hex)
+                        .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+                    &decoded_entry
+                } else {
+                    typed_value
+                };
             page_entries.push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
         }
         self.entries.extend(page_entries);
@@ -1255,7 +1255,6 @@ impl BacnetCalendarImportAccumulator {
         Ok(candidate)
     }
 }
-
 
 /// Rust-owned BACnet Schedule wire decoder. The C worker transports property
 /// octets only; Schedule/Calendar choices and typed values are interpreted here.
@@ -1314,10 +1313,7 @@ pub mod wire {
                 ("boolean", json!(*value == 1))
             }
             A::Enumerated(value) => ("enumerated", json!(value)),
-            A::CharacterString {
-                encoding: 0,
-                bytes,
-            } => (
+            A::CharacterString { encoding: 0, bytes } => (
                 "character_string",
                 json!(String::from_utf8_lossy(bytes).into_owned()),
             ),
@@ -1338,9 +1334,7 @@ pub mod wire {
         *cursor += 1;
 
         let unspecified = time == [u8::MAX; 4];
-        if !unspecified
-            && (time[0] > 23 || time[1] > 59 || time[2] > 59 || time[3] > 99)
-        {
+        if !unspecified && (time[0] > 23 || time[1] > 59 || time[2] > 59 || time[3] > 99) {
             return Err(ScheduleWireError::InvalidTime);
         }
 
@@ -1597,14 +1591,7 @@ mod wire_tests {
         for _day in 0..7 {
             raw.push(0x0e);
             for index in 0..48u8 {
-                raw.extend_from_slice(&[
-                    0xb4,
-                    index / 2,
-                    (index % 2) * 30,
-                    0,
-                    0,
-                    0x11,
-                ]);
+                raw.extend_from_slice(&[0xb4, index / 2, (index % 2) * 30, 0, 0, 0x11]);
             }
             raw.push(0x0f);
         }
@@ -1640,8 +1627,7 @@ mod wire_tests {
         let calendar = decode_calendar_date_list("a47e0c1905").unwrap();
         assert_eq!(calendar["entries"][0]["kind"], "date");
         let event =
-            decode_special_event("0ea47e0c19050f2eb4070000000044000000002f3901", false)
-                .unwrap();
+            decode_special_event("0ea47e0c19050f2eb4070000000044000000002f3901", false).unwrap();
         assert_eq!(event["value"]["priority"], 1);
         assert_eq!(
             event["value"]["time_values"][0]["value"]["value_type"],
@@ -1708,7 +1694,10 @@ mod tests {
         assert_eq!(parsed.days[0].len(), 2);
         assert_eq!(parsed.days[0][0].time.hour, 7);
         assert_eq!(parsed.days[0][1].time.hour, 8);
-        assert_eq!(parsed.days[0][1].value, BacnetSchedulePrimitiveValue::Boolean(false));
+        assert_eq!(
+            parsed.days[0][1].value,
+            BacnetSchedulePrimitiveValue::Boolean(false)
+        );
 
         let event = json!({
             "value_type": "special_event",
@@ -1799,29 +1788,12 @@ mod tests {
 
     #[test]
     fn niagara_date_range_rejects_partial_wildcards_and_reversed_bounds() {
-        let date_range = |start, end| {
-            BacnetCalendarEntry::DateRange { start, end }.is_valid()
-        };
-        assert!(date_range(
-            date(255, 255, 255, 255),
-            date(126, 12, 25, 5)
-        ));
-        assert!(date_range(
-            date(126, 12, 25, 5),
-            date(255, 255, 255, 255)
-        ));
-        assert!(!date_range(
-            date(126, 255, 25, 255),
-            date(126, 12, 25, 5)
-        ));
-        assert!(!date_range(
-            date(127, 1, 1, 1),
-            date(126, 12, 31, 7)
-        ));
-        assert!(date_range(
-            date(126, 1, 1, 1),
-            date(126, 12, 31, 7)
-        ));
+        let date_range = |start, end| BacnetCalendarEntry::DateRange { start, end }.is_valid();
+        assert!(date_range(date(255, 255, 255, 255), date(126, 12, 25, 5)));
+        assert!(date_range(date(126, 12, 25, 5), date(255, 255, 255, 255)));
+        assert!(!date_range(date(126, 255, 25, 255), date(126, 12, 25, 5)));
+        assert!(!date_range(date(127, 1, 1, 1), date(126, 12, 31, 7)));
+        assert!(date_range(date(126, 1, 1, 1), date(126, 12, 31, 7)));
     }
 
     #[test]
@@ -1864,9 +1836,9 @@ mod tests {
     #[test]
     fn exception_events_are_stably_ordered_by_niagara_priority() {
         let make_event = |day, priority| BacnetSpecialEvent {
-            period: BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(
-                date(126, 12, day, 5),
-            )),
+            period: BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(date(
+                126, 12, day, 5,
+            ))),
             time_values: vec![],
             priority,
         };
@@ -2114,9 +2086,10 @@ mod tests {
         });
         assert!(accumulator.push_worker_page(&page).unwrap());
         let candidate = accumulator.finish().unwrap();
-        assert_eq!(candidate.entries, vec![
-            BacnetCalendarEntry::Date(date(126, 12, 25, 5))
-        ]);
+        assert_eq!(
+            candidate.entries,
+            vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))]
+        );
     }
 
     #[test]
@@ -2155,17 +2128,25 @@ mod tests {
     #[test]
     fn niagara_calendar_reference_discovery_reads_missing_object_names_first() {
         use crate::bacnet_server_schedule::{
-            BacnetScheduleWireDailyProgram, BacnetScheduleWireException,
-            BacnetScheduleWireProgram, BacnetScheduleWireWeeklyProgram, ScheduleDate,
-            ScheduleDateRange, ScheduleExceptionDate, ScheduleValue, ScheduleValueType,
+            BacnetScheduleWireDailyProgram, BacnetScheduleWireException, BacnetScheduleWireProgram,
+            BacnetScheduleWireWeeklyProgram, ScheduleDate, ScheduleDateRange,
+            ScheduleExceptionDate, ScheduleValue, ScheduleValueType,
         };
         let program = BacnetScheduleWireProgram {
             value_type: ScheduleValueType::Boolean,
             present_value: ScheduleValue::Boolean(false),
             out_of_service: false,
             effective_period: ScheduleDateRange {
-                start: ScheduleDate { year: 2026, month: 1, day: 1 },
-                end: ScheduleDate { year: 2026, month: 12, day: 31 },
+                start: ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: ScheduleDate {
+                    year: 2026,
+                    month: 12,
+                    day: 31,
+                },
             },
             weekly_schedule: BacnetScheduleWireWeeklyProgram {
                 days: std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] }),

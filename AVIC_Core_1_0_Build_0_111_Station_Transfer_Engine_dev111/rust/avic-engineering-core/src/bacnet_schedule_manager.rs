@@ -26,7 +26,11 @@ impl NiagaraScheduleSupportVersion {
     /// Niagara selects ScheduleSupport4 for protocol revision >= 4 and the
     /// legacy ScheduleSupport0 codec otherwise.
     pub const fn for_protocol_revision(revision: u16) -> Self {
-        if revision >= 4 { Self::Revision4 } else { Self::Revision0 }
+        if revision >= 4 {
+            Self::Revision4
+        } else {
+            Self::Revision0
+        }
     }
 
     pub const fn preserves_subsecond_time(self) -> bool {
@@ -52,11 +56,17 @@ impl NiagaraScheduleImportExtension {
         valid_id(&self.supervisor_id)?;
         validate_object(self.object_type, self.object_instance)?;
         validate_priority(self.priority_for_writing)?;
-        if self.revision == 0 { return Err(ScheduleManagerError::InvalidRevision); }
+        if self.revision == 0 {
+            return Err(ScheduleManagerError::InvalidRevision);
+        }
         Ok(())
     }
 
-    pub fn set_priority(&mut self, expected_revision: u64, priority: u8) -> Result<u64, ScheduleManagerError> {
+    pub fn set_priority(
+        &mut self,
+        expected_revision: u64,
+        priority: u8,
+    ) -> Result<u64, ScheduleManagerError> {
         validate_priority(priority)?;
         bump_revision(&mut self.revision, expected_revision)?;
         self.priority_for_writing = priority;
@@ -120,7 +130,9 @@ impl NiagaraScheduleExportExtension {
         out_of_service: bool,
     ) -> Result<u64, ScheduleManagerError> {
         validate_priority(priority)?;
-        if skip_write_properties.len() > 256 || skip_write_properties.iter().any(|id| *id > 4_194_303) {
+        if skip_write_properties.len() > 256
+            || skip_write_properties.iter().any(|id| *id > 4_194_303)
+        {
             return Err(ScheduleManagerError::InvalidProperty);
         }
         bump_revision(&mut self.revision, expected_revision)?;
@@ -189,38 +201,71 @@ impl NiagaraScheduleJob {
         let station_id = station_id.into();
         valid_id(&job_id)?;
         valid_id(&station_id)?;
-        if generation == 0 { return Err(ScheduleManagerError::InvalidGeneration); }
+        if generation == 0 {
+            return Err(ScheduleManagerError::InvalidGeneration);
+        }
         validate_object(object_type, object_instance)?;
         Ok(Self {
-            job_id, station_id, generation, object_type, object_instance,
-            phase: ScheduleJobPhase::Created, property_results: Vec::new(),
-            candidate_digest: None, failure: None, revision: 1,
+            job_id,
+            station_id,
+            generation,
+            object_type,
+            object_instance,
+            phase: ScheduleJobPhase::Created,
+            property_results: Vec::new(),
+            candidate_digest: None,
+            failure: None,
+            revision: 1,
         })
     }
 
     pub fn begin_import(&mut self) -> Result<(), ScheduleManagerError> {
-        self.transition(ScheduleJobPhase::Created, ScheduleJobPhase::ReadingObjectName)
+        self.transition(
+            ScheduleJobPhase::Created,
+            ScheduleJobPhase::ReadingObjectName,
+        )
     }
 
     pub fn advance_import(&mut self, next: ScheduleJobPhase) -> Result<(), ScheduleManagerError> {
         let valid = matches!(
             (self.phase, next),
-            (ScheduleJobPhase::ReadingObjectName, ScheduleJobPhase::ReadingPresentValue)
-            | (ScheduleJobPhase::ReadingPresentValue, ScheduleJobPhase::ReadingScheduleDefault)
-            | (ScheduleJobPhase::ReadingScheduleDefault, ScheduleJobPhase::ReadingWeeklySchedule)
-            | (ScheduleJobPhase::ReadingWeeklySchedule, ScheduleJobPhase::ReadingExceptionSchedule)
-            | (ScheduleJobPhase::ReadingExceptionSchedule, ScheduleJobPhase::ResolvingCalendarReferences)
-            | (ScheduleJobPhase::ReadingExceptionSchedule, ScheduleJobPhase::Validating)
-            | (ScheduleJobPhase::ResolvingCalendarReferences, ScheduleJobPhase::Validating)
-            | (ScheduleJobPhase::Validating, ScheduleJobPhase::ReadyToCommit)
-            | (ScheduleJobPhase::ReadyToCommit, ScheduleJobPhase::Committed)
+            (
+                ScheduleJobPhase::ReadingObjectName,
+                ScheduleJobPhase::ReadingPresentValue
+            ) | (
+                ScheduleJobPhase::ReadingPresentValue,
+                ScheduleJobPhase::ReadingScheduleDefault
+            ) | (
+                ScheduleJobPhase::ReadingScheduleDefault,
+                ScheduleJobPhase::ReadingWeeklySchedule
+            ) | (
+                ScheduleJobPhase::ReadingWeeklySchedule,
+                ScheduleJobPhase::ReadingExceptionSchedule
+            ) | (
+                ScheduleJobPhase::ReadingExceptionSchedule,
+                ScheduleJobPhase::ResolvingCalendarReferences
+            ) | (
+                ScheduleJobPhase::ReadingExceptionSchedule,
+                ScheduleJobPhase::Validating
+            ) | (
+                ScheduleJobPhase::ResolvingCalendarReferences,
+                ScheduleJobPhase::Validating
+            ) | (
+                ScheduleJobPhase::Validating,
+                ScheduleJobPhase::ReadyToCommit
+            ) | (ScheduleJobPhase::ReadyToCommit, ScheduleJobPhase::Committed)
         );
-        if !valid { return Err(ScheduleManagerError::InvalidTransition); }
+        if !valid {
+            return Err(ScheduleManagerError::InvalidTransition);
+        }
         self.set_phase(next)
     }
 
     pub fn begin_export(&mut self) -> Result<(), ScheduleManagerError> {
-        self.transition(ScheduleJobPhase::Created, ScheduleJobPhase::WritingScheduleDefault)
+        self.transition(
+            ScheduleJobPhase::Created,
+            ScheduleJobPhase::WritingScheduleDefault,
+        )
     }
 
     /// Start a Niagara ScheduleExport using its complete property policy.
@@ -264,23 +309,47 @@ impl NiagaraScheduleJob {
     pub fn advance_export(&mut self, next: ScheduleJobPhase) -> Result<(), ScheduleManagerError> {
         let valid = matches!(
             (self.phase, next),
-            (ScheduleJobPhase::WritingScheduleDefault, ScheduleJobPhase::WritingWeeklySchedule)
-            | (ScheduleJobPhase::WritingScheduleDefault, ScheduleJobPhase::WritingExceptionSchedule)
-            | (ScheduleJobPhase::WritingScheduleDefault, ScheduleJobPhase::VerifyingReadback)
-            | (ScheduleJobPhase::WritingWeeklySchedule, ScheduleJobPhase::WritingExceptionSchedule)
-            | (ScheduleJobPhase::WritingWeeklySchedule, ScheduleJobPhase::VerifyingReadback)
-            | (ScheduleJobPhase::WritingExceptionSchedule, ScheduleJobPhase::VerifyingReadback)
-            | (ScheduleJobPhase::VerifyingReadback, ScheduleJobPhase::Committed)
+            (
+                ScheduleJobPhase::WritingScheduleDefault,
+                ScheduleJobPhase::WritingWeeklySchedule
+            ) | (
+                ScheduleJobPhase::WritingScheduleDefault,
+                ScheduleJobPhase::WritingExceptionSchedule
+            ) | (
+                ScheduleJobPhase::WritingScheduleDefault,
+                ScheduleJobPhase::VerifyingReadback
+            ) | (
+                ScheduleJobPhase::WritingWeeklySchedule,
+                ScheduleJobPhase::WritingExceptionSchedule
+            ) | (
+                ScheduleJobPhase::WritingWeeklySchedule,
+                ScheduleJobPhase::VerifyingReadback
+            ) | (
+                ScheduleJobPhase::WritingExceptionSchedule,
+                ScheduleJobPhase::VerifyingReadback
+            ) | (
+                ScheduleJobPhase::VerifyingReadback,
+                ScheduleJobPhase::Committed
+            )
         );
-        if !valid { return Err(ScheduleManagerError::InvalidTransition); }
+        if !valid {
+            return Err(ScheduleManagerError::InvalidTransition);
+        }
         self.set_phase(next)
     }
 
-    pub fn record_property_result(&mut self, result: SchedulePropertyResult) -> Result<(), ScheduleManagerError> {
+    pub fn record_property_result(
+        &mut self,
+        result: SchedulePropertyResult,
+    ) -> Result<(), ScheduleManagerError> {
         if self.phase == ScheduleJobPhase::Committed || self.phase == ScheduleJobPhase::Failed {
             return Err(ScheduleManagerError::TerminalJob);
         }
-        if self.property_results.iter().any(|r| r.property_id == result.property_id) {
+        if self
+            .property_results
+            .iter()
+            .any(|r| r.property_id == result.property_id)
+        {
             return Err(ScheduleManagerError::DuplicatePropertyResult);
         }
         let next_revision = self.next_revision()?;
@@ -303,13 +372,22 @@ impl NiagaraScheduleJob {
         if self.phase == ScheduleJobPhase::Committed || self.phase == ScheduleJobPhase::Failed {
             return Err(ScheduleManagerError::TerminalJob);
         }
-        if self.property_results.iter().any(|existing| existing.property_id == result.property_id) {
+        if self
+            .property_results
+            .iter()
+            .any(|existing| existing.property_id == result.property_id)
+        {
             return Err(ScheduleManagerError::DuplicatePropertyResult);
         }
-        let next_revision = self.revision.checked_add(2).ok_or(ScheduleManagerError::CounterOverflow)?;
+        let next_revision = self
+            .revision
+            .checked_add(2)
+            .ok_or(ScheduleManagerError::CounterOverflow)?;
         let property_id = result.property_id;
         self.property_results.push(result);
-        self.failure = Some(format!("BACnet schedule property {property_id} write failed"));
+        self.failure = Some(format!(
+            "BACnet schedule property {property_id} write failed"
+        ));
         self.phase = ScheduleJobPhase::Failed;
         self.revision = next_revision;
         Ok(false)
@@ -327,10 +405,9 @@ impl NiagaraScheduleJob {
     ) -> Result<bool, ScheduleManagerError> {
         self.fence_generation(active_generation)?;
         let (expected_property, next_phase) = match self.phase {
-            ScheduleJobPhase::WritingScheduleDefault => (
-                174,
-                ScheduleJobPhase::WritingWeeklySchedule,
-            ),
+            ScheduleJobPhase::WritingScheduleDefault => {
+                (174, ScheduleJobPhase::WritingWeeklySchedule)
+            }
             ScheduleJobPhase::WritingWeeklySchedule => (
                 BACNET_PROP_WEEKLY_SCHEDULE,
                 ScheduleJobPhase::WritingExceptionSchedule,
@@ -344,10 +421,13 @@ impl NiagaraScheduleJob {
         if result.property_id != expected_property {
             return Err(ScheduleManagerError::InvalidProperty);
         }
-        if result.skipped && (result.acknowledged || result.error_class.is_some() || result.error_code.is_some()) {
+        if result.skipped
+            && (result.acknowledged || result.error_class.is_some() || result.error_code.is_some())
+        {
             return Err(ScheduleManagerError::InvalidManagerState);
         }
-        if !result.acknowledged && !result.skipped
+        if !result.acknowledged
+            && !result.skipped
             && (result.error_class.is_none() || result.error_code.is_none())
         {
             return Err(ScheduleManagerError::InvalidManagerState);
@@ -360,11 +440,16 @@ impl NiagaraScheduleJob {
     }
 
     pub fn fail(&mut self, reason: impl Into<String>) -> Result<(), ScheduleManagerError> {
-        if matches!(self.phase, ScheduleJobPhase::Committed | ScheduleJobPhase::Failed) {
+        if matches!(
+            self.phase,
+            ScheduleJobPhase::Committed | ScheduleJobPhase::Failed
+        ) {
             return Err(ScheduleManagerError::TerminalJob);
         }
         let reason = reason.into();
-        if reason.is_empty() || reason.len() > 1024 { return Err(ScheduleManagerError::InvalidFailure); }
+        if reason.is_empty() || reason.len() > 1024 {
+            return Err(ScheduleManagerError::InvalidFailure);
+        }
         let next_revision = self.next_revision()?;
         self.failure = Some(reason);
         self.phase = ScheduleJobPhase::Failed;
@@ -376,17 +461,27 @@ impl NiagaraScheduleJob {
         valid_id(&self.job_id)?;
         valid_id(&self.station_id)?;
         validate_object(self.object_type, self.object_instance)?;
-        if self.generation == 0 || self.revision == 0 || self.property_results.len() > 64
-            || self.candidate_digest.as_ref().is_some_and(|value| value.is_empty() || value.len() > 256)
-            || self.failure.as_ref().is_some_and(|value| value.is_empty() || value.len() > 1024)
+        if self.generation == 0
+            || self.revision == 0
+            || self.property_results.len() > 64
+            || self
+                .candidate_digest
+                .as_ref()
+                .is_some_and(|value| value.is_empty() || value.len() > 256)
+            || self
+                .failure
+                .as_ref()
+                .is_some_and(|value| value.is_empty() || value.len() > 1024)
             || (self.phase == ScheduleJobPhase::Failed) != self.failure.is_some()
         {
             return Err(ScheduleManagerError::InvalidManagerState);
         }
         let mut properties = BTreeSet::new();
         for result in &self.property_results {
-            if result.property_id > 4_194_303 || !properties.insert(result.property_id)
-                || (result.acknowledged && (result.error_class.is_some() || result.error_code.is_some()))
+            if result.property_id > 4_194_303
+                || !properties.insert(result.property_id)
+                || (result.acknowledged
+                    && (result.error_class.is_some() || result.error_code.is_some()))
                 || (result.error_class.is_some() != result.error_code.is_some())
             {
                 return Err(ScheduleManagerError::InvalidManagerState);
@@ -396,11 +491,21 @@ impl NiagaraScheduleJob {
     }
 
     pub fn fence_generation(&self, active_generation: u64) -> Result<(), ScheduleManagerError> {
-        if self.generation != active_generation { Err(ScheduleManagerError::StaleGeneration) } else { Ok(()) }
+        if self.generation != active_generation {
+            Err(ScheduleManagerError::StaleGeneration)
+        } else {
+            Ok(())
+        }
     }
 
-    fn transition(&mut self, expected: ScheduleJobPhase, next: ScheduleJobPhase) -> Result<(), ScheduleManagerError> {
-        if self.phase != expected { return Err(ScheduleManagerError::InvalidTransition); }
+    fn transition(
+        &mut self,
+        expected: ScheduleJobPhase,
+        next: ScheduleJobPhase,
+    ) -> Result<(), ScheduleManagerError> {
+        if self.phase != expected {
+            return Err(ScheduleManagerError::InvalidTransition);
+        }
         self.set_phase(next)
     }
 
@@ -412,9 +517,10 @@ impl NiagaraScheduleJob {
     }
 
     fn next_revision(&self) -> Result<u64, ScheduleManagerError> {
-        self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)
+        self.revision
+            .checked_add(1)
+            .ok_or(ScheduleManagerError::CounterOverflow)
     }
-
 }
 
 /// The ordered BACnet property write plan produced by Niagara's ScheduleExport.
@@ -468,7 +574,9 @@ fn encode_enum_value_as(
         }
         (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Signed)
         | (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Signed) => {
-            ScheduleValue::Signed(i32::try_from(value).map_err(|_| ScheduleManagerError::InvalidProperty)?)
+            ScheduleValue::Signed(
+                i32::try_from(value).map_err(|_| ScheduleManagerError::InvalidProperty)?,
+            )
         }
         (ScheduleValue::Signed(value), NiagaraScheduleEnumWriteMode::Signed) => {
             ScheduleValue::Signed(value)
@@ -517,7 +625,9 @@ fn apply_enum_write_mode(
         }
     }
     program.value_type = target_type;
-    program.validate().map_err(|_| ScheduleManagerError::InvalidProperty)
+    program
+        .validate()
+        .map_err(|_| ScheduleManagerError::InvalidProperty)
 }
 
 /// Build the complete typed write batch for BBacnetScheduleExport. Validation
@@ -530,7 +640,9 @@ pub fn encode_schedule_export_batch(
     program: &crate::bacnet_server_schedule::BacnetScheduleWireProgram,
 ) -> Result<Vec<NiagaraScheduleEncodedProperty>, ScheduleManagerError> {
     extension.validate()?;
-    program.validate().map_err(|_| ScheduleManagerError::InvalidManagerState)?;
+    program
+        .validate()
+        .map_err(|_| ScheduleManagerError::InvalidManagerState)?;
     if extension.data_type != program.value_type {
         return Err(ScheduleManagerError::InvalidProperty);
     }
@@ -540,7 +652,8 @@ pub fn encode_schedule_export_batch(
     for property_id in export_property_plan(extension)? {
         let encoded_value = match property_id {
             174 => crate::bacnet_schedule_wire_encode::encode_schedule_scalar_property(
-                &export_program, property_id,
+                &export_program,
+                property_id,
             ),
             BACNET_PROP_WEEKLY_SCHEDULE => {
                 crate::bacnet_schedule_wire_encode::encode_weekly_schedule(&export_program)
@@ -579,10 +692,15 @@ impl NiagaraScheduleTypeChangePlan {
         new_type: crate::bacnet_server_schedule::ScheduleValueType,
         revision: u64,
     ) -> Result<Self, ScheduleManagerError> {
-        if revision == 0 { return Err(ScheduleManagerError::InvalidRevision); }
-        if old_type == new_type { return Err(ScheduleManagerError::NoTypeChange); }
+        if revision == 0 {
+            return Err(ScheduleManagerError::InvalidRevision);
+        }
+        if old_type == new_type {
+            return Err(ScheduleManagerError::NoTypeChange);
+        }
         Ok(Self {
-            old_type, new_type,
+            old_type,
+            new_type,
             properties_to_write: vec![
                 174,
                 BACNET_PROP_WEEKLY_SCHEDULE,
@@ -602,7 +720,9 @@ impl NiagaraScheduleTypeChangePlan {
         results: &[SchedulePropertyResult],
     ) -> Result<(), ScheduleManagerError> {
         for property in &self.properties_to_write {
-            let result = results.iter().find(|result| result.property_id == *property)
+            let result = results
+                .iter()
+                .find(|result| result.property_id == *property)
                 .ok_or(ScheduleManagerError::MissingPropertyResult)?;
             if !result.acknowledged || result.skipped {
                 return Err(ScheduleManagerError::RemoteWriteFailed(*property));
@@ -615,9 +735,15 @@ impl NiagaraScheduleTypeChangePlan {
         &self,
         readback_properties: &BTreeSet<u32>,
     ) -> Result<(), ScheduleManagerError> {
-        if self.properties_to_read_back.iter().all(|id| readback_properties.contains(id)) {
+        if self
+            .properties_to_read_back
+            .iter()
+            .all(|id| readback_properties.contains(id))
+        {
             Ok(())
-        } else { Err(ScheduleManagerError::ReadbackIncomplete) }
+        } else {
+            Err(ScheduleManagerError::ReadbackIncomplete)
+        }
     }
 
     /// Confirm a Niagara ScheduleTypeChange against independently decoded
@@ -631,10 +757,12 @@ impl NiagaraScheduleTypeChangePlan {
         actual: &BTreeMap<u32, Vec<u8>>,
     ) -> Result<(), ScheduleManagerError> {
         for property_id in &self.properties_to_read_back {
-            let expected_value = expected.iter()
+            let expected_value = expected
+                .iter()
                 .find(|property| property.property_id == *property_id)
                 .ok_or(ScheduleManagerError::MissingPropertyResult)?;
-            let actual_value = actual.get(property_id)
+            let actual_value = actual
+                .get(property_id)
                 .ok_or(ScheduleManagerError::ReadbackIncomplete)?;
             if expected_value.encoded_value != *actual_value {
                 return Err(ScheduleManagerError::ReadbackMismatch(*property_id));
@@ -685,9 +813,19 @@ impl NiagaraScheduleTypeChangeJob {
         if generation == 0 || plan.revision == 0 || expected_values.len() != 3 {
             return Err(ScheduleManagerError::InvalidGeneration);
         }
-        let expected_ids = [174, BACNET_PROP_WEEKLY_SCHEDULE, BACNET_PROP_EXCEPTION_SCHEDULE];
-        if expected_values.iter().map(|value| value.property_id).collect::<Vec<_>>() != expected_ids
-            || expected_values.iter().any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
+        let expected_ids = [
+            174,
+            BACNET_PROP_WEEKLY_SCHEDULE,
+            BACNET_PROP_EXCEPTION_SCHEDULE,
+        ];
+        if expected_values
+            .iter()
+            .map(|value| value.property_id)
+            .collect::<Vec<_>>()
+            != expected_ids
+            || expected_values
+                .iter()
+                .any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
             || plan.properties_to_write.as_slice() != expected_ids.as_slice()
             || plan.properties_to_read_back.as_slice() != expected_ids.as_slice()
         {
@@ -716,12 +854,19 @@ impl NiagaraScheduleTypeChangeJob {
 
     /// Return the sole property eligible for dispatch in the current phase.
     /// None means the job is not currently waiting for a write.
-    pub fn next_write_property(&self, active_generation: u64) -> Result<Option<u32>, ScheduleManagerError> {
+    pub fn next_write_property(
+        &self,
+        active_generation: u64,
+    ) -> Result<Option<u32>, ScheduleManagerError> {
         self.fence_generation(active_generation)?;
         Ok(match self.phase {
             NiagaraScheduleTypeChangePhase::WritingScheduleDefault => Some(174),
-            NiagaraScheduleTypeChangePhase::WritingWeeklySchedule => Some(BACNET_PROP_WEEKLY_SCHEDULE),
-            NiagaraScheduleTypeChangePhase::WritingExceptionSchedule => Some(BACNET_PROP_EXCEPTION_SCHEDULE),
+            NiagaraScheduleTypeChangePhase::WritingWeeklySchedule => {
+                Some(BACNET_PROP_WEEKLY_SCHEDULE)
+            }
+            NiagaraScheduleTypeChangePhase::WritingExceptionSchedule => {
+                Some(BACNET_PROP_EXCEPTION_SCHEDULE)
+            }
             _ => None,
         })
     }
@@ -736,12 +881,17 @@ impl NiagaraScheduleTypeChangeJob {
     ) -> Result<NiagaraScheduleTypeChangePhase, ScheduleManagerError> {
         self.fence_generation(active_generation)?;
         let (expected, next) = match self.phase {
-            NiagaraScheduleTypeChangePhase::WritingScheduleDefault =>
-                (174, NiagaraScheduleTypeChangePhase::WritingWeeklySchedule),
-            NiagaraScheduleTypeChangePhase::WritingWeeklySchedule =>
-                (BACNET_PROP_WEEKLY_SCHEDULE, NiagaraScheduleTypeChangePhase::WritingExceptionSchedule),
-            NiagaraScheduleTypeChangePhase::WritingExceptionSchedule =>
-                (BACNET_PROP_EXCEPTION_SCHEDULE, NiagaraScheduleTypeChangePhase::VerifyingReadback),
+            NiagaraScheduleTypeChangePhase::WritingScheduleDefault => {
+                (174, NiagaraScheduleTypeChangePhase::WritingWeeklySchedule)
+            }
+            NiagaraScheduleTypeChangePhase::WritingWeeklySchedule => (
+                BACNET_PROP_WEEKLY_SCHEDULE,
+                NiagaraScheduleTypeChangePhase::WritingExceptionSchedule,
+            ),
+            NiagaraScheduleTypeChangePhase::WritingExceptionSchedule => (
+                BACNET_PROP_EXCEPTION_SCHEDULE,
+                NiagaraScheduleTypeChangePhase::VerifyingReadback,
+            ),
             _ => return Err(ScheduleManagerError::InvalidTransition),
         };
         if property_id != expected {
@@ -756,7 +906,9 @@ impl NiagaraScheduleTypeChangeJob {
         });
         if !acknowledged {
             self.phase = NiagaraScheduleTypeChangePhase::Failed;
-            self.failure = Some(format!("BACnet schedule type-change write failed for property {property_id}"));
+            self.failure = Some(format!(
+                "BACnet schedule type-change write failed for property {property_id}"
+            ));
         } else {
             self.phase = next;
         }
@@ -776,7 +928,8 @@ impl NiagaraScheduleTypeChangeJob {
             return Err(ScheduleManagerError::InvalidTransition);
         }
         self.plan.confirm_remote_writes(&self.write_results)?;
-        self.plan.confirm_readback_values(&self.expected_values, actual)?;
+        self.plan
+            .confirm_readback_values(&self.expected_values, actual)?;
         self.phase = NiagaraScheduleTypeChangePhase::Committed;
         self.bump_revision()
     }
@@ -790,33 +943,55 @@ impl NiagaraScheduleTypeChangeJob {
     }
 
     fn bump_revision(&mut self) -> Result<(), ScheduleManagerError> {
-        self.revision = self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(ScheduleManagerError::CounterOverflow)?;
         Ok(())
     }
 
     pub fn validate(&self) -> Result<(), ScheduleManagerError> {
         valid_id(&self.job_id)?;
-        if self.generation == 0 || self.revision == 0 || self.plan.revision == 0
-            || self.expected_values.len() != 3 || self.write_results.len() > 3
+        if self.generation == 0
+            || self.revision == 0
+            || self.plan.revision == 0
+            || self.expected_values.len() != 3
+            || self.write_results.len() > 3
         {
             return Err(ScheduleManagerError::InvalidManagerState);
         }
-        let expected_ids = [174, BACNET_PROP_WEEKLY_SCHEDULE, BACNET_PROP_EXCEPTION_SCHEDULE];
+        let expected_ids = [
+            174,
+            BACNET_PROP_WEEKLY_SCHEDULE,
+            BACNET_PROP_EXCEPTION_SCHEDULE,
+        ];
         if self.plan.properties_to_write.as_slice() != expected_ids.as_slice()
             || self.plan.properties_to_read_back.as_slice() != expected_ids.as_slice()
-            || self.expected_values.iter().map(|value| value.property_id).collect::<Vec<_>>() != expected_ids
-            || self.expected_values.iter().any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
-            || self.write_results.iter().enumerate().any(|(index, result)| {
-                result.property_id != expected_ids[index] || result.skipped
-            })
+            || self
+                .expected_values
+                .iter()
+                .map(|value| value.property_id)
+                .collect::<Vec<_>>()
+                != expected_ids
+            || self
+                .expected_values
+                .iter()
+                .any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
+            || self
+                .write_results
+                .iter()
+                .enumerate()
+                .any(|(index, result)| result.property_id != expected_ids[index] || result.skipped)
         {
             return Err(ScheduleManagerError::InvalidManagerState);
         }
         let expected_results = match self.phase {
-            NiagaraScheduleTypeChangePhase::Created | NiagaraScheduleTypeChangePhase::WritingScheduleDefault => 0,
+            NiagaraScheduleTypeChangePhase::Created
+            | NiagaraScheduleTypeChangePhase::WritingScheduleDefault => 0,
             NiagaraScheduleTypeChangePhase::WritingWeeklySchedule => 1,
             NiagaraScheduleTypeChangePhase::WritingExceptionSchedule => 2,
-            NiagaraScheduleTypeChangePhase::VerifyingReadback | NiagaraScheduleTypeChangePhase::Committed => 3,
+            NiagaraScheduleTypeChangePhase::VerifyingReadback
+            | NiagaraScheduleTypeChangePhase::Committed => 3,
             NiagaraScheduleTypeChangePhase::Failed => self.write_results.len(),
         };
         if self.write_results.len() != expected_results
@@ -833,10 +1008,7 @@ impl NiagaraScheduleTypeChangeJob {
 
 /// Niagara sorts SpecialEvents by priority before presenting/writing them.
 /// Equal priorities retain source order, making export deterministic.
-pub fn sort_special_events_by_priority<T>(
-    events: &mut [T],
-    priority: impl Fn(&T) -> u8,
-) {
+pub fn sort_special_events_by_priority<T>(events: &mut [T], priority: impl Fn(&T) -> u8) {
     events.sort_by_key(|event| priority(event));
 }
 
@@ -847,7 +1019,10 @@ pub fn assign_special_event_priorities<T>(
     mut set_priority: impl FnMut(&mut T, u8),
 ) -> Result<(), ScheduleManagerError> {
     for (index, event) in events.iter_mut().enumerate() {
-        set_priority(event, ((index + 1).min(usize::from(BACNET_SCHEDULE_PRIORITY_MAX))) as u8);
+        set_priority(
+            event,
+            ((index + 1).min(usize::from(BACNET_SCHEDULE_PRIORITY_MAX))) as u8,
+        );
     }
     Ok(())
 }
@@ -882,38 +1057,51 @@ impl Default for NiagaraScheduleManagerState {
 }
 
 impl NiagaraScheduleManagerState {
-    pub fn insert_import(&mut self, extension: NiagaraScheduleImportExtension) -> Result<(), ScheduleManagerError> {
+    pub fn insert_import(
+        &mut self,
+        extension: NiagaraScheduleImportExtension,
+    ) -> Result<(), ScheduleManagerError> {
         extension.validate()?;
         if self.imports.contains_key(&extension.station_schedule_id) {
             return Err(ScheduleManagerError::DuplicateExtension);
         }
         let next = self.next_revision()?;
-        self.imports.insert(extension.station_schedule_id.clone(), extension);
+        self.imports
+            .insert(extension.station_schedule_id.clone(), extension);
         self.revision = next;
         Ok(())
     }
 
-    pub fn insert_export(&mut self, extension: NiagaraScheduleExportExtension) -> Result<(), ScheduleManagerError> {
+    pub fn insert_export(
+        &mut self,
+        extension: NiagaraScheduleExportExtension,
+    ) -> Result<(), ScheduleManagerError> {
         extension.validate()?;
         if self.exports.contains_key(&extension.station_schedule_id) {
             return Err(ScheduleManagerError::DuplicateExtension);
         }
         let next = self.next_revision()?;
-        self.exports.insert(extension.station_schedule_id.clone(), extension);
+        self.exports
+            .insert(extension.station_schedule_id.clone(), extension);
         self.revision = next;
         Ok(())
     }
 
     pub fn insert_job(&mut self, job: NiagaraScheduleJob) -> Result<(), ScheduleManagerError> {
         job.validate()?;
-        if self.jobs.contains_key(&job.job_id) { return Err(ScheduleManagerError::DuplicateJob); }
+        if self.jobs.contains_key(&job.job_id) {
+            return Err(ScheduleManagerError::DuplicateJob);
+        }
         let next = self.next_revision()?;
         self.jobs.insert(job.job_id.clone(), job);
         self.revision = next;
         Ok(())
     }
 
-    pub fn set_support_version(&mut self, version: NiagaraScheduleSupportVersion) -> Result<(), ScheduleManagerError> {
+    pub fn set_support_version(
+        &mut self,
+        version: NiagaraScheduleSupportVersion,
+    ) -> Result<(), ScheduleManagerError> {
         let next = self.next_revision()?;
         self.support_version = version;
         self.revision = next;
@@ -921,7 +1109,9 @@ impl NiagaraScheduleManagerState {
     }
 
     fn next_revision(&self) -> Result<u64, ScheduleManagerError> {
-        self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)
+        self.revision
+            .checked_add(1)
+            .ok_or(ScheduleManagerError::CounterOverflow)
     }
 }
 
@@ -954,27 +1144,41 @@ pub enum ScheduleManagerError {
 }
 
 fn valid_id(value: &str) -> Result<(), ScheduleManagerError> {
-    if value.is_empty() || value.len() > 128
-        || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b)) {
+    if value.is_empty()
+        || value.len() > 128
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
+    {
         Err(ScheduleManagerError::InvalidIdentity)
-    } else { Ok(()) }
+    } else {
+        Ok(())
+    }
 }
 
 fn validate_object(object_type: u16, instance: u32) -> Result<(), ScheduleManagerError> {
     if object_type != 17 || instance > 4_194_302 {
         Err(ScheduleManagerError::InvalidObject)
-    } else { Ok(()) }
+    } else {
+        Ok(())
+    }
 }
 
 fn validate_priority(priority: u8) -> Result<(), ScheduleManagerError> {
     if (BACNET_SCHEDULE_PRIORITY_MIN..=BACNET_SCHEDULE_PRIORITY_MAX).contains(&priority) {
         Ok(())
-    } else { Err(ScheduleManagerError::InvalidPriority) }
+    } else {
+        Err(ScheduleManagerError::InvalidPriority)
+    }
 }
 
 fn bump_revision(revision: &mut u64, expected: u64) -> Result<(), ScheduleManagerError> {
-    if *revision != expected { return Err(ScheduleManagerError::InvalidRevision); }
-    *revision = revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)?;
+    if *revision != expected {
+        return Err(ScheduleManagerError::InvalidRevision);
+    }
+    *revision = revision
+        .checked_add(1)
+        .ok_or(ScheduleManagerError::CounterOverflow)?;
     Ok(())
 }
 
@@ -1001,39 +1205,66 @@ mod tests {
 
     #[test]
     fn protocol_revision_selects_niagara_schedule_support() {
-        assert_eq!(NiagaraScheduleSupportVersion::for_protocol_revision(3), NiagaraScheduleSupportVersion::Revision0);
-        assert_eq!(NiagaraScheduleSupportVersion::for_protocol_revision(4), NiagaraScheduleSupportVersion::Revision4);
+        assert_eq!(
+            NiagaraScheduleSupportVersion::for_protocol_revision(3),
+            NiagaraScheduleSupportVersion::Revision0
+        );
+        assert_eq!(
+            NiagaraScheduleSupportVersion::for_protocol_revision(4),
+            NiagaraScheduleSupportVersion::Revision4
+        );
     }
 
     #[test]
     fn export_plan_respects_skip_write_facets_and_out_of_service() {
         let mut descriptor = export();
-        descriptor.skip_write_properties.insert(BACNET_PROP_WEEKLY_SCHEDULE);
-        assert_eq!(export_property_plan(&descriptor).unwrap(), vec![
-            174,
-            BACNET_PROP_EXCEPTION_SCHEDULE
-        ]);
+        descriptor
+            .skip_write_properties
+            .insert(BACNET_PROP_WEEKLY_SCHEDULE);
+        assert_eq!(
+            export_property_plan(&descriptor).unwrap(),
+            vec![174, BACNET_PROP_EXCEPTION_SCHEDULE]
+        );
         descriptor.out_of_service = true;
         assert!(export_property_plan(&descriptor).unwrap().is_empty());
     }
 
     #[test]
     fn type_change_requires_all_property_acks_and_readback() {
-        let plan = NiagaraScheduleTypeChangePlan::build(ScheduleValueType::Boolean, ScheduleValueType::Real, 1).unwrap();
-        let results = plan.properties_to_write.iter().map(|id| SchedulePropertyResult {
-            property_id: *id, acknowledged: true, error_class: None, error_code: None, skipped: false
-        }).collect::<Vec<_>>();
+        let plan = NiagaraScheduleTypeChangePlan::build(
+            ScheduleValueType::Boolean,
+            ScheduleValueType::Real,
+            1,
+        )
+        .unwrap();
+        let results = plan
+            .properties_to_write
+            .iter()
+            .map(|id| SchedulePropertyResult {
+                property_id: *id,
+                acknowledged: true,
+                error_class: None,
+                error_code: None,
+                skipped: false,
+            })
+            .collect::<Vec<_>>();
         plan.confirm_remote_writes(&results).unwrap();
-        assert!(plan.confirm_readback(&plan.properties_to_read_back.iter().copied().collect()).is_ok());
+        assert!(plan
+            .confirm_readback(&plan.properties_to_read_back.iter().copied().collect())
+            .is_ok());
     }
 
     #[test]
     fn import_job_is_generation_scoped_and_ordered() {
         let mut job = NiagaraScheduleJob::new("job-1", "station-1", 7, 17, 3).unwrap();
         job.begin_import().unwrap();
-        job.advance_import(ScheduleJobPhase::ReadingPresentValue).unwrap();
+        job.advance_import(ScheduleJobPhase::ReadingPresentValue)
+            .unwrap();
         job.fence_generation(7).unwrap();
-        assert_eq!(job.fence_generation(8), Err(ScheduleManagerError::StaleGeneration));
+        assert_eq!(
+            job.fence_generation(8),
+            Err(ScheduleManagerError::StaleGeneration)
+        );
     }
 
     #[test]
@@ -1043,7 +1274,6 @@ mod tests {
         assert_eq!(events, vec![1, 2, 3]);
     }
 }
-
 
 /// Niagara Schedule Manager slot lifecycle. All edits use a manager-level
 /// compare-and-swap revision so Workbench edits cannot silently overwrite a
@@ -1107,10 +1337,15 @@ impl NiagaraScheduleManagerState {
     ) -> Result<u64, ScheduleManagerError> {
         self.check_revision(expected_manager_revision)?;
         job.validate()?;
-        let current = self.type_change_jobs.get(&job.job_id)
+        let current = self
+            .type_change_jobs
+            .get(&job.job_id)
             .ok_or(ScheduleManagerError::UnknownExtension)?;
-        if job.revision != current.revision.checked_add(1)
-            .ok_or(ScheduleManagerError::CounterOverflow)?
+        if job.revision
+            != current
+                .revision
+                .checked_add(1)
+                .ok_or(ScheduleManagerError::CounterOverflow)?
             || job.generation != current.generation
             || job.plan != current.plan
             || job.expected_values != current.expected_values
@@ -1131,8 +1366,16 @@ impl NiagaraScheduleManagerState {
         self.check_revision(expected_manager_revision)?;
         extension.validate()?;
         let id = extension.station_schedule_id.clone();
-        let current = self.imports.get(&id).ok_or(ScheduleManagerError::UnknownExtension)?;
-        if extension.revision != current.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)? {
+        let current = self
+            .imports
+            .get(&id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
+        if extension.revision
+            != current
+                .revision
+                .checked_add(1)
+                .ok_or(ScheduleManagerError::CounterOverflow)?
+        {
             return Err(ScheduleManagerError::StaleManagerRevision);
         }
         let next = self.next_revision()?;
@@ -1149,8 +1392,16 @@ impl NiagaraScheduleManagerState {
         self.check_revision(expected_manager_revision)?;
         extension.validate()?;
         let id = extension.station_schedule_id.clone();
-        let current = self.exports.get(&id).ok_or(ScheduleManagerError::UnknownExtension)?;
-        if extension.revision != current.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)? {
+        let current = self
+            .exports
+            .get(&id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
+        if extension.revision
+            != current
+                .revision
+                .checked_add(1)
+                .ok_or(ScheduleManagerError::CounterOverflow)?
+        {
             return Err(ScheduleManagerError::StaleManagerRevision);
         }
         let next = self.next_revision()?;
@@ -1169,7 +1420,9 @@ impl NiagaraScheduleManagerState {
             return Err(ScheduleManagerError::UnknownExtension);
         }
         let next = self.next_revision()?;
-        let removed = self.imports.remove(station_schedule_id)
+        let removed = self
+            .imports
+            .remove(station_schedule_id)
             .ok_or(ScheduleManagerError::UnknownExtension)?;
         self.revision = next;
         Ok(removed)
@@ -1185,7 +1438,9 @@ impl NiagaraScheduleManagerState {
             return Err(ScheduleManagerError::UnknownExtension);
         }
         let next = self.next_revision()?;
-        let removed = self.exports.remove(station_schedule_id)
+        let removed = self
+            .exports
+            .remove(station_schedule_id)
             .ok_or(ScheduleManagerError::UnknownExtension)?;
         self.revision = next;
         Ok(removed)
@@ -1200,7 +1455,10 @@ impl NiagaraScheduleManagerState {
     ) -> Result<u64, ScheduleManagerError> {
         self.check_revision(expected_manager_revision)?;
         job.validate()?;
-        let current = self.jobs.get(&job.job_id).ok_or(ScheduleManagerError::UnknownExtension)?;
+        let current = self
+            .jobs
+            .get(&job.job_id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
         if job.station_id != current.station_id
             || job.generation != current.generation
             || job.revision <= current.revision
@@ -1223,12 +1481,21 @@ impl NiagaraScheduleManagerState {
         job_id: &str,
     ) -> Result<NiagaraScheduleJob, ScheduleManagerError> {
         self.check_revision(expected_manager_revision)?;
-        let job = self.jobs.get(job_id).ok_or(ScheduleManagerError::UnknownExtension)?;
-        if !matches!(job.phase, ScheduleJobPhase::Committed | ScheduleJobPhase::Failed) {
+        let job = self
+            .jobs
+            .get(job_id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
+        if !matches!(
+            job.phase,
+            ScheduleJobPhase::Committed | ScheduleJobPhase::Failed
+        ) {
             return Err(ScheduleManagerError::JobNotTerminal);
         }
         let next = self.next_revision()?;
-        let removed = self.jobs.remove(job_id).ok_or(ScheduleManagerError::UnknownExtension)?;
+        let removed = self
+            .jobs
+            .remove(job_id)
+            .ok_or(ScheduleManagerError::UnknownExtension)?;
         self.revision = next;
         Ok(removed)
     }

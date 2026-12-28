@@ -272,7 +272,10 @@ impl BacnetHistoryExportDescriptor {
             return Err(BacnetResourceError::InvalidFolderId);
         }
         if self.creator_initial_properties.len() > 64
-            || self.creator_initial_properties.iter().any(|(id, bytes)| *id > 4_194_303 || bytes.is_empty() || bytes.len() > 65_536)
+            || self
+                .creator_initial_properties
+                .iter()
+                .any(|(id, bytes)| *id > 4_194_303 || bytes.is_empty() || bytes.len() > 65_536)
         {
             return Err(BacnetResourceError::InvalidHistoryBindings);
         }
@@ -318,7 +321,9 @@ impl Default for BacnetScheduleExportTable {
 }
 
 impl BacnetScheduleExportTable {
-    fn data_type_for(value_type: crate::bacnet_server_schedule::ScheduleValueType) -> BacnetScheduleDataType {
+    fn data_type_for(
+        value_type: crate::bacnet_server_schedule::ScheduleValueType,
+    ) -> BacnetScheduleDataType {
         use crate::bacnet_server_schedule::ScheduleValueType;
         match value_type {
             ScheduleValueType::Boolean => BacnetScheduleDataType::Boolean,
@@ -337,8 +342,13 @@ impl BacnetScheduleExportTable {
         instance: u32,
         program: crate::bacnet_server_schedule::BacnetScheduleWireProgram,
     ) -> Result<u64, BacnetResourceError> {
-        program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
-        let mut candidate = self.descriptors.get(&instance).cloned()
+        program
+            .validate()
+            .map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+        let mut candidate = self
+            .descriptors
+            .get(&instance)
+            .cloned()
             .ok_or(BacnetResourceError::UnknownObject)?;
         if candidate.source_mode != BacnetScheduleSourceMode::StationSchedule {
             return Err(BacnetResourceError::InvalidBinding);
@@ -346,7 +356,9 @@ impl BacnetScheduleExportTable {
         candidate.data_type = Self::data_type_for(program.value_type);
         candidate.program = None;
         candidate.wire_program = Some(program);
-        candidate.property_revision = candidate.property_revision.checked_add(1)
+        candidate.property_revision = candidate
+            .property_revision
+            .checked_add(1)
             .ok_or(BacnetResourceError::InvalidRevision)?;
         candidate.validate()?;
         let revision = candidate.property_revision;
@@ -360,8 +372,13 @@ impl BacnetScheduleExportTable {
         instance: u32,
         program: crate::bacnet_server_schedule::BacnetScheduleProgram,
     ) -> Result<u64, BacnetResourceError> {
-        program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
-        let mut candidate = self.descriptors.get(&instance).cloned()
+        program
+            .validate()
+            .map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+        let mut candidate = self
+            .descriptors
+            .get(&instance)
+            .cloned()
             .ok_or(BacnetResourceError::UnknownObject)?;
         if candidate.source_mode != BacnetScheduleSourceMode::StationSchedule {
             return Err(BacnetResourceError::InvalidBinding);
@@ -369,7 +386,9 @@ impl BacnetScheduleExportTable {
         candidate.data_type = Self::data_type_for(program.value_type);
         candidate.wire_program = None;
         candidate.program = Some(program);
-        candidate.property_revision = candidate.property_revision.checked_add(1)
+        candidate.property_revision = candidate
+            .property_revision
+            .checked_add(1)
             .ok_or(BacnetResourceError::InvalidRevision)?;
         candidate.validate()?;
         let revision = candidate.property_revision;
@@ -386,7 +405,10 @@ impl BacnetScheduleExportTable {
         if !(1..=16).contains(&priority) {
             return Err(BacnetResourceError::InvalidScheduleProgram);
         }
-        let mut candidate = self.descriptors.get(&instance).cloned()
+        let mut candidate = self
+            .descriptors
+            .get(&instance)
+            .cloned()
             .ok_or(BacnetResourceError::UnknownObject)?;
         if let Some(program) = candidate.wire_program.as_mut() {
             program.priority_for_writing = priority;
@@ -395,7 +417,9 @@ impl BacnetScheduleExportTable {
         } else {
             return Err(BacnetResourceError::InvalidScheduleProgram);
         }
-        candidate.property_revision = candidate.property_revision.checked_add(1)
+        candidate.property_revision = candidate
+            .property_revision
+            .checked_add(1)
             .ok_or(BacnetResourceError::InvalidRevision)?;
         candidate.validate()?;
         let revision = candidate.property_revision;
@@ -613,19 +637,32 @@ mod tests {
             present_value: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
             out_of_service: false,
             effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
-                start: crate::bacnet_server_schedule::ScheduleDate { year: 2026, month: 1, day: 1 },
-                end: crate::bacnet_server_schedule::ScheduleDate { year: 2026, month: 12, day: 31 },
+                start: crate::bacnet_server_schedule::ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: crate::bacnet_server_schedule::ScheduleDate {
+                    year: 2026,
+                    month: 12,
+                    day: 31,
+                },
             },
             weekly_schedule: crate::bacnet_server_schedule::BacnetScheduleWireWeeklyProgram {
-                days: std::array::from_fn(|_| crate::bacnet_server_schedule::BacnetScheduleWireDailyProgram {
-                    entries: vec![],
+                days: std::array::from_fn(|_| {
+                    crate::bacnet_server_schedule::BacnetScheduleWireDailyProgram {
+                        entries: vec![],
+                    }
                 }),
             },
             exception_schedule: vec![],
             schedule_default: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
             list_of_object_property_references: vec![
                 crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
-                    object_type: 0, object_instance: 1, property_id: 85, array_index: None,
+                    object_type: 0,
+                    object_instance: 1,
+                    property_id: 85,
+                    array_index: None,
                 },
             ],
             priority_for_writing: 8,
@@ -636,7 +673,10 @@ mod tests {
         let current = table.descriptors.get(&9).unwrap();
         assert_eq!(current.property_revision, 3);
         assert_eq!(current.data_type, BacnetScheduleDataType::Boolean);
-        assert_eq!(current.wire_program.as_ref().unwrap().priority_for_writing, 4);
+        assert_eq!(
+            current.wire_program.as_ref().unwrap().priority_for_writing,
+            4
+        );
         assert!(table.set_priority_for_writing(9, 0).is_err());
     }
 

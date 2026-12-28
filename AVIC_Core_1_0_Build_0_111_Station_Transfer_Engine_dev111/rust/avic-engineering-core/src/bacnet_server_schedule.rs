@@ -75,8 +75,7 @@ pub fn niagara_schedule_value_type_from_reference<Resolve>(
 where
     Resolve: FnOnce(u16, u32) -> Option<u32>,
 {
-    let application_tag =
-        resolve_property_asn_type(reference.object_type, reference.property_id)?;
+    let application_tag = resolve_property_asn_type(reference.object_type, reference.property_id)?;
     niagara_schedule_value_type_from_application_tag(application_tag)
 }
 
@@ -87,8 +86,14 @@ pub fn decode_niagara_schedule_object_property_reference(
 ) -> Option<ScheduleObjectPropertyReference> {
     use crate::bacnet_application_value::BacnetApplicationValue as Value;
     fn unsigned(bytes: &[u8]) -> Option<u32> {
-        if bytes.is_empty() || bytes.len() > 4 { return None; }
-        Some(bytes.iter().fold(0u32, |value, byte| (value << 8) | u32::from(*byte)))
+        if bytes.is_empty() || bytes.len() > 4 {
+            return None;
+        }
+        Some(
+            bytes
+                .iter()
+                .fold(0u32, |value, byte| (value << 8) | u32::from(*byte)),
+        )
     }
     let mut object = None;
     let mut property = None;
@@ -102,7 +107,8 @@ pub fn decode_niagara_schedule_object_property_reference(
                 }
                 1 => property = unsigned(bytes),
                 2 => array_index = unsigned(bytes),
-                3 if bytes.len() == 4 => { /* optional device identifier; Station-local lookup is object/property based */ }
+                3 if bytes.len() == 4 => { /* optional device identifier; Station-local lookup is object/property based */
+                }
                 _ => {}
             }
         }
@@ -131,11 +137,10 @@ where
     let mut inferred = None;
     for (property_id, values) in properties {
         let candidate = if *property_id == 54 {
-            decode_niagara_schedule_object_property_reference(values)
-                .and_then(|reference| {
-                    let tag = resolve_property_asn_type(reference.object_type, reference.property_id)?;
-                    niagara_schedule_value_type_from_application_tag(tag)
-                })
+            decode_niagara_schedule_object_property_reference(values).and_then(|reference| {
+                let tag = resolve_property_asn_type(reference.object_type, reference.property_id)?;
+                niagara_schedule_value_type_from_application_tag(tag)
+            })
         } else {
             infer_niagara_schedule_value_type(&[(*property_id, values.clone())])
         };
@@ -437,7 +442,10 @@ pub fn niagara_schedule_support4_make_day(
         previous_finish = Some(interval.finish);
     }
     if let Some(finish) = previous_finish {
-        if finish.hundredths_since_midnight()?.is_some_and(|time| time > 0) {
+        if finish
+            .hundredths_since_midnight()?
+            .is_some_and(|time| time > 0)
+        {
             transitions.push(BacnetScheduleWireTimeValue {
                 time: finish,
                 value: ScheduleValue::Null,
@@ -448,13 +456,18 @@ pub fn niagara_schedule_support4_make_day(
     let mut deduplicated = Vec::with_capacity(transitions.len());
     let mut previous_time = None;
     for entry in transitions {
-        let time = entry.time.hundredths_since_midnight()?.ok_or(ScheduleError::InvalidTime)?;
+        let time = entry
+            .time
+            .hundredths_since_midnight()?
+            .ok_or(ScheduleError::InvalidTime)?;
         if previous_time != Some(time) {
             previous_time = Some(time);
             deduplicated.push(entry);
         }
     }
-    let day = BacnetScheduleWireDailyProgram { entries: deduplicated };
+    let day = BacnetScheduleWireDailyProgram {
+        entries: deduplicated,
+    };
     day.validate(expected)?;
     Ok(day)
 }
@@ -813,10 +826,7 @@ impl ScheduleDateRange {
         self.end.validate()?;
         // Niagara accepts a fully unspecified start, end, or both. Any
         // partially-special date remains invalid (ScheduleSupport0 parity).
-        if !self.start.is_unspecified()
-            && !self.end.is_unspecified()
-            && self.start > self.end
-        {
+        if !self.start.is_unspecified() && !self.end.is_unspecified() && self.start > self.end {
             return Err(ScheduleError::InvalidDateRange);
         }
         Ok(())
@@ -1138,10 +1148,18 @@ mod tests {
     fn niagara_schedule_support4_emits_gap_and_final_null_transitions() {
         let interval = |start_hour, finish_hour, value| NiagaraScheduleInterval {
             start: BacnetScheduleTime {
-                hour: start_hour, minute: 0, second: 0, hundredths: 0, unspecified: false,
+                hour: start_hour,
+                minute: 0,
+                second: 0,
+                hundredths: 0,
+                unspecified: false,
             },
             finish: BacnetScheduleTime {
-                hour: finish_hour, minute: 0, second: 0, hundredths: 0, unspecified: false,
+                hour: finish_hour,
+                minute: 0,
+                second: 0,
+                hundredths: 0,
+                unspecified: false,
             },
             value,
         };
@@ -1151,7 +1169,8 @@ mod tests {
                 interval(9, 11, ScheduleValue::Boolean(false)),
             ],
             ScheduleValueType::Boolean,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(day.entries.len(), 4);
         assert_eq!(day.entries[0].time.hour, 6);
         assert_eq!(day.entries[1].time.hour, 8);
@@ -1597,10 +1616,7 @@ mod tests {
             start: concrete,
             end: start,
         };
-        let unbounded = ScheduleDateRange {
-            start,
-            end: start,
-        };
+        let unbounded = ScheduleDateRange { start, end: start };
         assert!(open_start.validate().is_ok());
         assert!(open_end.validate().is_ok());
         assert!(unbounded.validate().is_ok());
@@ -1677,8 +1693,14 @@ mod tests {
                 tag_number: 0,
                 bytes: ((0u32 << 22) | 17).to_be_bytes().to_vec(),
             },
-            Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
-            Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
+            Value::ContextPrimitive {
+                tag_number: 1,
+                bytes: vec![85],
+            },
+            Value::ContextPrimitive {
+                tag_number: 2,
+                bytes: vec![3],
+            },
         ];
         let reference = decode_niagara_schedule_object_property_reference(&values).unwrap();
         assert_eq!(reference.object_type, 0);

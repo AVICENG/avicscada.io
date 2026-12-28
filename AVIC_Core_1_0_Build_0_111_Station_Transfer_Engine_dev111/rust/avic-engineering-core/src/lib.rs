@@ -10,23 +10,29 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Niagara BBMD Broadcast Distribution Table and Foreign Device Table lifecycle.
 pub mod bacnet_bbmd;
 pub mod bacnet_object_type_catalog;
-pub mod bacnet_property_metadata_catalog;
 pub mod bacnet_point_discovery;
 pub mod bacnet_point_manager;
+pub mod bacnet_property_metadata_catalog;
 
 pub mod ai_assistant;
+pub mod bacnet_application_value;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
 pub mod bacnet_atomic_file;
-pub mod bacnet_application_value;
+/// Separate Niagara BACnet AWS device commands, backup and restore contracts.
+pub mod bacnet_aws;
+/// Niagara BACnet AWS Device Manager job execution and response settlement.
+pub mod bacnet_aws_device_jobs;
+/// Niagara BACnet AWS Backup/Restore servlet routes and secure Station transfer boundary.
+pub mod bacnet_aws_transfer_http;
+pub mod bacnet_config_discovery;
 /// Shared nested-tag decoder and property-envelope validator for all BACnet Creators.
 pub mod bacnet_creator_decode;
 /// Niagara typed CreateObject initial-value decoders for Station managers.
 pub mod bacnet_creator_initial_values;
-pub mod bacnet_config_discovery;
-/// Niagara Device Manager Change Device ID preflight/ACK/readback job state machine.
-pub mod bacnet_device_id_job;
 /// Niagara BACnet Device Manager I-Am discovery and explicit Learn acceptance.
 pub mod bacnet_device_discovery;
+/// Niagara Device Manager Change Device ID preflight/ACK/readback job state machine.
+pub mod bacnet_device_id_job;
 /// Niagara BACnet Device Manager editable configuration and operational columns.
 pub mod bacnet_device_manager;
 /// Niagara BACnet Device Override capability negotiation and safe service mask.
@@ -37,38 +43,30 @@ pub mod bacnet_diagnostics;
 pub mod bacnet_event_log_import;
 /// Niagara BACnet EventProcessor alarm correlation and AcknowledgeAlarm workflow.
 pub mod bacnet_event_processor;
-/// Niagara OWS GetEventInformation and GetAlarmSummary Station query lifecycle.
-pub mod bacnet_ows_event_queries;
+pub mod bacnet_file_manager;
 /// Niagara BACnet TrendLog/TrendLogMultiple ReadRange history import workflow.
 pub mod bacnet_history_import;
-/// Niagara BBacnetTrendLogRemoteExt lifecycle, COV renewal and polling fallback.
-pub mod bacnet_remote_trend_log;
-/// Niagara BACnet TrendLog typed records, discovery and local rolling buffer.
-pub mod bacnet_trend_log_records;
+pub mod bacnet_management_jobs;
+pub mod bacnet_manager_contract;
+pub mod bacnet_niagara_property_catalog;
+/// Niagara BACnet Calendar/Schedule/TrendLog creator and deletor property tables.
+pub mod bacnet_object_creator_contract;
 /// Separate Niagara BACnet OWS device manager and event-query job contracts.
 pub mod bacnet_ows;
-/// Separate Niagara BACnet AWS device commands, backup and restore contracts.
-pub mod bacnet_aws;
-/// Niagara BACnet AWS Backup/Restore servlet routes and secure Station transfer boundary.
-pub mod bacnet_aws_transfer_http;
-/// Niagara BACnet AWS Device Manager job execution and response settlement.
-pub mod bacnet_aws_device_jobs;
-pub mod bacnet_file_manager;
-pub mod bacnet_manager_contract;
-pub mod bacnet_management_jobs;
-pub mod bacnet_niagara_property_catalog;
+/// Niagara OWS GetEventInformation and GetAlarmSummary Station query lifecycle.
+pub mod bacnet_ows_event_queries;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
+/// Niagara BBacnetTrendLogRemoteExt lifecycle, COV renewal and polling fallback.
+pub mod bacnet_remote_trend_log;
+pub mod bacnet_schedule_discovery;
 pub mod bacnet_schedule_import;
 /// Niagara BACnet Schedule Import/Export extensions and device-manager jobs.
 pub mod bacnet_schedule_manager;
-pub mod bacnet_schedule_discovery;
-/// Rust-owned BACnet Schedule/Calendar property wire encoder.
-pub mod bacnet_schedule_wire_encode;
 /// Niagara Schedule type-change job and per-property write outcomes.
 pub mod bacnet_schedule_type_change;
-/// Niagara BACnet Calendar/Schedule/TrendLog creator and deletor property tables.
-pub mod bacnet_object_creator_contract;
+/// Rust-owned BACnet Schedule/Calendar property wire encoder.
+pub mod bacnet_schedule_wire_encode;
 /// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
 pub mod bacnet_server_calendar;
 /// Niagara-derived BACnet Server object export and writable-slot arbitration.
@@ -98,6 +96,8 @@ pub mod bacnet_server_schedule;
 pub mod bacnet_server_service;
 /// Rust-owned BACnet WriteProperty and WritePropertyMultiple authorization gate.
 pub mod bacnet_server_write;
+/// Niagara BACnet TrendLog typed records, discovery and local rolling buffer.
+pub mod bacnet_trend_log_records;
 /// Niagara BBacnetVirtualGateway/Object/Property Station-owned contracts.
 pub mod bacnet_virtual_gateway;
 pub mod driver_protocol_config;

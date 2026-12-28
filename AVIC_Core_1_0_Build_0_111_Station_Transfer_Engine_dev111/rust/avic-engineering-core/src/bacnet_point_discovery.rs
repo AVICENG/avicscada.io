@@ -136,7 +136,10 @@ impl BacnetLearnCandidateRow {
         priority_array_state: crate::bacnet_point_manager::BacnetPriorityArrayState,
     ) -> Result<crate::bacnet_point_manager::BacnetLearnProposalInput, PointDiscoverError> {
         if device_instance > 4_194_302
-            || !self.candidates.iter().any(|candidate| candidate.point_type == selected_type)
+            || !self
+                .candidates
+                .iter()
+                .any(|candidate| candidate.point_type == selected_type)
         {
             return Err(PointDiscoverError::InvalidIdentity);
         }
@@ -155,7 +158,6 @@ impl BacnetLearnCandidateRow {
         })
     }
 }
-
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BacnetLearnError {
@@ -226,7 +228,10 @@ impl BacnetPointDiscoverPlan {
         {
             return Err(PointDiscoverError::InvalidIdentity);
         }
-        Ok(Self { device_instance, object })
+        Ok(Self {
+            device_instance,
+            object,
+        })
     }
 
     /// C executes one generic ReadPropertyMultiple ALL APDU. Rust owns the
@@ -259,16 +264,20 @@ impl BacnetPointDiscoverPlan {
         if !(100..=30_000).contains(&timeout_ms) {
             return Err(PointDiscoverError::InvalidTimeout);
         }
-        let required = crate::bacnet_object_type_catalog::required_property_ids(
-            u32::from(self.object.object_type),
-        ).ok_or(PointDiscoverError::InvalidIdentity)?;
-        Ok(required.iter().map(|property_id| BacnetLearnReadRequest {
-            device_instance: self.device_instance,
-            object: self.object,
-            property_id: *property_id,
-            array_index: None,
-            timeout_ms,
-        }).collect())
+        let required = crate::bacnet_object_type_catalog::required_property_ids(u32::from(
+            self.object.object_type,
+        ))
+        .ok_or(PointDiscoverError::InvalidIdentity)?;
+        Ok(required
+            .iter()
+            .map(|property_id| BacnetLearnReadRequest {
+                device_instance: self.device_instance,
+                object: self.object,
+                property_id: *property_id,
+                array_index: None,
+                timeout_ms,
+            })
+            .collect())
     }
 
     /// Apply Niagara PropertyInfo to a generic RPM ALL response. C returns
@@ -277,25 +286,34 @@ impl BacnetPointDiscoverPlan {
         &self,
         payload: &serde_json::Value,
     ) -> Result<Vec<DiscoveredPointProperty>, PointDiscoverError> {
-        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+        if payload
+            .get("device_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
-            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.object_type))
-            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.instance))
         {
             return Err(PointDiscoverError::InvalidResponse);
         }
-        let rows = payload.get("properties")
+        let rows = payload
+            .get("properties")
             .and_then(serde_json::Value::as_array)
             .ok_or(PointDiscoverError::InvalidResponse)?;
         let mut properties = Vec::with_capacity(rows.len());
         for row in rows {
-            let property_id = row.get("property_id")
+            let property_id = row
+                .get("property_id")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .ok_or(PointDiscoverError::InvalidResponse)?;
-            let array_index = row.get("array_index")
+            let array_index = row
+                .get("array_index")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok());
             let status = row.get("status").and_then(serde_json::Value::as_str);
@@ -307,7 +325,8 @@ impl BacnetPointDiscoverPlan {
             let metadata = crate::bacnet_property_metadata_catalog::find(
                 u32::from(self.object.object_type),
                 property_id,
-            ).map(|item| item.to_property_info(8));
+            )
+            .map(|item| item.to_property_info(8));
             properties.push(DiscoveredPointProperty {
                 property_id,
                 array_index,
@@ -325,36 +344,48 @@ impl BacnetPointDiscoverPlan {
         &self,
         payload: &serde_json::Value,
     ) -> Result<DiscoveredPointProperty, PointDiscoverError> {
-        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+        if payload
+            .get("device_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
-            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.object_type))
-            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.instance))
         {
             return Err(PointDiscoverError::InvalidResponse);
         }
-        let property_id = payload.get("property_id")
+        let property_id = payload
+            .get("property_id")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(PointDiscoverError::InvalidResponse)?;
-        if !crate::bacnet_object_type_catalog::required_property_ids(
-            u32::from(self.object.object_type),
-        ).is_some_and(|ids| ids.contains(&property_id)) {
+        if !crate::bacnet_object_type_catalog::required_property_ids(u32::from(
+            self.object.object_type,
+        ))
+        .is_some_and(|ids| ids.contains(&property_id))
+        {
             return Err(PointDiscoverError::UnsupportedProperty);
         }
-        let wire_hex = payload.get("wire_hex")
+        let wire_hex = payload
+            .get("wire_hex")
             .and_then(serde_json::Value::as_str)
             .ok_or(PointDiscoverError::InvalidResponse)?;
-        let wire_value = decode_wire_hex(wire_hex)
-            .map_err(|_| PointDiscoverError::WireDecodeFailed)?;
+        let wire_value =
+            decode_wire_hex(wire_hex).map_err(|_| PointDiscoverError::WireDecodeFailed)?;
         let metadata = crate::bacnet_property_metadata_catalog::find(
             u32::from(self.object.object_type),
             property_id,
-        ).map(|item| item.to_property_info(8));
+        )
+        .map(|item| item.to_property_info(8));
         Ok(DiscoveredPointProperty {
             property_id,
-            array_index: payload.get("array_index")
+            array_index: payload
+                .get("array_index")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok()),
             typed_value: None,
@@ -416,44 +447,54 @@ impl BacnetPointFacetPlan {
         if !(100..=30_000).contains(&timeout_ms) {
             return Err(PointDiscoverError::InvalidTimeout);
         }
-        let properties = crate::bacnet_manager_contract::point_facet_probe_property_ids(
-            u32::from(self.object.object_type),
-        );
-        Ok(properties.into_iter().filter(|property_id| {
-            !self.values.contains_key(property_id)
-        }).map(|property_id| BacnetLearnReadRequest {
-            device_instance: self.device_instance,
-            object: self.object,
-            property_id,
-            array_index: None,
-            timeout_ms,
-        }).collect())
+        let properties = crate::bacnet_manager_contract::point_facet_probe_property_ids(u32::from(
+            self.object.object_type,
+        ));
+        Ok(properties
+            .into_iter()
+            .filter(|property_id| !self.values.contains_key(property_id))
+            .map(|property_id| BacnetLearnReadRequest {
+                device_instance: self.device_instance,
+                object: self.object,
+                property_id,
+                array_index: None,
+                timeout_ms,
+            })
+            .collect())
     }
 
     pub fn record_wire_response(
         &mut self,
         payload: &serde_json::Value,
     ) -> Result<(), PointDiscoverError> {
-        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+        if payload
+            .get("device_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
-            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.object_type))
-            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.instance))
         {
             return Err(PointDiscoverError::InvalidResponse);
         }
-        let property_id = payload.get("property_id")
+        let property_id = payload
+            .get("property_id")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(PointDiscoverError::InvalidResponse)?;
-        let allowed = crate::bacnet_manager_contract::point_facet_probe_property_ids(
-            u32::from(self.object.object_type),
-        );
+        let allowed = crate::bacnet_manager_contract::point_facet_probe_property_ids(u32::from(
+            self.object.object_type,
+        ));
         if !allowed.contains(&property_id) {
             return Err(PointDiscoverError::UnsupportedProperty);
         }
-        let wire_hex = payload.get("wire_hex")
+        let wire_hex = payload
+            .get("wire_hex")
             .and_then(serde_json::Value::as_str)
             .ok_or(PointDiscoverError::InvalidResponse)?;
         let bytes = decode_wire_hex(wire_hex).map_err(|_| PointDiscoverError::WireDecodeFailed)?;
@@ -469,7 +510,9 @@ impl BacnetPointFacetPlan {
         let bytes = self.values.get(&106)?;
         let values = crate::bacnet_application_value::decode_application_values(bytes).ok()?;
         let resolution = match values.as_slice() {
-            [crate::bacnet_application_value::BacnetApplicationValue::Real(value)] => f64::from(*value),
+            [crate::bacnet_application_value::BacnetApplicationValue::Real(value)] => {
+                f64::from(*value)
+            }
             [crate::bacnet_application_value::BacnetApplicationValue::Double(value)] => *value,
             _ => return None,
         };
@@ -507,23 +550,43 @@ impl BacnetPointFacetPlan {
         unknown_property_error_class: u32,
         unknown_property_error_code: u32,
     ) -> Result<PriorityArraySupport, PointDiscoverError> {
-        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+        if payload
+            .get("device_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
-            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.object_type))
-            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.object.instance))
-            || payload.get("property_id").and_then(serde_json::Value::as_u64) != Some(87)
-            || payload.get("array_index").and_then(serde_json::Value::as_u64) != Some(0)
+            || payload
+                .get("property_id")
+                .and_then(serde_json::Value::as_u64)
+                != Some(87)
+            || payload
+                .get("array_index")
+                .and_then(serde_json::Value::as_u64)
+                != Some(0)
         {
             return Err(PointDiscoverError::InvalidResponse);
         }
-        let result = if payload.get("wire_hex").and_then(serde_json::Value::as_str).is_some() {
+        let result = if payload
+            .get("wire_hex")
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+        {
             PriorityArraySupport::Present
         } else {
-            let error_class = payload.get("error_class").and_then(serde_json::Value::as_u64)
+            let error_class = payload
+                .get("error_class")
+                .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok());
-            let error_code = payload.get("error_code").and_then(serde_json::Value::as_u64)
+            let error_code = payload
+                .get("error_code")
+                .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok());
             if error_class == Some(unknown_property_error_class)
                 && error_code == Some(unknown_property_error_code)
@@ -538,19 +601,23 @@ impl BacnetPointFacetPlan {
     }
 
     pub fn discovered_facets(&self) -> Vec<DiscoveredFacetProperty> {
-        self.values.iter().map(|(property_id, wire_value)| {
-            let metadata = crate::bacnet_property_metadata_catalog::find(
-                u32::from(self.object.object_type),
-                *property_id,
-            );
-            DiscoveredFacetProperty {
-                property_id: *property_id,
-                name: metadata.map(|item| item.name.to_owned())
-                    .unwrap_or_else(|| format!("property_{property_id}")),
-                wire_value: wire_value.clone(),
-                metadata: metadata.map(|item| item.to_property_info(8)),
-            }
-        }).collect()
+        self.values
+            .iter()
+            .map(|(property_id, wire_value)| {
+                let metadata = crate::bacnet_property_metadata_catalog::find(
+                    u32::from(self.object.object_type),
+                    *property_id,
+                );
+                DiscoveredFacetProperty {
+                    property_id: *property_id,
+                    name: metadata
+                        .map(|item| item.name.to_owned())
+                        .unwrap_or_else(|| format!("property_{property_id}")),
+                    wire_value: wire_value.clone(),
+                    metadata: metadata.map(|item| item.to_property_info(8)),
+                }
+            })
+            .collect()
     }
 }
 
@@ -582,7 +649,8 @@ impl BacnetArrayExpansionPlan {
         let metadata = crate::bacnet_property_metadata_catalog::find(
             u32::from(object.object_type),
             property_id,
-        ).ok_or(PointDiscoverError::UnsupportedProperty)?;
+        )
+        .ok_or(PointDiscoverError::UnsupportedProperty)?;
         if metadata.asn_type != -2 {
             return Err(PointDiscoverError::UnsupportedProperty);
         }
@@ -639,7 +707,9 @@ impl BacnetArrayExpansionPlan {
         limit: u32,
         timeout_ms: u32,
     ) -> Result<Vec<BacnetLearnReadRequest>, PointDiscoverError> {
-        let count = self.element_count.ok_or(PointDiscoverError::InvalidResponse)?;
+        let count = self
+            .element_count
+            .ok_or(PointDiscoverError::InvalidResponse)?;
         if self.complete || limit == 0 || limit > 32 {
             return Err(PointDiscoverError::InvalidResponse);
         }
@@ -647,13 +717,15 @@ impl BacnetArrayExpansionPlan {
             return Err(PointDiscoverError::InvalidTimeout);
         }
         let end = self.next_offset.saturating_add(limit).min(count);
-        Ok(((self.next_offset + 1)..=end).map(|index| BacnetLearnReadRequest {
-            device_instance: self.device_instance,
-            object: self.object,
-            property_id: self.property_id,
-            array_index: Some(index),
-            timeout_ms,
-        }).collect())
+        Ok(((self.next_offset + 1)..=end)
+            .map(|index| BacnetLearnReadRequest {
+                device_instance: self.device_instance,
+                object: self.object,
+                property_id: self.property_id,
+                array_index: Some(index),
+                timeout_ms,
+            })
+            .collect())
     }
 
     pub fn accept_element_wire_page(
@@ -661,8 +733,12 @@ impl BacnetArrayExpansionPlan {
         offset: u32,
         wire_values: &[String],
     ) -> Result<bool, PointDiscoverError> {
-        let count = self.element_count.ok_or(PointDiscoverError::InvalidResponse)?;
-        if self.complete || offset != self.next_offset || wire_values.is_empty()
+        let count = self
+            .element_count
+            .ok_or(PointDiscoverError::InvalidResponse)?;
+        if self.complete
+            || offset != self.next_offset
+            || wire_values.is_empty()
             || wire_values.len() > 32
             || offset.saturating_add(wire_values.len() as u32) > count
         {
@@ -670,7 +746,8 @@ impl BacnetArrayExpansionPlan {
         }
         for (index, wire_hex) in wire_values.iter().enumerate() {
             let array_index = offset + index as u32 + 1;
-            let value = decode_wire_hex(wire_hex).map_err(|_| PointDiscoverError::WireDecodeFailed)?;
+            let value =
+                decode_wire_hex(wire_hex).map_err(|_| PointDiscoverError::WireDecodeFailed)?;
             if value.is_empty() || self.elements.insert(array_index, value).is_some() {
                 return Err(PointDiscoverError::InvalidResponse);
             }
@@ -682,9 +759,8 @@ impl BacnetArrayExpansionPlan {
 }
 
 fn niagara_learn_property_ids(object_type: u16) -> [u32; 3] {
-    let discovery = crate::bacnet_manager_contract::niagara_point_learn_property_ids(
-        u32::from(object_type),
-    );
+    let discovery =
+        crate::bacnet_manager_contract::niagara_point_learn_property_ids(u32::from(object_type));
     [77, discovery[0], discovery[1]]
 }
 
@@ -697,9 +773,9 @@ impl BacnetLearnJob {
         let job_id = job_id.into();
         if job_id.is_empty()
             || job_id.len() > 128
-            || !job_id.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte)
-            })
+            || !job_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
         {
             return Err(BacnetLearnError::InvalidWireResponse);
         }
@@ -752,12 +828,15 @@ impl BacnetLearnJob {
         if self.phase != BacnetLearnPhase::Enumerating || !self.more_follows {
             return Err(BacnetLearnError::WrongPhase);
         }
-        if payload.get("device_instance").and_then(serde_json::Value::as_u64)
+        if payload
+            .get("device_instance")
+            .and_then(serde_json::Value::as_u64)
             != Some(u64::from(self.device_instance))
         {
             return Err(BacnetLearnError::InvalidWireResponse);
         }
-        let offset = payload.get("page_offset")
+        let offset = payload
+            .get("page_offset")
             .and_then(serde_json::Value::as_u64)
             .or_else(|| payload.get("offset").and_then(serde_json::Value::as_u64))
             .and_then(|value| u32::try_from(value).ok())
@@ -765,11 +844,18 @@ impl BacnetLearnJob {
         if offset != self.next_object_offset {
             return Err(BacnetLearnError::InvalidPage);
         }
-        let complete = payload.get("complete")
+        let complete = payload
+            .get("complete")
             .and_then(serde_json::Value::as_bool)
-            .or_else(|| payload.get("has_more").and_then(serde_json::Value::as_bool).map(|more| !more))
+            .or_else(|| {
+                payload
+                    .get("has_more")
+                    .and_then(serde_json::Value::as_bool)
+                    .map(|more| !more)
+            })
             .ok_or(BacnetLearnError::InvalidWireResponse)?;
-        let objects = payload.get("objects")
+        let objects = payload
+            .get("objects")
             .and_then(serde_json::Value::as_array)
             .ok_or(BacnetLearnError::InvalidWireResponse)?;
         if objects.len() > BACNET_POINT_OBJECT_LIST_PAGE_LIMIT as usize
@@ -778,11 +864,13 @@ impl BacnetLearnJob {
             return Err(BacnetLearnError::InvalidPage);
         }
         for item in objects {
-            let object_type = item.get("object_type")
+            let object_type = item
+                .get("object_type")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u16::try_from(value).ok())
                 .ok_or(BacnetLearnError::InvalidWireResponse)?;
-            let instance = item.get("instance")
+            let instance = item
+                .get("instance")
                 .or_else(|| item.get("object_instance"))
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
@@ -790,7 +878,10 @@ impl BacnetLearnJob {
             if u32::from(object_type) >= 1024 || instance > 4_194_302 {
                 return Err(BacnetLearnError::InvalidPointIdentity);
             }
-            let point = BacnetLearnObjectId { object_type, instance };
+            let point = BacnetLearnObjectId {
+                object_type,
+                instance,
+            };
             if !self.points.contains(&point) {
                 if self.points.len() >= BACNET_POINT_DISCOVERY_MAX_OBJECTS {
                     return Err(BacnetLearnError::TooManyObjects);
@@ -798,7 +889,8 @@ impl BacnetLearnJob {
                 self.points.push(point);
             }
         }
-        self.next_object_offset = self.next_object_offset
+        self.next_object_offset = self
+            .next_object_offset
             .checked_add(objects.len() as u32)
             .ok_or(BacnetLearnError::InvalidPage)?;
         if self.next_object_offset > BACNET_POINT_DISCOVERY_MAX_OBJECTS as u32 {
@@ -859,16 +951,23 @@ impl BacnetLearnJob {
             return Err(BacnetLearnError::WrongPhase);
         }
         if !self.points.contains(&point)
-            || payload.get("device_instance").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("device_instance")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(self.device_instance))
-            || payload.get("object_type").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(point.object_type))
-            || payload.get("object_instance").and_then(serde_json::Value::as_u64)
+            || payload
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
                 != Some(u64::from(point.instance))
         {
             return Err(BacnetLearnError::UnknownPoint);
         }
-        let property_id = payload.get("property_id")
+        let property_id = payload
+            .get("property_id")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(BacnetLearnError::InvalidWireResponse)?;
@@ -876,7 +975,8 @@ impl BacnetLearnJob {
         if !required.contains(&property_id) {
             return Err(BacnetLearnError::UnsupportedProperty);
         }
-        let wire_hex = payload.get("wire_hex")
+        let wire_hex = payload
+            .get("wire_hex")
             .and_then(serde_json::Value::as_str)
             .ok_or(BacnetLearnError::InvalidWireResponse)?;
         let encoded = decode_wire_hex(wire_hex)?;
@@ -892,7 +992,10 @@ impl BacnetLearnJob {
         }
         properties.insert(property_id, encoded);
         self.refresh_phase();
-        Ok(matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial))
+        Ok(matches!(
+            self.phase,
+            BacnetLearnPhase::Ready | BacnetLearnPhase::Partial
+        ))
     }
 
     pub fn record_point_failure(
@@ -907,7 +1010,10 @@ impl BacnetLearnJob {
             self.failed.push(point);
         }
         self.refresh_phase();
-        Ok(matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial))
+        Ok(matches!(
+            self.phase,
+            BacnetLearnPhase::Ready | BacnetLearnPhase::Partial
+        ))
     }
 
     fn refresh_phase(&mut self) {
@@ -929,20 +1035,27 @@ impl BacnetLearnJob {
     }
 
     pub fn ready_points(&self) -> Result<Vec<DiscoveredLearnObject>, BacnetLearnError> {
-        if !matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial) {
+        if !matches!(
+            self.phase,
+            BacnetLearnPhase::Ready | BacnetLearnPhase::Partial
+        ) {
             return Err(BacnetLearnError::WrongPhase);
         }
-        Ok(self.points.iter().filter_map(|point| {
-            let properties = self.completed.get(point)?;
-            let required = niagara_learn_property_ids(point.object_type);
-            if !required.iter().all(|id| properties.contains_key(id)) {
-                return None;
-            }
-            Some(DiscoveredLearnObject {
-                object: *point,
-                properties: properties.clone(),
+        Ok(self
+            .points
+            .iter()
+            .filter_map(|point| {
+                let properties = self.completed.get(point)?;
+                let required = niagara_learn_property_ids(point.object_type);
+                if !required.iter().all(|id| properties.contains_key(id)) {
+                    return None;
+                }
+                Some(DiscoveredLearnObject {
+                    object: *point,
+                    properties: properties.clone(),
+                })
             })
-        }).collect())
+            .collect())
     }
 
     /// Convert completed Learn objects into Niagara Point Manager candidate
@@ -951,7 +1064,10 @@ impl BacnetLearnJob {
     /// Niagara XML metadata catalog. Failed/incomplete objects are never
     /// promoted into candidate rows.
     pub fn candidate_rows(&self) -> Result<Vec<BacnetLearnCandidateRow>, BacnetLearnError> {
-        if !matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial) {
+        if !matches!(
+            self.phase,
+            BacnetLearnPhase::Ready | BacnetLearnPhase::Partial
+        ) {
             return Err(BacnetLearnError::WrongPhase);
         }
         let mut rows = Vec::new();
@@ -960,17 +1076,25 @@ impl BacnetLearnJob {
                 continue;
             };
             let required = niagara_learn_property_ids(object.object_type);
-            if !required.iter().all(|property_id| properties.contains_key(property_id)) {
+            if !required
+                .iter()
+                .all(|property_id| properties.contains_key(property_id))
+            {
                 continue;
             }
             let name_values = crate::bacnet_application_value::decode_application_values(
-                properties.get(&77).ok_or(BacnetLearnError::InvalidWireResponse)?,
-            ).map_err(|_| BacnetLearnError::InvalidWireResponse)?;
+                properties
+                    .get(&77)
+                    .ok_or(BacnetLearnError::InvalidWireResponse)?,
+            )
+            .map_err(|_| BacnetLearnError::InvalidWireResponse)?;
             let object_name = match name_values.as_slice() {
                 [crate::bacnet_application_value::BacnetApplicationValue::CharacterString {
                     encoding: 0,
                     bytes,
-                }] => String::from_utf8(bytes.clone()).ok().filter(|value| !value.trim().is_empty()),
+                }] => String::from_utf8(bytes.clone())
+                    .ok()
+                    .filter(|value| !value.trim().is_empty()),
                 _ => None,
             };
             let property_id = required[1];
@@ -978,7 +1102,8 @@ impl BacnetLearnJob {
                 u32::from(object.object_type),
                 property_id,
             );
-            let value_bytes = properties.get(&property_id)
+            let value_bytes = properties
+                .get(&property_id)
                 .ok_or(BacnetLearnError::InvalidWireResponse)?;
             let values = crate::bacnet_application_value::decode_application_values(value_bytes)
                 .map_err(|_| BacnetLearnError::InvalidWireResponse)?;
@@ -990,13 +1115,18 @@ impl BacnetLearnJob {
                 [crate::bacnet_application_value::BacnetApplicationValue::Real(_)] => 4,
                 [crate::bacnet_application_value::BacnetApplicationValue::Double(_)] => 5,
                 [crate::bacnet_application_value::BacnetApplicationValue::OctetString(_)] => 6,
-                [crate::bacnet_application_value::BacnetApplicationValue::CharacterString { .. }] => 7,
+                [crate::bacnet_application_value::BacnetApplicationValue::CharacterString {
+                    ..
+                }] => 7,
                 [crate::bacnet_application_value::BacnetApplicationValue::BitString { .. }] => 8,
                 [crate::bacnet_application_value::BacnetApplicationValue::Enumerated(_)] => 9,
                 [crate::bacnet_application_value::BacnetApplicationValue::Date(_)] => 10,
                 [crate::bacnet_application_value::BacnetApplicationValue::Time(_)] => 11,
-                [crate::bacnet_application_value::BacnetApplicationValue::ObjectIdentifier { .. }] => 12,
-                _ => metadata.map(|item| item.asn_type as i16)
+                [crate::bacnet_application_value::BacnetApplicationValue::ObjectIdentifier {
+                    ..
+                }] => 12,
+                _ => metadata
+                    .map(|item| item.asn_type as i16)
                     .filter(|value| *value == -2)
                     .unwrap_or(-1),
             };
@@ -1027,10 +1157,15 @@ impl BacnetLearnJob {
         &self,
         selections: &[BacnetLearnPointSelection],
     ) -> Result<Vec<crate::station_model::Point>, PointDiscoverError> {
-        if !matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial) {
+        if !matches!(
+            self.phase,
+            BacnetLearnPhase::Ready | BacnetLearnPhase::Partial
+        ) {
             return Err(PointDiscoverError::InvalidResponse);
         }
-        let rows = self.candidate_rows().map_err(|_| PointDiscoverError::InvalidResponse)?;
+        let rows = self
+            .candidate_rows()
+            .map_err(|_| PointDiscoverError::InvalidResponse)?;
         let mut selected_objects = std::collections::BTreeSet::new();
         let mut selected_point_ids = std::collections::BTreeSet::new();
         let mut selected_bindings = std::collections::BTreeSet::new();
@@ -1042,7 +1177,8 @@ impl BacnetLearnJob {
             {
                 return Err(PointDiscoverError::InvalidIdentity);
             }
-            let row = rows.iter()
+            let row = rows
+                .iter()
                 .find(|row| row.object == selection.object)
                 .ok_or(PointDiscoverError::InvalidIdentity)?;
             if !selected_bindings.insert((
@@ -1060,16 +1196,19 @@ impl BacnetLearnJob {
                 selection.property_facets.clone(),
                 selection.priority_array_state,
             )?;
-            let proposal = input.propose()
+            let proposal = input
+                .propose()
                 .map_err(|_| PointDiscoverError::InvalidIdentity)?;
-            let point = proposal.to_station_point(
-                selection.point_id.clone(),
-                selection.point_revision,
-                selection.network_id.clone(),
-                selection.driver_id.clone(),
-                selection.device_id.clone(),
-                selection.write_priority,
-            ).map_err(|_| PointDiscoverError::InvalidIdentity)?;
+            let point = proposal
+                .to_station_point(
+                    selection.point_id.clone(),
+                    selection.point_revision,
+                    selection.network_id.clone(),
+                    selection.driver_id.clone(),
+                    selection.device_id.clone(),
+                    selection.write_priority,
+                )
+                .map_err(|_| PointDiscoverError::InvalidIdentity)?;
             points.push(point);
         }
         Ok(points)
@@ -1086,16 +1225,16 @@ impl BacnetLearnJob {
         selections: &[BacnetLearnPointSelection],
         precondition: &crate::station_model::StationWritePrecondition,
     ) -> Result<crate::station_model::StationDomainDocument, PointDiscoverError> {
-        use crate::station_model::{
-            validate_station_document, validate_station_write, PointOwner,
-        };
+        use crate::station_model::{validate_station_document, validate_station_write, PointOwner};
 
         if precondition.station_id != station_id {
             return Err(PointDiscoverError::InvalidIdentity);
         }
         let points = self.materialize_station_points(selections)?;
         let mut proposed = current.clone();
-        let station = proposed.stations.iter_mut()
+        let station = proposed
+            .stations
+            .iter_mut()
             .find(|station| station.id == station_id)
             .ok_or(PointDiscoverError::InvalidIdentity)?;
 
@@ -1117,8 +1256,11 @@ impl BacnetLearnJob {
             }
         }
 
-        let mut point_ids: BTreeSet<String> =
-            station.points.iter().map(|point| point.id.clone()).collect();
+        let mut point_ids: BTreeSet<String> = station
+            .points
+            .iter()
+            .map(|point| point.id.clone())
+            .collect();
         for point in points {
             let PointOwner::Physical {
                 network_id,
@@ -1129,7 +1271,9 @@ impl BacnetLearnJob {
             else {
                 return Err(PointDiscoverError::InvalidIdentity);
             };
-            let proxy = point.bacnet_proxy.as_ref()
+            let proxy = point
+                .bacnet_proxy
+                .as_ref()
                 .ok_or(PointDiscoverError::InvalidIdentity)?;
             if !point_ids.insert(point.id.clone())
                 || !proxy_keys.insert((
@@ -1154,13 +1298,16 @@ impl BacnetLearnJob {
             station.points.push(point);
         }
 
-        station.revision = station.revision.checked_add(1)
+        station.revision = station
+            .revision
+            .checked_add(1)
             .ok_or(PointDiscoverError::InvalidIdentity)?;
-        proposed.revision = current.revision.checked_add(1)
+        proposed.revision = current
+            .revision
+            .checked_add(1)
             .ok_or(PointDiscoverError::InvalidIdentity)?;
 
-        validate_station_document(&proposed)
-            .map_err(PointDiscoverError::StationModel)?;
+        validate_station_document(&proposed).map_err(PointDiscoverError::StationModel)?;
         validate_station_write(current, &proposed, station_id, precondition)
             .map_err(PointDiscoverError::StationModel)?;
         Ok(proposed)

@@ -18,7 +18,11 @@ pub const BACNET_EVENT_LOG_DEFAULT_PAGE_RECORDS: u16 = 10;
 pub const BACNET_EVENT_LOG_MAX_SEQUENCE: u32 = u32::MAX;
 
 pub fn next_event_log_sequence(sequence: u32) -> u32 {
-    if sequence == BACNET_EVENT_LOG_MAX_SEQUENCE { 1 } else { sequence + 1 }
+    if sequence == BACNET_EVENT_LOG_MAX_SEQUENCE {
+        1
+    } else {
+        sequence + 1
+    }
 }
 
 /// Niagara's retained-buffer reconciliation: when the local cursor has fallen
@@ -28,8 +32,7 @@ pub fn determine_next_event_log_sequence(
     total_record_count: u32,
     record_count: u32,
 ) -> Option<u32> {
-    if record_count == 0 || total_record_count == 0
-        || last_processed == total_record_count {
+    if record_count == 0 || total_record_count == 0 || last_processed == total_record_count {
         return None;
     }
     let maximum = u64::from(BACNET_EVENT_LOG_MAX_SEQUENCE);
@@ -91,7 +94,9 @@ impl EventLogDateTime {
             || self.day == 0
             || self.day > month_days(self.year, self.month)
             || (self.weekday != 255 && !(1..=7).contains(&self.weekday))
-            || self.hour > 23 || self.minute > 59 || self.second > 59
+            || self.hour > 23
+            || self.minute > 59
+            || self.second > 59
             || self.hundredth > 99
         {
             return Err(EventLogImportError::InvalidTimestamp);
@@ -114,15 +119,32 @@ fn month_days(year: u16, month: u8) -> u8 {
 #[serde(tag = "choice", content = "value", rename_all = "snake_case")]
 pub enum EventLogDatum {
     /// BACnet LogStatus: four status bits (in-alarm, fault, overridden, OOS).
-    LogStatus { flags: u8 },
-    Boolean { value: bool },
-    Real { value: f64 },
-    Enumerated { value: u32 },
-    Unsigned { value: u32 },
-    Signed { value: i32 },
-    BitString { bits: Vec<bool> },
+    LogStatus {
+        flags: u8,
+    },
+    Boolean {
+        value: bool,
+    },
+    Real {
+        value: f64,
+    },
+    Enumerated {
+        value: u32,
+    },
+    Unsigned {
+        value: u32,
+    },
+    Signed {
+        value: i32,
+    },
+    BitString {
+        bits: Vec<bool>,
+    },
     Null,
-    Failure { error_class: u32, error_code: u32 },
+    Failure {
+        error_class: u32,
+        error_code: u32,
+    },
     /// EventNotificationParameters preserved as structured event data when a
     /// device supplies a decoded notification choice.
     Notification {
@@ -142,30 +164,43 @@ pub enum EventLogDatum {
         event_timestamp: Option<EventLogDateTime>,
     },
     /// BACnet LogTimeChange REAL (seconds).
-    TimeChange { seconds: f64 },
+    TimeChange {
+        seconds: f64,
+    },
 }
 
 impl EventLogDatum {
     fn validate(&self) -> Result<(), EventLogImportError> {
         match self {
-            Self::LogStatus { flags } if flags & !0x0f != 0 =>
-                Err(EventLogImportError::InvalidStatusFlags),
-            Self::Real { value } if !value.is_finite() =>
-                Err(EventLogImportError::InvalidTimeChange),
-            Self::BitString { bits } if bits.len() > 2_048 =>
-                Err(EventLogImportError::ValueTooLarge),
-            Self::Notification { priority, message_text, event_timestamp, .. } => {
+            Self::LogStatus { flags } if flags & !0x0f != 0 => {
+                Err(EventLogImportError::InvalidStatusFlags)
+            }
+            Self::Real { value } if !value.is_finite() => {
+                Err(EventLogImportError::InvalidTimeChange)
+            }
+            Self::BitString { bits } if bits.len() > 2_048 => {
+                Err(EventLogImportError::ValueTooLarge)
+            }
+            Self::Notification {
+                priority,
+                message_text,
+                event_timestamp,
+                ..
+            } => {
                 if !(1..=16).contains(priority) {
                     return Err(EventLogImportError::InvalidPriority);
                 }
                 if message_text.as_ref().is_some_and(|text| text.len() > 1024) {
                     return Err(EventLogImportError::ValueTooLarge);
                 }
-                if let Some(timestamp) = event_timestamp { timestamp.validate()?; }
+                if let Some(timestamp) = event_timestamp {
+                    timestamp.validate()?;
+                }
                 Ok(())
             }
-            Self::TimeChange { seconds } if !seconds.is_finite() =>
-                Err(EventLogImportError::InvalidTimeChange),
+            Self::TimeChange { seconds } if !seconds.is_finite() => {
+                Err(EventLogImportError::InvalidTimeChange)
+            }
             _ => Ok(()),
         }
     }
@@ -176,9 +211,13 @@ impl EventLogRecord {
     /// ReadRange codec. Unsupported LogDatum ANY (tag 10) is rejected rather
     /// than silently stored as a placeholder.
     pub fn from_worker_json(value: &serde_json::Value) -> Result<Self, EventLogImportError> {
-        let timestamp_value = value.get("timestamp").ok_or(EventLogImportError::InvalidTimestamp)?;
+        let timestamp_value = value
+            .get("timestamp")
+            .ok_or(EventLogImportError::InvalidTimestamp)?;
         let number = |object: &serde_json::Value, key: &str| {
-            object.get(key).and_then(serde_json::Value::as_u64)
+            object
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
                 .ok_or(EventLogImportError::InvalidTimestamp)
         };
         let timestamp = EventLogDateTime {
@@ -199,35 +238,62 @@ impl EventLogRecord {
             hundredth: u8::try_from(number(timestamp_value, "hundredths")?)
                 .map_err(|_| EventLogImportError::InvalidTimestamp)?,
         };
-        let tag = value.get("datum_tag").and_then(serde_json::Value::as_u64)
+        let tag = value
+            .get("datum_tag")
+            .and_then(serde_json::Value::as_u64)
             .ok_or(EventLogImportError::InvalidMetadata)?;
-        let datum_value = value.get("value").ok_or(EventLogImportError::InvalidMetadata)?;
+        let datum_value = value
+            .get("value")
+            .ok_or(EventLogImportError::InvalidMetadata)?;
         let datum = match tag {
             0 => EventLogDatum::LogStatus {
-                flags: u8::try_from(datum_value.as_u64().ok_or(EventLogImportError::InvalidStatusFlags)?)
-                    .map_err(|_| EventLogImportError::InvalidStatusFlags)?,
+                flags: u8::try_from(
+                    datum_value
+                        .as_u64()
+                        .ok_or(EventLogImportError::InvalidStatusFlags)?,
+                )
+                .map_err(|_| EventLogImportError::InvalidStatusFlags)?,
             },
             1 => EventLogDatum::Boolean {
-                value: datum_value.as_bool().ok_or(EventLogImportError::InvalidMetadata)?,
+                value: datum_value
+                    .as_bool()
+                    .ok_or(EventLogImportError::InvalidMetadata)?,
             },
             2 => EventLogDatum::Real {
-                value: datum_value.as_f64().ok_or(EventLogImportError::InvalidTimeChange)?,
+                value: datum_value
+                    .as_f64()
+                    .ok_or(EventLogImportError::InvalidTimeChange)?,
             },
             3 => EventLogDatum::Enumerated {
-                value: u32::try_from(datum_value.as_u64().ok_or(EventLogImportError::InvalidMetadata)?)
-                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+                value: u32::try_from(
+                    datum_value
+                        .as_u64()
+                        .ok_or(EventLogImportError::InvalidMetadata)?,
+                )
+                .map_err(|_| EventLogImportError::InvalidMetadata)?,
             },
             4 => EventLogDatum::Unsigned {
-                value: u32::try_from(datum_value.as_u64().ok_or(EventLogImportError::InvalidMetadata)?)
-                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+                value: u32::try_from(
+                    datum_value
+                        .as_u64()
+                        .ok_or(EventLogImportError::InvalidMetadata)?,
+                )
+                .map_err(|_| EventLogImportError::InvalidMetadata)?,
             },
             5 => EventLogDatum::Signed {
-                value: i32::try_from(datum_value.as_i64().ok_or(EventLogImportError::InvalidMetadata)?)
-                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+                value: i32::try_from(
+                    datum_value
+                        .as_i64()
+                        .ok_or(EventLogImportError::InvalidMetadata)?,
+                )
+                .map_err(|_| EventLogImportError::InvalidMetadata)?,
             },
             6 => EventLogDatum::BitString {
-                bits: datum_value.as_array().ok_or(EventLogImportError::InvalidMetadata)?
-                    .iter().map(|bit| bit.as_bool().ok_or(EventLogImportError::InvalidMetadata))
+                bits: datum_value
+                    .as_array()
+                    .ok_or(EventLogImportError::InvalidMetadata)?
+                    .iter()
+                    .map(|bit| bit.as_bool().ok_or(EventLogImportError::InvalidMetadata))
                     .collect::<Result<Vec<_>, _>>()?,
             },
             7 if datum_value.is_null() => EventLogDatum::Null,
@@ -238,7 +304,9 @@ impl EventLogRecord {
                     .map_err(|_| EventLogImportError::InvalidMetadata)?,
             },
             9 => EventLogDatum::TimeChange {
-                seconds: datum_value.as_f64().ok_or(EventLogImportError::InvalidTimeChange)?,
+                seconds: datum_value
+                    .as_f64()
+                    .ok_or(EventLogImportError::InvalidTimeChange)?,
             },
             _ => return Err(EventLogImportError::UnsupportedDatum),
         };
@@ -296,7 +364,10 @@ impl EventLogReadRangeRequest {
         match self.property_id {
             BACNET_EVENT_LOG_TOTAL_RECORD_COUNT_PROPERTY
             | BACNET_EVENT_LOG_RECORD_COUNT_PROPERTY => {
-                if self.range_by_sequence.is_some() || self.reference_time.is_some() || self.count != 1 {
+                if self.range_by_sequence.is_some()
+                    || self.reference_time.is_some()
+                    || self.count != 1
+                {
                     return Err(EventLogImportError::InvalidMetadata);
                 }
             }
@@ -440,19 +511,43 @@ impl EventLogImportCursor {
     }
 
     /// Niagara first reads Total_Record_Count (145) and Record_Count (141).
-    pub fn metadata_reads(&self, timeout_ms: u32) -> Result<Vec<EventLogReadRangeRequest>, EventLogImportError> {
-        if self.phase != EventLogImportPhase::ReadingMetadata { return Err(EventLogImportError::WrongPhase); }
-        if !(100..=30_000).contains(&timeout_ms) { return Err(EventLogImportError::InvalidTimeout); }
-        Ok([BACNET_EVENT_LOG_TOTAL_RECORD_COUNT_PROPERTY, BACNET_EVENT_LOG_RECORD_COUNT_PROPERTY]
-            .into_iter().map(|property_id| EventLogReadRangeRequest {
-                object: self.object.clone(), property_id, range_by_sequence: None,
-                reference_time: None, count: 1, timeout_ms
-            }).collect())
+    pub fn metadata_reads(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Vec<EventLogReadRangeRequest>, EventLogImportError> {
+        if self.phase != EventLogImportPhase::ReadingMetadata {
+            return Err(EventLogImportError::WrongPhase);
+        }
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(EventLogImportError::InvalidTimeout);
+        }
+        Ok([
+            BACNET_EVENT_LOG_TOTAL_RECORD_COUNT_PROPERTY,
+            BACNET_EVENT_LOG_RECORD_COUNT_PROPERTY,
+        ]
+        .into_iter()
+        .map(|property_id| EventLogReadRangeRequest {
+            object: self.object.clone(),
+            property_id,
+            range_by_sequence: None,
+            reference_time: None,
+            count: 1,
+            timeout_ms,
+        })
+        .collect())
     }
 
-    pub fn accept_metadata(&mut self, total_record_count: u32, record_count: u32) -> Result<(), EventLogImportError> {
-        if self.phase != EventLogImportPhase::ReadingMetadata { return Err(EventLogImportError::WrongPhase); }
-        if total_record_count > BACNET_EVENT_LOG_MAX_SEQUENCE || record_count > BACNET_EVENT_LOG_MAX_SEQUENCE {
+    pub fn accept_metadata(
+        &mut self,
+        total_record_count: u32,
+        record_count: u32,
+    ) -> Result<(), EventLogImportError> {
+        if self.phase != EventLogImportPhase::ReadingMetadata {
+            return Err(EventLogImportError::WrongPhase);
+        }
+        if total_record_count > BACNET_EVENT_LOG_MAX_SEQUENCE
+            || record_count > BACNET_EVENT_LOG_MAX_SEQUENCE
+        {
             return Err(EventLogImportError::InvalidMetadata);
         }
         self.total_record_count = Some(total_record_count);
@@ -470,16 +565,29 @@ impl EventLogImportCursor {
         } else {
             self.phase = EventLogImportPhase::Complete;
         }
-        self.revision = self.revision.checked_add(1).ok_or(EventLogImportError::CounterOverflow)?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(EventLogImportError::CounterOverflow)?;
         Ok(())
     }
 
-    pub fn next_page_request(&mut self, timeout_ms: u32) -> Result<EventLogReadRangeRequest, EventLogImportError> {
-        if !matches!(self.phase, EventLogImportPhase::Ready | EventLogImportPhase::ReadingPages) {
+    pub fn next_page_request(
+        &mut self,
+        timeout_ms: u32,
+    ) -> Result<EventLogReadRangeRequest, EventLogImportError> {
+        if !matches!(
+            self.phase,
+            EventLogImportPhase::Ready | EventLogImportPhase::ReadingPages
+        ) {
             return Err(EventLogImportError::WrongPhase);
         }
-        if !(100..=30_000).contains(&timeout_ms) { return Err(EventLogImportError::InvalidTimeout); }
-        let sequence = self.next_sequence.ok_or(EventLogImportError::MissingMetadata)?;
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(EventLogImportError::InvalidTimeout);
+        }
+        let sequence = self
+            .next_sequence
+            .ok_or(EventLogImportError::MissingMetadata)?;
         self.phase = EventLogImportPhase::ReadingPages;
         Ok(EventLogReadRangeRequest {
             object: self.object.clone(),
@@ -498,9 +606,15 @@ impl EventLogImportCursor {
         page: &EventLogReadRangePage,
         current_generation: u64,
     ) -> Result<EventLogPageCommit, EventLogImportError> {
-        if self.phase != EventLogImportPhase::ReadingPages { return Err(EventLogImportError::WrongPhase); }
-        if current_generation != self.object.station_generation { return Err(EventLogImportError::StaleGeneration); }
-        if page.records.is_empty() { return Err(EventLogImportError::EmptyPage); }
+        if self.phase != EventLogImportPhase::ReadingPages {
+            return Err(EventLogImportError::WrongPhase);
+        }
+        if current_generation != self.object.station_generation {
+            return Err(EventLogImportError::StaleGeneration);
+        }
+        if page.records.is_empty() {
+            return Err(EventLogImportError::EmptyPage);
+        }
         if page.records.len() > self.page_size as usize {
             return Err(EventLogImportError::InvalidPageSize);
         }
@@ -510,21 +624,33 @@ impl EventLogImportCursor {
         if self.last_response_digest.as_ref() == Some(&page.response_digest) {
             return Err(EventLogImportError::DuplicatePage);
         }
-        let first = page.first_sequence_number.unwrap_or_else(|| next_event_log_sequence(self.last_sequence_processed));
-        if first == 0 { return Err(EventLogImportError::InvalidSequence); }
+        let first = page
+            .first_sequence_number
+            .unwrap_or_else(|| next_event_log_sequence(self.last_sequence_processed));
+        if first == 0 {
+            return Err(EventLogImportError::InvalidSequence);
+        }
         let mut sequence = first;
         let mut records = Vec::with_capacity(page.records.len());
         for record in &page.records {
             record.validate()?;
-            records.push(EventLogArchiveRecord { sequence_number: sequence, record: record.clone() });
+            records.push(EventLogArchiveRecord {
+                sequence_number: sequence,
+                record: record.clone(),
+            });
             sequence = next_event_log_sequence(sequence);
         }
-        let last = records.last().ok_or(EventLogImportError::EmptyPage)?.sequence_number;
+        let last = records
+            .last()
+            .ok_or(EventLogImportError::EmptyPage)?
+            .sequence_number;
         let expected = next_event_log_sequence(self.last_sequence_processed);
         if first != expected {
             return Err(EventLogImportError::SequenceGap);
         }
-        let remote_total = self.total_record_count.ok_or(EventLogImportError::MissingMetadata)?;
+        let remote_total = self
+            .total_record_count
+            .ok_or(EventLogImportError::MissingMetadata)?;
         // ReadRange result flags describe whether records remain outside this
         // page. A response cannot claim both "more items" and "includes last".
         if page.more_items && page.includes_last_item {
@@ -552,18 +678,40 @@ impl EventLogImportCursor {
     }
 
     /// Apply only after the matching archive transaction has committed.
-    pub fn confirm_page_commit(&mut self, commit: &EventLogPageCommit) -> Result<(), EventLogImportError> {
-        if commit.expected_revision != self.revision || commit.generation != self.object.station_generation {
+    pub fn confirm_page_commit(
+        &mut self,
+        commit: &EventLogPageCommit,
+    ) -> Result<(), EventLogImportError> {
+        if commit.expected_revision != self.revision
+            || commit.generation != self.object.station_generation
+        {
             return Err(EventLogImportError::StaleGeneration);
         }
         self.last_sequence_processed = commit.last_sequence_number;
-        self.next_sequence = if commit.complete { None } else { Some(next_event_log_sequence(commit.last_sequence_number)) };
+        self.next_sequence = if commit.complete {
+            None
+        } else {
+            Some(next_event_log_sequence(commit.last_sequence_number))
+        };
         self.reference_time = commit.next_reference_time.clone();
         self.last_response_digest = Some(commit.response_digest.clone());
-        self.pages_committed = self.pages_committed.checked_add(1).ok_or(EventLogImportError::CounterOverflow)?;
-        self.records_committed = self.records_committed.checked_add(commit.records.len() as u64).ok_or(EventLogImportError::CounterOverflow)?;
-        self.phase = if commit.complete { EventLogImportPhase::Complete } else { EventLogImportPhase::Ready };
-        self.revision = self.revision.checked_add(1).ok_or(EventLogImportError::CounterOverflow)?;
+        self.pages_committed = self
+            .pages_committed
+            .checked_add(1)
+            .ok_or(EventLogImportError::CounterOverflow)?;
+        self.records_committed = self
+            .records_committed
+            .checked_add(commit.records.len() as u64)
+            .ok_or(EventLogImportError::CounterOverflow)?;
+        self.phase = if commit.complete {
+            EventLogImportPhase::Complete
+        } else {
+            EventLogImportPhase::Ready
+        };
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(EventLogImportError::CounterOverflow)?;
         Ok(())
     }
 }
@@ -588,19 +736,28 @@ pub struct EventLogPageCommit {
     pub complete: bool,
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn object() -> EventLogObject {
-        EventLogObject { device_instance: 100, object_instance: 7, station_generation: 4 }
+        EventLogObject {
+            device_instance: 100,
+            object_instance: 7,
+            station_generation: 4,
+        }
     }
 
     fn timestamp(second: u8) -> EventLogDateTime {
         EventLogDateTime {
-            year: 2026, month: 12, day: 28, weekday: 1,
-            hour: 12, minute: 30, second, hundredth: 0,
+            year: 2026,
+            month: 12,
+            day: 28,
+            weekday: 1,
+            hour: 12,
+            minute: 30,
+            second,
+            hundredth: 0,
         }
     }
 
@@ -634,7 +791,10 @@ mod tests {
     fn metadata_reads_match_niagara_property_order_and_ids() {
         let cursor = EventLogImportCursor::new(object(), 0, 10).unwrap();
         let reads = cursor.metadata_reads(1_000).unwrap();
-        assert_eq!(reads.iter().map(|r| r.property_id).collect::<Vec<_>>(), vec![145, 141]);
+        assert_eq!(
+            reads.iter().map(|r| r.property_id).collect::<Vec<_>>(),
+            vec![145, 141]
+        );
         assert!(reads.iter().all(|r| r.object.object_instance == 7));
     }
 
@@ -654,7 +814,9 @@ mod tests {
         let mut cursor = EventLogImportCursor::new(object(), 9, 10).unwrap();
         cursor.accept_metadata(10, 4).unwrap();
         let _request = cursor.next_page_request(1_000).unwrap();
-        let commit = cursor.prepare_page_commit(&page(10, "sha256:page-10"), 4).unwrap();
+        let commit = cursor
+            .prepare_page_commit(&page(10, "sha256:page-10"), 4)
+            .unwrap();
         assert_eq!(cursor.last_sequence_processed, 9);
         assert_eq!(commit.last_sequence_number, 10);
         cursor.confirm_page_commit(&commit).unwrap();
@@ -671,11 +833,17 @@ mod tests {
         let mut response = page(10, "same-page");
         response.more_items = true;
         response.includes_last_item = false;
-        assert_eq!(cursor.prepare_page_commit(&response, 5), Err(EventLogImportError::StaleGeneration));
+        assert_eq!(
+            cursor.prepare_page_commit(&response, 5),
+            Err(EventLogImportError::StaleGeneration)
+        );
         let commit = cursor.prepare_page_commit(&response, 4).unwrap();
         cursor.confirm_page_commit(&commit).unwrap();
         let _request = cursor.next_page_request(1_000).unwrap();
-        assert_eq!(cursor.prepare_page_commit(&response, 4), Err(EventLogImportError::DuplicatePage));
+        assert_eq!(
+            cursor.prepare_page_commit(&response, 4),
+            Err(EventLogImportError::DuplicatePage)
+        );
     }
 
     #[test]
@@ -691,7 +859,10 @@ mod tests {
         cursor.accept_metadata(10, 4).unwrap();
         let page = cursor.next_page_request(1_000).unwrap();
         assert_eq!(page.worker_command(), "read_bacnet_history");
-        assert_eq!(page.worker_payload()["first_sequence"], page.range_by_sequence);
+        assert_eq!(
+            page.worker_payload()["first_sequence"],
+            page.range_by_sequence
+        );
         assert_eq!(page.worker_payload()["range_mode"], "sequence");
         assert!(page.validate().is_ok());
     }

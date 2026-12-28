@@ -7,9 +7,24 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetPointManagerColumn {
-    Path, Name, Type, Out, Enabled, ObjectId, PropertyId, ArrayIndex,
-    TuningPolicy, DataType, ReadStatus, WriteStatus, DeviceFacets, Facets,
-    Conversion, ReadValue, WriteValue, FaultCause,
+    Path,
+    Name,
+    Type,
+    Out,
+    Enabled,
+    ObjectId,
+    PropertyId,
+    ArrayIndex,
+    TuningPolicy,
+    DataType,
+    ReadStatus,
+    WriteStatus,
+    DeviceFacets,
+    Facets,
+    Conversion,
+    ReadValue,
+    WriteValue,
+    FaultCause,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,33 +35,113 @@ pub struct BacnetPointManagerColumnSpec {
 }
 
 pub const BACNET_POINT_MANAGER_COLUMNS: [BacnetPointManagerColumnSpec; 18] = [
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::Path, label: "Path", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::Name, label: "Name", visible: true },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::Type, label: "Type", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::Out, label: "Out", visible: true },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::Enabled, label: "Enabled", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::ObjectId, label: "Object ID", visible: true },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::PropertyId, label: "Property", visible: true },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::ArrayIndex, label: "Index", visible: true },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::TuningPolicy, label: "Tuning Policy", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::DataType, label: "Data Type (ASN)", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::ReadStatus, label: "Read Status", visible: true },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::WriteStatus, label: "Write Status", visible: true },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::DeviceFacets, label: "Device Facets", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::Facets, label: "Facets", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::Conversion, label: "Conversion", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::ReadValue, label: "Read Value", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::WriteValue, label: "Write Value", visible: false },
-    BacnetPointManagerColumnSpec { id: BacnetPointManagerColumn::FaultCause, label: "Fault Cause", visible: false },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::Path,
+        label: "Path",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::Name,
+        label: "Name",
+        visible: true,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::Type,
+        label: "Type",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::Out,
+        label: "Out",
+        visible: true,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::Enabled,
+        label: "Enabled",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::ObjectId,
+        label: "Object ID",
+        visible: true,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::PropertyId,
+        label: "Property",
+        visible: true,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::ArrayIndex,
+        label: "Index",
+        visible: true,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::TuningPolicy,
+        label: "Tuning Policy",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::DataType,
+        label: "Data Type (ASN)",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::ReadStatus,
+        label: "Read Status",
+        visible: true,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::WriteStatus,
+        label: "Write Status",
+        visible: true,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::DeviceFacets,
+        label: "Device Facets",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::Facets,
+        label: "Facets",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::Conversion,
+        label: "Conversion",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::ReadValue,
+        label: "Read Value",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::WriteValue,
+        label: "Write Value",
+        visible: false,
+    },
+    BacnetPointManagerColumnSpec {
+        id: BacnetPointManagerColumn::FaultCause,
+        label: "Fault Cause",
+        visible: false,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetPriorityArrayState { Unknown, Present, Absent }
+pub enum BacnetPriorityArrayState {
+    Unknown,
+    Present,
+    Absent,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetPointWriteStatus { ReadOnly, WritablePriorityArrayManaged, WritablePriorityArrayAbsent }
+pub enum BacnetPointWriteStatus {
+    ReadOnly,
+    WritablePriorityArrayManaged,
+    WritablePriorityArrayAbsent,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,7 +185,10 @@ pub struct BacnetPointManagerPoint {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetPointAccess { ReadOnly, ReadWrite }
+pub enum BacnetPointAccess {
+    ReadOnly,
+    ReadWrite,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -147,40 +245,69 @@ impl BacnetPointManagerPoint {
         }
         if [2, 5, 19].contains(&self.identity.object_type) && self.priority_array_checked {
             return match self.priority_array_state {
-                BacnetPriorityArrayState::Present => BacnetPointWriteStatus::WritablePriorityArrayManaged,
-                BacnetPriorityArrayState::Absent => BacnetPointWriteStatus::WritablePriorityArrayAbsent,
+                BacnetPriorityArrayState::Present => {
+                    BacnetPointWriteStatus::WritablePriorityArrayManaged
+                }
+                BacnetPriorityArrayState::Absent => {
+                    BacnetPointWriteStatus::WritablePriorityArrayAbsent
+                }
                 BacnetPriorityArrayState::Unknown => BacnetPointWriteStatus::ReadOnly,
             };
         }
         BacnetPointWriteStatus::ReadOnly
     }
 
-    pub fn row(&self, sample: Option<&BacnetPointManagerSample>) -> Result<BacnetPointManagerRow, BacnetPointManagerError> {
+    pub fn row(
+        &self,
+        sample: Option<&BacnetPointManagerSample>,
+    ) -> Result<BacnetPointManagerRow, BacnetPointManagerError> {
         self.identity.validate()?;
         let (value, quality, write_value, status_flags) = match sample {
-            Some(sample) => (sample.value.clone(), sample.quality.clone(), sample.last_write_value.clone(), sample.status_flags),
+            Some(sample) => (
+                sample.value.clone(),
+                sample.quality.clone(),
+                sample.last_write_value.clone(),
+                sample.status_flags,
+            ),
             None => (None, "no-runtime-sample".to_owned(), None, 0),
         };
         let fault_cause = self.fault_cause.clone().or_else(|| {
-            if status_flags & 0x02 != 0 { Some("BACnet Status_Flags.FAULT".to_owned()) }
-            else if quality == "bad" { Some("Bad quality; specific cause not supplied".to_owned()) }
-            else if quality == "comm_lost" { Some("Communication lost".to_owned()) }
-            else { None }
+            if status_flags & 0x02 != 0 {
+                Some("BACnet Status_Flags.FAULT".to_owned())
+            } else if quality == "bad" {
+                Some("Bad quality; specific cause not supplied".to_owned())
+            } else if quality == "comm_lost" {
+                Some("Communication lost".to_owned())
+            } else {
+                None
+            }
         });
         let object_name = bacnet_object_type_name(self.identity.object_type)
-            .map(str::to_owned).unwrap_or_else(|| format!("ObjectType {}", self.identity.object_type));
-        let asn_name = self.asn_type.map(bacnet_asn_type_name)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("ObjectType {}", self.identity.object_type));
+        let asn_name = self
+            .asn_type
+            .map(bacnet_asn_type_name)
             .unwrap_or_else(|| "Not modeled".to_owned());
         Ok(BacnetPointManagerRow {
             path: self.path.clone(),
             name: self.name.clone(),
-            niagara_type: self.niagara_type.clone().unwrap_or_else(|| "Not modeled".to_owned()),
+            niagara_type: self
+                .niagara_type
+                .clone()
+                .unwrap_or_else(|| "Not modeled".to_owned()),
             out: value.clone(),
             enabled: self.enabled,
-            object_id: format!("{} {}:{}", object_name, self.identity.object_type, self.identity.object_instance),
+            object_id: format!(
+                "{} {}:{}",
+                object_name, self.identity.object_type, self.identity.object_instance
+            ),
             property_id: self.identity.property_id.to_string(),
             array_index: self.identity.array_index,
-            tuning_policy: self.tuning_policy_name.clone().unwrap_or_else(|| "None".to_owned()),
+            tuning_policy: self
+                .tuning_policy_name
+                .clone()
+                .unwrap_or_else(|| "None".to_owned()),
             data_type: asn_name,
             read_status: quality,
             write_status: self.write_status(),
@@ -196,37 +323,90 @@ impl BacnetPointManagerPoint {
 
 fn bacnet_object_type_name(object_type: u16) -> Option<&'static str> {
     const NAMES: [&str; 60] = [
-        "Analog Input", "Analog Output", "Analog Value", "Binary Input",
-        "Binary Output", "Binary Value", "Calendar", "Command", "Device",
-        "Event Enrollment", "File", "Group", "Loop", "Multi-state Input",
-        "Multi-state Output", "Notification Class", "Program", "Schedule",
-        "Averaging", "Multi-state Value", "Trend Log", "Life Safety Point",
-        "Life Safety Zone", "Accumulator", "Pulse Converter", "Event Log",
-        "Global Group", "Trend Log Multiple", "Load Control", "Structured View",
-        "Access Door", "Timer", "Access Credential", "Access Point", "Access Rights",
-        "Access User", "Access Zone", "Credential Data Input", "Network Security",
-        "Bitstring Value", "Characterstring Value", "Date Pattern Value",
-        "Date Value", "DateTime Pattern Value", "DateTime Value", "Integer Value",
-        "Large Analog Value", "Octetstring Value", "Positive Integer Value",
-        "Time Pattern Value", "Time Value", "Notification Forwarder", "Alert Enrollment",
-        "Channel", "Lighting Output", "Binary Lighting Output", "Network Port",
-        "Elevator Group", "Escalator", "Lift",
+        "Analog Input",
+        "Analog Output",
+        "Analog Value",
+        "Binary Input",
+        "Binary Output",
+        "Binary Value",
+        "Calendar",
+        "Command",
+        "Device",
+        "Event Enrollment",
+        "File",
+        "Group",
+        "Loop",
+        "Multi-state Input",
+        "Multi-state Output",
+        "Notification Class",
+        "Program",
+        "Schedule",
+        "Averaging",
+        "Multi-state Value",
+        "Trend Log",
+        "Life Safety Point",
+        "Life Safety Zone",
+        "Accumulator",
+        "Pulse Converter",
+        "Event Log",
+        "Global Group",
+        "Trend Log Multiple",
+        "Load Control",
+        "Structured View",
+        "Access Door",
+        "Timer",
+        "Access Credential",
+        "Access Point",
+        "Access Rights",
+        "Access User",
+        "Access Zone",
+        "Credential Data Input",
+        "Network Security",
+        "Bitstring Value",
+        "Characterstring Value",
+        "Date Pattern Value",
+        "Date Value",
+        "DateTime Pattern Value",
+        "DateTime Value",
+        "Integer Value",
+        "Large Analog Value",
+        "Octetstring Value",
+        "Positive Integer Value",
+        "Time Pattern Value",
+        "Time Value",
+        "Notification Forwarder",
+        "Alert Enrollment",
+        "Channel",
+        "Lighting Output",
+        "Binary Lighting Output",
+        "Network Port",
+        "Elevator Group",
+        "Escalator",
+        "Lift",
     ];
     NAMES.get(object_type as usize).copied()
 }
 
 fn bacnet_asn_type_name(asn_type: i16) -> String {
     match asn_type {
-        0 => "Null (0)".into(), 1 => "Boolean (1)".into(), 2 => "Unsigned (2)".into(),
-        3 => "Signed (3)".into(), 4 => "Real (4)".into(), 5 => "Double (5)".into(),
-        6 => "Octet String (6)".into(), 7 => "Character String (7)".into(),
-        8 => "Bit String (8)".into(), 9 => "Enumerated (9)".into(),
-        10 => "Date (10)".into(), 11 => "Time (11)".into(),
-        12 => "Object Identifier (12)".into(), -2 => "Array".into(),
-        -6 => "Unknown Proprietary".into(), other => format!("ASN {}", other),
+        0 => "Null (0)".into(),
+        1 => "Boolean (1)".into(),
+        2 => "Unsigned (2)".into(),
+        3 => "Signed (3)".into(),
+        4 => "Real (4)".into(),
+        5 => "Double (5)".into(),
+        6 => "Octet String (6)".into(),
+        7 => "Character String (7)".into(),
+        8 => "Bit String (8)".into(),
+        9 => "Enumerated (9)".into(),
+        10 => "Date (10)".into(),
+        11 => "Time (11)".into(),
+        12 => "Object Identifier (12)".into(),
+        -2 => "Array".into(),
+        -6 => "Unknown Proprietary".into(),
+        other => format!("ASN {}", other),
     }
 }
-
 
 /// Row-level actions exposed by Niagara's BBacnetPointManager. This is a
 /// capability projection only: the API/Host still performs RBAC, signed
@@ -256,10 +436,13 @@ impl BacnetPointManagerPoint {
     /// Niagara row-action availability, derived from the canonical point
     /// identity and current runtime eligibility. A visible action is not an
     /// authorization grant and never bypasses the Station command pipeline.
-    pub fn row_actions(&self) -> Result<Vec<BacnetPointManagerActionState>, BacnetPointManagerError> {
+    pub fn row_actions(
+        &self,
+    ) -> Result<Vec<BacnetPointManagerActionState>, BacnetPointManagerError> {
         self.identity.validate()?;
         let enabled = self.enabled != Some(false);
-        let is_present_value = self.identity.property_id == 85 && self.identity.array_index.is_none();
+        let is_present_value =
+            self.identity.property_id == 85 && self.identity.array_index.is_none();
         let commandable_object = [1, 2, 4, 5, 14, 19].contains(&self.identity.object_type);
         let write_status = self.write_status();
         let writable = matches!(
@@ -272,18 +455,14 @@ impl BacnetPointManagerPoint {
             (
                 BacnetPointManagerAction::Poll,
                 enabled,
-                if enabled { None } else { Some("point_disabled") },
+                if enabled {
+                    None
+                } else {
+                    Some("point_disabled")
+                },
             ),
-            (
-                BacnetPointManagerAction::DiscoverFacets,
-                true,
-                None,
-            ),
-            (
-                BacnetPointManagerAction::DiscoverArrayElements,
-                true,
-                None,
-            ),
+            (BacnetPointManagerAction::DiscoverFacets, true, None),
+            (BacnetPointManagerAction::DiscoverArrayElements, true, None),
             (
                 BacnetPointManagerAction::CheckPriorityArray,
                 commandable_object && is_present_value,
@@ -318,15 +497,16 @@ impl BacnetPointManagerPoint {
         ];
         Ok(states
             .into_iter()
-            .map(|(action, available, reason)| BacnetPointManagerActionState {
-                action,
-                available,
-                reason: reason.map(str::to_owned),
-            })
+            .map(
+                |(action, available, reason)| BacnetPointManagerActionState {
+                    action,
+                    available,
+                    reason: reason.map(str::to_owned),
+                },
+            )
             .collect())
     }
 }
-
 
 /// Niagara PointLearn.toTypes() candidate set. These are engineering choices,
 /// not evidence that the remote property is writable. Actual writes remain
@@ -385,20 +565,37 @@ impl BacnetLearnPropertyDescriptor {
         let ordered_groups: &[LearnCandidateGroup] = if array {
             match self.object_type {
                 // AnalogOutput / AnalogValue
-                1 | 2 => &[LearnCandidateGroup::Numeric, LearnCandidateGroup::Boolean, LearnCandidateGroup::Enum],
+                1 | 2 => &[
+                    LearnCandidateGroup::Numeric,
+                    LearnCandidateGroup::Boolean,
+                    LearnCandidateGroup::Enum,
+                ],
                 // BinaryOutput / BinaryValue
-                4 | 5 => &[LearnCandidateGroup::Boolean, LearnCandidateGroup::Enum, LearnCandidateGroup::Numeric],
+                4 | 5 => &[
+                    LearnCandidateGroup::Boolean,
+                    LearnCandidateGroup::Enum,
+                    LearnCandidateGroup::Numeric,
+                ],
                 // MultiStateOutput / MultiStateValue
-                14 | 19 => &[LearnCandidateGroup::Enum, LearnCandidateGroup::Numeric, LearnCandidateGroup::Boolean],
-                _ => &[LearnCandidateGroup::Numeric, LearnCandidateGroup::Boolean, LearnCandidateGroup::Enum],
+                14 | 19 => &[
+                    LearnCandidateGroup::Enum,
+                    LearnCandidateGroup::Numeric,
+                    LearnCandidateGroup::Boolean,
+                ],
+                _ => &[
+                    LearnCandidateGroup::Numeric,
+                    LearnCandidateGroup::Boolean,
+                    LearnCandidateGroup::Enum,
+                ],
             }
         } else {
             match self.asn_type {
                 1 => &[LearnCandidateGroup::Boolean],
                 2 | 3 => &[LearnCandidateGroup::Enum, LearnCandidateGroup::Boolean],
                 4 | 5 => &[LearnCandidateGroup::Numeric],
-                9 if self.property_info_type.as_deref() == Some("bacnet:BacnetBinaryPv") =>
-                    &[LearnCandidateGroup::Enum, LearnCandidateGroup::Boolean],
+                9 if self.property_info_type.as_deref() == Some("bacnet:BacnetBinaryPv") => {
+                    &[LearnCandidateGroup::Enum, LearnCandidateGroup::Boolean]
+                }
                 9 => &[LearnCandidateGroup::Enum],
                 // Unsupported application-data choices do not create numeric,
                 // boolean or enum point candidates.
@@ -421,7 +618,12 @@ impl BacnetLearnPropertyDescriptor {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LearnCandidateGroup { Numeric, Boolean, Enum, String }
+enum LearnCandidateGroup {
+    Numeric,
+    Boolean,
+    Enum,
+    String,
+}
 
 fn append_learn_candidate_pair(
     output: &mut Vec<BacnetLearnCandidate>,
@@ -429,18 +631,33 @@ fn append_learn_candidate_pair(
     writable_first: bool,
 ) {
     let (read_only, writable) = match group {
-        LearnCandidateGroup::Numeric => (BacnetLearnPointType::NumericPoint, BacnetLearnPointType::NumericWritable),
-        LearnCandidateGroup::Boolean => (BacnetLearnPointType::BooleanPoint, BacnetLearnPointType::BooleanWritable),
-        LearnCandidateGroup::Enum => (BacnetLearnPointType::EnumPoint, BacnetLearnPointType::EnumWritable),
-        LearnCandidateGroup::String => (BacnetLearnPointType::StringPoint, BacnetLearnPointType::StringWritable),
+        LearnCandidateGroup::Numeric => (
+            BacnetLearnPointType::NumericPoint,
+            BacnetLearnPointType::NumericWritable,
+        ),
+        LearnCandidateGroup::Boolean => (
+            BacnetLearnPointType::BooleanPoint,
+            BacnetLearnPointType::BooleanWritable,
+        ),
+        LearnCandidateGroup::Enum => (
+            BacnetLearnPointType::EnumPoint,
+            BacnetLearnPointType::EnumWritable,
+        ),
+        LearnCandidateGroup::String => (
+            BacnetLearnPointType::StringPoint,
+            BacnetLearnPointType::StringWritable,
+        ),
     };
-    let ordered = if writable_first { [writable, read_only] } else { [read_only, writable] };
+    let ordered = if writable_first {
+        [writable, read_only]
+    } else {
+        [read_only, writable]
+    };
     output.extend(ordered.into_iter().map(|point_type| BacnetLearnCandidate {
         point_type,
         writable_first,
     }));
 }
-
 
 /// Result of Niagara BacnetPointUxManager.getProposedValuesFromDiscovery().
 /// This is a draft Station point only; persistence still goes through the
@@ -491,7 +708,9 @@ impl BacnetLearnProposalInput {
         };
         identity.validate()?;
 
-        let mut name = self.object_name.as_deref()
+        let mut name = self
+            .object_name
+            .as_deref()
             .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{}:{}", self.object_type, self.object_instance));
@@ -549,7 +768,8 @@ impl BacnetLearnProposalInput {
                 BacnetLearnPointType::EnumWritable => "EnumWritable",
                 BacnetLearnPointType::StringPoint => "StringPoint",
                 BacnetLearnPointType::StringWritable => "StringWritable",
-            }.to_owned(),
+            }
+            .to_owned(),
             read_status: "unsubscribed".to_owned(),
             write_status: if !writable {
                 BacnetPointWriteStatus::ReadOnly
@@ -557,8 +777,12 @@ impl BacnetLearnProposalInput {
                 match self.object_type {
                     1 | 4 | 14 => BacnetPointWriteStatus::WritablePriorityArrayManaged,
                     2 | 5 | 19 => match self.priority_array_state {
-                        BacnetPriorityArrayState::Present => BacnetPointWriteStatus::WritablePriorityArrayManaged,
-                        BacnetPriorityArrayState::Absent => BacnetPointWriteStatus::WritablePriorityArrayAbsent,
+                        BacnetPriorityArrayState::Present => {
+                            BacnetPointWriteStatus::WritablePriorityArrayManaged
+                        }
+                        BacnetPriorityArrayState::Absent => {
+                            BacnetPointWriteStatus::WritablePriorityArrayAbsent
+                        }
                         BacnetPriorityArrayState::Unknown => BacnetPointWriteStatus::ReadOnly,
                     },
                     _ => BacnetPointWriteStatus::ReadOnly,
@@ -574,7 +798,6 @@ impl BacnetLearnProposalInput {
     }
 }
 
-
 /// Materialize the Niagara PointLearn proposal as the canonical Station Point.
 /// The caller still commits it through the existing revision-fenced Station
 /// document transaction; this helper does not create a parallel point store.
@@ -589,8 +812,8 @@ impl BacnetLearnPointProposal {
         write_priority: u8,
     ) -> Result<crate::station_model::Point, BacnetPointManagerError> {
         use crate::station_model::{
-            BacnetProxyExt, Point, PointAccess, PointDirection, PointOwner,
-            PointValueType, QualitySemantics, ScalarType, UnitDimension,
+            BacnetProxyExt, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+            QualitySemantics, ScalarType, UnitDimension,
         };
 
         let point_id = point_id.into();
@@ -600,9 +823,9 @@ impl BacnetLearnPointProposal {
         let valid_id = |value: &str| {
             !value.is_empty()
                 && value.len() <= 128
-                && value.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte)
-                })
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte))
         };
         if !valid_id(&point_id)
             || !valid_id(&network_id)
@@ -652,7 +875,9 @@ impl BacnetLearnPointProposal {
             return Err(BacnetPointManagerError::InvalidObjectIdentity);
         }
 
-        let array_suffix = self.identity.array_index
+        let array_suffix = self
+            .identity
+            .array_index
             .map(|index| format!("/array/{index}"))
             .unwrap_or_default();
         let source_binding = format!(
@@ -694,7 +919,6 @@ impl BacnetLearnPointProposal {
         })
     }
 }
-
 
 /// One selected Niagara Learn row prepared for a single Station document
 /// transaction. The caller supplies canonical Station IDs and the expected
@@ -781,23 +1005,34 @@ impl BacnetLearnImportBatch {
         station: &mut crate::station_model::Station,
     ) -> Result<(), BacnetPointManagerError> {
         let mut next = station.clone();
-        let mut ids = next.points.iter().map(|point| point.id.clone())
+        let mut ids = next
+            .points
+            .iter()
+            .map(|point| point.id.clone())
             .collect::<std::collections::BTreeSet<_>>();
-        let mut bindings = next.points.iter().filter_map(|point| {
-            point.bacnet_proxy.as_ref().map(|proxy| (
-                proxy.device_instance,
-                proxy.object_type,
-                proxy.object_instance,
-                proxy.property_id,
-                proxy.array_index,
-            ))
-        }).collect::<std::collections::BTreeSet<_>>();
+        let mut bindings = next
+            .points
+            .iter()
+            .filter_map(|point| {
+                point.bacnet_proxy.as_ref().map(|proxy| {
+                    (
+                        proxy.device_instance,
+                        proxy.object_type,
+                        proxy.object_instance,
+                        proxy.property_id,
+                        proxy.array_index,
+                    )
+                })
+            })
+            .collect::<std::collections::BTreeSet<_>>();
 
         for point in &self.points {
             if !ids.insert(point.id.clone()) {
                 return Err(BacnetPointManagerError::InvalidStationBinding);
             }
-            let proxy = point.bacnet_proxy.as_ref()
+            let proxy = point
+                .bacnet_proxy
+                .as_ref()
                 .ok_or(BacnetPointManagerError::InvalidStationBinding)?;
             let binding = (
                 proxy.device_instance,
