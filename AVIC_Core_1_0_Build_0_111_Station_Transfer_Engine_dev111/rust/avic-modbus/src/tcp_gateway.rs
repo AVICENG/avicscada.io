@@ -594,3 +594,32 @@ impl TcpGatewayStationRuntime {
         self.devices.get(&unit_id).map(|child| &child.bridge)
     }
 }
+
+
+#[cfg(test)]
+mod tcp_gateway_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_change_restarts_one_shared_socket_and_preserves_child_registry() {
+        let mut gateway = TcpGatewayRuntime::new(TcpGatewayConfig::default(), 0xffff, 4096);
+        gateway.register_device(1).unwrap();
+        gateway.register_device(17).unwrap();
+        assert!(gateway.update_endpoint("192.0.2.20", 1502));
+        assert_eq!(gateway.config.ip_address, "192.0.2.20");
+        assert_eq!(gateway.config.port, 1502);
+        assert_eq!(gateway.socket_status(), TcpSocketStatus::Closed);
+        assert_eq!(gateway.device_addresses().collect::<Vec<_>>(), vec![1, 17]);
+        assert!(!gateway.update_endpoint("192.0.2.20", 1502));
+    }
+
+    #[test]
+    fn duplicate_gateway_unit_id_is_rejected_without_replacing_health_state() {
+        let mut gateway = TcpGatewayRuntime::new(TcpGatewayConfig::default(), 0xffff, 4096);
+        gateway.register_device(7).unwrap();
+        gateway.record_timeout(7);
+        let before = gateway.device_health(7).cloned().unwrap();
+        assert_eq!(gateway.register_device(7), Err(TcpGatewayError::DuplicateDeviceAddress(7)));
+        assert_eq!(gateway.device_health(7), Some(&before));
+    }
+}
