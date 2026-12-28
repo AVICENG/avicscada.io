@@ -111,31 +111,34 @@ pub fn dispatch_serial_server_frame(
 }
 
 
-/// Incremental Station-owned RTU/ASCII slave receiver. The Host supplies bytes
-/// from one physical serial port and writes any returned response frame. RTU
-/// requests are delimited by the configured inter-message quiet interval;
-/// ASCII requests end at LF. Every complete frame uses the same Unit ID
-/// registry and Station command-admission path as TCP Slave.
+/// Station facade joining Niagara's existing serial stream/framer with
+/// the shared multi-Unit-ID server dispatcher. There is one receive/framing
+/// implementation (SerialServerStream) for both standalone and Station use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialServerStationRuntime {
     config: crate::profiles::SerialSlaveNetworkConfig,
     devices: crate::server_units::ServerUnitRegistry,
-    receive_buffer: Vec<u8>,
-    last_character_ms: Option<u64>,
-    minimum_rtu_gap_ms: u64,
+    stream: crate::serial_server_stream::SerialServerStream,
 }
 impl SerialServerStationRuntime {
     pub fn new(
         config: crate::profiles::SerialSlaveNetworkConfig,
         devices: crate::server_units::ServerUnitRegistry,
-    ) -> Self {
-        Self {
-            config,
-            devices,
-            receive_buffer: Vec::with_capacity(256),
-            last_character_ms: None,
-            minimum_rtu_gap_ms: 4,
-        }
+    ) -> Result<Self, crate::serial_server_stream::SerialStreamError> {
+        let mode = match config.data_mode {
+            crate::profiles::ModbusDataMode::Rtu => TransportMode::Rtu,
+            crate::profiles::ModbusDataMode::Ascii => TransportMode::Ascii,
+        };
+        let stream = crate::serial_server_stream::SerialServerStream::new(
+            crate::serial_server_stream::SerialServerStreamConfig {
+                mode,
+                max_inter_character_delay_ms: 50,
+                inter_message_delay_ms: u64::from(config.inter_message_delay_ms),
+                maximum_frame_bytes: 260,
+                rx_priority: false,
+            },
+        )?;
+        Ok(Self { config, devices, stream })
     }
 
     pub fn device_registry(&self) -> &crate::server_units::ServerUnitRegistry {
@@ -145,83 +148,60 @@ impl SerialServerStationRuntime {
         &mut self.devices
     }
     pub fn data_mode(&self) -> crate::profiles::ModbusDataMode { self.config.data_mode }
-    pub fn buffered_bytes(&self) -> usize { self.receive_buffer.len() }
+    pub fn buffered_bytes(&self) -> usize { self.stream.queued_frames() }
+    pub fn can_transmit(&self, now_ms: u64) -> bool { self.stream.can_transmit(now_ms) }
+    pub fn receiver_thread_priority(&self) -> u8 { self.stream.receiver_thread_priority() }
 
-    /// Feed one byte from the Station serial-port adapter. ASCII frames are
-    /// dispatched on LF; RTU frames wait for the quiet interval in on_idle().
     pub fn feed_byte(
         &mut self,
         byte: u8,
         now_ms: u64,
         admission: &mut impl StationCommandAdmission,
-    ) -> Result<Option<SerialServerResponse>, SerialServerError> {
-        match self.config.data_mode {
-            crate::profiles::ModbusDataMode::Ascii => {
-                if byte == b':' {
-                    self.receive_buffer.clear();
-                    self.receive_buffer.push(byte);
-                } else if !self.receive_buffer.is_empty() {
-                    if self.receive_buffer.len() >= 1024 {
-                        self.reset_receiver();
-                        return Err(SerialServerError::InvalidFrame);
-                    }
-                    self.receive_buffer.push(byte);
-                }
-                self.last_character_ms = Some(now_ms);
-                if byte == b'\n' && !self.receive_buffer.is_empty() {
-                    return self.dispatch_buffer(admission);
-                }
-            }
-            crate::profiles::ModbusDataMode::Rtu => {
-                if self.receive_buffer.is_empty() {
-                    self.receive_buffer.push(byte);
-                } else if self.receive_buffer.len() < 256 {
-                    self.receive_buffer.push(byte);
-                } else {
-                    self.receive_buffer.clear();
-                    self.last_character_ms = None;
-                    return Err(SerialServerError::InvalidFrame);
-                }
-                self.last_character_ms = Some(now_ms);
-            }
+    ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
+        let frame = self.stream.feed_byte(byte, now_ms)?;
+        match frame {
+            Some(frame) => self.dispatch_frame(&frame, admission),
+            None => Ok(None),
         }
-        Ok(None)
     }
 
-    /// Complete an RTU request only after the bus has been quiet for the
-    /// Niagara inter-message delay (with a conservative protocol floor).
     pub fn on_idle(
         &mut self,
         now_ms: u64,
         admission: &mut impl StationCommandAdmission,
-    ) -> Result<Option<SerialServerResponse>, SerialServerError> {
-        if self.config.data_mode == crate::profiles::ModbusDataMode::Ascii
-            || self.receive_buffer.is_empty()
-        {
-            return Ok(None);
+    ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
+        let frame = self.stream.on_idle(now_ms)?;
+        match frame {
+            Some(frame) => self.dispatch_frame(&frame, admission),
+            None => Ok(None),
         }
-        let Some(last) = self.last_character_ms else { return Ok(None); };
-        let quiet_ms = u64::from(self.config.inter_message_delay_ms)
-            .max(self.minimum_rtu_gap_ms);
-        if now_ms.saturating_sub(last) < quiet_ms { return Ok(None); }
-        self.dispatch_buffer(admission)
     }
 
-    fn dispatch_buffer(
+    fn dispatch_frame(
         &mut self,
+        frame: &[u8],
         admission: &mut impl StationCommandAdmission,
-    ) -> Result<Option<SerialServerResponse>, SerialServerError> {
-        let frame = std::mem::take(&mut self.receive_buffer);
-        self.last_character_ms = None;
+    ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
         let mode = match self.config.data_mode {
             crate::profiles::ModbusDataMode::Rtu => TransportMode::Rtu,
             crate::profiles::ModbusDataMode::Ascii => TransportMode::Ascii,
         };
-        dispatch_serial_server_frame_for_units(mode, &frame, &mut self.devices, admission)
+        dispatch_serial_server_frame_for_units(mode, frame, &mut self.devices, admission)
+            .map_err(SerialServerStationError::Server)
     }
 
     pub fn reset_receiver(&mut self) {
-        self.receive_buffer.clear();
-        self.last_character_ms = None;
+        self.stream.reset();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialServerStationError {
+    Server(SerialServerError),
+    Stream(crate::serial_server_stream::SerialStreamError),
+}
+impl From<crate::serial_server_stream::SerialStreamError> for SerialServerStationError {
+    fn from(value: crate::serial_server_stream::SerialStreamError) -> Self {
+        Self::Stream(value)
     }
 }
