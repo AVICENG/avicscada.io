@@ -329,7 +329,8 @@ pub struct AsyncSerialClientStationRuntime {
     expired_write_units: Vec<u8>,
     completed_write_responses: Vec<SerialClientResponse>,
     pending_discovery_unit_id: Option<u8>,
-    completed_discovery_responses: Vec<SerialClientResponse>,
+    pending_discovery_strategy: Option<crate::discovery::DiscoveryProbeStrategy>,
+    completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, SerialClientResponse)>,
     expired_discovery_unit_ids: Vec<u8>,
     pending_ping: bool,
     poll_chunk_waiting: bool,
@@ -357,6 +358,7 @@ impl AsyncSerialClientStationRuntime {
             expired_write_units: Vec::new(),
             completed_write_responses: Vec::new(),
             pending_discovery_unit_id: None,
+            pending_discovery_strategy: None,
             completed_discovery_responses: Vec::new(),
             expired_discovery_unit_ids: Vec::new(),
             pending_ping: false,
@@ -681,6 +683,7 @@ impl AsyncSerialClientStationRuntime {
         self.pending_ping = false;
         self.poll_chunk_waiting = false;
         if let Some(unit_id) = self.pending_discovery_unit_id.take() {
+            self.pending_discovery_strategy = None;
             self.expired_discovery_unit_ids.push(unit_id);
         }
         self.session.stop();
@@ -856,6 +859,7 @@ impl AsyncSerialClientStationRuntime {
                     self.device.record_ping_response(None);
                 }
                 if let Some(unit_id) = self.pending_discovery_unit_id.take() {
+                    self.pending_discovery_strategy = None;
                     self.expired_discovery_unit_ids.push(unit_id);
                 }
                 self.fail_pending("serial response decode failed");
@@ -867,9 +871,12 @@ impl AsyncSerialClientStationRuntime {
             self.device.record_ping_response(Some(&response.response));
             return Ok(None);
         }
-        if self.pending_discovery_unit_id.take().is_some() {
-            self.completed_discovery_responses.push(response);
-            return Ok(None);
+        if let Some(unit_id) = self.pending_discovery_unit_id.take() {
+            if let Some(strategy) = self.pending_discovery_strategy.take() {
+                self.completed_discovery_responses.push((unit_id, strategy, response));
+                return Ok(None);
+            }
+            return Err(SerialClientStationError::IncompleteResponseBatch);
         }
         if self.pending_poll.is_none() {
             if let Some(pending) = self.pending_point_poll.as_mut() {
@@ -1032,6 +1039,7 @@ impl AsyncSerialClientStationRuntime {
             self.pending_ping = false;
             self.device.record_ping_response(None);
         } else if let Some(discovery_unit_id) = self.pending_discovery_unit_id.take() {
+            self.pending_discovery_strategy = None;
             self.expired_discovery_unit_ids.push(discovery_unit_id);
         } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
             if let Some(proxy_id) = self.pending_point_poll.as_ref().map(|pending| pending.proxy_id) {
@@ -1088,6 +1096,7 @@ impl AsyncSerialClientStationRuntime {
         match self.session.queue_read(request, now_ms) {
             Ok(frame) => {
                 self.pending_discovery_unit_id = Some(unit_id);
+                self.pending_discovery_strategy = Some(strategy.clone());
                 self.device.record_request_count(1);
                 Ok(Some(frame))
             }
@@ -1098,7 +1107,27 @@ impl AsyncSerialClientStationRuntime {
         }
     }
 
-    pub fn take_discovery_responses(&mut self) -> Vec<SerialClientResponse> {
+    /// Apply completed RTU/ASCII replies and timeout outcomes to the active
+    /// Station Discover job. The serial lane remains strictly single-flight.
+    pub fn apply_discovery_completions(
+        &mut self,
+        job: &mut crate::discovery::DiscoveryJob,
+    ) -> Result<usize, crate::discovery::DiscoveryError> {
+        let responses = std::mem::take(&mut self.completed_discovery_responses);
+        let expired = std::mem::take(&mut self.expired_discovery_unit_ids);
+        let mut applied = 0usize;
+        for (unit_id, strategy, response) in responses {
+            job.record_probe_response(unit_id, &strategy, &response.response)?;
+            applied += 1;
+        }
+        for unit_id in expired {
+            job.record_no_response(unit_id)?;
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
+    pub fn take_discovery_responses(&mut self) -> Vec<(u8, crate::discovery::DiscoveryProbeStrategy, SerialClientResponse)> {
         std::mem::take(&mut self.completed_discovery_responses)
     }
 
