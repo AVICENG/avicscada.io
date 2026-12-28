@@ -927,6 +927,61 @@ mod tests {
     }
 
     #[test]
+    fn niagara_fc20_file_read_matches_reference_subrequest_layout() {
+        let request = FileRecordReadRequest {
+            unit_id: 1, file_number: 2, start_record: 10, record_length: 2,
+        };
+        let payload = request.encode_payload().unwrap();
+        assert_eq!(payload, [1, 20, 7, 6, 0, 2, 0, 10, 0, 2]);
+        let rtu = request.encode_rtu().unwrap();
+        assert_eq!(&rtu[..10], payload.as_slice());
+        assert!(verify_crc(&rtu));
+        let tcp = request.encode_tcp(0x1234).unwrap();
+        assert_eq!(&tcp[..8], &[0x12, 0x34, 0, 0, 0, 10, 1, 20]);
+        assert_eq!(request.rtu_response_size().unwrap(), 11);
+    }
+
+    #[test]
+    fn niagara_fc20_response_checks_reference_and_record_byte_counts() {
+        let request = FileRecordReadRequest {
+            unit_id: 1, file_number: 2, start_record: 10, record_length: 2,
+        };
+        assert_eq!(request.decode_response_payload(&[1, 20, 6, 6, 4, 0x12, 0x34, 0x56, 0x78]).unwrap(),
+            DecodedResponse::FileRecord { function_code: 20, data: vec![0x12, 0x34, 0x56, 0x78] });
+        assert_eq!(request.decode_response_payload(&[1, 20, 6, 5, 4, 0x12, 0x34, 0x56, 0x78]),
+            Err(WireError::FileRecordResponseMismatch));
+        assert_eq!(request.decode_response_payload(&[1, 20, 5, 6, 3, 0x12, 0x34, 0x56, 0x78]),
+            Err(WireError::FileRecordResponseMismatch));
+    }
+
+    #[test]
+    fn niagara_fc21_file_write_matches_reference_echo_layout() {
+        let request = FileRecordWriteRequest {
+            unit_id: 1, file_number: 2, start_record: 10,
+            record_length: 2, data: vec![0x11, 0x22, 0x33, 0x44],
+        };
+        let payload = request.encode_payload().unwrap();
+        assert_eq!(payload, [1, 21, 11, 6, 0, 2, 0, 10, 0, 2, 0x11, 0x22, 0x33, 0x44]);
+        assert_eq!(request.decode_response_payload(&payload).unwrap(),
+            DecodedResponse::FileRecord { function_code: 21, data: payload[3..].to_vec() });
+        let mut bad_echo = payload.clone();
+        *bad_echo.last_mut().unwrap() ^= 1;
+        assert_eq!(request.decode_response_payload(&bad_echo), Err(WireError::FileRecordResponseMismatch));
+        assert_eq!(request.rtu_response_size().unwrap(), 16);
+        assert!(verify_crc(&request.encode_rtu().unwrap()));
+    }
+
+    #[test]
+    fn file_record_requests_reject_invalid_lengths_and_write_payload_sizes() {
+        let read = FileRecordReadRequest { unit_id: 1, file_number: 1, start_record: 0, record_length: 0 };
+        assert!(matches!(read.encode_payload(), Err(WireError::InvalidFileRecordLength { .. })));
+        let write = FileRecordWriteRequest {
+            unit_id: 1, file_number: 1, start_record: 0, record_length: 2, data: vec![1, 2],
+        };
+        assert_eq!(write.validate(), Err(WireError::FileRecordDataLengthMismatch { expected: 4, actual: 2 }));
+    }
+
+    #[test]
     fn rtu_frame_matches_niagara_crc_byte_order() {
         assert_eq!(
             request().encode_rtu(),
