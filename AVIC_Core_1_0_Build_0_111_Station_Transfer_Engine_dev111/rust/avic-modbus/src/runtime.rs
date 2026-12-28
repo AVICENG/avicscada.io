@@ -286,9 +286,23 @@ impl core::fmt::Display for ClientReadError {
 }
 impl std::error::Error for ClientReadError {}
 
-/// Niagara BModbusClientDevice.readRegisters(): register reads are split at
-/// 125 registers, reduced by the configured read-group alignment; ASCII halves
-/// the per-request cap. Remainder handling is retained from bytecode.
+/// Niagara BModbusClientDevice.readRegisters(): the result buffer is
+/// allocated as (quantity / group + 1) * group registers. Requests are capped
+/// at 125 - (125 % group), halved for ASCII. The final request deliberately
+/// rounds a non-aligned remainder up to the next group boundary; any spare
+/// buffer bytes in an exactly aligned range remain zero-filled.
+pub fn register_read_buffer_bytes(
+    quantity: u16, read_group_size: u16,
+) -> Result<usize, ClientReadError> {
+    if quantity == 0 { return Err(ClientReadError::EmptyRange); }
+    if read_group_size == 0 { return Err(ClientReadError::InvalidGroupSize); }
+    let groups = usize::from(quantity / read_group_size).checked_add(1)
+        .ok_or(ClientReadError::AddressOverflow)?;
+    groups.checked_mul(usize::from(read_group_size))
+        .and_then(|registers| registers.checked_mul(2))
+        .ok_or(ClientReadError::AddressOverflow)
+}
+
 pub fn build_register_read_plan(
     function_code: u8,
     start_address: u32,
@@ -301,6 +315,7 @@ pub fn build_register_read_plan(
     if read_group_size == 0 { return Err(ClientReadError::InvalidGroupSize); }
     let end = start_address.checked_add(u32::from(quantity)).ok_or(ClientReadError::AddressOverflow)?;
     if end > 65_536 { return Err(ClientReadError::AddressOverflow); }
+    let _buffer_bytes = register_read_buffer_bytes(quantity, read_group_size)?;
     let mut cap = 125u16.saturating_sub(125 % read_group_size);
     if mode == ClientWireMode::Ascii { cap /= 2; }
     if cap == 0 { return Err(ClientReadError::InvalidGroupSize); }
@@ -309,14 +324,25 @@ pub fn build_register_read_plan(
     let mut byte_offset = 0usize;
     let mut chunks = Vec::new();
     while remaining > 0 {
-        let take = if remaining > cap { cap } else { remaining + (remaining % read_group_size) };
-        if take == 0 || take > remaining { return Err(ClientReadError::InvalidGroupSize); }
-        let bytes = usize::from(take) * 2;
-        chunks.push(ReadChunk { function_code, start_address: address, quantity: take,
-            destination_byte_offset: byte_offset, expected_data_bytes: bytes });
-        remaining -= take;
-        address = address.checked_add(u32::from(take)).ok_or(ClientReadError::AddressOverflow)?;
-        byte_offset += bytes;
+        let take = if remaining > cap {
+            cap
+        } else {
+            remaining.checked_add(remaining % read_group_size)
+                .ok_or(ClientReadError::AddressOverflow)?
+        };
+        let request_end = address.checked_add(u32::from(take))
+            .ok_or(ClientReadError::AddressOverflow)?;
+        if request_end > 65_536 { return Err(ClientReadError::AddressOverflow); }
+        let bytes = usize::from(take).checked_mul(2)
+            .ok_or(ClientReadError::AddressOverflow)?;
+        chunks.push(ReadChunk {
+            function_code, start_address: address, quantity: take,
+            destination_byte_offset: byte_offset, expected_data_bytes: bytes,
+        });
+        remaining = remaining.saturating_sub(take);
+        address = request_end;
+        byte_offset = byte_offset.checked_add(bytes)
+            .ok_or(ClientReadError::AddressOverflow)?;
     }
     Ok(chunks)
 }
