@@ -21,6 +21,7 @@ pub const MAX_RECORDS_PER_REQUEST: u16 = 10_000;
 pub const MAX_STARTING_EVENTS_DEFAULT: u16 = 100;
 pub const MAX_HISTORY_IMPORT_PAGE_DIGESTS: usize = 8_192;
 pub const MAX_HISTORY_IMPORT_ID_BYTES: usize = 512;
+pub const MAX_HISTORY_IMPORT_MULTIPLE_ROWS: usize = 65_536;
 
 pub fn increment_sequence_number(sequence: u64) -> u64 {
     if sequence >= BACNET_MAX_SEQUENCE || sequence == 0 { 1 } else { sequence + 1 }
@@ -491,8 +492,16 @@ impl HistoryImportCursor {
         if self.seen_response_digests.len() >= MAX_HISTORY_IMPORT_PAGE_DIGESTS {
             return Err(HistoryImportError::DigestCapacity);
         }
-        if samples.is_empty() || samples.len() > MAX_RECORDS_PER_REQUEST as usize
+        let request_limit = if self.config.max_records_per_request == 0 {
+            DEFAULT_MAX_RECORDS_PER_REQUEST
+        } else {
+            self.config.max_records_per_request
+        };
+        let maximum_rows = samples.len().checked_mul(targets.len())
+            .ok_or(HistoryImportError::InvalidMultipleMapping)?;
+        if samples.is_empty() || samples.len() > request_limit as usize
             || targets.is_empty() || targets.len() > 256
+            || maximum_rows > MAX_HISTORY_IMPORT_MULTIPLE_ROWS
             || response_digest.is_empty() || response_digest.len() > 256
         {
             return Err(HistoryImportError::InvalidMultipleMapping);
