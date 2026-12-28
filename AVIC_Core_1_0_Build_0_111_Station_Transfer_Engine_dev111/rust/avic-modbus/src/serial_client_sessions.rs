@@ -484,8 +484,12 @@ impl AsyncSerialClientStationRuntime {
         }
         self.poll_scheduler.subscribe(device_id, rate, now_ms)
             .map_err(SerialClientStationError::Scheduler)?;
-        self.exception_statuses.entry(device_id).or_default();
+        let enabled = self.exception_statuses.entry(device_id).or_default().enabled;
         self.scheduled_exception_status_units.insert(device_id, unit_id);
+        if !enabled {
+            self.poll_scheduler.set_pollable_enabled(device_id, false)
+                .map_err(SerialClientStationError::Scheduler)?;
+        }
         Ok(())
     }
 
@@ -856,7 +860,25 @@ impl AsyncSerialClientStationRuntime {
         device_id: u64,
         component: crate::exception_status::ExceptionStatusRuntime,
     ) {
+        let enabled = component.enabled;
         self.exception_statuses.insert(device_id, component);
+        if self.scheduled_exception_status_units.contains_key(&device_id) {
+            let _ = self.poll_scheduler.set_pollable_enabled(device_id, enabled);
+        }
+    }
+
+    /// Keep Niagara enabled/BIStatus changes synchronized with poll subscription.
+    pub fn set_exception_status_enabled(
+        &mut self,
+        device_id: u64,
+        enabled: bool,
+    ) -> Result<(), SerialClientStationError> {
+        self.exception_statuses.entry(device_id).or_default().set_enabled(enabled);
+        if self.scheduled_exception_status_units.contains_key(&device_id) {
+            self.poll_scheduler.set_pollable_enabled(device_id, enabled)
+                .map_err(SerialClientStationError::Scheduler)?;
+        }
+        Ok(())
     }
 
     pub fn exception_status_component(
