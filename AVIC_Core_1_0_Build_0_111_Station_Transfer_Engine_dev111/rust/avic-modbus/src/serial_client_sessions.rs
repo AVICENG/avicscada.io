@@ -766,6 +766,10 @@ impl AsyncSerialClientStationRuntime {
     ) -> Result<(u64, Vec<u8>), SerialClientStationError> {
         let request = manager.begin_read(operation_id, record_id)
             .map_err(SerialClientStationError::ClientStringRecord)?;
+        manager.bind_transport(
+            crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(request.unit_id),
+            operation_id,
+        ).map_err(SerialClientStationError::ClientStringRecord)?;
         match self.queue_file_record_read(request, now_ms) {
             Ok(frame) => Ok((operation_id, frame)),
             Err(error) => {
@@ -787,6 +791,10 @@ impl AsyncSerialClientStationRuntime {
     ) -> Result<(u64, Vec<u8>), SerialClientStationError> {
         let request = manager.begin_write(operation_id, record_id, intent)
             .map_err(SerialClientStationError::ClientStringRecord)?;
+        manager.bind_transport(
+            crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(request.unit_id),
+            operation_id,
+        ).map_err(SerialClientStationError::ClientStringRecord)?;
         match self.queue_file_record_write(request, now_ms) {
             Ok(frame) => Ok((operation_id, frame)),
             Err(error) => {
