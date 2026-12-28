@@ -113,9 +113,7 @@ impl BacnetNotificationRecipient {
         if weekday_index > 6 || minute_of_day > 1_439 || second > 59 || hundredths > 99 {
             return false;
         }
-        if self.valid_days_mask & (1u8 << weekday_index) == 0
-            || self.transitions_mask & transition.mask() == 0
-        {
+        if self.transitions_mask & transition.mask() == 0 {
             return false;
         }
         let to_centiseconds = |minutes: u16, seconds: u8, fractions: u8| {
@@ -124,14 +122,27 @@ impl BacnetNotificationRecipient {
         let from = to_centiseconds(self.from_minutes, self.from_seconds, self.from_hundredths);
         let to = to_centiseconds(self.to_minutes, self.to_seconds, self.to_hundredths);
         let current = to_centiseconds(minute_of_day, second, hundredths);
-        if to == 0 {
-            return from == 0 || current >= from || current == 0;
-        }
-        if from < to {
-            current >= from && current <= to
+        let previous_weekday = (weekday_index + 6) % 7;
+        let (in_window, active_weekday) = if from == to {
+            (true, weekday_index)
+        } else if to == 0 {
+            if from == 0 || current >= from {
+                (true, weekday_index)
+            } else if current == 0 {
+                (true, previous_weekday)
+            } else {
+                (false, weekday_index)
+            }
+        } else if from < to {
+            (current >= from && current <= to, weekday_index)
+        } else if current >= from {
+            (true, weekday_index)
+        } else if current <= to {
+            (true, previous_weekday)
         } else {
-            current >= from || current <= to
-        }
+            (false, weekday_index)
+        };
+        in_window && self.valid_days_mask & (1u8 << active_weekday) != 0
     }
 }
 
