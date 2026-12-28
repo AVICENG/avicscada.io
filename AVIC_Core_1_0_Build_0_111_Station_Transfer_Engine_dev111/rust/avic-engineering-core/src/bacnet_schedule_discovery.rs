@@ -11,6 +11,11 @@ use std::collections::BTreeMap;
 pub const BACNET_SCHEDULE_OBJECT_TYPE: u16 = 17;
 pub const BACNET_SCHEDULE_DISCOVERY_MAX_OBJECTS: usize = 4096;
 pub const BACNET_SCHEDULE_DISCOVERY_MAX_PROPERTY_BYTES: usize = 65_536;
+pub const BACNET_DEVICE_OBJECT_TYPE: u16 = 8;
+pub const BACNET_PROPERTY_OBJECT_LIST: u32 = 76;
+pub const BACNET_PROPERTY_OBJECT_NAME: u32 = 77;
+pub const BACNET_PROPERTY_PROTOCOL_REVISION: u32 = 139;
+
 /// Niagara BBacnetDiscoverSchedulesJob reads only the schedule discovery
 /// columns; the full Weekly/Exception payload is fetched by Schedule Import.
 pub fn niagara_schedule_discovery_property_ids(protocol_revision: u32) -> &'static [u32] {
@@ -41,6 +46,15 @@ pub struct RemoteScheduleObjectId {
 pub struct ScheduleDiscoveryReadRequest {
     pub object: RemoteScheduleObjectId,
     pub property_id: u32,
+    pub array_index: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectListPageRequest {
+    pub device_instance: u32,
+    pub offset: u32,
+    pub limit: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +131,47 @@ impl BacnetScheduleDiscoveryJob {
 
     /// Accept one sequential page from the Device.Object_List read. Object
     /// order is preserved; only Schedule object identifiers are retained.
+    /// First Niagara discovery reads from the remote Device object.
+    /// The caller executes these through the generic BACnet ReadProperty RPC.
+    pub fn device_metadata_reads(&self) -> Vec<ScheduleDiscoveryReadRequest> {
+        vec![
+            ScheduleDiscoveryReadRequest {
+                object: RemoteScheduleObjectId {
+                    object_type: BACNET_DEVICE_OBJECT_TYPE,
+                    instance: self.device_instance,
+                },
+                property_id: BACNET_PROPERTY_PROTOCOL_REVISION,
+                array_index: None,
+            },
+            ScheduleDiscoveryReadRequest {
+                object: RemoteScheduleObjectId {
+                    object_type: BACNET_DEVICE_OBJECT_TYPE,
+                    instance: self.device_instance,
+                },
+                property_id: BACNET_PROPERTY_OBJECT_LIST,
+                array_index: Some(0),
+            },
+        ]
+    }
+
+    /// The C Worker reads only this bounded BACnet Object_List page.
+    pub fn object_list_page_request(&self, offset: u32, limit: u32)
+        -> Result<ObjectListPageRequest, ScheduleDiscoveryError>
+    {
+        if self.phase != ScheduleDiscoveryPhase::Enumerating
+            || limit == 0
+            || limit > 32
+            || offset > 4096
+        {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        Ok(ObjectListPageRequest {
+            device_instance: self.device_instance,
+            offset,
+            limit,
+        })
+    }
+
     pub fn accept_object_page(
         &mut self,
         page_index: u32,
@@ -175,6 +230,7 @@ impl BacnetScheduleDiscoveryJob {
                 requests.push(ScheduleDiscoveryReadRequest {
                     object: *object,
                     property_id,
+                    array_index: None,
                 });
             }
         }
@@ -194,7 +250,8 @@ impl BacnetScheduleDiscoveryJob {
         if !self.schedules.contains(&object) {
             return Err(ScheduleDiscoveryError::UnknownSchedule);
         }
-        if !niagara_schedule_discovery_property_ids(self.protocol_revision).contains(&property_id) {
+        if property_id != BACNET_PROPERTY_OBJECT_NAME
+            && !niagara_schedule_discovery_property_ids(self.protocol_revision).contains(&property_id) {
             return Err(ScheduleDiscoveryError::UnsupportedProperty);
         }
         if encoded_value.is_empty() {
@@ -236,9 +293,10 @@ impl BacnetScheduleDiscoveryJob {
         let all_terminal = self.schedules.iter().all(|object| {
             self.failed.contains(object)
                 || self.completed.get(object).is_some_and(|properties| {
-                    niagara_schedule_discovery_property_ids(self.protocol_revision)
-                        .iter()
-                        .all(|property| properties.contains_key(property))
+                    properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
+                        && niagara_schedule_discovery_property_ids(self.protocol_revision)
+                            .iter()
+                            .all(|property| properties.contains_key(property))
                 })
         });
         if all_terminal {
@@ -257,9 +315,10 @@ impl BacnetScheduleDiscoveryJob {
         }
         Ok(self.schedules.iter().filter_map(|object| {
             let properties = self.completed.get(object)?;
-            if !niagara_schedule_discovery_property_ids(self.protocol_revision)
-                .iter()
-                .all(|property| properties.contains_key(property))
+            if !properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
+                || !niagara_schedule_discovery_property_ids(self.protocol_revision)
+                    .iter()
+                    .all(|property| properties.contains_key(property))
             {
                 return None;
             }
