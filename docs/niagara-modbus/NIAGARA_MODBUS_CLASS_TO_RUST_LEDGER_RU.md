@@ -504,3 +504,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 ### Дополнение: Niagara Server FC23 Write/Read Multiple Registers (28.12.2026)
 
 Перенесена серверная ветка FC23: `server_dispatch.rs` разбирает обе независимые области адресов и byte-count, `station_bridge.rs` валидирует полный диапазон записи по Station-owned Numeric Holding Register ProxyExt и формирует атомарную команду. Новый контракт `StationCommandAdmission::admit_write_read_batch` обязан вернуть readback из той же транзакции. Его default implementation fail-closed: пока конкретный Station adapter не реализует атомарную запись+чтение, запрос получает Modbus Server Device Failure, а не ложный ответ из устаревшей register memory. Добавлены тесты успешного контракта, отказа Station и malformed byte-count. FC23 end-to-end с реальным Station adapter и устройством ещё не подтверждён.
+
+
+### Дополнение: проверочные сценарии Niagara FC20/FC21 File Record (28.12.2026)
+
+- Для ModbusServerReadFileRequest / ModbusServerWriteFileRequest добавлены четыре Station-dispatch теста: чтение FC20 с проверкой sub-response framing; успешная FC21 compound-запись; отказ Station admission без изменения file image; ошибка позднего subrequest без частичного commit раннего subrequest.
+- RecordingAdmission теперь фиксирует целый набор file-record writes и может имитировать отказ Station. Тесты проверяют, что FC21 сначала валидирует и staging-обрабатывает весь пакет, затем проходит единый admit_file_record_writes, и только после его успеха публикует изменённый file image.
+- Коммит: eee3db020d4b7df1bfd44fd3231bac4e96173e3f.
+- Это source-level тестовое покрытие, а не подтверждение успешного исполнения: локальный Rust toolchain недоступен; GitHub Actions для нового HEAD требуется проверить. Production Station File Manager adapter и физический controller acceptance остаются открытыми.
