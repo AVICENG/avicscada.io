@@ -56,6 +56,28 @@ impl StationFileManager {
         }).collect()
     }
 
+    /// Resolve one String Record by its Niagara File Number and start record.
+    pub fn get(
+        memory: &ServerDeviceMemory,
+        file_number: u16,
+        start_record: u16,
+    ) -> Result<FileRecordDescriptor, FileManagerError> {
+        Self::list(memory).into_iter()
+            .find(|record| record.file_number == file_number && record.start_record == start_record)
+            .ok_or(FileManagerError::UnknownRecord { file_number, start_record })
+    }
+
+    /// Read a raw FC20 File Record range through the same Unit-ID-owned
+    /// Station memory used by the Modbus server dispatcher.
+    pub fn read(
+        memory: &ServerDeviceMemory,
+        file_number: u16,
+        start_record: u16,
+        record_count: u16,
+    ) -> Result<Vec<u8>, FileManagerError> {
+        Ok(memory.read_file_records(file_number, start_record, record_count)?)
+    }
+
     /// Create a Niagara String Record and its FC20/FC21 backing image as one
     /// atomic Station model change. File-number ranges may not overlap.
     pub fn create_string_record(
@@ -312,6 +334,34 @@ impl StationFileManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_manager_get_and_read_resolve_the_same_station_owned_image() {
+        let mut memory = ServerDeviceMemory::default();
+        StationFileManager::create_string_record(
+            &mut memory, 17, 22, 2, Some(vec![0x5a]), false,
+        ).unwrap();
+        let descriptor = StationFileManager::get(&memory, 17, 22).unwrap();
+        assert_eq!(descriptor.file_number, 17);
+        assert_eq!(descriptor.record_length, 2);
+        assert_eq!(StationFileManager::read(&memory, 17, 22, 2).unwrap(), [0x5a; 4]);
+        assert!(matches!(
+            StationFileManager::get(&memory, 17, 23),
+            Err(FileManagerError::UnknownRecord { file_number: 17, start_record: 23 })
+        ));
+    }
+
+    #[test]
+    fn file_manager_read_rejects_ranges_outside_the_backing_file() {
+        let mut memory = ServerDeviceMemory::default();
+        StationFileManager::create_string_record(
+            &mut memory, 5, 10, 2, None, false,
+        ).unwrap();
+        assert!(matches!(
+            StationFileManager::read(&memory, 5, 11, 2),
+            Err(FileManagerError::Memory(ServerMemoryError::FileRecordUnavailable { .. }))
+        ));
+    }
 
     #[test]
     fn create_and_remove_string_record_updates_component_and_wire_image_atomically() {
