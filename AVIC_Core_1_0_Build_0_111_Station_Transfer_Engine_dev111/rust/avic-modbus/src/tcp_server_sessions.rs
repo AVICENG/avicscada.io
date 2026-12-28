@@ -128,6 +128,9 @@ impl TcpServerSessionManager {
     /// Expire idle peers using Niagara TCP slave socket timeout semantics.
     /// Returns IDs for the host to close at the operating-system layer.
     pub fn expire_idle(&mut self, now_ms: u64, timeout_ms: u64) -> Vec<u64> {
+        // Niagara's zero socket-timeout means "never expire idle peers".
+        // Keep this invariant in the manager itself, not only its Station wrapper.
+        if timeout_ms == 0 { return Vec::new(); }
         let expired: Vec<u64> = self.sessions.iter()
             .filter(|(_, session)| now_ms.saturating_sub(session.last_activity_ms) >= timeout_ms)
             .map(|(id, _)| *id).collect();
@@ -377,5 +380,45 @@ mod network_lifecycle_tests {
         assert_eq!(station.current_connections(), 0);
         assert_eq!(station.port(), 1502);
         assert_eq!(station.phase(), crate::tcp_server_runtime::TcpServerPhase::Stopped);
+    }
+}
+
+
+#[cfg(test)]
+mod session_manager_tests {
+    use super::*;
+
+    #[test]
+    fn zero_socket_timeout_disables_idle_expiry_at_manager_level() {
+        let mut manager = TcpServerSessionManager::new(TcpServerSessionConfig::default());
+        manager.accept(1, "peer-a", 10).unwrap();
+        assert!(manager.expire_idle(u64::MAX, 0).is_empty());
+        assert_eq!(manager.active_count(), 1);
+    }
+
+    #[test]
+    fn nonzero_socket_timeout_expires_only_sessions_past_idle_deadline() {
+        let mut manager = TcpServerSessionManager::new(TcpServerSessionConfig::default());
+        manager.accept(1, "peer-a", 10).unwrap();
+        manager.accept(2, "peer-b", 20).unwrap();
+        assert_eq!(manager.expire_idle(29, 10), Vec::<u64>::new());
+        assert_eq!(manager.expire_idle(30, 10), vec![1]);
+        assert_eq!(manager.active_count(), 1);
+        assert_eq!(manager.peers().map(|(id, _)| id).collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn zero_socket_timeout_keeps_runtime_connection_counter_consistent() {
+        let config = crate::profiles::TcpSlaveNetworkConfig {
+            socket_timeout_ms: 0,
+            ..crate::profiles::TcpSlaveNetworkConfig::default()
+        };
+        let mut station = TcpServerStationRuntime::from_config(&config);
+        station.begin_start(true, false, false).unwrap();
+        station.listener_opened().unwrap();
+        station.accept(9, "peer-a", 1).unwrap();
+        assert!(station.expire_idle(u64::MAX).is_empty());
+        assert_eq!(station.active_sessions(), 1);
+        assert_eq!(station.current_connections(), 1);
     }
 }
