@@ -511,9 +511,17 @@ impl HistoryImportCursor {
         for target in targets {
             if target.history_id.is_empty() || target.history_id.len() > MAX_HISTORY_IMPORT_ID_BYTES
                 || target.display_name.is_empty() || target.display_name.len() > 255
-                || !history_ids.insert(target.history_id.as_str())
+                || target.reference.device_instance.is_some_and(|value| value > 4_194_302)
+                || target.reference.object_type > 1_023
+                || target.reference.object_instance > 4_194_302
+                || target.reference.property_id > 4_194_303
+                || target.reference.array_index.is_some_and(|value| value > 4_194_303)
+            {
+                return Err(HistoryImportError::InvalidMultipleMapping);
+            }
+            if !history_ids.insert(target.history_id.as_str())
                 || !references.insert((
-                    target.reference.device_identifier,
+                    target.reference.device_instance,
                     target.reference.object_type,
                     target.reference.object_instance,
                     target.reference.property_id,
@@ -522,7 +530,6 @@ impl HistoryImportCursor {
             {
                 return Err(HistoryImportError::DuplicateHistoryTarget);
             }
-            target.reference.validate().map_err(|_| HistoryImportError::InvalidMultipleMapping)?;
         }
         let mut rows = Vec::new();
         let mut expected_sequence = samples[0].sequence_number;
