@@ -11,6 +11,29 @@ pub const BACNET_DEVICE_MANAGER_MAX_EXTENSIONS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetDeviceManagerColumn {
+    Name,
+    Extensions,
+    DeviceId,
+    Status,
+    NetworkNumber,
+    MacAddress,
+    MaxApdu,
+    Segmentation,
+    VendorName,
+    ModelName,
+    FirmwareRevision,
+    ApplicationSoftwareVersion,
+    CharacterSet,
+    Enabled,
+    Health,
+    UseCov,
+    MaxCovSubscriptions,
+    CurrentCovSubscriptions,
+}
+
 pub enum BacnetDeviceHealth {
     Unknown,
     Healthy,
@@ -45,6 +68,57 @@ pub struct BacnetDeviceManagerRecord {
 }
 
 impl BacnetDeviceManagerRecord {
+    /// Create the Station-side manager row only from an explicitly accepted
+    /// Learn candidate. The caller supplies the final safe component name;
+    /// discovery metadata is copied as observed and missing values stay None.
+    pub fn from_accepted_discovery(
+        device: &crate::bacnet_device_discovery::BacnetDiscoveredDevice,
+        name: String,
+    ) -> Result<Self, BacnetDeviceManagerError> {
+        device.validate().map_err(|_| BacnetDeviceManagerError::InvalidRecord)?;
+        if !device.accepted {
+            return Err(BacnetDeviceManagerError::DeviceNotAccepted);
+        }
+        let record = Self {
+            schema_version: 1,
+            revision: 1,
+            device_instance: device.device_instance,
+            name,
+            extensions: Vec::new(),
+            address: device.address.clone(),
+            enabled: true,
+            // Niagara's Use COV is an operator-controlled setting, not an
+            // automatic side effect of discovering COV capability.
+            use_cov: false,
+            max_cov_subscriptions: 0,
+            current_cov_subscriptions: 0,
+            max_apdu_length_accepted: device.max_apdu_length_accepted,
+            segmentation_supported: device.segmentation_supported,
+            vendor_id: device.vendor_id,
+            vendor_name: device.vendor_name.clone(),
+            model_name: device.model_name.clone(),
+            firmware_revision: device.firmware_revision.clone(),
+            application_software_version: device.application_software_version.clone(),
+            character_set_encoding: device.character_set_encoding,
+            health: BacnetDeviceHealth::Unknown,
+            status: "discovered".to_owned(),
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
+    /// Exact Niagara Device Manager column inventory. Hidden columns remain
+    /// represented so UI visibility never changes the engineering schema.
+    pub const fn columns() -> &'static [BacnetDeviceManagerColumn] {
+        use BacnetDeviceManagerColumn::*;
+        &[
+            Name, Extensions, DeviceId, Status, NetworkNumber, MacAddress,
+            MaxApdu, Segmentation, VendorName, ModelName, FirmwareRevision,
+            ApplicationSoftwareVersion, CharacterSet, Enabled, Health,
+            UseCov, MaxCovSubscriptions, CurrentCovSubscriptions,
+        ]
+    }
+
     pub fn validate(&self) -> Result<(), BacnetDeviceManagerError> {
         if self.schema_version != 1 || self.revision == 0
             || self.device_instance > 4_194_302
@@ -143,6 +217,7 @@ pub struct BacnetDeviceManagerPatch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDeviceManagerError {
+    DeviceNotAccepted,
     InvalidRecord,
     InvalidAddress,
     InvalidMetadata,
