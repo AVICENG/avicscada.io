@@ -627,10 +627,8 @@ impl ServerDeviceMemory {
         Ok(())
     }
 
-    /// Update the Station input property and return the Niagara write-action
-    /// payload when writeOnInputChange is enabled. No transport is performed
-    /// here; the Station scheduler submits the returned bytes through its
-    /// normal command/admission path.
+    /// Read an FC20 File Record range from this Unit ID's Station-owned image.
+    /// String Record and raw file access share the same validated backing bytes.
     pub fn read_file_records(&self, file: u16, start: u16, count: u16) -> Result<Vec<u8>, ServerMemoryError> {
         self.file_records.iter().find(|r| r.file_number == file && r.contains(start, count))
             .and_then(|r| r.read(start, count))
