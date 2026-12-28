@@ -6484,6 +6484,24 @@ fn encode_rust_schedule_calendar_property(
     let Some(program) = schedule.program.as_ref() else {
         return Ok(None);
     };
+    if property_id == 38 {
+        let calendar_exists = |instance: u32| {
+            device.calendars.descriptors.values().any(|calendar| {
+                calendar.id.object_type == 6 && calendar.id.instance == instance
+            })
+        };
+        if program.calendar_reference.is_some_and(|instance| !calendar_exists(instance))
+            || program.exception_schedule.iter().flat_map(|event| &event.dates).any(|date| {
+                matches!(
+                    date,
+                    avic_engineering_core::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference { instance }
+                        if !calendar_exists(*instance)
+                )
+            })
+        {
+            return Err(());
+        }
+    }
     wire::encode_legacy_schedule_property(program, property_id, array_index)
         .map_err(|_| ())
 }
