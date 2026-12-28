@@ -64,6 +64,8 @@ pub enum WireError {
         required: usize,
         actual: usize,
     },
+    InvalidFunctionQuantity { function_code: u8, quantity: u16, maximum: u16 },
+    WriteDataLengthMismatch { expected: usize, actual: usize },
     InvalidMbapProtocolId(u16),
     InvalidMbapLength { declared: usize, actual: usize },
     TransactionIdMismatch { expected: u16, actual: u16 },
@@ -93,6 +95,8 @@ impl fmt::Display for WireError {
                 f,
                 "function {function_code} requires {required} data bytes, got {actual}"
             ),
+            Self::InvalidFunctionQuantity { function_code, quantity, maximum } => write!(f, "function {function_code} quantity {quantity} is outside 1..={maximum}"),
+            Self::WriteDataLengthMismatch { expected, actual } => write!(f, "Modbus write data requires {expected} bytes, got {actual}"),
             Self::InvalidMbapProtocolId(value) => write!(f, "invalid Modbus TCP protocol id {value}"),
             Self::InvalidMbapLength { declared, actual } => write!(f, "Modbus TCP MBAP length {declared} does not match payload length {actual}"),
             Self::TransactionIdMismatch { expected, actual } => write!(f, "Modbus TCP transaction id mismatch: expected {expected}, got {actual}"),
@@ -132,7 +136,7 @@ impl ReadRequest {
         match self.function_code {
             constants::READ_COIL_STATUS | constants::READ_INPUT_STATUS =>
                 5 + (usize::from(self.quantity) + 7) / 8,
-            constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER =>
+            constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER | constants::WRITE_READ_REGISTER =>
                 5 + usize::from(self.quantity) * 2,
             constants::READ_EXCEPTION_STATUS => 4 + usize::from(self.quantity),
             _ => 5,
@@ -316,6 +320,95 @@ impl WriteRequest {
     }
 }
 
+
+/// Niagara ModbusFC23Request: atomic write-multiple-registers followed by
+/// read-registers in one protocol transaction. Read and write ranges are independent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteReadRequest {
+    pub unit_id: u8,
+    pub read_start_address: u16,
+    pub read_quantity: u16,
+    pub write_start_address: u16,
+    pub write_quantity: u16,
+    pub write_data: Vec<u8>,
+}
+
+impl WriteReadRequest {
+    pub fn new(unit_id: u8, read_start_address: u16, read_quantity: u16,
+        write_start_address: u16, write_quantity: u16, write_data: impl Into<Vec<u8>>) -> Self {
+        Self { unit_id, read_start_address, read_quantity, write_start_address,
+            write_quantity, write_data: write_data.into() }
+    }
+
+    fn encode_payload(&self) -> Result<Vec<u8>, WireError> {
+        if self.read_quantity == 0 || self.read_quantity > 125 {
+            return Err(WireError::InvalidFunctionQuantity { function_code: 23,
+                quantity: self.read_quantity, maximum: 125 });
+        }
+        if self.write_quantity == 0 || self.write_quantity > 121 {
+            return Err(WireError::InvalidFunctionQuantity { function_code: 23,
+                quantity: self.write_quantity, maximum: 121 });
+        }
+        let expected = usize::from(self.write_quantity) * 2;
+        if self.write_data.len() != expected {
+            return Err(WireError::WriteDataLengthMismatch { expected, actual: self.write_data.len() });
+        }
+        let mut payload = Vec::with_capacity(11 + expected);
+        payload.push(self.unit_id);
+        payload.push(constants::WRITE_READ_REGISTER);
+        payload.extend_from_slice(&self.read_start_address.to_be_bytes());
+        payload.extend_from_slice(&self.read_quantity.to_be_bytes());
+        payload.extend_from_slice(&self.write_start_address.to_be_bytes());
+        payload.extend_from_slice(&self.write_quantity.to_be_bytes());
+        payload.push(expected as u8);
+        payload.extend_from_slice(&self.write_data);
+        Ok(payload)
+    }
+
+    pub fn response_request(&self) -> ReadRequest {
+        ReadRequest::new(self.unit_id, constants::WRITE_READ_REGISTER,
+            self.read_start_address, self.read_quantity)
+    }
+    pub fn rtu_response_size(&self) -> usize { self.response_request().rtu_response_size() }
+
+    pub fn encode_rtu(&self) -> Result<Vec<u8>, WireError> {
+        let mut frame = self.encode_payload()?;
+        let crc = niagara_crc_value(&frame);
+        frame.push((crc >> 8) as u8);
+        frame.push(crc as u8);
+        Ok(frame)
+    }
+    pub fn encode_ascii(&self) -> Result<Vec<u8>, WireError> {
+        let mut payload = self.encode_payload()?;
+        payload.push(calc_lrc(&payload));
+        let mut frame = Vec::with_capacity(1 + payload.len() * 2 + 2);
+        frame.push(b':');
+        for byte in payload {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            frame.push(HEX[(byte >> 4) as usize]);
+            frame.push(HEX[(byte & 0x0f) as usize]);
+        }
+        frame.extend_from_slice(b"\r\n");
+        Ok(frame)
+    }
+    pub fn encode_tcp(&self, transaction_id: u16) -> Result<Vec<u8>, WireError> {
+        let payload = self.encode_payload()?;
+        let mut frame = Vec::with_capacity(6 + payload.len());
+        frame.extend_from_slice(&transaction_id.to_be_bytes());
+        frame.extend_from_slice(&[0, 0]);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        frame.extend_from_slice(&payload);
+        Ok(frame)
+    }
+    pub fn encode(&self, mode: TransportMode, transaction_id: u16) -> Result<Vec<u8>, WireError> {
+        match mode {
+            TransportMode::Ascii => self.encode_ascii(),
+            TransportMode::Rtu => self.encode_rtu(),
+            TransportMode::Tcp => self.encode_tcp(transaction_id),
+        }
+    }
+}
+
 /// Parsed successful response PDU. Register and bit payloads retain their
 /// wire-order bytes; Station point conversion is a separate typed layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,7 +454,7 @@ pub fn decode_response_payload(request: &ReadRequest, payload: &[u8]) -> Result<
                 Ok(DecodedResponse::ReadBits { function_code: actual, data: data.to_vec() })
             } else {
                 let max = usize::from(request.quantity) * 2;
-                if declared > max || declared % 2 != 0 {
+                if declared > max || declared % 2 != 0 || (actual == constants::WRITE_READ_REGISTER && declared != max) {
                     return Err(WireError::InvalidByteCount { declared, actual: max });
                 }
                 if actual == constants::WRITE_READ_REGISTER {
@@ -612,7 +705,7 @@ pub fn response_message_size(function_code: u8, quantity: u16) -> usize {
     use constants::*;
     match function_code {
         READ_COIL_STATUS | READ_INPUT_STATUS => 5 + (usize::from(quantity) + 7) / 8,
-        READ_HOLDING_REGISTER | READ_INPUT_REGISTER => 5 + usize::from(quantity) * 2,
+        READ_HOLDING_REGISTER | READ_INPUT_REGISTER | WRITE_READ_REGISTER => 5 + usize::from(quantity) * 2,
         FORCE_SINGLE_COIL
         | PRESET_SINGLE_REGISTER
         | FORCE_MULTIPLE_COILS
@@ -678,6 +771,41 @@ mod tests {
             request().encode_tcp(0x1234),
             [0x12, 0x34, 0, 0, 0, 6, 1, 3, 0, 0, 0, 10]
         );
+    }
+
+
+    #[test]
+    fn fc23_request_matches_niagara_layout_for_all_transports() {
+        let request = WriteReadRequest::new(1, 0x10, 2, 0x20, 2, [0x12, 0x34, 0xab, 0xcd]);
+        assert_eq!(request.encode_payload().unwrap(),
+            [1, 23, 0, 0x10, 0, 2, 0, 0x20, 0, 2, 4, 0x12, 0x34, 0xab, 0xcd]);
+        let rtu = request.encode_rtu().unwrap();
+        assert_eq!(&rtu[..15], &[1, 23, 0, 0x10, 0, 2, 0, 0x20, 0, 2, 4, 0x12, 0x34, 0xab, 0xcd]);
+        assert!(verify_crc(&rtu));
+        assert_eq!(request.encode_tcp(0x1234).unwrap(),
+            [0x12, 0x34, 0, 0, 0, 15, 1, 23, 0, 0x10, 0, 2, 0, 0x20, 0, 2, 4, 0x12, 0x34, 0xab, 0xcd]);
+        assert_eq!(decode_ascii_frame(&request.encode_ascii().unwrap()).unwrap(), request.encode_payload().unwrap());
+        assert_eq!(request.response_request(), ReadRequest::new(1, 23, 0x10, 2));
+        assert_eq!(request.rtu_response_size(), 9);
+    }
+
+    #[test]
+    fn fc23_rejects_invalid_quantities_and_write_data_length() {
+        assert_eq!(WriteReadRequest::new(1, 0, 126, 0, 1, [0, 1]).encode_payload(),
+            Err(WireError::InvalidFunctionQuantity { function_code: 23, quantity: 126, maximum: 125 }));
+        assert_eq!(WriteReadRequest::new(1, 0, 1, 0, 122, vec![0; 244]).encode_payload(),
+            Err(WireError::InvalidFunctionQuantity { function_code: 23, quantity: 122, maximum: 121 }));
+        assert_eq!(WriteReadRequest::new(1, 0, 1, 0, 2, [0, 1]).encode_payload(),
+            Err(WireError::WriteDataLengthMismatch { expected: 4, actual: 2 }));
+    }
+
+    #[test]
+    fn fc23_response_requires_exact_read_quantity() {
+        let request = ReadRequest::new(1, constants::WRITE_READ_REGISTER, 0x10, 2);
+        assert_eq!(decode_response_payload(&request, &[1, 23, 2, 0xaa, 0xbb]),
+            Err(WireError::InvalidByteCount { declared: 2, actual: 4 }));
+        assert_eq!(decode_response_payload(&request, &[1, 23, 4, 0xaa, 0xbb, 0xcc, 0xdd]),
+            Ok(DecodedResponse::WriteReadRegisters { data: vec![0xaa, 0xbb, 0xcc, 0xdd] }));
     }
 
     #[test]
