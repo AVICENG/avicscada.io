@@ -876,6 +876,14 @@ static int valid_point_array_discovery_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+static int valid_property_wire_read_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance",
+        "property_id", "array_index", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
 static int same_scope(worker_t *w,json_t *r) {
     json_int_t g;
     return copystr(w->installation_id,sizeof(w->installation_id),r,"installation_id") &&
@@ -3389,6 +3397,81 @@ static json_t *read_schedule_wire_property(
         return schedule_attach_wire_hex(json_object(), raw, raw_length);
     }
     return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+}
+
+/* Generic BACnet ReadProperty octet transport. Rust owns every semantic
+ * decode and all object-specific orchestration. */
+static json_t *do_read_property_wire(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, object_type_value, object_instance_value;
+    json_int_t property_value, timeout_value, array_value = -1;
+    const discovery_entry_t *entry = NULL;
+    if (!valid_property_wire_read_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &object_type_value) ||
+        object_type_value < 0 || object_type_value > 1023 ||
+        !intval(payload, "object_instance", &object_instance_value) ||
+        object_instance_value < 0 || object_instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "property_id", &property_value) ||
+        property_value < 0 || property_value > 65535 ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value > w->timeout_ms) {
+        *kind = "property_wire_read_error";
+        return error_payload("INVALID_PROPERTY_WIRE_READ",
+            "Expected device/object/property identity and configured timeout_ms");
+    }
+    const json_t *array_json = json_object_get(payload, "array_index");
+    if (array_json) {
+        if (!json_is_integer(array_json)) {
+            *kind = "property_wire_read_error";
+            return error_payload("INVALID_ARRAY_INDEX", "array_index must be an integer");
+        }
+        array_value = json_integer_value(array_json);
+        if (array_value < 0 || array_value > UINT32_MAX) {
+            *kind = "property_wire_read_error";
+            return error_payload("INVALID_ARRAY_INDEX", "array_index is outside BACnet range");
+        }
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "property_wire_read_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Property read requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "property_wire_read_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Property read requires a previously discovered, unambiguous BACnet device");
+    }
+    uint8_t raw[65536u];
+    size_t raw_length = 0u;
+    BACNET_ARRAY_INDEX array_index = array_value < 0
+        ? BACNET_ARRAY_ALL : (BACNET_ARRAY_INDEX)array_value;
+    if (!read_object_property_raw(entry, (uint32_t)object_type_value,
+            (uint32_t)object_instance_value, (uint32_t)property_value,
+            array_index, (unsigned)timeout_value, raw, sizeof(raw), &raw_length)) {
+        *kind = "property_wire_read_error";
+        return error_payload("READ_PROPERTY_FAILED", "BACnet ReadProperty did not return a value");
+    }
+    json_t *result = schedule_attach_wire_hex(json_object(), raw, raw_length);
+    if (!result) {
+        *kind = "property_wire_read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to preserve raw BACnet property octets");
+    }
+    json_object_set_new(result, "device_instance", json_integer(device_value));
+    json_object_set_new(result, "object_type", json_integer(object_type_value));
+    json_object_set_new(result, "object_instance", json_integer(object_instance_value));
+    json_object_set_new(result, "property_id", json_integer(property_value));
+    if (array_value >= 0) json_object_set_new(result, "array_index", json_integer(array_value));
+    *kind = "property_wire_read_result";
+    return result;
 }
 
 /* Generic BACnet Device.Object_List array page. Rust owns filtering and
@@ -6670,6 +6753,11 @@ static int process(worker_t *w,json_t *r) {
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_write_point(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_property_wire")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_property_wire(w,p,&out_kind);
     } else if(!strcmp(kind,"read_object_list_page")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
