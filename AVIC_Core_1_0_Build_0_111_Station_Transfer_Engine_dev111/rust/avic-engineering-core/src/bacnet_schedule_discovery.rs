@@ -47,6 +47,7 @@ pub struct ScheduleDiscoveryReadRequest {
     pub object: RemoteScheduleObjectId,
     pub property_id: u32,
     pub array_index: Option<u32>,
+    pub timeout_ms: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +56,7 @@ pub struct ObjectListPageRequest {
     pub device_instance: u32,
     pub offset: u32,
     pub limit: u32,
+    pub timeout_ms: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +72,9 @@ pub enum ScheduleDiscoveryError {
     InvalidJobId,
     InvalidDeviceInstance,
     InvalidGeneration,
+    InvalidTimeout,
+    InvalidProtocolRevision,
+    ProtocolRevisionUnavailable,
     InvalidPage,
     TooManyObjects,
     WrongPhase,
@@ -87,6 +92,7 @@ pub struct BacnetScheduleDiscoveryJob {
     pub job_id: String,
     pub device_instance: u32,
     pub station_generation: u64,
+    pub protocol_revision: Option<u32>,
     pub phase: ScheduleDiscoveryPhase,
     pub next_page: u32,
     pub more_follows: bool,
@@ -100,7 +106,6 @@ impl BacnetScheduleDiscoveryJob {
         job_id: impl Into<String>,
         device_instance: u32,
         station_generation: u64,
-        protocol_revision: u32,
     ) -> Result<Self, ScheduleDiscoveryError> {
         let job_id = job_id.into();
         if job_id.is_empty()
@@ -119,7 +124,7 @@ impl BacnetScheduleDiscoveryJob {
             job_id,
             device_instance,
             station_generation,
-            protocol_revision,
+            protocol_revision: None,
             phase: ScheduleDiscoveryPhase::Enumerating,
             next_page: 0,
             more_follows: true,
@@ -133,8 +138,14 @@ impl BacnetScheduleDiscoveryJob {
     /// order is preserved; only Schedule object identifiers are retained.
     /// First Niagara discovery reads from the remote Device object.
     /// The caller executes these through the generic BACnet ReadProperty RPC.
-    pub fn device_metadata_reads(&self) -> Vec<ScheduleDiscoveryReadRequest> {
-        vec![
+    pub fn device_metadata_reads(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Vec<ScheduleDiscoveryReadRequest>, ScheduleDiscoveryError> {
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(ScheduleDiscoveryError::InvalidTimeout);
+        }
+        Ok(vec![
             ScheduleDiscoveryReadRequest {
                 object: RemoteScheduleObjectId {
                     object_type: BACNET_DEVICE_OBJECT_TYPE,
@@ -142,6 +153,7 @@ impl BacnetScheduleDiscoveryJob {
                 },
                 property_id: BACNET_PROPERTY_PROTOCOL_REVISION,
                 array_index: None,
+                timeout_ms,
             },
             ScheduleDiscoveryReadRequest {
                 object: RemoteScheduleObjectId {
@@ -150,18 +162,36 @@ impl BacnetScheduleDiscoveryJob {
                 },
                 property_id: BACNET_PROPERTY_OBJECT_LIST,
                 array_index: Some(0),
+                timeout_ms,
             },
-        ]
+        ])
+    }
+
+    /// The decoded Device.Protocol_Revision (139) selects Niagara's ordered
+    /// Schedule discovery property set. Revision 4 enables Schedule_Default.
+    pub fn set_protocol_revision(&mut self, revision: u32) -> Result<(), ScheduleDiscoveryError> {
+        if revision > 255 {
+            return Err(ScheduleDiscoveryError::InvalidProtocolRevision);
+        }
+        if self.phase != ScheduleDiscoveryPhase::Enumerating {
+            return Err(ScheduleDiscoveryError::WrongPhase);
+        }
+        self.protocol_revision = Some(revision);
+        Ok(())
     }
 
     /// The C Worker reads only this bounded BACnet Object_List page.
-    pub fn object_list_page_request(&self, offset: u32, limit: u32)
-        -> Result<ObjectListPageRequest, ScheduleDiscoveryError>
-    {
+    pub fn object_list_page_request(
+        &self,
+        offset: u32,
+        limit: u32,
+        timeout_ms: u32,
+    ) -> Result<ObjectListPageRequest, ScheduleDiscoveryError> {
         if self.phase != ScheduleDiscoveryPhase::Enumerating
             || limit == 0
             || limit > 32
             || offset > 4096
+            || !(100..=30_000).contains(&timeout_ms)
         {
             return Err(ScheduleDiscoveryError::InvalidPage);
         }
@@ -169,6 +199,7 @@ impl BacnetScheduleDiscoveryJob {
             device_instance: self.device_instance,
             offset,
             limit,
+            timeout_ms,
         })
     }
 
@@ -213,17 +244,27 @@ impl BacnetScheduleDiscoveryJob {
 
     /// Create only the still-missing property reads. This is safe to resume
     /// after a worker restart because completed raw octets remain Station-owned.
-    pub fn pending_reads(&self) -> Result<Vec<ScheduleDiscoveryReadRequest>, ScheduleDiscoveryError> {
+    pub fn pending_reads(
+        &self,
+        timeout_ms: u32,
+    ) -> Result<Vec<ScheduleDiscoveryReadRequest>, ScheduleDiscoveryError> {
         if self.phase != ScheduleDiscoveryPhase::ReadingProperties {
             return Err(ScheduleDiscoveryError::WrongPhase);
         }
+        if !(100..=30_000).contains(&timeout_ms) {
+            return Err(ScheduleDiscoveryError::InvalidTimeout);
+        }
+        let revision = self.protocol_revision
+            .ok_or(ScheduleDiscoveryError::ProtocolRevisionUnavailable)?;
         let mut requests = Vec::new();
         for object in &self.schedules {
             if self.failed.contains(object) {
                 continue;
             }
             let completed = self.completed.get(object);
-            for property_id in niagara_schedule_discovery_property_ids(self.protocol_revision) {
+            for property_id in std::iter::once(BACNET_PROPERTY_OBJECT_NAME)
+                .chain(niagara_schedule_discovery_property_ids(revision).iter().copied())
+            {
                 if completed.is_some_and(|values| values.contains_key(&property_id)) {
                     continue;
                 }
@@ -231,6 +272,7 @@ impl BacnetScheduleDiscoveryJob {
                     object: *object,
                     property_id,
                     array_index: None,
+                    timeout_ms,
                 });
             }
         }
@@ -250,8 +292,10 @@ impl BacnetScheduleDiscoveryJob {
         if !self.schedules.contains(&object) {
             return Err(ScheduleDiscoveryError::UnknownSchedule);
         }
+        let revision = self.protocol_revision
+            .ok_or(ScheduleDiscoveryError::ProtocolRevisionUnavailable)?;
         if property_id != BACNET_PROPERTY_OBJECT_NAME
-            && !niagara_schedule_discovery_property_ids(self.protocol_revision).contains(&property_id) {
+            && !niagara_schedule_discovery_property_ids(revision).contains(&property_id) {
             return Err(ScheduleDiscoveryError::UnsupportedProperty);
         }
         if encoded_value.is_empty() {
@@ -294,8 +338,9 @@ impl BacnetScheduleDiscoveryJob {
             self.failed.contains(object)
                 || self.completed.get(object).is_some_and(|properties| {
                     properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
-                        && niagara_schedule_discovery_property_ids(self.protocol_revision)
-                            .iter()
+                        && niagara_schedule_discovery_property_ids(
+                            self.protocol_revision.unwrap_or(u32::MAX)
+                        ).iter()
                             .all(|property| properties.contains_key(property))
                 })
         });
@@ -316,8 +361,9 @@ impl BacnetScheduleDiscoveryJob {
         Ok(self.schedules.iter().filter_map(|object| {
             let properties = self.completed.get(object)?;
             if !properties.contains_key(&BACNET_PROPERTY_OBJECT_NAME)
-                || !niagara_schedule_discovery_property_ids(self.protocol_revision)
-                    .iter()
+                || !niagara_schedule_discovery_property_ids(
+                    self.protocol_revision.unwrap_or(u32::MAX)
+                ).iter()
                     .all(|property| properties.contains_key(property))
             {
                 return None;
