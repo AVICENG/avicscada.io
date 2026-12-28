@@ -1901,6 +1901,51 @@ mod niagara_individual_proxy_serial_poll_tests {
     }
 
     #[test]
+    fn proxy_data_address_changed_releases_old_write_owner_and_revalidates_new_address() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(882).unwrap();
+        bridge.register_station_client_point(883).unwrap();
+        let proxy_config = |point_id: &str, address| ClientProxyConfig {
+            point_id: point_id.to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: address,
+            register_count: 1,
+            writable: true,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(90, 882, proxy_config("ao-882", 12)).unwrap();
+        bridge.register_client_proxy(91, 883, proxy_config("ao-883", 13)).unwrap();
+        let mut station = AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 1, 3, bridge,
+        );
+        station.start_client_proxy(90).unwrap();
+        station.subscribe_client_proxy(90).unwrap();
+        station.start_client_proxy(91).unwrap();
+        station.subscribe_client_proxy(91).unwrap();
+        assert_eq!(
+            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 12)),
+            Some(&"ao-882".to_owned()),
+        );
+
+        station.update_client_proxy_config(90, proxy_config("ao-882", 13)).unwrap();
+        assert!(!station.device().writable_addresses.contains_key(&(PollRegisterKind::HoldingRegister, 12)));
+        let collided = station.bridge_mut().client_proxy_mut(90).unwrap();
+        assert!(collided.config_fault);
+        assert!(collided.writable_collision);
+        assert_eq!(station.bridge().point_image(882).unwrap().quality, PointQuality::Fault);
+
+        station.update_client_proxy_config(90, proxy_config("ao-882", 14)).unwrap();
+        let recovered = station.bridge_mut().client_proxy_mut(90).unwrap();
+        assert!(!recovered.config_fault);
+        assert!(!recovered.writable_collision);
+        assert_eq!(recovered.config.absolute_address, 14);
+        assert_eq!(
+            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 14)),
+            Some(&"ao-882".to_owned()),
+        );
+    }
+
+    #[test]
     fn device_poll_config_change_rebuilds_all_child_proxy_subscriptions() {
         let (mut station, _) = station_with_proxy(79, 779);
         assert_eq!(
