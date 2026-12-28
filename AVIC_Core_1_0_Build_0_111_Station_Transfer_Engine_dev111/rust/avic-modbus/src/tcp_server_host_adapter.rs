@@ -212,3 +212,106 @@ impl TcpServerHostAdapter {
         self.maximum_queued_write_bytes = maximum;
     }
 }
+
+
+/// Errors produced while pumping real OS sockets through the Station-owned
+/// TCP slave session/Unit-ID/command-admission path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpServerHostPumpError {
+    Io(TcpServerHostIoError),
+    Station(crate::tcp_server_sessions::TcpSessionError),
+}
+impl From<TcpServerHostIoError> for TcpServerHostPumpError {
+    fn from(value: TcpServerHostIoError) -> Self { Self::Io(value) }
+}
+impl From<crate::tcp_server_sessions::TcpSessionError> for TcpServerHostPumpError {
+    fn from(value: crate::tcp_server_sessions::TcpSessionError) -> Self { Self::Station(value) }
+}
+
+/// One bounded Host-loop result. Counts are useful for Station diagnostics;
+/// the Host decides when to call pump_station again (no hidden thread/timer).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TcpServerHostPumpReport {
+    pub accepted_connections: usize,
+    pub received_bytes: usize,
+    pub response_frames: usize,
+    pub queued_response_bytes: usize,
+    pub written_bytes: usize,
+    pub closed_connections: usize,
+}
+
+/// Drive the Niagara TCP Slave listener and all accepted peers through the
+/// single Station runtime. This closes the former integration gap between
+/// TcpServerHostAdapter and TcpServerStationRuntime: accept -> Station session,
+/// socket read -> per-peer MBAP decoder -> Unit ID registry -> Station write
+/// admission -> MBAP response -> bounded socket queue -> partial write flush.
+/// Idle expiry is reconciled in both layers during the same Host pump.
+impl TcpServerHostAdapter {
+    pub fn pump_station(
+        &mut self,
+        station: &mut crate::tcp_server_sessions::TcpServerStationRuntime,
+        admission: &mut impl crate::station_bridge::StationCommandAdmission,
+        now_ms: u64,
+    ) -> Result<TcpServerHostPumpReport, TcpServerHostPumpError> {
+        let mut report = TcpServerHostPumpReport::default();
+
+        let accepted = self.accept_ready()?;
+        for peer in accepted {
+            if let Err(error) = station.accept(peer.connection_id, peer.peer.to_string(), now_ms) {
+                self.close(peer.connection_id);
+                return Err(error.into());
+            }
+            report.accepted_connections += 1;
+        }
+
+        let connection_ids: Vec<u64> = self.peers.keys().copied().collect();
+        for connection_id in connection_ids {
+            match self.read_ready(connection_id)? {
+                TcpPeerRead::Data { bytes, .. } => {
+                    report.received_bytes = report.received_bytes.saturating_add(bytes.len());
+                    let responses = station.receive(connection_id, now_ms, &bytes, admission)?;
+                    for response in responses {
+                        self.queue_write(connection_id, &response)?;
+                        report.response_frames = report.response_frames.saturating_add(1);
+                        report.queued_response_bytes =
+                            report.queued_response_bytes.saturating_add(response.len());
+                    }
+                    report.written_bytes = report.written_bytes
+                        .saturating_add(self.flush_writable(connection_id)?);
+                }
+                TcpPeerRead::Closed { .. } => {
+                    let _ = station.close(connection_id);
+                    report.closed_connections += 1;
+                }
+                TcpPeerRead::WouldBlock { .. } => {
+                    report.written_bytes = report.written_bytes
+                        .saturating_add(self.flush_writable(connection_id)?);
+                }
+            }
+        }
+
+        // Station socket-timeout semantics are authoritative. Close exactly
+        // the corresponding OS peers when the Station retires idle sessions.
+        for connection_id in station.expire_idle(now_ms) {
+            if self.close(connection_id) {
+                report.closed_connections += 1;
+            }
+        }
+        Ok(report)
+    }
+
+    /// Stop both layers without leaving stale Station currentConnections or
+    /// orphaned OS sockets. Returned IDs are the peers closed by the Host.
+    pub fn stop_station(
+        &mut self,
+        station: &mut crate::tcp_server_sessions::TcpServerStationRuntime,
+    ) -> Vec<u64> {
+        let station_ids = station.stop();
+        let host_ids = self.shutdown();
+        let mut closed = station_ids;
+        for id in host_ids {
+            if !closed.contains(&id) { closed.push(id); }
+        }
+        closed
+    }
+}
