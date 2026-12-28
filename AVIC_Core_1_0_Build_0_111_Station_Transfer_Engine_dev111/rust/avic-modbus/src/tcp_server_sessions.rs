@@ -275,6 +275,7 @@ impl TcpServerStationRuntime {
     }
     pub fn current_connections(&self) -> u16 { self.runtime.current_connections }
     pub fn active_sessions(&self) -> usize { self.sessions.active_count() }
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.sessions.diagnostics() }
     pub fn is_comm_active(
         &self, base_active: bool, disabled: bool, down: bool, faulted: bool,
     ) -> bool {
