@@ -560,6 +560,22 @@ impl PollConfigTable {
             .collect()
     }
 
+    pub fn active_input_register_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.active_entries(RegisterKind::InputRegister)
+    }
+
+    pub fn active_holding_register_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.active_entries(RegisterKind::HoldingRegister)
+    }
+
+    pub fn active_binary_coil_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.active_entries(RegisterKind::DiscreteCoil)
+    }
+
+    pub fn active_binary_input_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.active_entries(RegisterKind::DiscreteInput)
+    }
+
     /// Mirrors findPollConfigEntry(): the requested [start, start+count-1]
     /// must be fully contained by a configured poll interval.
     pub fn find_covering_entry(
