@@ -53,7 +53,7 @@ pub struct NiagaraScheduleImportExtension {
 impl NiagaraScheduleImportExtension {
     pub fn validate(&self) -> Result<(), ScheduleManagerError> {
         valid_id(&self.station_schedule_id)?;
-        valid_id(&self.supervisor_id)?;
+        valid_supervisor_ordinal(&self.supervisor_id)?;
         validate_import_object(self.object_type, self.object_instance)?;
         validate_priority(self.priority_for_writing)?;
         if self.revision == 0 {
@@ -1354,6 +1354,19 @@ fn valid_id(value: &str) -> Result<(), ScheduleManagerError> {
         || !value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._:-/".contains(&b))
+    {
+        Err(ScheduleManagerError::InvalidIdentity)
+    } else {
+        Ok(())
+    }
+}
+
+fn valid_supervisor_ordinal(value: &str) -> Result<(), ScheduleManagerError> {
+    if value.is_empty()
+        || value.len() > 1024
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"._:-/|".contains(&byte)
+        })
     {
         Err(ScheduleManagerError::InvalidIdentity)
     } else {
