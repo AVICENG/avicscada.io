@@ -43,7 +43,7 @@ pub mod preset;
 pub mod exception_status;
 pub mod file_manager;
 pub mod client_string_record;
-pub use client_string_record::{ClientStringRecordError, ClientStringRecordManager, ClientStringRecordManagerError, ClientStringRecordRuntime, ClientStringRecordSnapshot, ClientStringRecordWriteIntent};
+pub use client_string_record::{ClientStringRecordError, ClientStringRecordManager, ClientStringRecordManagerError, ClientStringRecordRuntime, ClientStringRecordSnapshot, ClientStringRecordTransportKey, ClientStringRecordWriteIntent};
 pub use file_manager::{FileManagerError, FileRecordDescriptor, FileRecordWriteIntent, StationFileManager};
 pub mod comm_status;
 pub mod diagnostics;
