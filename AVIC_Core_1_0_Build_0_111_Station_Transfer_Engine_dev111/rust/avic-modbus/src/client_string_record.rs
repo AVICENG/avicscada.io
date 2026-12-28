@@ -279,3 +279,269 @@ mod tests {
         assert_eq!(record.write_status.description, crate::comm_status::CommStatusKind::GatewayTargetDeviceFailedToRespond);
     }
 }
+
+
+/// Station-level operation error for the Niagara Client String Record manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientStringRecordManagerError {
+    UnknownRecord(u64),
+    DuplicateRecord(u64),
+    DuplicateOperation(u64),
+    RecordBusy(u64),
+    UnknownOperation(u64),
+    OperationKindMismatch(u64),
+    StaleWrite { expected_revision: u64, actual_revision: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PendingClientStringRecordOperation {
+    Read { record_id: u64 },
+    Write { record_id: u64, intent: ClientStringRecordWriteIntent },
+}
+
+/// Canonical Station registry for Client String Records and their in-flight
+/// FC20/FC21 actions. Transport-specific transaction IDs are represented by
+/// a Station operation token, so TCP MBAP and serial half-duplex use one
+/// completion/timeout/cancellation contract.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ClientStringRecordManager {
+    records: std::collections::BTreeMap<u64, ClientStringRecordRuntime>,
+    pending: std::collections::BTreeMap<u64, PendingClientStringRecordOperation>,
+}
+
+impl ClientStringRecordManager {
+    pub fn insert(
+        &mut self,
+        record_id: u64,
+        record: ClientStringRecordRuntime,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        if self.records.contains_key(&record_id) {
+            return Err(ClientStringRecordManagerError::DuplicateRecord(record_id));
+        }
+        self.records.insert(record_id, record);
+        Ok(())
+    }
+
+    pub fn remove(
+        &mut self,
+        record_id: u64,
+    ) -> Result<ClientStringRecordRuntime, ClientStringRecordManagerError> {
+        if self.pending.values().any(|operation| match operation {
+            PendingClientStringRecordOperation::Read { record_id: pending_id }
+            | PendingClientStringRecordOperation::Write { record_id: pending_id, .. } => *pending_id == record_id,
+        }) {
+            return Err(ClientStringRecordManagerError::RecordBusy(record_id));
+        }
+        self.records.remove(&record_id)
+            .ok_or(ClientStringRecordManagerError::UnknownRecord(record_id))
+    }
+
+    pub fn get(&self, record_id: u64) -> Result<&ClientStringRecordRuntime, ClientStringRecordManagerError> {
+        self.records.get(&record_id).ok_or(ClientStringRecordManagerError::UnknownRecord(record_id))
+    }
+
+    pub fn get_mut(&mut self, record_id: u64) -> Result<&mut ClientStringRecordRuntime, ClientStringRecordManagerError> {
+        self.records.get_mut(&record_id).ok_or(ClientStringRecordManagerError::UnknownRecord(record_id))
+    }
+
+    pub fn set_input(
+        &mut self,
+        record_id: u64,
+        value: impl Into<String>,
+    ) -> Result<Option<ClientStringRecordWriteIntent>, ClientStringRecordManagerError> {
+        Ok(self.get_mut(record_id)?.set_input(value))
+    }
+
+    pub fn begin_read(
+        &mut self,
+        operation_id: u64,
+        record_id: u64,
+    ) -> Result<FileRecordReadRequest, ClientStringRecordManagerError> {
+        self.ensure_operation_available(operation_id, record_id)?;
+        let request = self.get(record_id)?.prepare_read();
+        self.pending.insert(operation_id, PendingClientStringRecordOperation::Read { record_id });
+        Ok(request)
+    }
+
+    pub fn begin_write(
+        &mut self,
+        operation_id: u64,
+        record_id: u64,
+        intent: ClientStringRecordWriteIntent,
+    ) -> Result<FileRecordWriteRequest, ClientStringRecordManagerError> {
+        self.ensure_operation_available(operation_id, record_id)?;
+        let current_revision = self.get(record_id)?.revision;
+        if current_revision != intent.revision {
+            return Err(ClientStringRecordManagerError::StaleWrite {
+                expected_revision: intent.revision,
+                actual_revision: current_revision,
+            });
+        }
+        let request = intent.request.clone();
+        self.pending.insert(operation_id, PendingClientStringRecordOperation::Write { record_id, intent });
+        Ok(request)
+    }
+
+    pub fn complete(
+        &mut self,
+        operation_id: u64,
+        response: &DecodedResponse,
+        now_ms: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        let operation = self.pending.get(&operation_id)
+            .cloned()
+            .ok_or(ClientStringRecordManagerError::UnknownOperation(operation_id))?;
+        let result = match operation {
+            PendingClientStringRecordOperation::Read { record_id } =>
+                self.get_mut(record_id)?.complete_read(response, now_ms)
+                    .map_err(|error| match error {
+                        ClientStringRecordError::StaleWrite { expected_revision, actual_revision } =>
+                            ClientStringRecordManagerError::StaleWrite { expected_revision, actual_revision },
+                        _ => ClientStringRecordManagerError::OperationKindMismatch(operation_id),
+                    }),
+            PendingClientStringRecordOperation::Write { record_id, intent } =>
+                self.get_mut(record_id)?.complete_write(&intent, response, now_ms)
+                    .map_err(|error| match error {
+                        ClientStringRecordError::StaleWrite { expected_revision, actual_revision } =>
+                            ClientStringRecordManagerError::StaleWrite { expected_revision, actual_revision },
+                        _ => ClientStringRecordManagerError::OperationKindMismatch(operation_id),
+                    }),
+        };
+        result?;
+        self.pending.remove(&operation_id);
+        Ok(())
+    }
+
+    /// Retire a timed-out/failed operation. The caller supplies the mapped
+    /// Niagara communication status; read and write status remain independent.
+    pub fn fail(
+        &mut self,
+        operation_id: u64,
+        status: NiagaraCommStatus,
+        now_ms: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        let operation = self.pending.get(&operation_id)
+            .cloned()
+            .ok_or(ClientStringRecordManagerError::UnknownOperation(operation_id))?;
+        match operation {
+            PendingClientStringRecordOperation::Read { record_id } =>
+                self.get_mut(record_id)?.fail_read(status, now_ms),
+            PendingClientStringRecordOperation::Write { record_id, intent } =>
+                self.get_mut(record_id)?.fail_write(&intent, status, now_ms)
+                    .map_err(|error| match error {
+                        ClientStringRecordError::StaleWrite { expected_revision, actual_revision } =>
+                            ClientStringRecordManagerError::StaleWrite { expected_revision, actual_revision },
+                        _ => ClientStringRecordManagerError::OperationKindMismatch(operation_id),
+                    })?,
+        }
+        self.pending.remove(&operation_id);
+        Ok(())
+    }
+
+    /// Cancellation is used on Stop, device removal, or transport generation
+    /// change. It retires tokens without pretending that an I/O operation ACKed.
+    pub fn cancel(&mut self, operation_id: u64) -> bool {
+        self.pending.remove(&operation_id).is_some()
+    }
+
+    pub fn cancel_all(&mut self) -> usize {
+        let count = self.pending.len();
+        self.pending.clear();
+        count
+    }
+
+    pub fn pending_operations(&self) -> usize {
+        self.pending.len()
+    }
+
+    fn ensure_operation_available(
+        &self,
+        operation_id: u64,
+        record_id: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        if self.pending.contains_key(&operation_id) {
+            return Err(ClientStringRecordManagerError::DuplicateOperation(operation_id));
+        }
+        if !self.records.contains_key(&record_id) {
+            return Err(ClientStringRecordManagerError::UnknownRecord(record_id));
+        }
+        if self.pending.values().any(|operation| match operation {
+            PendingClientStringRecordOperation::Read { record_id: pending_id }
+            | PendingClientStringRecordOperation::Write { record_id: pending_id, .. } => *pending_id == record_id,
+        }) {
+            return Err(ClientStringRecordManagerError::RecordBusy(record_id));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod manager_tests {
+    use super::*;
+
+    fn manager() -> ClientStringRecordManager {
+        let mut manager = ClientStringRecordManager::default();
+        manager.insert(42, ClientStringRecordRuntime::new(7, 12, 4, 3, None, true).unwrap()).unwrap();
+        manager
+    }
+
+    #[test]
+    fn station_manager_correlates_fc20_completion_to_exact_record() {
+        let mut manager = manager();
+        let request = manager.begin_read(100, 42).unwrap();
+        assert_eq!(request.unit_id, 7);
+        assert_eq!(manager.pending_operations(), 1);
+        assert_eq!(
+            manager.complete(100, &DecodedResponse::FileRecord {
+                function_code: 20, data: b"ABC\\0\\0\\0".to_vec(),
+            }, 50),
+            Ok(())
+        );
+        let record = manager.get(42).unwrap();
+        assert_eq!(record.output, "ABC");
+        assert_eq!(record.last_successful_read_ms, Some(50));
+        assert_eq!(manager.pending_operations(), 0);
+    }
+
+    #[test]
+    fn station_manager_fc21_requires_current_revision_and_full_echo() {
+        let mut manager = manager();
+        let intent = manager.set_input(42, "OK").unwrap().unwrap();
+        let request = manager.begin_write(101, 42, intent.clone()).unwrap();
+        assert_eq!(request.data, intent.request.data);
+        manager.set_input(42, "NO").unwrap();
+        let response = DecodedResponse::FileRecord {
+            function_code: 21, data: intent.request.data.clone(),
+        };
+        assert!(matches!(
+            manager.complete(101, &response, 60),
+            Err(ClientStringRecordManagerError::StaleWrite { .. })
+        ));
+        assert_eq!(manager.pending_operations(), 1);
+        assert!(manager.cancel(101));
+    }
+
+    #[test]
+    fn station_manager_timeout_and_stop_retire_pending_without_false_ack() {
+        let mut manager = manager();
+        manager.begin_read(200, 42).unwrap();
+        manager.fail(200, NiagaraCommStatus::from_error_code(9), 70).unwrap();
+        let record = manager.get(42).unwrap();
+        assert_eq!(record.last_failed_read_ms, Some(70));
+        assert_eq!(manager.pending_operations(), 0);
+        manager.begin_read(201, 42).unwrap();
+        assert_eq!(manager.cancel_all(), 1);
+        assert_eq!(manager.pending_operations(), 0);
+        assert_eq!(manager.get(42).unwrap().last_successful_read_ms, None);
+    }
+
+    #[test]
+    fn station_manager_prevents_overlapping_operations_and_removal() {
+        let mut manager = manager();
+        manager.begin_read(300, 42).unwrap();
+        assert_eq!(manager.begin_read(301, 42), Err(ClientStringRecordManagerError::RecordBusy(42)));
+        assert_eq!(manager.remove(42), Err(ClientStringRecordManagerError::RecordBusy(42)));
+        manager.cancel(300);
+        assert!(manager.remove(42).is_ok());
+    }
+}
