@@ -507,3 +507,71 @@ fn stable_event_fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_ows::{BacnetOwsEventStateFilter, BacnetOwsEventSummary};
+
+    fn timestamp() -> AlarmEventTimestamp {
+        AlarmEventTimestamp {
+            year: 2026, month: 12, day: 28, weekday: 1,
+            hour: 12, minute: 0, second: 0, hundredth: 0,
+        }
+    }
+
+    fn summary(instance: u32) -> BacnetOwsEventSummary {
+        BacnetOwsEventSummary {
+            object_type: 0,
+            object_instance: instance,
+            event_state: BacnetOwsEventStateFilter::Offnormal,
+            acknowledged_transitions: 0,
+            notify_type: Some(0),
+            event_enable: Some(7),
+            priority: Some([4, 8, 16]),
+            event_timestamps: Vec::new(),
+            notification_class: Some(1),
+        }
+    }
+
+    fn binding() -> BacnetOwsEventBinding {
+        BacnetOwsEventBinding {
+            process_identifier: 42,
+            alarm_uuid: Some("enrollment-42".into()),
+            notification_class: 1,
+            priority_override: None,
+            message_text: Some("OWS alarm".into()),
+            timestamp: timestamp(),
+        }
+    }
+
+    #[test]
+    fn ows_page_requires_all_trusted_bindings_before_mutation() {
+        let mut processor = BacnetEventProcessor::default();
+        let mut bindings = BTreeMap::new();
+        bindings.insert((0, 1), binding());
+        let before = processor.clone();
+
+        assert_eq!(
+            processor.ingest_ows_page_atomic(100, &bindings, &[summary(1), summary(2)]),
+            Err(EventProcessorError::MissingOwsBinding),
+        );
+        assert_eq!(processor, before);
+    }
+
+    #[test]
+    fn ows_page_ingestion_commits_all_summaries_together() {
+        let mut processor = BacnetEventProcessor::default();
+        let mut bindings = BTreeMap::new();
+        bindings.insert((0, 1), binding());
+        bindings.insert((0, 2), binding());
+
+        assert_eq!(
+            processor.ingest_ows_page_atomic(100, &bindings, &[summary(1), summary(2)]),
+            Ok(2),
+        );
+        assert_eq!(processor.alarms.len(), 2);
+        processor.validate().unwrap();
+    }
+}
