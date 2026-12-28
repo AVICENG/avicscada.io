@@ -13,13 +13,13 @@ use crate::bacnet_server_contract::{BacnetObjectId, BacnetServerComponentBinding
 use crate::bacnet_server_events::{
     BacnetEventBitStringValue, BacnetEventCharacterStringValue,
     BacnetEventDeviceObjectPropertyReference, BacnetEventEnrollmentDescriptor,
-    BacnetEventParameters, BacnetEventPropertyState, BacnetEventPropertyStateValue,
+    BacnetNotificationClassDescriptor, BacnetNotificationRecipient, BacnetEventParameters, BacnetEventPropertyState, BacnetEventPropertyStateValue,
     BacnetEventPropertyReference, BacnetEventType, BacnetNotifyType,
 };
 use crate::bacnet_server_object_lifecycle::{
     creator_property_contract, create_event_enrollment_object_at_instance,
     create_schedule_object_at_instance, create_trend_log_object_at_instance,
-    BacnetObjectLifecycleError, BacnetObjectLifecyclePolicy, BacnetScheduleCreateSpec,
+    create_notification_class_object_at_instance, BacnetObjectLifecycleError, BacnetObjectLifecyclePolicy, BacnetScheduleCreateSpec,
     BacnetCalendarCreateSpec, BacnetStationObjectCreatePlan,
 };
 use crate::bacnet_server_resources::{
@@ -482,6 +482,146 @@ fn collect_bitstrings(
     }
     if output.len() > 256 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
     Ok(())
+}
+
+fn notification_bitmask(
+    node: &BacnetCreatorNode,
+    expected_unused_bits: u8,
+) -> Result<u8, BacnetCreatorInitialValueError> {
+    let bits = node_bitstring(node)?;
+    if bits.unused_bits != expected_unused_bits || bits.bytes.len() != 1 {
+        return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
+    }
+    let mask = bits.bytes[0] >> expected_unused_bits;
+    let unused_mask = if expected_unused_bits == 0 { 0 } else { (1u8 << expected_unused_bits) - 1 };
+    if bits.bytes[0] & unused_mask != 0 {
+        return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
+    }
+    Ok(mask)
+}
+
+fn notification_recipient(
+    node: &BacnetCreatorNode,
+) -> Result<BacnetNotificationRecipient, BacnetCreatorInitialValueError> {
+    let recipient = find_context(node, 0).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    let (object_type, device_instance) = schedule_find_object_identifier(recipient)
+        .ok_or(BacnetCreatorInitialValueError::InvalidObjectIdentifier)?;
+    if object_type != 8 || device_instance > 4_194_302 {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
+    }
+    let process_identifier = find_context(node, 1).and_then(node_unsigned)
+        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    let issue_confirmed_notifications = find_context(node, 2).and_then(node_bool)
+        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    let transitions_mask = notification_bitmask(
+        find_context(node, 3).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        5,
+    )?;
+    let valid_days_mask = notification_bitmask(
+        find_context(node, 4).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        1,
+    )?;
+    let from_time = schedule_node_time(
+        find_context(node, 5).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+    )?;
+    let to_time = schedule_node_time(
+        find_context(node, 6).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+    )?;
+    if from_time.unspecified || to_time.unspecified
+        || from_time.second != 0 || from_time.hundredths != 0
+        || to_time.second != 0 || to_time.hundredths != 0
+    {
+        return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
+    }
+    let value = BacnetNotificationRecipient {
+        device_instance,
+        process_identifier,
+        valid_days_mask,
+        from_minutes: u16::from(from_time.hour) * 60 + u16::from(from_time.minute),
+        to_minutes: u16::from(to_time.hour) * 60 + u16::from(to_time.minute),
+        transitions_mask,
+        issue_confirmed_notifications,
+    };
+    value.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    Ok(value)
+}
+
+fn collect_notification_recipients(
+    node: &BacnetCreatorNode,
+    output: &mut Vec<BacnetNotificationRecipient>,
+) -> Result<(), BacnetCreatorInitialValueError> {
+    if (0..=6).all(|tag| find_context(node, tag).is_some()) {
+        output.push(notification_recipient(node)?);
+        if output.len() > 256 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+        return Ok(());
+    }
+    if let BacnetCreatorNode::Constructed { children, .. } = node {
+        for child in children { collect_notification_recipients(child, output)?; }
+    }
+    Ok(())
+}
+
+pub fn decode_notification_class_creator_initial_values(
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+    component: BacnetServerComponentBinding,
+    folder_id: Option<String>,
+) -> Result<BacnetNotificationClassDescriptor, BacnetCreatorInitialValueError> {
+    if object_id.object_type != 15 || object_id.instance > 4_194_302 {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
+    }
+    let contract = creator_property_contract(15).ok_or(BacnetCreatorInitialValueError::UnsupportedCreator)?;
+    let properties = decode_creator_initial_properties(encoded, contract.supported_properties, &[86, 1, 102, 17])?;
+    let notification_class = property_u32(encoded, 17)?
+        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    if notification_class != object_id.instance {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
+    }
+    let priorities_values = property_values(encoded, 86)?
+        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    let priorities: Vec<u8> = priorities_values.iter().filter_map(|value| match value {
+        Value::Unsigned(value) => u8::try_from(*value).ok(),
+        _ => None,
+    }).collect();
+    let priorities: [u8; 3] = priorities.try_into()
+        .map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    if priorities.iter().any(|priority| !(1..=16).contains(priority)) {
+        return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
+    }
+    let ack_required_mask = property_bitmask(encoded, 1)?
+        .ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    let mut recipients = Vec::new();
+    collect_notification_recipients(
+        properties.get(&102).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+        &mut recipients,
+    )?;
+    let descriptor = BacnetNotificationClassDescriptor {
+        id: object_id,
+        object_name: property_string(encoded, 77)?
+            .unwrap_or_else(|| format!("notificationClass_{}", object_id.instance)),
+        description: property_string(encoded, 28)?.unwrap_or_default(),
+        component,
+        priorities,
+        ack_required_mask,
+        recipients,
+        folder_id,
+        revision: 1,
+    };
+    descriptor.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+    Ok(descriptor)
+}
+
+pub fn create_notification_class_from_initial_values(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+    component: BacnetServerComponentBinding,
+    folder_id: Option<String>,
+) -> Result<BacnetObjectId, BacnetCreatorInitialValueError> {
+    let descriptor = decode_notification_class_creator_initial_values(object_id, encoded, component, folder_id)?;
+    create_notification_class_object_at_instance(device, policy, descriptor, Some(object_id.instance))
+        .map_err(BacnetCreatorInitialValueError::Lifecycle)
 }
 
 fn calendar_collect_entries(
