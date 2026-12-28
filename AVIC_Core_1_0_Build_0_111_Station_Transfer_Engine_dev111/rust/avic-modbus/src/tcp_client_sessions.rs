@@ -2671,6 +2671,7 @@ mod niagara_exception_status_station_tests {
         station.receive_at(&response[5..], 10).unwrap();
         assert_eq!(station.poll_scheduler.in_flight(), None);
         assert_eq!(station.exception_status_component(7006).unwrap().value.unwrap().data, 0x0033);
+        assert_eq!(station.schedule_due_proxy_poll(10).unwrap(), None);
         assert_eq!(station.schedule_due_proxy_poll(5009).unwrap(), None);
         assert!(station.schedule_due_proxy_poll(5010).unwrap().is_some());
     }
