@@ -713,3 +713,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены три регрессионных теста: невалидная база, переполнение без wraparound и восстановление после валидной базы.
 - Коммит: `dd35de033199f4743a3a6faa7afd9f9891c68edb`.
 - Тесты добавлены, но не исполнены: Rust toolchain в текущей среде недоступен. Требуется Cargo CI на актуальном HEAD; успешная сборка не заявляется.
+
+
+### Дополнение: Niagara Server String Record — защита revision fencing от переполнения (28.12.2026)
+
+- Для серверного `BModbusServerStringRecord` введён явный `ServerMemoryError::RevisionExhausted`; операции больше не используют wraparound revision-счётчика.
+- `ServerStringRecordState::complete_write` и `apply_remote_bytes` проверяют следующий revision до изменения содержимого.
+- `StationFileManager::set_input` теперь staged/transactional: при исчерпании revision входное значение не публикуется частично. `replace_string_record` также проверяет revision до замены компонента.
+- В FC21 пути `ServerDeviceMemory::write_file_records` следующий revision проверяется до изменения file image; File Manager уже выполняет remote FC21 через clone-and-commit, поэтому ошибка оставляет и компонент, и wire image без изменений.
+- Добавлены три регрессионных теста: exhaustion при input update, remote FC21 и замене компонента; все проверяют неизменность памяти при отказе.
+- Коммиты: `24a7ab7a` (server guard), `4bc37861` (transactional File Manager), `53ec6066` (tests), `94382f35` (Display arm correction).
+- Проверка исходников выявила и исправила ошибку match-arm в Display до завершения работы. Cargo/rustfmt/Clippy по-прежнему не запускались: успешная компиляция не заявляется.
