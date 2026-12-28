@@ -10,6 +10,125 @@ use crate::bacnet_port_contract::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Niagara bacnetUtil runtime capability overrides. The values are configuration
+/// inputs only; the Station still validates peer capabilities and policy before
+/// creating a worker request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetSegmentationMode {
+    NoSegmentation,
+    SegmentedTransmit,
+    SegmentedReceive,
+    SegmentedBoth,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetCapabilityOverrides {
+    /// Maximum APDU accepted for this peer, in octets.
+    pub max_apdu_length: Option<u16>,
+    /// Whether ReadPropertyMultiple may be used for this peer.
+    pub rpm_enabled: Option<bool>,
+    /// Explicit segmentation capability override.
+    pub segmentation: Option<BacnetSegmentationMode>,
+    /// Per-service support override keyed by BACnet confirmed/unconfirmed
+    /// service choice. A value of false explicitly disables the service.
+    #[serde(default)]
+    pub services_supported: std::collections::BTreeMap<u8, bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetDiscoveredCapabilities {
+    pub max_apdu_length: Option<u16>,
+    pub rpm_enabled: Option<bool>,
+    pub segmentation: Option<BacnetSegmentationMode>,
+    #[serde(default)]
+    pub services_supported: std::collections::BTreeMap<u8, bool>,
+}
+
+/// Effective peer capabilities use Niagara's narrow override model:
+/// device-specific override wins over service-wide override, which wins over
+/// the values discovered from the remote Device object. Service maps merge
+/// in the same order, so explicit false values are preserved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetEffectiveCapabilities {
+    pub max_apdu_length: Option<u16>,
+    pub rpm_enabled: Option<bool>,
+    pub segmentation: Option<BacnetSegmentationMode>,
+    pub services_supported: std::collections::BTreeMap<u8, bool>,
+}
+
+impl BacnetEffectiveCapabilities {
+    pub fn resolve(
+        discovered: &BacnetDiscoveredCapabilities,
+        service: &BacnetCapabilityOverrides,
+        device: &BacnetCapabilityOverrides,
+    ) -> Self {
+        let mut services_supported = discovered.services_supported.clone();
+        services_supported.extend(service.services_supported.iter().map(|(k, v)| (*k, *v)));
+        services_supported.extend(device.services_supported.iter().map(|(k, v)| (*k, *v)));
+        Self {
+            max_apdu_length: device.max_apdu_length
+                .or(service.max_apdu_length)
+                .or(discovered.max_apdu_length),
+            rpm_enabled: device.rpm_enabled
+                .or(service.rpm_enabled)
+                .or(discovered.rpm_enabled),
+            segmentation: device.segmentation
+                .or(service.segmentation)
+                .or(discovered.segmentation),
+            services_supported,
+        }
+    }
+
+    pub fn supports_service(&self, service_choice: u8) -> bool {
+        self.services_supported.get(&service_choice).copied().unwrap_or(false)
+    }
+}
+
+/// Runtime counters corresponding to Niagara bacnetUtil metrics slots.
+/// Counters are monotonic and saturating so long-running Station instances do
+/// not wrap and turn diagnostics into misleading negative deltas.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetRuntimeMetrics {
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub messages_sent: u64,
+    pub messages_received: u64,
+    pub latency_samples: u64,
+    pub latency_total_micros: u64,
+    pub latency_min_micros: Option<u64>,
+    pub latency_max_micros: Option<u64>,
+    pub mstp_tokens_seen: u64,
+}
+
+impl BacnetRuntimeMetrics {
+    pub fn record_sent(&mut self, octets: usize) {
+        self.messages_sent = self.messages_sent.saturating_add(1);
+        self.bytes_sent = self.bytes_sent.saturating_add(octets as u64);
+    }
+
+    pub fn record_received(&mut self, octets: usize) {
+        self.messages_received = self.messages_received.saturating_add(1);
+        self.bytes_received = self.bytes_received.saturating_add(octets as u64);
+    }
+
+    pub fn record_latency_micros(&mut self, sample: u64) {
+        self.latency_samples = self.latency_samples.saturating_add(1);
+        self.latency_total_micros = self.latency_total_micros.saturating_add(sample);
+        self.latency_min_micros = Some(self.latency_min_micros.map_or(sample, |v| v.min(sample)));
+        self.latency_max_micros = Some(self.latency_max_micros.map_or(sample, |v| v.max(sample)));
+    }
+
+    pub fn record_mstp_token(&mut self) {
+        self.mstp_tokens_seen = self.mstp_tokens_seen.saturating_add(1);
+    }
+
+    pub fn average_latency_micros(&self) -> Option<u64> {
+        (self.latency_samples != 0)
+            .then(|| self.latency_total_micros / self.latency_samples)
+    }
+}
+
 /// Stable AVIC identity for a manager instance in the engineering tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
