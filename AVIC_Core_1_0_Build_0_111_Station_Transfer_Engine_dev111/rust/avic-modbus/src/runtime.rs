@@ -202,16 +202,30 @@ pub struct ClientDeviceRuntime {
     pub poll_registered: bool,
     pub writable_addresses: BTreeMap<(PollRegisterKind, u32), String>,
     pub poll_spans: Vec<PollSpan>,
+    pub communication_counters: crate::diagnostics::DeviceCommunicationCounters,
 }
 
 impl ClientDeviceRuntime {
     pub fn new(max_fails_until_down: u32) -> Self {
         Self { max_fails_until_down: max_fails_until_down.max(1), consecutive_failures: 0,
             ping_failures: 0, ping_health: PingHealth::default(), online: false, read_communication_error: false,
-            poll_registered: false, writable_addresses: BTreeMap::new(), poll_spans: Vec::new() }
+            poll_registered: false, writable_addresses: BTreeMap::new(), poll_spans: Vec::new(),
+            communication_counters: crate::diagnostics::DeviceCommunicationCounters::default() }
     }
 
     pub fn set_poll_spans(&mut self, spans: Vec<PollSpan>) { self.poll_spans = spans; }
+
+    pub fn diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters {
+        self.communication_counters
+    }
+
+    pub fn record_request_count(&mut self, count: usize) {
+        for _ in 0..count { self.communication_counters.record_request(); }
+    }
+
+    pub fn record_timeout(&mut self) {
+        self.communication_counters.record_timeout();
+    }
 
     /// Niagara marks the device down only after the configured consecutive
     /// failure threshold; a successful transaction resets the streak.
