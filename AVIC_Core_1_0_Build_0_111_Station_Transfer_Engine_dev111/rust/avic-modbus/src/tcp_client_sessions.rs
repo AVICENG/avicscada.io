@@ -2604,6 +2604,35 @@ mod niagara_exception_status_station_tests {
     }
 
     #[test]
+    fn tcp_exception_status_poll_frequency_uses_station_scheduler_and_releases_on_response() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7003, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        let requests = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(requests.len(), 1);
+        let transaction_id = u16::from_be_bytes([requests[0].0.to_be_bytes()[0], requests[0].0.to_be_bytes()[1]]);
+        assert_eq!(requests[0].1[7], 7);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(7003));
+        station.receive_at(&fc07_response(transaction_id, 1, 0x0022), 10).unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.exception_status_component(7003).unwrap().value.unwrap().data, 0x0022);
+    }
+
+    #[test]
+    fn tcp_exception_status_poll_timeout_releases_scheduler_for_next_cycle() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7004, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), Some(7004));
+        station.expire_timeouts(25, 20).unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.exception_status_component(7004).unwrap().status.error_code, 9);
+    }
+
+    #[test]
     fn tcp_fc07_timeout_updates_failure_without_erasing_last_good_bits() {
         let mut station = station();
         let mut component = crate::exception_status::ExceptionStatusRuntime::default();
