@@ -2673,6 +2673,26 @@ mod niagara_exception_status_station_tests {
     }
 
     #[test]
+    fn tcp_exception_status_poll_frequency_property_rebuilds_fast_bucket() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7009, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        let requests = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        station.receive_at(&fc07_response(requests[0].0, 1, 0x0001), 10).unwrap();
+        station.set_exception_status_poll_frequency(
+            7009, crate::poll_scheduler::PollRate::Fast,
+        ).unwrap();
+        assert_eq!(
+            station.exception_status_component(7009).unwrap().poll_frequency,
+            crate::poll_scheduler::PollRate::Fast,
+        );
+        assert_eq!(station.schedule_due_proxy_poll(10).unwrap(), None);
+        assert_eq!(station.schedule_due_proxy_poll(1009).unwrap(), None);
+        assert!(station.schedule_due_proxy_poll(1010).unwrap().is_some());
+    }
+
+    #[test]
     fn tcp_exception_status_enabled_change_disables_and_resumes_poll_scheduler() {
         let mut station = station();
         station.register_scheduled_exception_status_poll(
