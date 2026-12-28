@@ -93,6 +93,26 @@ pub struct DiscoveredLearnObject {
 /// A completed Niagara Learn row enriched with the PointLearn.toTypes()
 /// choices. It is still a proposal: selecting a writable type does not grant
 /// command authority or bypass the Station Priority_Array ownership gate.
+
+/// One explicit PointLearn acceptance choice. Every Station ownership field
+/// is supplied by the caller's current signed Station selection, never by
+/// the remote BACnet device or the C Worker response.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnPointSelection {
+    pub object: BacnetLearnObjectId,
+    pub selected_type: crate::bacnet_point_manager::BacnetLearnPointType,
+    pub point_id: String,
+    pub point_revision: u64,
+    pub network_id: String,
+    pub driver_id: String,
+    pub device_id: String,
+    pub write_priority: u8,
+    pub device_facets: Option<serde_json::Value>,
+    pub property_facets: Option<serde_json::Value>,
+    pub priority_array_state: crate::bacnet_point_manager::BacnetPriorityArrayState,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetLearnCandidateRow {
@@ -995,6 +1015,63 @@ impl BacnetLearnJob {
             });
         }
         Ok(rows)
+    }
+
+    /// Convert a user-confirmed selection batch into canonical Station
+    /// Points. The operation is all-or-nothing in memory: duplicate Learn
+    /// objects, point IDs, or BACnet object/property identities reject the
+    /// whole batch. The caller must pass the returned points to the existing
+    /// Station document CAS transaction; this method never persists them.
+    pub fn materialize_station_points(
+        &self,
+        selections: &[BacnetLearnPointSelection],
+    ) -> Result<Vec<crate::station_model::Point>, PointDiscoverError> {
+        if !matches!(self.phase, BacnetLearnPhase::Ready | BacnetLearnPhase::Partial) {
+            return Err(PointDiscoverError::InvalidResponse);
+        }
+        let rows = self.candidate_rows().map_err(|_| PointDiscoverError::InvalidResponse)?;
+        let mut selected_objects = std::collections::BTreeSet::new();
+        let mut selected_point_ids = std::collections::BTreeSet::new();
+        let mut selected_bindings = std::collections::BTreeSet::new();
+        let mut points = Vec::with_capacity(selections.len());
+
+        for selection in selections {
+            if !selected_objects.insert(selection.object)
+                || !selected_point_ids.insert(selection.point_id.as_str())
+            {
+                return Err(PointDiscoverError::InvalidIdentity);
+            }
+            let row = rows.iter()
+                .find(|row| row.object == selection.object)
+                .ok_or(PointDiscoverError::InvalidIdentity)?;
+            if !selected_bindings.insert((
+                row.object.object_type,
+                row.object.instance,
+                row.property_id,
+                row.descriptor.array_index,
+            )) {
+                return Err(PointDiscoverError::InvalidIdentity);
+            }
+            let input = row.proposal_input(
+                self.device_instance,
+                selection.selected_type,
+                selection.device_facets.clone(),
+                selection.property_facets.clone(),
+                selection.priority_array_state,
+            )?;
+            let proposal = input.propose()
+                .map_err(|_| PointDiscoverError::InvalidIdentity)?;
+            let point = proposal.to_station_point(
+                selection.point_id.clone(),
+                selection.point_revision,
+                selection.network_id.clone(),
+                selection.driver_id.clone(),
+                selection.device_id.clone(),
+                selection.write_priority,
+            ).map_err(|_| PointDiscoverError::InvalidIdentity)?;
+            points.push(point);
+        }
+        Ok(points)
     }
 
     pub fn failed_points(&self) -> &[BacnetLearnObjectId] {
