@@ -32,9 +32,8 @@ jobs:
         shell: bash
         run: |
           root="AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust"
-          while IFS= read -r -d '' manifest; do
-            cargo fmt --all --manifest-path "$manifest"
-          done < <(find "$root" -name Cargo.toml -not -path '*/target/*' -print0)
+          find "$root" -name '*.rs' -not -path '*/target/*' -print0 \
+            | xargs -0 rustfmt --edition 2021
       - name: Commit formatting
         shell: bash
         run: |
