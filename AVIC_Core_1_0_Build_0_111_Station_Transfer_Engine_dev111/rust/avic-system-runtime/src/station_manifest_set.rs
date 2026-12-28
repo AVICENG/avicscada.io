@@ -6,7 +6,10 @@
 //! duplicate Point IDs. Inputs MUST originate from TrustedManifestResolver;
 //! this module does not perform signature verification itself.
 
-use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
+use crate::driver_admission::DriverProtocol;
+use crate::host_control::{
+    BacnetPointPortBinding, ResolvedPointManifest, VerifiedStationArtifactIdentity,
+};
 use crate::station_control_service::{
     StationDataPlaneError, StationPointSnapshotBatch, StationRuntimeControlClient,
     MAX_POINT_SNAPSHOT_PAGE,
@@ -14,6 +17,7 @@ use crate::station_control_service::{
 use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{PointValue, StationRuntimeState};
+use avic_engineering_core::bacnet_port_contract::BacnetPortDispatch;
 use ed25519_dalek::VerifyingKey;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -38,6 +42,9 @@ pub struct StationManifestRecord {
     pub source_id: String,
     pub point_ids: Vec<String>,
     pub manifest_sha256: Option<String>,
+    pub protocol: DriverProtocol,
+    pub bacnet_port_dispatches: Vec<BacnetPortDispatch>,
+    pub bacnet_point_ports: Vec<BacnetPointPortBinding>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,6 +223,9 @@ impl VerifiedStationManifestSet {
             source_id: resolved.source_id.clone(),
             point_ids: resolved.point_ids.clone(),
             manifest_sha256,
+            protocol: resolved.protocol.clone(),
+            bacnet_port_dispatches: resolved.bacnet_port_dispatches.clone(),
+            bacnet_point_ports: resolved.bacnet_point_ports.clone(),
         };
         self.manifests
             .insert(identity.driver_instance_id.clone(), record);
@@ -268,6 +278,7 @@ impl VerifiedStationManifestSet {
                         record.driver_instance_id.as_str(),
                         record.manifest_id.as_str(),
                         record.manifest_sha256.as_deref().expect("checked above"),
+                        record.source_id.as_str(),
                         record.point_ids.as_slice(),
                     )
                 }),
@@ -330,6 +341,11 @@ impl VerifiedStationManifestSet {
 
     pub fn scope(&self) -> &StationDeploymentScope {
         &self.scope
+    }
+
+    /// Deterministic read-only manifest records, including signed BACnet link and Point provenance.
+    pub fn manifest_records(&self) -> impl Iterator<Item = &StationManifestRecord> {
+        self.manifests.values()
     }
 
     pub fn manifest_count(&self) -> usize {
@@ -483,6 +499,8 @@ mod tests {
             point_ids: points.iter().map(|point| (*point).to_owned()).collect(),
             point_bindings: Value::Null,
             fbd_input_bindings: Vec::<FbdInputBinding>::new(),
+            bacnet_port_dispatches: Vec::new(),
+            bacnet_point_ports: Vec::new(),
             serial_config: None,
         }
     }
@@ -633,6 +651,7 @@ mod tests {
             points: vec![crate::station_control_service::PointSnapshotEntry {
                 point_id: point_id.into(),
                 value,
+                last_write_value: None,
             }],
         }
     }
@@ -732,6 +751,7 @@ mod tests {
                 "bacnet-1",
                 "manifest-a",
                 changed_digest.as_str(),
+                "worker:bacnet-1",
                 points.as_slice(),
             )],
             1,

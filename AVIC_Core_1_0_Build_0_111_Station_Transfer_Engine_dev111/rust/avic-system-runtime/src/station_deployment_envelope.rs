@@ -5,12 +5,14 @@
 //! deliberately does not mint trust or perform Stage/Activate. A deployment
 //! authority must sign the exact envelope bytes before a target may stage it.
 
+use crate::driver_admission::DriverProtocol;
 use crate::station_artifact_resolver::validate_artifact_identifier;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
 };
 use crate::station_transfer_preflight::StationTransferRequirements;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
+use avic_engineering_core::station_model::NetworkKind;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -51,9 +53,192 @@ pub enum StationDeploymentEnvelopeError {
     ManifestSetIdentityMismatch,
     ManifestSetGenerationMismatch,
     RequiredPointUnresolved(String),
+    BacnetStationTopologyMismatch(String),
     InvalidInstallationId,
     Serialization,
     PayloadTooLarge,
+}
+
+fn validate_signed_bacnet_topology(
+    artifact: &StationArtifactDraft,
+    manifests: &VerifiedStationManifestSet,
+) -> Result<(), StationDeploymentEnvelopeError> {
+    let station = &artifact.payload.station;
+    let has_bacnet_model = station
+        .networks
+        .iter()
+        .any(|network| network.kind == NetworkKind::Bacnet)
+        || station
+            .points
+            .iter()
+            .any(|point| point.bacnet_proxy.is_some());
+    if !has_bacnet_model {
+        return Ok(());
+    }
+
+    let mut mapped_points = std::collections::BTreeSet::new();
+    for record in manifests.manifest_records() {
+        let driver_location = station.networks.iter().find_map(|network| {
+            network
+                .drivers
+                .iter()
+                .find(|driver| driver.id == record.driver_instance_id)
+                .map(|driver| (network, driver))
+        });
+        let Some((network, driver)) = driver_location else {
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
+        };
+        let catalog = artifact.payload.driver_catalog.iter().find(|entry| {
+            entry.id == driver.manifest_id && entry.version == driver.manifest_version
+        });
+        let catalog_is_bacnet = catalog.is_some_and(|entry| entry.protocol.0 == "bacnet");
+
+        if record.protocol != DriverProtocol::BacnetIp {
+            if catalog_is_bacnet
+                || network.kind == NetworkKind::Bacnet
+                || !record.bacnet_port_dispatches.is_empty()
+                || !record.bacnet_point_ports.is_empty()
+            {
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        record.driver_instance_id.clone(),
+                    ),
+                );
+            }
+            continue;
+        }
+        if !catalog_is_bacnet || network.kind != NetworkKind::Bacnet {
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
+        }
+
+        // A Niagara BACnet Network is one shared stack with all enabled links.
+        // The signed Worker manifest must contain exactly this Network's ports,
+        // not an unsigned subset or an extra port borrowed from another network.
+        let configured_ports: Vec<_> = network
+            .drivers
+            .iter()
+            .flat_map(|candidate| candidate.bacnet_ports.iter().cloned())
+            .collect();
+        let expected_network =
+            avic_engineering_core::bacnet_port_contract::dispatch_bacnet_network(&configured_ports)
+                .map_err(|_| {
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        record.driver_instance_id.clone(),
+                    )
+                })?;
+        if expected_network.network_id != network.id {
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
+        }
+        let mut expected_dispatches = expected_network.ports;
+        expected_dispatches.sort_by(|a, b| a.port_id.cmp(&b.port_id));
+        let mut actual_dispatches = record.bacnet_port_dispatches.clone();
+        actual_dispatches.sort_by(|a, b| a.port_id.cmp(&b.port_id));
+        if expected_dispatches != actual_dispatches {
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
+        }
+
+        // Reuse the canonical Station projection used by artifact packaging.
+        // This keeps signed point→device→link identity single-sourced.
+        let mut expected = avic_engineering_core::station_model::project_bacnet_point_ports(
+            station,
+            &network.id,
+            &driver.id,
+        )
+        .map_err(|_| {
+            StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                record.driver_instance_id.clone(),
+            )
+        })?;
+        for binding in &expected {
+            if !record.point_ids.iter().any(|id| id == &binding.point_id)
+                || !mapped_points.insert(binding.point_id.clone())
+            {
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        binding.point_id.clone(),
+                    ),
+                );
+            }
+            if !record.bacnet_port_dispatches.iter().any(|dispatch| {
+                dispatch.network_id == network.id
+                    && dispatch.port_id == binding.port_id
+                    && dispatch.network_number == binding.network_number
+            }) {
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        binding.point_id.clone(),
+                    ),
+                );
+            }
+        }
+        let mut actual = record.bacnet_point_ports.clone();
+        expected.sort_by(|a, b| a.point_id.cmp(&b.point_id));
+        actual.sort_by(|a, b| a.point_id.cmp(&b.point_id));
+        if expected != actual {
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                    record.driver_instance_id.clone(),
+                ),
+            );
+        }
+    }
+
+    // Every BACnet driver in the signed Station topology must have one
+    // verified Worker manifest, even when it currently owns zero points.
+    // Otherwise an empty/missing manifest could silently omit a configured
+    // Niagara Device Manager link from the deployed Station.
+    for network in station
+        .networks
+        .iter()
+        .filter(|network| network.kind == NetworkKind::Bacnet)
+    {
+        for driver in &network.drivers {
+            let catalog_is_bacnet = artifact.payload.driver_catalog.iter().any(|entry| {
+                entry.id == driver.manifest_id
+                    && entry.version == driver.manifest_version
+                    && entry.protocol.0 == "bacnet"
+            });
+            let has_verified_manifest = manifests.manifest_records().any(|record| {
+                record.driver_instance_id == driver.id
+                    && record.protocol == DriverProtocol::BacnetIp
+            });
+            if !catalog_is_bacnet || !has_verified_manifest {
+                return Err(
+                    StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(
+                        driver.id.clone(),
+                    ),
+                );
+            }
+        }
+    }
+
+    for point in &station.points {
+        if point.bacnet_proxy.is_none() {
+            continue;
+        }
+        if !mapped_points.contains(&point.id) {
+            return Err(
+                StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(point.id.clone()),
+            );
+        }
+    }
+    Ok(())
 }
 
 impl From<StationManifestSetError> for StationDeploymentEnvelopeError {
@@ -98,6 +283,8 @@ impl StationDeploymentEnvelope {
         {
             return Err(StationDeploymentEnvelopeError::ManifestSetGenerationMismatch);
         }
+
+        validate_signed_bacnet_topology(artifact, manifests)?;
 
         // Every FBD input binding must resolve to a Point owned by this exact
         // verified Worker set. No guessed or orphan Point IDs enter the envelope.
@@ -506,6 +693,10 @@ impl StationDeploymentLedger {
 #[cfg(test)]
 pub(crate) mod signature_tests {
     use super::*;
+    use avic_engineering_core::{
+        bacnet_port_contract as bacnet, driver_protocol_config::DriverProtocolConfiguration,
+        station_model as model,
+    };
     use ed25519_dalek::SigningKey;
     use std::collections::BTreeMap;
 
@@ -523,6 +714,87 @@ pub(crate) mod signature_tests {
             station_revision: 7,
             station_document_revision: 9,
             binding_document_revision: 11,
+            station: model::Station {
+                id: "station-a".into(),
+                name: "Station A".into(),
+                revision: 7,
+                networks: vec![model::Network {
+                    id: "network-a".into(),
+                    name: "BACnet Network".into(),
+                    revision: 1,
+                    kind: model::NetworkKind::Bacnet,
+                    configuration: Some(model::NetworkConfiguration::Bacnet),
+                    drivers: vec![model::DriverInstance {
+                        id: "bacnet-1".into(),
+                        name: "BACnet/IP".into(),
+                        revision: 1,
+                        manifest_id: "bacnet-profile".into(),
+                        manifest_version: 1,
+                        transport: model::TransportBinding::Ip {
+                            host: "127.0.0.1".into(),
+                            port: 47808,
+                        },
+                        protocol_configuration: Some(DriverProtocolConfiguration::Unconfigured {
+                            protocol_id: "bacnet".into(),
+                            transport: model::TransportKind::Ip,
+                        }),
+                        bacnet_ports: vec![bacnet::BacnetNetworkPort {
+                            identity: bacnet::BacnetPortIdentity {
+                                network_id: "network-a".into(),
+                                port_id: "ip/uplink".into(),
+                                network_number: 100,
+                            },
+                            transport: bacnet::BacnetPortTransport::Ip,
+                            enabled: true,
+                            mstp: None,
+                        }],
+                        devices: vec![model::Device {
+                            id: "device-1".into(),
+                            name: "AHU-1".into(),
+                            revision: 1,
+                            protocol_address: "device:1001".into(),
+                            port_id: Some("ip/uplink".into()),
+                            origin: model::DeviceOrigin::RealDevice,
+                            verified_identity: None,
+                        }],
+                    }],
+                }],
+                points: vec![model::Point {
+                    id: "ahu.sat".into(),
+                    name: "Supply Air Temperature".into(),
+                    revision: 4,
+                    value_type: model::PointValueType {
+                        scalar: model::ScalarType::F32,
+                        dimension: model::UnitDimension::Temperature,
+                        unit_code: "degC".into(),
+                    },
+                    direction: model::PointDirection::Input,
+                    access: model::PointAccess::ReadOnly,
+                    owner: model::PointOwner::Physical {
+                        network_id: "network-a".into(),
+                        driver_id: "bacnet-1".into(),
+                        device_id: "device-1".into(),
+                        source_binding: "bacnet://device/1001/object/analog-input:1/property/85"
+                            .into(),
+                    },
+                    quality_semantics: model::QualitySemantics::ReportedBySource,
+                    bacnet_proxy: Some(crate::test_support::bacnet_proxy_ext(
+                        1001, 0, 1, 85, None, 16,
+                    )),
+                }],
+                bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
+                interlocks: vec![],
+            },
+            driver_catalog: vec![model::DriverManifest {
+                id: "bacnet-profile".into(),
+                version: 1,
+                protocol: model::ProtocolId("bacnet".into()),
+                supported_transports: vec![model::TransportKind::Ip],
+            }],
             bindings: vec![FbdPointBinding {
                 binding_id: "binding-a".into(),
                 point_id: "ahu.sat".into(),
@@ -592,6 +864,13 @@ pub(crate) mod signature_tests {
     }
 
     fn fixture_manifest_set() -> VerifiedStationManifestSet {
+        fixture_manifest_set_with_port("ip/uplink", 100)
+    }
+
+    fn fixture_manifest_set_with_port(
+        port_id: &str,
+        network_number: u16,
+    ) -> VerifiedStationManifestSet {
         use crate::driver_admission::DriverProtocol;
         use crate::host_control::{ResolvedPointManifest, VerifiedStationArtifactIdentity};
         use crate::station_manifest_set::StationDeploymentScope;
@@ -618,11 +897,68 @@ pub(crate) mod signature_tests {
             point_ids: vec!["ahu.sat".into()],
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![bacnet::BacnetPortDispatch {
+                network_id: "network-a".into(),
+                port_id: "ip/uplink".into(),
+                network_number: 100,
+                transport: bacnet::BacnetPortTransport::Ip,
+                mstp: None,
+                backend: bacnet::BacnetPortWorkerBackend::BacnetCWorker,
+            }],
+            bacnet_point_ports: vec![crate::host_control::BacnetPointPortBinding {
+                point_id: "ahu.sat".into(),
+                device_instance: 1001,
+                port_id: port_id.into(),
+                network_number,
+            }],
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
         set.seal_deployment_identity().unwrap();
         set
+    }
+
+    #[test]
+    fn deployment_envelope_rejects_bacnet_driver_without_verified_manifest() {
+        let mut artifact = fixture_artifact();
+        let second_driver = artifact.payload.station.networks[0].drivers[0].clone();
+        let mut second_driver = second_driver;
+        second_driver.id = "bacnet-2".into();
+        second_driver.devices.clear();
+        second_driver.bacnet_ports.clear();
+        artifact.payload.station.networks[0]
+            .drivers
+            .push(second_driver);
+
+        let payload = serde_json::to_vec(&artifact.payload).unwrap();
+        let digest = hex_lower(&Sha256::digest(&payload));
+        artifact.payload_sha256 = digest.clone();
+        artifact.artifact_id = format!("sta-{digest}");
+
+        let manifests = fixture_manifest_set();
+        assert!(matches!(
+            StationDeploymentEnvelope::from_verified_manifest_set(
+                "install-a",
+                &artifact,
+                &manifests,
+            ),
+            Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(driver))
+                if driver == "bacnet-2"
+        ));
+    }
+
+    #[test]
+    fn deployment_envelope_rejects_worker_point_port_that_disagrees_with_station_device() {
+        let artifact = fixture_artifact();
+        let wrong_port = fixture_manifest_set_with_port("mstp/floor-2", 200);
+        assert!(matches!(
+            StationDeploymentEnvelope::from_verified_manifest_set(
+                "install-a",
+                &artifact,
+                &wrong_port,
+            ),
+            Err(StationDeploymentEnvelopeError::BacnetStationTopologyMismatch(_))
+        ));
     }
 
     #[test]
@@ -786,6 +1122,20 @@ mod tests {
             station_revision: 7,
             station_document_revision: 9,
             binding_document_revision: 11,
+            station: avic_engineering_core::station_model::Station {
+                id: "station-a".into(),
+                name: "Station A".into(),
+                revision: 7,
+                networks: vec![],
+                points: vec![],
+                bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
+                interlocks: vec![],
+            },
+            driver_catalog: vec![],
             bindings: vec![FbdPointBinding {
                 binding_id: "binding-a".into(),
                 point_id: "ahu.sat".into(),
@@ -834,6 +1184,8 @@ mod tests {
             point_ids: point_ids.iter().map(|value| (*value).to_owned()).collect(),
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
+            bacnet_point_ports: Vec::new(),
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();
@@ -884,6 +1236,8 @@ mod tests {
             point_ids: vec!["ahu.sat".into()],
             point_bindings: serde_json::Value::Null,
             fbd_input_bindings: vec![],
+            bacnet_port_dispatches: vec![],
+            bacnet_point_ports: Vec::new(),
             serial_config: None,
         };
         set.register_verified_manifest(&resolved).unwrap();

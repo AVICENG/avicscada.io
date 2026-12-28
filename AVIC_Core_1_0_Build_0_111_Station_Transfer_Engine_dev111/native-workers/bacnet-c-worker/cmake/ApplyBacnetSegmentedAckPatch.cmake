@@ -15,6 +15,7 @@ if(NOT _avic_h_content MATCHES "AVIC_SEGMENTED_ACK_REASSEMBLY")
 #include "bacnet/npdu.h"
 #include "bacnet/datalink/datalink.h"
 #include <string.h>
+#include <time.h>
 ]=])
   if(NOT _avic_h_content MATCHES "#include \"bacnet/datalink/datalink.h\"")
     string(REPLACE "#include \"bacnet/basic/tsm/tsm.h\"" "${_avic_h_includes_new}" _avic_h_content "${_avic_h_content}")
@@ -39,10 +40,26 @@ typedef struct {
     uint8_t window_size;
     uint8_t segments_in_window;
     size_t length;
+    time_t last_activity;
     uint8_t data[AVIC_SEGMENTED_ACK_MAX_BYTES];
 } AVIC_SEGMENTED_ACK_STATE;
-static AVIC_SEGMENTED_ACK_STATE Avic_Segmented_Ack;
+#define AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS 16u
+static AVIC_SEGMENTED_ACK_STATE Avic_Segmented_Acks[AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS];
+static int Avic_Segmented_Ack_Completed_Slot = -1;
 static uint32_t Avic_Segmented_Ack_Reassembled_Count;
+#ifdef AVIC_SEGMENTED_ACK_TESTING
+static void (*Avic_Segmented_Ack_Test_Get_Address)(BACNET_ADDRESS *);
+static int (*Avic_Segmented_Ack_Test_Send_Pdu)(
+    BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned);
+
+void avic_bacnet_segmented_ack_set_test_transport(
+    void (*get_address)(BACNET_ADDRESS *),
+    int (*send_pdu)(BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned))
+{
+    Avic_Segmented_Ack_Test_Get_Address = get_address;
+    Avic_Segmented_Ack_Test_Send_Pdu = send_pdu;
+}
+#endif
 
 uint32_t avic_bacnet_segmented_ack_reassembled_count(void)
 {
@@ -74,7 +91,14 @@ static bool avic_send_segment_ack(
     if (!destination || window_size == 0u || window_size > 127u) {
         return false;
     }
-    datalink_get_my_address(&local_address);
+#ifdef AVIC_SEGMENTED_ACK_TESTING
+    if (Avic_Segmented_Ack_Test_Get_Address != NULL) {
+        Avic_Segmented_Ack_Test_Get_Address(&local_address);
+    } else
+#endif
+    {
+        datalink_get_my_address(&local_address);
+    }
     npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
     npdu_length = npdu_encode_pdu(
         packet, destination, &local_address, &npdu_data);
@@ -86,6 +110,12 @@ static bool avic_send_segment_ack(
     packet[npdu_length + 1] = invoke_id;
     packet[npdu_length + 2] = sequence;
     packet[npdu_length + 3] = window_size;
+#ifdef AVIC_SEGMENTED_ACK_TESTING
+    if (Avic_Segmented_Ack_Test_Send_Pdu != NULL) {
+        return Avic_Segmented_Ack_Test_Send_Pdu(
+            destination, &npdu_data, packet, (unsigned)npdu_length + 4u) > 0;
+    }
+#endif
     return datalink_send_pdu(
         destination, &npdu_data, packet, npdu_length + 4) > 0;
 }
@@ -100,75 +130,95 @@ static int avic_segmented_ack_append(
     uint8_t *complete_service_choice)
 {
     uint8_t window_size = proposed_window;
+    AVIC_SEGMENTED_ACK_STATE *state = NULL;
+    size_t free_slot = AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS;
+    time_t now = time(NULL);
     if (!source || !complete_data || !complete_length ||
         !complete_service_choice || (segment_length > 0u && !segment_data)) {
         return -1;
     }
+    Avic_Segmented_Ack_Completed_Slot = -1;
     if (window_size == 0u) window_size = 1u;
     if (window_size > 127u) window_size = 127u;
 
-    if (!Avic_Segmented_Ack.active ||
-        Avic_Segmented_Ack.invoke_id != invoke_id ||
-        !avic_segment_source_equal(&Avic_Segmented_Ack.source, source)) {
-        if (sequence != 0u) {
-            (void)avic_send_segment_ack(source, invoke_id, 0xffu,
-                window_size, true);
-            return 0;
+    /* Niagara permits concurrent confirmed requests. Keep each peer/invoke
+     * transaction isolated so interleaved ComplexACKs cannot corrupt data. */
+    for (size_t i = 0u; i < AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS; ++i) {
+        AVIC_SEGMENTED_ACK_STATE *candidate = &Avic_Segmented_Acks[i];
+        if (candidate->active && now != (time_t)-1 &&
+            candidate->last_activity != (time_t)-1 &&
+            now > candidate->last_activity && now - candidate->last_activity > 30) {
+            memset(candidate, 0, sizeof(*candidate));
         }
-        memset(&Avic_Segmented_Ack, 0, sizeof(Avic_Segmented_Ack));
-        Avic_Segmented_Ack.active = true;
-        Avic_Segmented_Ack.source = *source;
-        Avic_Segmented_Ack.invoke_id = invoke_id;
-        Avic_Segmented_Ack.service_choice = service_choice;
-        Avic_Segmented_Ack.window_size = window_size;
+        if (candidate->active && candidate->invoke_id == invoke_id &&
+            avic_segment_source_equal(&candidate->source, source)) {
+            state = candidate;
+            Avic_Segmented_Ack_Completed_Slot = (int)i;
+            break;
+        }
+        if (!candidate->active && free_slot == AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS) {
+            free_slot = i;
+        }
     }
-    if (Avic_Segmented_Ack.service_choice != service_choice) {
+    if (state == NULL) {
+        if (sequence != 0u || free_slot == AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS) {
+            (void)avic_send_segment_ack(source, invoke_id, 0xffu, window_size, true);
+            return sequence == 0u ? -1 : 0;
+        }
+        state = &Avic_Segmented_Acks[free_slot];
+        memset(state, 0, sizeof(*state));
+        state->active = true;
+        state->source = *source;
+        state->invoke_id = invoke_id;
+        state->service_choice = service_choice;
+        state->window_size = window_size;
+        Avic_Segmented_Ack_Completed_Slot = (int)free_slot;
+    }
+    state->last_activity = now;
+    if (state->service_choice != service_choice) {
         (void)avic_send_segment_ack(source, invoke_id,
-            (uint8_t)(Avic_Segmented_Ack.expected_sequence - 1u),
-            Avic_Segmented_Ack.window_size, true);
-        memset(&Avic_Segmented_Ack, 0, sizeof(Avic_Segmented_Ack));
+            (uint8_t)(state->expected_sequence - 1u), state->window_size, true);
+        memset(state, 0, sizeof(*state));
+        Avic_Segmented_Ack_Completed_Slot = -1;
         return -1;
     }
-    if (sequence != Avic_Segmented_Ack.expected_sequence) {
-        uint8_t last_good =
-            (uint8_t)(Avic_Segmented_Ack.expected_sequence - 1u);
+    if (sequence != state->expected_sequence) {
+        uint8_t last_good = (uint8_t)(state->expected_sequence - 1u);
         bool duplicate = sequence == last_good;
         (void)avic_send_segment_ack(source, invoke_id, last_good,
-            Avic_Segmented_Ack.window_size, !duplicate);
+            state->window_size, !duplicate);
         return 0;
     }
-    if ((size_t)segment_length >
-        AVIC_SEGMENTED_ACK_MAX_BYTES - Avic_Segmented_Ack.length) {
+    if ((size_t)segment_length > AVIC_SEGMENTED_ACK_MAX_BYTES - state->length) {
         (void)avic_send_segment_ack(source, invoke_id,
-            (uint8_t)(Avic_Segmented_Ack.expected_sequence - 1u),
-            Avic_Segmented_Ack.window_size, true);
-        memset(&Avic_Segmented_Ack, 0, sizeof(Avic_Segmented_Ack));
+            (uint8_t)(state->expected_sequence - 1u), state->window_size, true);
+        memset(state, 0, sizeof(*state));
+        Avic_Segmented_Ack_Completed_Slot = -1;
         return -1;
     }
     if (segment_length > 0u) {
-        memcpy(Avic_Segmented_Ack.data + Avic_Segmented_Ack.length,
-            segment_data, segment_length);
-        Avic_Segmented_Ack.length += segment_length;
+        memcpy(state->data + state->length, segment_data, segment_length);
+        state->length += segment_length;
     }
-    Avic_Segmented_Ack.expected_sequence = (uint8_t)(sequence + 1u);
-    Avic_Segmented_Ack.segments_in_window++;
-    if (Avic_Segmented_Ack.segments_in_window >=
-        Avic_Segmented_Ack.window_size || !more_follows) {
-        if (!avic_send_segment_ack(source, invoke_id, sequence,
-                Avic_Segmented_Ack.window_size, false)) {
-            memset(&Avic_Segmented_Ack, 0, sizeof(Avic_Segmented_Ack));
+    state->expected_sequence = (uint8_t)(sequence + 1u);
+    state->segments_in_window++;
+    if (state->segments_in_window >= state->window_size || !more_follows) {
+        if (!avic_send_segment_ack(source, invoke_id, sequence, state->window_size, false)) {
+            memset(state, 0, sizeof(*state));
+            Avic_Segmented_Ack_Completed_Slot = -1;
             return -1;
         }
-        Avic_Segmented_Ack.segments_in_window = 0u;
+        state->segments_in_window = 0u;
     }
     if (more_follows) return 0;
-    if (Avic_Segmented_Ack.length > UINT16_MAX) {
-        memset(&Avic_Segmented_Ack, 0, sizeof(Avic_Segmented_Ack));
+    if (state->length > UINT16_MAX) {
+        memset(state, 0, sizeof(*state));
+        Avic_Segmented_Ack_Completed_Slot = -1;
         return -1;
     }
-    *complete_data = Avic_Segmented_Ack.data;
-    *complete_length = (uint16_t)Avic_Segmented_Ack.length;
-    *complete_service_choice = Avic_Segmented_Ack.service_choice;
+    *complete_data = state->data;
+    *complete_length = (uint16_t)state->length;
+    *complete_service_choice = state->service_choice;
     if (Avic_Segmented_Ack_Reassembled_Count < UINT32_MAX) {
         Avic_Segmented_Ack_Reassembled_Count++;
     }
@@ -177,7 +227,12 @@ static int avic_segmented_ack_append(
 
 static void avic_segmented_ack_clear(void)
 {
-    memset(&Avic_Segmented_Ack, 0, sizeof(Avic_Segmented_Ack));
+    if (Avic_Segmented_Ack_Completed_Slot >= 0 &&
+        (size_t)Avic_Segmented_Ack_Completed_Slot < AVIC_SEGMENTED_ACK_MAX_TRANSACTIONS) {
+        memset(&Avic_Segmented_Acks[Avic_Segmented_Ack_Completed_Slot], 0,
+            sizeof(Avic_Segmented_Acks[0]));
+    }
+    Avic_Segmented_Ack_Completed_Slot = -1;
 }
 
 #ifdef AVIC_SEGMENTED_ACK_TESTING
@@ -196,7 +251,8 @@ int avic_bacnet_segmented_ack_append_for_test(
 
 void avic_bacnet_segmented_ack_clear_for_test(void)
 {
-    avic_segmented_ack_clear();
+    memset(Avic_Segmented_Acks, 0, sizeof(Avic_Segmented_Acks));
+    Avic_Segmented_Ack_Completed_Slot = -1;
 }
 #endif
 

@@ -10,6 +10,130 @@ use crate::bacnet_port_contract::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Niagara bacnetUtil runtime capability overrides. The values are configuration
+/// inputs only; the Station still validates peer capabilities and policy before
+/// creating a worker request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetSegmentationMode {
+    NoSegmentation,
+    SegmentedTransmit,
+    SegmentedReceive,
+    SegmentedBoth,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetCapabilityOverrides {
+    /// Maximum APDU accepted for this peer, in octets.
+    pub max_apdu_length: Option<u16>,
+    /// Whether ReadPropertyMultiple may be used for this peer.
+    pub rpm_enabled: Option<bool>,
+    /// Explicit segmentation capability override.
+    pub segmentation: Option<BacnetSegmentationMode>,
+    /// Per-service support override keyed by BACnet confirmed/unconfirmed
+    /// service choice. A value of false explicitly disables the service.
+    #[serde(default)]
+    pub services_supported: std::collections::BTreeMap<u8, bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetDiscoveredCapabilities {
+    pub max_apdu_length: Option<u16>,
+    pub rpm_enabled: Option<bool>,
+    pub segmentation: Option<BacnetSegmentationMode>,
+    #[serde(default)]
+    pub services_supported: std::collections::BTreeMap<u8, bool>,
+}
+
+/// Effective peer capabilities use Niagara's narrow override model:
+/// device-specific override wins over service-wide override, which wins over
+/// the values discovered from the remote Device object. Service maps merge
+/// in the same order, so explicit false values are preserved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetEffectiveCapabilities {
+    pub max_apdu_length: Option<u16>,
+    pub rpm_enabled: Option<bool>,
+    pub segmentation: Option<BacnetSegmentationMode>,
+    pub services_supported: std::collections::BTreeMap<u8, bool>,
+}
+
+impl BacnetEffectiveCapabilities {
+    pub fn resolve(
+        discovered: &BacnetDiscoveredCapabilities,
+        service: &BacnetCapabilityOverrides,
+        device: &BacnetCapabilityOverrides,
+    ) -> Self {
+        let mut services_supported = discovered.services_supported.clone();
+        services_supported.extend(service.services_supported.iter().map(|(k, v)| (*k, *v)));
+        services_supported.extend(device.services_supported.iter().map(|(k, v)| (*k, *v)));
+        Self {
+            max_apdu_length: device
+                .max_apdu_length
+                .or(service.max_apdu_length)
+                .or(discovered.max_apdu_length),
+            rpm_enabled: device
+                .rpm_enabled
+                .or(service.rpm_enabled)
+                .or(discovered.rpm_enabled),
+            segmentation: device
+                .segmentation
+                .or(service.segmentation)
+                .or(discovered.segmentation),
+            services_supported,
+        }
+    }
+
+    pub fn supports_service(&self, service_choice: u8) -> bool {
+        self.services_supported
+            .get(&service_choice)
+            .copied()
+            .unwrap_or(false)
+    }
+}
+
+/// Runtime counters corresponding to Niagara bacnetUtil metrics slots.
+/// Counters are monotonic and saturating so long-running Station instances do
+/// not wrap and turn diagnostics into misleading negative deltas.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetRuntimeMetrics {
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub messages_sent: u64,
+    pub messages_received: u64,
+    pub latency_samples: u64,
+    pub latency_total_micros: u64,
+    pub latency_min_micros: Option<u64>,
+    pub latency_max_micros: Option<u64>,
+    pub mstp_tokens_seen: u64,
+}
+
+impl BacnetRuntimeMetrics {
+    pub fn record_sent(&mut self, octets: usize) {
+        self.messages_sent = self.messages_sent.saturating_add(1);
+        self.bytes_sent = self.bytes_sent.saturating_add(octets as u64);
+    }
+
+    pub fn record_received(&mut self, octets: usize) {
+        self.messages_received = self.messages_received.saturating_add(1);
+        self.bytes_received = self.bytes_received.saturating_add(octets as u64);
+    }
+
+    pub fn record_latency_micros(&mut self, sample: u64) {
+        self.latency_samples = self.latency_samples.saturating_add(1);
+        self.latency_total_micros = self.latency_total_micros.saturating_add(sample);
+        self.latency_min_micros = Some(self.latency_min_micros.map_or(sample, |v| v.min(sample)));
+        self.latency_max_micros = Some(self.latency_max_micros.map_or(sample, |v| v.max(sample)));
+    }
+
+    pub fn record_mstp_token(&mut self) {
+        self.mstp_tokens_seen = self.mstp_tokens_seen.saturating_add(1);
+    }
+
+    pub fn average_latency_micros(&self) -> Option<u64> {
+        (self.latency_samples != 0).then(|| self.latency_total_micros / self.latency_samples)
+    }
+}
+
 /// Stable AVIC identity for a manager instance in the engineering tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,7 +168,7 @@ pub enum BacnetManagerOwner {
     BacnetFdtFolder,
     BacnetForeignDeviceFolder,
     BacnetLogFolder,
-    BacnetFileFolder,
+    BacnetExportTable,
     BacnetExportFolder,
 }
 
@@ -55,6 +179,9 @@ pub enum BacnetManagerOwner {
 pub enum BacnetManagerOperation {
     DiscoverDevices,
     AcceptDiscoveredDevice,
+    ChangeDeviceIds,
+    TimeSynchronize,
+    WhoHas,
     LearnPoints,
     DiscoverPoints,
     DiscoverPointFacets,
@@ -78,14 +205,40 @@ pub enum BacnetManagerOperation {
     ExportLogs,
     ExportFiles,
     ExportObjects,
+    CreateExportObject,
+    DeleteExportObject,
+    CreateExportFolder,
+    DeleteExportFolder,
+    CreateFileExport,
+    DeleteFileExport,
+    CreateHistoryExport,
+    DeleteHistoryExport,
+    CreateScheduleExport,
+    DeleteScheduleExport,
+    CreateCalendarExport,
+    DeleteCalendarExport,
+    CreateNotificationClassExport,
+    DeleteNotificationClassExport,
+    CreateEventEnrollmentExport,
+    DeleteEventEnrollmentExport,
+    CreateTrendLogExport,
+    DeleteTrendLogExport,
+    ReadExportProperty,
+    WriteExportProperty,
+    SubscribeCov,
+    UnsubscribeCov,
 }
 
-/// BACnet manager jobs whose protocol work is executed by the C Worker. Rust
-/// owns lifecycle, authorization and result promotion; this enum is not a grant.
+/// BACnet manager job phases routed to generic C Worker wire operations.
+/// Rust owns the multi-request job lifecycle, authorization and result
+/// promotion; this enum is not a grant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDiscoveryJob {
     Devices,
+    ChangeDeviceIds,
+    TimeSynchronize,
+    WhoHas,
     PointLearn,
     PointDiscover,
     PointFacets,
@@ -94,7 +247,11 @@ pub enum BacnetDiscoveryJob {
     PointRead,
     PointPoll,
     Configuration,
+    ConfigurationDiscover,
+    ConfigurationRead,
     Schedules,
+    SchedulePropertyRead,
+    TrendLogDiscover,
     TrendLogs,
 }
 
@@ -107,6 +264,14 @@ pub struct BacnetManagerDescriptor {
     pub operations: &'static [BacnetManagerOperation],
 }
 
+/// Station permission required to expose/execute a Niagara manager command.
+/// This is metadata for the Station authorization boundary, not a UI-only hint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetManagerPermission {
+    Write,
+}
+
 impl BacnetManagerDescriptor {
     pub fn is_attached_to(&self, owner: BacnetManagerOwner) -> bool {
         self.owners.contains(&owner)
@@ -114,6 +279,21 @@ impl BacnetManagerDescriptor {
 
     pub fn supports(&self, operation: BacnetManagerOperation) -> bool {
         self.operations.contains(&operation)
+    }
+
+    /// Mirrors the Niagara bacnet-wb module's agent requiredPermissions="W"
+    /// declarations. Keep this keyed to the exact registered manager class:
+    /// unrelated managers must not inherit write access by folder proximity.
+    pub fn required_permission(&self) -> Option<BacnetManagerPermission> {
+        match self.niagara_reference_class {
+            "BBacnetPointManager"
+            | "BBacnetHistoryImportManager"
+            | "BBacnetScheduleExportManager"
+            | "BBacnetScheduleImportManager"
+            | "BBdtManager"
+            | "BFdtManager" => Some(BacnetManagerPermission::Write),
+            _ => None,
+        }
     }
 }
 
@@ -133,12 +313,18 @@ const BDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetBdtFolder];
 const FDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetFdtFolder];
 const FOREIGN_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetForeignDeviceFolder];
 const LOG_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetLogFolder];
-const FILE_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetFileFolder];
+const FILE_OWNERS: &[BacnetManagerOwner] = &[
+    BacnetManagerOwner::BacnetExportTable,
+    BacnetManagerOwner::BacnetExportFolder,
+];
 const EXPORT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetExportFolder];
 
 const DEVICE_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverDevices,
     BacnetManagerOperation::AcceptDiscoveredDevice,
+    BacnetManagerOperation::ChangeDeviceIds,
+    BacnetManagerOperation::TimeSynchronize,
+    BacnetManagerOperation::WhoHas,
 ];
 const POINT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::LearnPoints,
@@ -159,7 +345,11 @@ const SCHEDULE_IMPORT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverSchedules,
     BacnetManagerOperation::ImportSchedules,
 ];
-const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportSchedules];
+const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportSchedules,
+    BacnetManagerOperation::CreateScheduleExport,
+    BacnetManagerOperation::DeleteScheduleExport,
+];
 const HISTORY_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverTrendLogs,
     BacnetManagerOperation::ImportHistory,
@@ -172,9 +362,37 @@ const FDT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::ReadFdt,
     BacnetManagerOperation::WriteFdt,
 ];
-const LOG_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportLogs];
-const FILE_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportFiles];
-const EXPORT_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportObjects];
+const LOG_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportLogs,
+    BacnetManagerOperation::CreateHistoryExport,
+    BacnetManagerOperation::DeleteHistoryExport,
+    BacnetManagerOperation::CreateTrendLogExport,
+    BacnetManagerOperation::DeleteTrendLogExport,
+];
+const FILE_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportFiles,
+    BacnetManagerOperation::CreateFileExport,
+    BacnetManagerOperation::DeleteFileExport,
+];
+const EXPORT_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportObjects,
+    BacnetManagerOperation::CreateExportObject,
+    BacnetManagerOperation::DeleteExportObject,
+    BacnetManagerOperation::CreateExportFolder,
+    BacnetManagerOperation::DeleteExportFolder,
+    BacnetManagerOperation::CreateCalendarExport,
+    BacnetManagerOperation::DeleteCalendarExport,
+    BacnetManagerOperation::CreateNotificationClassExport,
+    BacnetManagerOperation::DeleteNotificationClassExport,
+    BacnetManagerOperation::CreateEventEnrollmentExport,
+    BacnetManagerOperation::DeleteEventEnrollmentExport,
+    BacnetManagerOperation::CreateTrendLogExport,
+    BacnetManagerOperation::DeleteTrendLogExport,
+    BacnetManagerOperation::ReadExportProperty,
+    BacnetManagerOperation::WriteExportProperty,
+    BacnetManagerOperation::SubscribeCov,
+    BacnetManagerOperation::UnsubscribeCov,
+];
 
 /// Registry derived from the verified Niagara module descriptors/class names.
 /// Owners and operation sets are explicit so the UI cannot invent menu paths.
@@ -242,7 +460,7 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
     BacnetManagerDescriptor {
         id: BacnetManagerId::FileExport,
         niagara_reference_class: "BacnetFileExportManager",
-        owners: FILE_OWNER,
+        owners: FILE_OWNERS,
         operations: FILE_OPS,
     },
     BacnetManagerDescriptor {
@@ -259,8 +477,31 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
     },
 ];
 
+/// Station-local BBMD table operations. These are deliberately not C Worker
+/// IPC commands: BDT/FDT configuration and lease state belong to the Station.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetStationManagerOperation {
+    ReadBdt,
+    WriteBdt,
+    ReadFdt,
+    WriteFdt,
+}
+
+pub fn station_operation_for_manager_operation(
+    operation: BacnetManagerOperation,
+) -> Option<BacnetStationManagerOperation> {
+    match operation {
+        BacnetManagerOperation::ReadBdt => Some(BacnetStationManagerOperation::ReadBdt),
+        BacnetManagerOperation::WriteBdt => Some(BacnetStationManagerOperation::WriteBdt),
+        BacnetManagerOperation::ReadFdt => Some(BacnetStationManagerOperation::ReadFdt),
+        BacnetManagerOperation::WriteFdt => Some(BacnetStationManagerOperation::WriteFdt),
+        _ => None,
+    }
+}
+
 /// A manager command routed through one selected BACnet Network port.
-/// Manager identity remains transport-independent; only the C backend changes.
+/// Manager identity and C worker remain shared; the selected port determines
+/// which link-layer profile the worker uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BacnetManagerPortDispatch {
     pub manager: BacnetManagerId,
@@ -270,6 +511,8 @@ pub struct BacnetManagerPortDispatch {
     /// None means the manager operation is modeled but not yet wired to a
     /// versioned C Worker IPC command. Callers must not invent a command.
     pub worker_ipc_kind: Option<&'static str>,
+    /// Station-local manager operation, when no C Worker command is involved.
+    pub station_operation: Option<BacnetStationManagerOperation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -281,7 +524,7 @@ pub enum BacnetManagerDispatchError {
 }
 
 /// Resolve a Niagara-registered manager operation against a Network port.
-/// This validates manager ownership first, then resolves the transport worker.
+/// This validates manager ownership first, then resolves the shared BACnet worker.
 pub fn resolve_manager_port_dispatch(
     manager: BacnetManagerId,
     owner: BacnetManagerOwner,
@@ -304,6 +547,7 @@ pub fn resolve_manager_port_dispatch(
         operation,
         port,
         worker_ipc_kind: worker_ipc_kind_for_operation(operation),
+        station_operation: station_operation_for_manager_operation(operation),
     })
 }
 
@@ -314,27 +558,44 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
         .collect()
 }
 
-/// Existing C BACnet/IP Worker v1 IPC command kind for a supported manager operation.
+/// Existing BACnet C Worker v1 IPC command kind for a supported manager operation.
 /// The Supervisor owns framing and lifecycle; this is only the worker command name.
 pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Option<&'static str> {
     match job_for_operation(operation)? {
         BacnetDiscoveryJob::Devices => Some("discover"),
-        BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
-        BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
-        BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
-        BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
-        BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
+        // Change Device ID is intentionally absent from this generic
+        // operation-to-IPC map: it is dispatched through the authenticated
+        // Host mutation envelope and dedicated C Worker batch transaction
+        // (collision probe -> WriteProperty -> readback -> Station generation
+        // CAS). Never downgrade it to an uncorrelated one-shot IPC command.
+        BacnetDiscoveryJob::ChangeDeviceIds => None,
+        BacnetDiscoveryJob::TimeSynchronize => Some("time_synchronize"),
+        BacnetDiscoveryJob::WhoHas => Some("who_has"),
+        BacnetDiscoveryJob::PointLearn => Some("read_object_list_page"),
+        BacnetDiscoveryJob::PointDiscover => Some("read_object_all_properties_rpm"),
+        BacnetDiscoveryJob::PointFacets => Some("read_property_wire"),
+        BacnetDiscoveryJob::PointArrayElements => Some("read_property_wire"),
+        BacnetDiscoveryJob::PriorityArray => Some("read_property_wire"),
         BacnetDiscoveryJob::PointRead => Some("read"),
         BacnetDiscoveryJob::PointPoll => Some("poll_batch"),
+        BacnetDiscoveryJob::TrendLogDiscover => Some("read_object_list_page"),
         BacnetDiscoveryJob::TrendLogs => Some("read_history"),
-        BacnetDiscoveryJob::Schedules => Some("discover_schedules"),
+        BacnetDiscoveryJob::Schedules => Some("read_object_list_page"),
+        BacnetDiscoveryJob::SchedulePropertyRead => Some("read_property_wire"),
+        // The aggregate Configuration job is Station-owned; only the typed
+        // Discover/Read variants are dispatched as BACnet worker IPC.
         BacnetDiscoveryJob::Configuration => None,
+        BacnetDiscoveryJob::ConfigurationDiscover => Some("read_object_all_properties_rpm"),
+        BacnetDiscoveryJob::ConfigurationRead => Some("read_property_wire"),
     }
 }
 
 pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDiscoveryJob> {
     match operation {
         BacnetManagerOperation::DiscoverDevices => Some(BacnetDiscoveryJob::Devices),
+        BacnetManagerOperation::ChangeDeviceIds => Some(BacnetDiscoveryJob::ChangeDeviceIds),
+        BacnetManagerOperation::TimeSynchronize => Some(BacnetDiscoveryJob::TimeSynchronize),
+        BacnetManagerOperation::WhoHas => Some(BacnetDiscoveryJob::WhoHas),
         BacnetManagerOperation::LearnPoints => Some(BacnetDiscoveryJob::PointLearn),
         BacnetManagerOperation::DiscoverPoints => Some(BacnetDiscoveryJob::PointDiscover),
         BacnetManagerOperation::DiscoverPointFacets => Some(BacnetDiscoveryJob::PointFacets),
@@ -344,8 +605,14 @@ pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDisc
         BacnetManagerOperation::CheckPriorityArray => Some(BacnetDiscoveryJob::PriorityArray),
         BacnetManagerOperation::ReadPoint => Some(BacnetDiscoveryJob::PointRead),
         BacnetManagerOperation::PollPoints => Some(BacnetDiscoveryJob::PointPoll),
+        BacnetManagerOperation::DiscoverTrendLogs => Some(BacnetDiscoveryJob::TrendLogDiscover),
         BacnetManagerOperation::ImportHistory => Some(BacnetDiscoveryJob::TrendLogs),
+        BacnetManagerOperation::DiscoverConfiguration => {
+            Some(BacnetDiscoveryJob::ConfigurationDiscover)
+        }
+        BacnetManagerOperation::ReadConfiguration => Some(BacnetDiscoveryJob::ConfigurationRead),
         BacnetManagerOperation::DiscoverSchedules => Some(BacnetDiscoveryJob::Schedules),
+        BacnetManagerOperation::ImportSchedules => Some(BacnetDiscoveryJob::SchedulePropertyRead),
         _ => None,
     }
 }
@@ -427,7 +694,8 @@ pub enum BacnetPropertyValueType {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetPropertyInfo {
     pub property_id: u32,
     pub name: String,
@@ -442,7 +710,8 @@ pub struct BacnetPropertyInfo {
     pub priority: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetPropertyInfoFields {
     pub property_id: u32,
     pub name: String,
@@ -527,6 +796,52 @@ impl BacnetPropertyInfo {
     }
 }
 
+/// Resolve Niagara List_Of_Object_Property_References using the exact
+/// decoded C Worker envelope. The value is either one typed reference object
+/// or an ordered array of typed reference objects; no target point is read.
+pub fn bacnet_schedule_reference_property_asn_types(
+    typed_value: &serde_json::Value,
+) -> Vec<Option<i32>> {
+    fn resolve(item: &serde_json::Value) -> Option<i32> {
+        if item.get("value_type").and_then(serde_json::Value::as_str)
+            != Some("device_object_property_reference")
+        {
+            return None;
+        }
+        let value = item.get("value")?;
+        let object_type = value.get("object_type")?.as_u64()?;
+        let property_id = value.get("property_id")?.as_u64()?;
+        let object_type = u32::try_from(object_type).ok()?;
+        let property_id = u32::try_from(property_id).ok()?;
+        crate::bacnet_niagara_property_catalog::niagara_property_asn_type(object_type, property_id)
+    }
+
+    match typed_value {
+        serde_json::Value::Array(items) => items.iter().map(resolve).collect(),
+        serde_json::Value::Object(_)
+            if typed_value
+                .get("value_type")
+                .and_then(serde_json::Value::as_str)
+                == Some("sequence") =>
+        {
+            typed_value
+                .get("value")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| items.iter().map(resolve).collect())
+                .unwrap_or_default()
+        }
+        serde_json::Value::Object(_)
+            if typed_value
+                .get("value_type")
+                .and_then(serde_json::Value::as_str)
+                == Some("device_object_property_reference") =>
+        {
+            vec![resolve(typed_value)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Ordered Schedule type-inference probes from Niagara's import job.
 /// The caller asks the C Worker to read these properties in order and uses
 /// the returned ASN metadata to classify the schedule value/reference type.
@@ -578,6 +893,8 @@ pub enum BacnetScheduleValueKind {
     Numeric,
     Enumerated,
     String,
+    OctetString,
+    BitString,
     Date,
     Time,
     ObjectIdentifier,
@@ -590,6 +907,7 @@ pub enum BacnetScheduleTypeEvidence {
     PresentValue,
     WeeklySchedule,
     ExceptionSchedule,
+    ReferencedObjectProperty,
     ReferenceList,
     None,
 }
@@ -614,9 +932,11 @@ pub fn infer_bacnet_schedule_value_kind(
     fn kind(value: &serde_json::Value) -> BacnetScheduleValueKind {
         let direct = match value.get("value_type").and_then(serde_json::Value::as_str) {
             Some("boolean") => BacnetScheduleValueKind::Boolean,
-            Some("unsigned" | "signed" | "real" | "double") => BacnetScheduleValueKind::Numeric,
-            Some("enumerated") => BacnetScheduleValueKind::Enumerated,
-            Some("character_string" | "string" | "octet_string") => BacnetScheduleValueKind::String,
+            Some("unsigned" | "signed" | "enumerated") => BacnetScheduleValueKind::Enumerated,
+            Some("real" | "double") => BacnetScheduleValueKind::Numeric,
+            Some("character_string" | "string") => BacnetScheduleValueKind::String,
+            Some("octet_string") => BacnetScheduleValueKind::OctetString,
+            Some("bit_string") => BacnetScheduleValueKind::BitString,
             Some("date") => BacnetScheduleValueKind::Date,
             Some("time") => BacnetScheduleValueKind::Time,
             Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
@@ -671,6 +991,53 @@ pub fn infer_bacnet_schedule_value_kind(
             BacnetScheduleTypeEvidence::None
         },
     }
+}
+
+/// Niagara resolves List_Of_Object_Property_References through the device's
+/// PropertyInfo catalog, not by reading each referenced point's live value.
+/// The caller supplies the referenced property's ASN type in original list
+/// order; None means the device has no PropertyInfo entry for that reference.
+pub fn infer_bacnet_schedule_value_kind_with_references(
+    schedule_default: Option<&serde_json::Value>,
+    present_value: Option<&serde_json::Value>,
+    referenced_property_asn_types: &[Option<i32>],
+    weekly_schedule: Option<&serde_json::Value>,
+    exception_schedule: Option<&serde_json::Value>,
+    has_object_property_references: bool,
+) -> BacnetScheduleTypeInference {
+    let primary = infer_bacnet_schedule_value_kind(
+        schedule_default,
+        present_value,
+        None,
+        None,
+        has_object_property_references,
+    );
+    if primary.value_kind != BacnetScheduleValueKind::Unknown {
+        return primary;
+    }
+
+    // Exact Niagara ASN mapping: 1 -> Boolean; 4/5 -> Numeric;
+    // 2/3/9 -> Enum; other registered PropertyInfo ASN shapes -> String.
+    if let Some(asn_type) = referenced_property_asn_types.iter().flatten().next() {
+        let value_kind = match asn_type {
+            1 => BacnetScheduleValueKind::Boolean,
+            4 | 5 => BacnetScheduleValueKind::Numeric,
+            2 | 3 | 9 => BacnetScheduleValueKind::Enumerated,
+            _ => BacnetScheduleValueKind::String,
+        };
+        return BacnetScheduleTypeInference {
+            value_kind,
+            evidence: BacnetScheduleTypeEvidence::ReferencedObjectProperty,
+        };
+    }
+
+    infer_bacnet_schedule_value_kind(
+        None,
+        None,
+        weekly_schedule,
+        exception_schedule,
+        has_object_property_references,
+    )
 }
 
 /// Ordered WriteProperty targets used by Niagara's Schedule Export manager.
@@ -1374,6 +1741,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn niagara_server_export_managers_expose_separate_descriptor_lifecycle_contracts() {
+        let find = |id: BacnetManagerId| {
+            BACNET_MANAGER_CATALOG
+                .iter()
+                .find(|manager| manager.id == id)
+                .unwrap()
+        };
+        let export = find(BacnetManagerId::Export);
+        assert!(export.supports(BacnetManagerOperation::CreateExportFolder));
+        assert!(export.supports(BacnetManagerOperation::DeleteExportFolder));
+        assert!(export.supports(BacnetManagerOperation::CreateCalendarExport));
+        assert!(export.supports(BacnetManagerOperation::CreateNotificationClassExport));
+        assert!(export.supports(BacnetManagerOperation::CreateEventEnrollmentExport));
+
+        let files = find(BacnetManagerId::FileExport);
+        assert!(files.supports(BacnetManagerOperation::CreateFileExport));
+        assert!(files.supports(BacnetManagerOperation::DeleteFileExport));
+
+        let logs = find(BacnetManagerId::NiagaraLogExport);
+        assert!(logs.supports(BacnetManagerOperation::CreateHistoryExport));
+        assert!(logs.supports(BacnetManagerOperation::DeleteHistoryExport));
+        assert!(logs.supports(BacnetManagerOperation::CreateTrendLogExport));
+        assert!(logs.supports(BacnetManagerOperation::DeleteTrendLogExport));
+
+        let schedules = find(BacnetManagerId::ScheduleExport);
+        assert!(schedules.supports(BacnetManagerOperation::CreateScheduleExport));
+        assert!(schedules.supports(BacnetManagerOperation::DeleteScheduleExport));
+    }
+
+    #[test]
+    fn server_export_lifecycle_contracts_do_not_dispatch_directly_to_c_worker() {
+        for operation in [
+            BacnetManagerOperation::CreateExportFolder,
+            BacnetManagerOperation::DeleteExportFolder,
+            BacnetManagerOperation::CreateFileExport,
+            BacnetManagerOperation::DeleteFileExport,
+            BacnetManagerOperation::CreateHistoryExport,
+            BacnetManagerOperation::DeleteHistoryExport,
+            BacnetManagerOperation::CreateScheduleExport,
+            BacnetManagerOperation::DeleteScheduleExport,
+            BacnetManagerOperation::CreateCalendarExport,
+            BacnetManagerOperation::DeleteCalendarExport,
+            BacnetManagerOperation::CreateNotificationClassExport,
+            BacnetManagerOperation::DeleteNotificationClassExport,
+            BacnetManagerOperation::CreateEventEnrollmentExport,
+            BacnetManagerOperation::DeleteEventEnrollmentExport,
+            BacnetManagerOperation::CreateTrendLogExport,
+            BacnetManagerOperation::DeleteTrendLogExport,
+        ] {
+            assert_eq!(worker_ipc_kind_for_operation(operation), None);
+        }
+    }
+
+    #[test]
     fn property_info_defaults_and_enum_control_match_niagara_constructor() {
         let enum_property = BacnetPropertyInfo::from_niagara_fields(
             BacnetPropertyInfoFields {
@@ -1571,14 +1992,14 @@ mod tests {
     }
 
     #[test]
-    fn schedule_import_routes_to_the_niagara_schedule_discovery_worker_command() {
+    fn schedule_import_routes_to_the_rust_orchestrated_object_list_worker_command() {
         assert_eq!(
             job_for_operation(BacnetManagerOperation::DiscoverSchedules),
             Some(BacnetDiscoveryJob::Schedules)
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverSchedules),
-            Some("discover_schedules")
+            Some("read_object_list_page")
         );
         let schedule_manager = BACNET_MANAGER_CATALOG
             .iter()
@@ -1588,6 +2009,18 @@ mod tests {
             })
             .unwrap();
         assert!(schedule_manager.supports(BacnetManagerOperation::DiscoverSchedules));
+    }
+
+    #[test]
+    fn schedule_import_uses_generic_raw_property_worker_command() {
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::ImportSchedules),
+            Some(BacnetDiscoveryJob::SchedulePropertyRead)
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::ImportSchedules),
+            Some("read_property_wire")
+        );
     }
 
     #[test]
@@ -2235,7 +2668,7 @@ mod tests {
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPointArrayElements),
-            Some("discover_point_array_elements")
+            Some("read_property_wire")
         );
         assert_eq!(
             job_for_operation(BacnetManagerOperation::CheckPriorityArray),
@@ -2255,19 +2688,19 @@ mod tests {
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::LearnPoints),
-            Some("enumerate_point_objects")
+            Some("read_object_list_page")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPoints),
-            Some("discover_point_properties")
+            Some("read_object_all_properties_rpm")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPointFacets),
-            Some("discover_point_facets")
+            Some("read_property_wire")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::CheckPriorityArray),
-            Some("check_point_priority_array")
+            Some("read_property_wire")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverConfiguration),
@@ -2311,7 +2744,7 @@ mod tests {
         assert_eq!(dispatch.port.port_id, "mstp/level-1");
         assert_eq!(
             dispatch.port.backend,
-            crate::bacnet_port_contract::BacnetPortWorkerBackend::BacnetMstpCWorker
+            crate::bacnet_port_contract::BacnetPortWorkerBackend::BacnetCWorker
         );
         assert_eq!(dispatch.worker_ipc_kind, Some("discover"));
         assert_eq!(dispatch.manager, BacnetManagerId::Device);
@@ -2457,17 +2890,45 @@ pub fn point_array_element_read_indices(child_array_indices: &[u32]) -> Option<V
 /// initializer. doDiscoverFacets separately adds `priPV` only for object
 /// types 2 (Analog Value), 5 (Binary Value) and 19 (Multi-state Value) after a Priority_Array index-zero read. That probe is
 /// not proof that writes are permitted or that the point is commandable.
-pub fn point_facet_probe_property_ids(object_type: u32) -> &'static [u32] {
-    const ANALOG: &[u32] = &[106, 69, 65, 117];
-    const BINARY_AND_MULTI_STATE: &[u32] = &[4, 46];
-    const MULTI_STATE_OUTPUT: &[u32] = &[110];
-    const NONE: &[u32] = &[];
-    match object_type {
-        0 | 1 | 2 | 45 | 46 | 48 => ANALOG,
-        3..=5 => BINARY_AND_MULTI_STATE,
-        13 | 14 | 19 => MULTI_STATE_OUTPUT,
-        _ => NONE,
-    }
+/// Exact BBacnetDiscoverJob.getDiscoveryPropIds() mapping extracted from
+/// bacnet-wb.jar. Every Learn object reads its name separately, then this
+/// type-specific property and Description (28); unknown types use Present_Value.
+pub const fn niagara_point_learn_property_ids(object_type: u32) -> [u32; 2] {
+    let first = match object_type {
+        8 => 112,
+        9 => 36,
+        10 => 42,
+        15 => 17,
+        16 => 92,
+        18 => 125,
+        20 | 25 | 27 => 141,
+        29 => 208,
+        _ => 85,
+    };
+    [first, 28]
+}
+
+pub fn point_facet_probe_property_ids(object_type: u32) -> Vec<u32> {
+    let mut properties = crate::bacnet_property_metadata_catalog::BACNET_NIAGARA_PROPERTY_CATALOG
+        .iter()
+        .filter(|property| property.object_type == object_type && property.facet)
+        .collect::<Vec<_>>();
+    // Preserve Niagara BacnetDiscoveryUtil.getFacetProps order while deriving
+    // membership and metadata from the XML PropertyInfo catalog.
+    properties.sort_by_key(|property| match property.name {
+        "resolution" => 0u8,
+        "minPresValue" => 1,
+        "maxPresValue" => 2,
+        "units" => 3,
+        "activeText" => 0,
+        "inactiveText" => 1,
+        "stateText" => 0,
+        _ => 255,
+    });
+    properties
+        .into_iter()
+        .map(|property| property.property_id)
+        .collect()
 }
 
 pub const BACNET_PROPERTY_PRIORITY_ARRAY: u32 = 87;
@@ -2548,9 +3009,9 @@ mod niagara_point_discovery_contract_tests {
 
     #[test]
     fn facet_probe_matches_niagara_discovery_util_property_table() {
-        let analog = &[106, 69, 65, 117];
-        let binary = &[4, 46];
-        let multi_state = &[110];
+        let analog = vec![106, 69, 65, 117];
+        let binary = vec![4, 46];
+        let multi_state = vec![110];
         for object_type in [0, 1, 2, 45, 46, 48] {
             assert_eq!(point_facet_probe_property_ids(object_type), analog);
         }
@@ -2616,6 +3077,27 @@ pub enum NiagaraRpmReject {
     UnrecognizedService,
     BufferOverflow,
     Other(u8),
+}
+
+impl NiagaraRpmReject {
+    /// Decode the BACnet Reject-PDU reason octet. Only reason 1 (buffer
+    /// overflow) and reason 9 (unrecognized service) receive Niagara's
+    /// automatic RPM downgrade; all other values remain explicit.
+    pub const fn from_bacnet_reason(reason: u8) -> Self {
+        match reason {
+            1 => Self::BufferOverflow,
+            9 => Self::UnrecognizedService,
+            other => Self::Other(other),
+        }
+    }
+
+    pub const fn bacnet_reason(self) -> u8 {
+        match self {
+            Self::BufferOverflow => 1,
+            Self::UnrecognizedService => 9,
+            Self::Other(reason) => reason,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3015,6 +3497,27 @@ impl NiagaraPollScheduler {
         output.push((frequency, list));
     }
 
+    /// Retry a failed RPM poll using Niagara's adaptive split behavior.
+    /// The right half is pushed first because DIBS is LIFO; callers therefore
+    /// receive the left half first and preserve original point order.
+    /// Returns false when Niagara's split threshold is not reached or the
+    /// failed list contains only one entry; the caller must then apply the
+    /// device-level RPM downgrade/fallback policy.
+    pub fn retry_failed_poll_list(
+        &mut self,
+        list: &NiagaraPollList,
+        failed_count: u32,
+        split_count: u32,
+    ) -> bool {
+        let Some((left, right)) = niagara_split_failed_poll_list(list, failed_count, split_count)
+        else {
+            return false;
+        };
+        self.dibs.push(right);
+        self.dibs.push(left);
+        true
+    }
+
     /// Record the measured duration of the most recently completed PollList.
     /// Niagara subtracts this processing time from the per-list bucket spacing.
     pub fn record_poll_duration(&mut self, frequency: NiagaraPollFrequency, duration_ms: u64) {
@@ -3157,6 +3660,57 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(scheduler.poll_due(894).is_empty());
         let third = scheduler.poll_due(895);
         assert_eq!(third[0].1.device_instance, 1);
+    }
+
+    #[test]
+    fn failed_poll_retry_splits_lifo_dibs_without_reordering_points() {
+        let mut scheduler = NiagaraPollScheduler::default();
+        let failed = NiagaraPollList {
+            device_instance: 22,
+            network_number: 3,
+            entries: vec![
+                entry("p1", 22, 3, 10),
+                entry("p2", 22, 3, 12),
+                entry("p3", 22, 3, 14),
+                entry("p4", 22, 3, 16),
+                entry("p5", 22, 3, 18),
+            ],
+            estimated_data_size: 70,
+        };
+        assert!(!scheduler.retry_failed_poll_list(&failed, 0, 0));
+        assert!(scheduler.retry_failed_poll_list(&failed, 1, 0));
+        assert_eq!(scheduler.dibs_len(), 2);
+
+        let first = scheduler.pop_dibs().unwrap();
+        let second = scheduler.pop_dibs().unwrap();
+        assert_eq!(
+            first
+                .entries
+                .iter()
+                .map(|e| e.point_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["p1", "p2"]
+        );
+        assert_eq!(
+            second
+                .entries
+                .iter()
+                .map(|e| e.point_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["p3", "p4", "p5"]
+        );
+        assert_eq!(first.estimated_data_size, 22);
+        assert_eq!(second.estimated_data_size, 48);
+        assert_eq!(first.device_instance, 22);
+        assert_eq!(second.network_number, 3);
+    }
+
+    #[test]
+    fn failed_single_entry_poll_does_not_create_empty_retry_lists() {
+        let mut scheduler = NiagaraPollScheduler::default();
+        let single = list(5, 2, "only");
+        assert!(!scheduler.retry_failed_poll_list(&single, 1, 0));
+        assert_eq!(scheduler.dibs_len(), 0);
     }
 
     #[test]
@@ -3559,7 +4113,7 @@ pub mod niagara_point_manager_parity {
     /// index. Classic Workbench PointLearn returns no candidates for that
     /// unindexed array row. Keep the two client contracts distinct.
     pub fn html5_to_types(candidate: &PointLearnCandidate) -> Vec<LearnTargetType> {
-        if candidate.asn_type == -2 && !candidate.array_index.is_some_and(|index| index > 0) {
+        if candidate.asn_type == -2 && candidate.array_index.is_none_or(|index| index == 0) {
             return vec![
                 LearnTargetType::StringPoint,
                 LearnTargetType::StringWritable,
@@ -3626,7 +4180,7 @@ pub mod niagara_point_manager_parity {
         match candidate.asn_type {
             0 | -1 | -3 => return out,
             -2 => {
-                if !candidate.array_index.is_some_and(|index| index > 0) {
+                if candidate.array_index.is_none_or(|index| index == 0) {
                     return out;
                 }
                 match object_type {
@@ -4965,7 +5519,7 @@ pub mod niagara_device_config_manager_parity {
         ConfigLearnColumn::Description,
     ];
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
     pub struct BacnetObjectIdentity {
         pub object_type: u32,
         pub object_instance: u32,
@@ -5292,5 +5846,484 @@ pub mod niagara_device_config_manager_parity {
             assert_eq!(slot_path_escape(""), "");
             assert_eq!(slot_path_escape("Pump_2"), "Pump_2");
         }
+    }
+}
+
+#[cfg(test)]
+mod niagara_schedule_reference_catalog_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ordered_worker_reference_sequence_resolves_through_niagara_property_info() {
+        let values = json!({
+            "value_type":"sequence",
+            "value":[
+                {"value_type":"device_object_property_reference","value":{"object_type":999,"property_id":85}},
+                {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+            ]
+        });
+        assert_eq!(
+            bacnet_schedule_reference_property_asn_types(&values),
+            vec![None, Some(9)]
+        );
+    }
+
+    #[test]
+    fn first_resolvable_reference_controls_schedule_kind_in_original_list_order() {
+        let references = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}},
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        let asn = bacnet_schedule_reference_property_asn_types(&references);
+        assert_eq!(asn, vec![Some(4), Some(9)]);
+        let inferred =
+            infer_bacnet_schedule_value_kind_with_references(None, None, &asn, None, None, true);
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
+    }
+
+    #[test]
+    fn scalar_reference_envelope_and_unknown_shape_are_handled_without_network_reads() {
+        let value = json!({"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}});
+        assert_eq!(
+            bacnet_schedule_reference_property_asn_types(&value),
+            vec![Some(4)]
+        );
+        assert!(bacnet_schedule_reference_property_asn_types(
+            &json!({"value_type":"unsigned","value":1})
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn present_but_unresolved_reference_list_remains_reference_list_evidence() {
+        let inference =
+            infer_bacnet_schedule_value_kind_with_references(None, None, &[], None, None, true);
+        assert_eq!(inference.value_kind, BacnetScheduleValueKind::Unknown);
+        assert_eq!(
+            inference.evidence,
+            BacnetScheduleTypeEvidence::ReferenceList
+        );
+    }
+
+    #[test]
+    fn resolved_reference_asn_precedes_weekly_schedule_fallback() {
+        let references = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        let asn = bacnet_schedule_reference_property_asn_types(&references);
+        let weekly =
+            json!({"value_type":"weekly_schedule","value":[{"value_type":"boolean","value":true}]});
+        let inferred = infer_bacnet_schedule_value_kind_with_references(
+            None,
+            None,
+            &asn,
+            Some(&weekly),
+            None,
+            true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
+    }
+}
+
+/// Niagara Device Manager time synchronization target. Time synchronization is
+/// never implicit: callers must choose local-network or global broadcast scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetTimeSyncMode {
+    Local,
+    Utc,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetTimeSyncScope {
+    LocalNetworkPorts,
+    GlobalBroadcast,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTimeSyncRequest {
+    pub mode: BacnetTimeSyncMode,
+    pub scope: BacnetTimeSyncScope,
+}
+
+/// Niagara Who-Has accepts exactly one object selector and an optional
+/// inclusive device-instance range. It is a read-only diagnostic query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetWhoHasRequest {
+    pub object_identifier: Option<niagara_device_config_manager_parity::BacnetObjectIdentity>,
+    pub object_name: Option<String>,
+    pub low_device_instance: Option<u32>,
+    pub high_device_instance: Option<u32>,
+    pub response_window_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetDeviceManagerRequestError {
+    EmptyBatch,
+    BatchLengthMismatch,
+    InvalidDeviceInstance,
+    DuplicateTargetInstance,
+    TargetInstanceAlreadyInUse,
+    InvalidWhoHasSelector,
+    InvalidWhoHasName,
+    InvalidDeviceRange,
+    InvalidResponseWindow,
+}
+
+/// Niagara Change Device ID performs a batch-wide validation before any
+/// network write. The caller must still resolve every current ID, check local
+/// Station collisions and perform remote Who-Is collision checks before write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetChangeDeviceIdsRequest {
+    pub current_device_instances: Vec<u32>,
+    pub new_device_instances: Vec<u32>,
+}
+
+impl BacnetChangeDeviceIdsRequest {
+    pub fn validate(&self) -> Result<(), BacnetDeviceManagerRequestError> {
+        if self.current_device_instances.is_empty() || self.new_device_instances.is_empty() {
+            return Err(BacnetDeviceManagerRequestError::EmptyBatch);
+        }
+        if self.current_device_instances.len() != self.new_device_instances.len() {
+            return Err(BacnetDeviceManagerRequestError::BatchLengthMismatch);
+        }
+        let mut current = std::collections::BTreeSet::new();
+        for instance in &self.current_device_instances {
+            if *instance > 4_194_302 {
+                return Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance);
+            }
+            current.insert(*instance);
+        }
+        let mut targets = std::collections::BTreeSet::new();
+        for instance in &self.new_device_instances {
+            if *instance > 4_194_302 {
+                return Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance);
+            }
+            if !targets.insert(*instance) {
+                return Err(BacnetDeviceManagerRequestError::DuplicateTargetInstance);
+            }
+            // Niagara's local doLookupDeviceById preflight rejects a target
+            // already assigned to any configured device, including a no-op
+            // or an in-batch swap. Do this before remote Who-Is or any write.
+            if current.contains(instance) {
+                return Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse);
+            }
+        }
+        Ok(())
+    }
+
+    /// Also reject targets already assigned to any other Device in the
+    /// Station's configured BACnet network, not just IDs in this batch.
+    pub fn validate_against_station_devices(
+        &self,
+        station_device_instances: &std::collections::BTreeSet<u32>,
+    ) -> Result<(), BacnetDeviceManagerRequestError> {
+        self.validate()?;
+        if self
+            .new_device_instances
+            .iter()
+            .any(|instance| station_device_instances.contains(instance))
+        {
+            return Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse);
+        }
+        Ok(())
+    }
+}
+
+impl BacnetWhoHasRequest {
+    pub fn validate(&self) -> Result<(), BacnetDeviceManagerRequestError> {
+        if self.object_identifier.is_some() == self.object_name.is_some() {
+            return Err(BacnetDeviceManagerRequestError::InvalidWhoHasSelector);
+        }
+        if self.object_name.as_ref().is_some_and(|name| {
+            name.trim().is_empty() || name.len() > 255 || name.chars().any(char::is_control)
+        }) {
+            return Err(BacnetDeviceManagerRequestError::InvalidWhoHasName);
+        }
+        match (self.low_device_instance, self.high_device_instance) {
+            (None, None) => {}
+            (Some(low), Some(high)) if low <= high && high <= 4_194_302 => {}
+            _ => return Err(BacnetDeviceManagerRequestError::InvalidDeviceRange),
+        }
+        if !(100..=30_000).contains(&self.response_window_ms) {
+            return Err(BacnetDeviceManagerRequestError::InvalidResponseWindow);
+        }
+        if let Some(identity) = self.object_identifier {
+            if identity.object_type > 1023 || identity.object_instance > 4_194_302 {
+                return Err(BacnetDeviceManagerRequestError::InvalidWhoHasSelector);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod niagara_device_manager_job_contract_tests {
+    use super::*;
+    use crate::bacnet_manager_contract::niagara_device_config_manager_parity::BacnetObjectIdentity;
+
+    #[test]
+    fn bbmd_table_operations_are_station_owned_not_worker_ipc() {
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::ReadBdt),
+            Some(BacnetStationManagerOperation::ReadBdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::WriteBdt),
+            Some(BacnetStationManagerOperation::WriteBdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::ReadFdt),
+            Some(BacnetStationManagerOperation::ReadFdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::WriteFdt),
+            Some(BacnetStationManagerOperation::WriteFdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::DiscoverDevices),
+            None
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::ReadBdt),
+            None
+        );
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::WriteFdt),
+            None
+        );
+    }
+
+    #[test]
+    fn change_device_id_validates_the_entire_batch_before_network_work() {
+        let valid = BacnetChangeDeviceIdsRequest {
+            current_device_instances: vec![10, 11],
+            new_device_instances: vec![20, 21],
+        };
+        assert_eq!(valid.validate(), Ok(()));
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                new_device_instances: vec![20],
+                ..valid.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::BatchLengthMismatch)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                new_device_instances: vec![20, 20],
+                ..valid.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::DuplicateTargetInstance)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                current_device_instances: vec![10, 11],
+                new_device_instances: vec![11, 20],
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                current_device_instances: vec![10, 11],
+                new_device_instances: vec![11, 10],
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse)
+        );
+        let station_devices = [10, 11, 20, 99].into_iter().collect();
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                current_device_instances: vec![10, 11],
+                new_device_instances: vec![20, 21],
+            }
+            .validate_against_station_devices(&station_devices),
+            Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                new_device_instances: vec![20, 4_194_303],
+                ..valid
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance)
+        );
+    }
+
+    #[test]
+    fn who_has_routes_to_the_c_worker_read_only_discovery_command() {
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::WhoHas),
+            Some("who_has")
+        );
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::WhoHas),
+            Some(BacnetDiscoveryJob::WhoHas)
+        );
+    }
+
+    #[test]
+    fn who_has_requires_one_selector_and_a_bounded_response_window() {
+        let by_name = BacnetWhoHasRequest {
+            object_identifier: None,
+            object_name: Some("AHU Supply Fan".into()),
+            low_device_instance: Some(100),
+            high_device_instance: Some(200),
+            response_window_ms: 5_000,
+        };
+        assert_eq!(by_name.validate(), Ok(()));
+        assert_eq!(
+            BacnetWhoHasRequest {
+                object_identifier: Some(BacnetObjectIdentity {
+                    object_type: 0,
+                    object_instance: 1
+                }),
+                ..by_name.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidWhoHasSelector)
+        );
+        assert_eq!(
+            BacnetWhoHasRequest {
+                object_name: Some("  ".into()),
+                ..by_name.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidWhoHasName)
+        );
+        assert_eq!(
+            BacnetWhoHasRequest {
+                low_device_instance: Some(200),
+                high_device_instance: Some(100),
+                ..by_name.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidDeviceRange)
+        );
+        assert_eq!(
+            BacnetWhoHasRequest {
+                response_window_ms: 30_001,
+                ..by_name
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidResponseWindow)
+        );
+    }
+
+    #[test]
+    fn niagara_rpm_reject_decodes_bacnet_reject_reason_octet() {
+        assert_eq!(
+            NiagaraRpmReject::from_bacnet_reason(1),
+            NiagaraRpmReject::BufferOverflow
+        );
+        assert_eq!(
+            NiagaraRpmReject::from_bacnet_reason(9),
+            NiagaraRpmReject::UnrecognizedService
+        );
+        for reason in [0, 2, 3, 4, 5, 6, 7, 8, 10, 255] {
+            let decoded = NiagaraRpmReject::from_bacnet_reason(reason);
+            assert_eq!(decoded, NiagaraRpmReject::Other(reason));
+            assert_eq!(decoded.bacnet_reason(), reason);
+        }
+    }
+
+    #[test]
+    fn device_manager_jobs_are_catalogued_but_not_falsely_claimed_as_worker_ready() {
+        for operation in [
+            BacnetManagerOperation::ChangeDeviceIds,
+            BacnetManagerOperation::TimeSynchronize,
+            BacnetManagerOperation::WhoHas,
+        ] {
+            assert!(job_for_operation(operation).is_some());
+            assert_eq!(
+                worker_ipc_kind_for_operation(operation),
+                match operation {
+                    BacnetManagerOperation::WhoHas => Some("who_has"),
+                    BacnetManagerOperation::TimeSynchronize => Some("time_synchronize"),
+                    _ => None,
+                }
+            );
+            assert!(BACNET_MANAGER_CATALOG
+                .iter()
+                .find(|entry| entry.id == BacnetManagerId::Device
+                    && entry.is_attached_to(BacnetManagerOwner::BacnetNetwork))
+                .is_some_and(|entry| entry.supports(operation)));
+        }
+    }
+
+    #[test]
+    fn time_sync_requires_an_explicit_mode_and_scope_in_the_wire_contract() {
+        let request: BacnetTimeSyncRequest = serde_json::from_value(serde_json::json!({
+            "mode": "utc",
+            "scope": "local_network_ports"
+        }))
+        .unwrap();
+        assert_eq!(request.mode, BacnetTimeSyncMode::Utc);
+        assert_eq!(request.scope, BacnetTimeSyncScope::LocalNetworkPorts);
+        assert!(
+            serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
+                "mode": "utc"
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
+                "mode": "utc",
+                "scope": "global_broadcast",
+                "force": true
+            }))
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod niagara_manager_permission_parity_tests {
+    use super::*;
+
+    #[test]
+    fn write_permissions_match_bacnet_wb_agent_descriptors() {
+        for class_name in [
+            "BBacnetPointManager",
+            "BBacnetHistoryImportManager",
+            "BBacnetScheduleExportManager",
+            "BBacnetScheduleImportManager",
+            "BBdtManager",
+            "BFdtManager",
+        ] {
+            let descriptor = BACNET_MANAGER_CATALOG
+                .iter()
+                .find(|entry| entry.niagara_reference_class == class_name)
+                .expect("Niagara manager descriptor must be registered");
+            assert_eq!(
+                descriptor.required_permission(),
+                Some(BacnetManagerPermission::Write),
+                "{class_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn managers_without_niagara_write_declaration_do_not_gain_it() {
+        let descriptor = BACNET_MANAGER_CATALOG
+            .iter()
+            .find(|entry| entry.niagara_reference_class == "BBacnetDeviceManager")
+            .expect("device manager descriptor must be registered");
+        assert_eq!(descriptor.required_permission(), None);
     }
 }

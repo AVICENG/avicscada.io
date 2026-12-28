@@ -226,3 +226,45 @@
 - До полного прохождения gate физическая запись остаётся отключённой (SIMULATION_ONLY / fail-closed). Наличие UI-кнопки или тестового simulator write не разрешает production write.
 - Readiness BACnet/Modbus увеличивается только после exact-HEAD CI и доказанного round-trip; этот документ сам по себе не меняет проценты.
 
+---
+
+## BACnet: Niagara ZIP cross-check — PR #285
+
+**Аудируемый кодовый срез:** c4ecf76a960d36351a458ca6bd66fe1dc3757158 (ветка work/bacnet-single-line-2026-12-20, PR #285).  
+**Эталон:** предоставленный niagara.zip, Niagara 4.7.110.26 BACnet modules.  
+**Важно:** это функциональная сверка с фактическим ZIP, не утверждение о полном Niagara 5 parity. Данный appendix не пересчитывает проценты в исторической таблице выше; их пересмотр требует отдельного полного exact-HEAD evidence audit.
+
+### Что подтверждено в текущем AVIC-коде
+
+| Niagara behavior / module evidence | AVIC evidence at audited HEAD | Оценка |
+|---|---|---|
+| Device Manager: device discovery and learn/accept workflow | BACnet/IP Device Manager, Discovery Inbox, explicit device acceptance, Who-Has endpoint and UI | PARTIAL — проверить все Niagara Device Manager columns/actions and manual add/config flows |
+| Point Manager: Discover / Learn / import | Point Discover, separate Learn, property facets, array expansion, batch Station import and existing-point table | PARTIAL — full PointLearn type/facet behavior not yet proven |
+| Point Manager: 18-column view | AVIC exposes an 18-field projection and column chooser | PARTIAL — field count matches, exact Niagara column IDs/order/visibility and semantics are not yet proven. Several AVIC fields explicitly show “Not modeled” (type, enabled fallback, tuning policy, ASN data type, device facets, conversion, write value) |
+| Priority Array / commandable values | Live Priority_Array probe; writable only on explicit present or PROPERTY/UNKNOWN_PROPERTY absent evidence; lease + Station admission + WriteProperty + remote readback | PARTIAL — supported object/type coverage and physical simulator round-trip still need acceptance |
+| BACnet schedules / calendars | Schedule discovery/details/import and calendar import routes exist in Engineering API | PARTIAL — compare all Niagara schedule types, export/edit/change-type actions and runtime behavior |
+| BACnet history / Trend Logs | History import and record-read routes exist | PARTIAL — compare Trend Log Multiple, COV/interval extensions, typed records, alarms and retention |
+| BACnet client COV | C Worker has confirmed/unconfirmed COV notification receive handlers | GAP — no COV Subscribe/Unsubscribe request path or subscription lifecycle was found in the audited C Worker/API |
+| BACnet File objects and transfer | Niagara declares BacnetFile, ReadFileConfig, WriteFileConfig, and Workbench BacnetFileExportManager | GAP — no BACnet ReadFile/WriteFile API route or C Worker operation was found |
+| BACnet server / exported local objects | Niagara declares BacnetServerLayer, export folders/tables, point descriptors and COV sources | NOT VERIFIED — incoming notification handlers are not proof of a complete local BACnet Server/export model |
+| BACnet network services / diagnostics | Niagara declares IP, Ethernet and MS/TP link layers, BDT/FDT, router tables, APDU/RPM/segmentation overrides and operational metrics | PARTIAL / NOT VERIFIED — verify each manager, persisted model, runtime action and diagnostics independently |
+
+### Specific defects fixed during this cross-check
+
+1. **Scoped RBAC lease gate:** removed obsolete checks against the legacy installation cache from grant/renew/revoke handlers. The authoritative bacnet_lease_session() check enforces exact Installation/Project/Station scope. Regression assertions cover allowed Station and denied cross-Station access.
+2. **Duplicate command lease:** Point Manager previously held a visible Station lease, while Write and Relinquish independently granted a second lease for the same point. Both operations now renew and reuse the already-held lease; they do not create a competing lease or revoke the operator's lease after the command.
+
+These changes are code changes, not proof of successful hardware round-trip. CI for this exact HEAD must pass before build/test claims are made.
+
+### Next implementation order from Niagara ZIP
+
+1. **COV client lifecycle:** add typed SubscribeCOV/SubscribeCOVProperty and Unsubscribe paths, process/device/object/property binding, confirmed/unconfirmed mode, lifetime/renewal, invoke correlation, ACK/Error/Reject/Abort/timeout, reconnect and worker-restart resubscription. Keep notification reception and subscription management as one coherent client feature.
+2. **BACnet File transfer:** add typed ReadFile/WriteFile contracts, stream access and record access, bounded chunks, negotiated APDU/segmentation limits, timeout/cancel, remote file metadata, atomic Station FileStore staging/commit, audit and permissions. Do not expose partial uploads as committed files.
+3. **Point Manager parity:** extract the exact 18 Niagara column definitions and their bindings from the Workbench descriptor/behavior; map each to canonical Station fields or explicitly mark unsupported. Do not use discovery cache as a substitute for persisted Station fields or Runtime samples.
+4. **Server/export model:** implement Local Device, exported object descriptors, write-property dispatch, COV source and notification-class/event behavior through Rust Station authority with the C worker restricted to BACnet transport/APDU.
+5. **Network and diagnostics parity:** BDT/FDT/Foreign Device registration, router table, APDU/RPM/segmentation overrides, poll ordering, metrics and MS/TP operational acceptance. The existing separate MS/TP fail-closed stub is not an operational link layer.
+
+### Evidence boundary
+
+The ZIP extraction report inventories module descriptors and classes. Class names establish declared Niagara types and module dependencies; they do not prove exact algorithms or runtime behavior by themselves. Exact parity for each row requires descriptor/property inspection, selective bytecode/behavior analysis where needed, and executable AVIC tests. Do not mark a feature complete merely because its Niagara class name appears in the archive or an AVIC placeholder/UI entry exists.
+

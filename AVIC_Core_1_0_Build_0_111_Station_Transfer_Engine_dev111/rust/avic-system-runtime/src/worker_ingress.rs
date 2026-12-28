@@ -6,13 +6,14 @@
 //! This is an in-process scheduling foundation, not an authenticated IPC
 //! transport or a claim that OS-level channels already exist.
 
+use crate::command_channel::TrustedCommandBinding;
 use crate::control_sync::{BindingSnapshot, BindingState, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 
-const ENVELOPE_OVERHEAD_BYTES: usize = 96;
+const ENVELOPE_OVERHEAD_BYTES: usize = 104;
 const MAX_WORKERS: usize = 256;
 const MAX_LANE_ITEMS: usize = 65_536;
 const MAX_LANE_BYTES: usize = 64 * 1024 * 1024;
@@ -68,7 +69,11 @@ pub struct WorkerPoint {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedWorkerIngressBinding {
     worker_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    artifact_id: String,
     session_id: String,
+    lease_id: String,
     generation: u64,
     epoch: u64,
     process_identity: ProcessIdentity,
@@ -90,7 +95,11 @@ impl TrustedWorkerIngressBinding {
         let process_identity = snapshot.process_identity.clone()?;
         Some(Self {
             worker_id: snapshot.descriptor.worker_id.clone(),
+            station_id: snapshot.descriptor.station_id.clone(),
+            driver_instance_id: snapshot.descriptor.driver_instance_id.clone(),
+            artifact_id: snapshot.descriptor.artifact_id.clone(),
             session_id: snapshot.descriptor.session_id.clone(),
+            lease_id: snapshot.descriptor.lease_id.clone(),
             generation: snapshot.descriptor.generation,
             epoch: snapshot.descriptor.epoch,
             process_identity,
@@ -101,8 +110,35 @@ impl TrustedWorkerIngressBinding {
     pub fn worker_id(&self) -> &str {
         &self.worker_id
     }
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+    pub fn driver_instance_id(&self) -> &str {
+        &self.driver_instance_id
+    }
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
+    }
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+    pub fn lease_id(&self) -> &str {
+        &self.lease_id
+    }
+
+    /// Build the command-channel binding only from this sealed ACTIVE Supervisor
+    /// snapshot. The opaque lease ID is Supervisor-issued and handshake-authenticated;
+    /// it is never inferred from the session ID or supplied by a protocol frame.
+    pub fn trusted_command_binding(&self) -> TrustedCommandBinding {
+        TrustedCommandBinding {
+            worker_id: self.worker_id.clone(),
+            driver_instance_id: self.driver_instance_id.clone(),
+            station_id: self.station_id.clone(),
+            artifact_id: self.artifact_id.clone(),
+            lease_id: self.lease_id.clone(),
+            generation: self.generation,
+            fencing_epoch: self.epoch,
+        }
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -169,6 +205,10 @@ impl TrustedWorkerIngressBinding {
     pub fn endpoint_identity(&self) -> EndpointBindingIdentity {
         EndpointBindingIdentity {
             worker_id: self.worker_id.clone(),
+            station_id: self.station_id.clone(),
+            driver_instance_id: self.driver_instance_id.clone(),
+            artifact_id: self.artifact_id.clone(),
+            lease_id: self.lease_id.clone(),
             artifact_generation: self.generation,
             epoch: self.epoch,
             session_id: self.session_id.clone(),
@@ -183,6 +223,10 @@ impl TrustedWorkerIngressBinding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndpointBindingIdentity {
     worker_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    artifact_id: String,
+    lease_id: String,
     artifact_generation: u64,
     epoch: u64,
     session_id: String,
@@ -192,6 +236,18 @@ pub struct EndpointBindingIdentity {
 impl EndpointBindingIdentity {
     pub fn worker_id(&self) -> &str {
         &self.worker_id
+    }
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+    pub fn driver_instance_id(&self) -> &str {
+        &self.driver_instance_id
+    }
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
+    }
+    pub fn lease_id(&self) -> &str {
+        &self.lease_id
     }
     pub fn artifact_generation(&self) -> u64 {
         self.artifact_generation
@@ -425,6 +481,7 @@ struct Queued {
     item: WorkerPoint,
     bytes: usize,
     binding: Option<WorkerBindingContext>,
+    received_monotonic_ns: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -605,9 +662,10 @@ impl WorkerIngressHub {
         session_id: impl Into<String>,
         epoch: u64,
         items: Vec<WorkerPoint>,
+        received_monotonic_ns: u64,
     ) -> Result<(), WorkerIngressError> {
         let session_id = session_id.into();
-        if !valid_id(&session_id) || epoch == 0 {
+        if !valid_id(&session_id) || epoch == 0 || received_monotonic_ns == 0 {
             return Err(WorkerIngressError::InvalidSessionBinding);
         }
         self.validate_point_allowlist(worker_id, &items)?;
@@ -615,6 +673,7 @@ impl WorkerIngressHub {
             worker_id,
             items,
             Some(WorkerBindingContext { session_id, epoch }),
+            Some(received_monotonic_ns),
         )
     }
 
@@ -625,7 +684,11 @@ impl WorkerIngressHub {
         &mut self,
         binding: &TrustedWorkerIngressBinding,
         items: Vec<WorkerPoint>,
+        received_monotonic_ns: u64,
     ) -> Result<(), WorkerIngressError> {
+        if received_monotonic_ns == 0 {
+            return Err(WorkerIngressError::InvalidSessionBinding);
+        }
         if items.is_empty()
             || items
                 .iter()
@@ -641,6 +704,7 @@ impl WorkerIngressHub {
                 session_id: binding.session_id().to_owned(),
                 epoch: binding.epoch(),
             }),
+            Some(received_monotonic_ns),
         )
     }
 
@@ -651,7 +715,7 @@ impl WorkerIngressHub {
         worker_id: &str,
         items: Vec<WorkerPoint>,
     ) -> Result<(), WorkerIngressError> {
-        self.enqueue_batch_with_binding(worker_id, items, None)
+        self.enqueue_batch_with_binding(worker_id, items, None, None)
     }
 
     fn enqueue_batch_with_binding(
@@ -659,6 +723,7 @@ impl WorkerIngressHub {
         worker_id: &str,
         items: Vec<WorkerPoint>,
         binding: Option<WorkerBindingContext>,
+        received_monotonic_ns: Option<u64>,
     ) -> Result<(), WorkerIngressError> {
         if items.is_empty() {
             return Err(WorkerIngressError::EmptyBatch);
@@ -715,6 +780,7 @@ impl WorkerIngressHub {
                 item,
                 bytes,
                 binding: binding.clone(),
+                received_monotonic_ns,
             });
         }
         let lane = self.lanes.get(worker_id).expect("registered lane");
@@ -764,14 +830,18 @@ impl WorkerIngressHub {
         };
         let item = head.item.clone();
         let publish_result = match head.binding.as_ref() {
-            Some(binding) => runtime.publish_point_from_binding(
-                &binding.session_id,
-                &worker_id,
-                binding.epoch,
-                now_monotonic_ms,
-                item.point_id,
-                item.point,
-            ),
+            Some(binding) => match head.received_monotonic_ns {
+                Some(received_monotonic_ns) => runtime.publish_point_from_binding(
+                    &binding.session_id,
+                    &worker_id,
+                    binding.epoch,
+                    now_monotonic_ms,
+                    received_monotonic_ns,
+                    item.point_id,
+                    item.point,
+                ),
+                None => Err(PointPublishError::SessionNotAdmitted),
+            },
             None => Err(PointPublishError::SessionNotAdmitted),
         };
         match publish_result {
@@ -800,6 +870,9 @@ impl WorkerIngressHub {
                     | PointPublishError::StaleSequence { .. }
                     | PointPublishError::StartupReadinessRejected
                     | PointPublishError::SessionNotAdmitted => true,
+                    // A persistence failure may be transient; keep the item queued
+                    // so the owner can retry after the WAL recovers.
+                    PointPublishError::PublicationPersistenceFailed => false,
                 };
                 if permanent {
                     let bytes = self.lanes[&worker_id]
@@ -859,6 +932,20 @@ impl WorkerIngressHub {
         self.lanes.get(worker_id).map(|lane| &lane.protocol)
     }
 
+    /// Return the immutable source and Artifact point allowlist for a registered lane.
+    /// Used by Station Runtime when a binding is revoked to invalidate only its points.
+    pub fn worker_point_ownership(&self, worker_id: &str) -> Option<(String, Vec<String>)> {
+        self.lanes.get(worker_id).map(|lane| {
+            (
+                lane.source_id.clone(),
+                lane.allowed_point_ids
+                    .as_ref()
+                    .map(|ids| ids.iter().cloned().collect())
+                    .unwrap_or_default(),
+            )
+        })
+    }
+
     pub fn lane_stats(&self, worker_id: &str) -> Option<WorkerLaneStats> {
         self.lanes.get(worker_id).map(|lane| lane.stats)
     }
@@ -886,6 +973,9 @@ fn valid_point_id(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command_channel::{
+        BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, COMMAND_CHANNEL_MAJOR,
+    };
     use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
     use crate::station_runtime::{PointQuality, POINT_VALUE_SCHEMA_VERSION};
     use serde_json::Value;
@@ -941,6 +1031,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: "session-7".into(),
+            lease_id: "lease-7".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 1_000,
@@ -958,6 +1049,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
@@ -1253,7 +1345,19 @@ mod tests {
             .active_worker_ingress_binding("bacnet", 101)
             .expect("Station Runtime must issue a token only for an ACTIVE live binding");
         assert_eq!(binding.worker_id(), "bacnet");
+        assert_eq!(binding.station_id(), "site-a");
+        assert_eq!(binding.driver_instance_id(), "bacnet-segment-a");
+        assert_eq!(binding.artifact_id(), "artifact-42");
         assert_eq!(binding.session_id(), "session-7");
+        assert_eq!(binding.lease_id(), "lease-7");
+        let command_binding = binding.trusted_command_binding();
+        assert_eq!(command_binding.worker_id, "bacnet");
+        assert_eq!(command_binding.station_id, "site-a");
+        assert_eq!(command_binding.driver_instance_id, "bacnet-segment-a");
+        assert_eq!(command_binding.artifact_id, "artifact-42");
+        assert_eq!(command_binding.lease_id, "lease-7");
+        assert_eq!(command_binding.generation, 42);
+        assert_eq!(command_binding.fencing_epoch, 7);
         assert_eq!(binding.generation(), 42);
         assert_eq!(binding.epoch(), 7);
         assert_eq!(binding.process_identity().pid, 1234);
@@ -1264,6 +1368,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
         assert_eq!(hub.stats().queued_items, 1);
@@ -1273,13 +1378,19 @@ mod tests {
                 worker_id: "bacnet".into()
             }
         );
+        // The queue waited until 101 ms, but the accepted sample was received
+        // at 100 ms. Publication must preserve the original receive time.
+        assert_eq!(
+            runtime.point_receive_monotonic_ns("ahu.supply_temp"),
+            Some(100_000_000)
+        );
 
         let wrong_generation = vec![WorkerPoint {
             point_id: "ahu.return_temp".into(),
             point: point("bacnet", 43, 2),
         }];
         assert_eq!(
-            hub.enqueue_trusted_batch(&binding, wrong_generation),
+            hub.enqueue_trusted_batch(&binding, wrong_generation, 100_000_000),
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(hub.stats().queued_items, 0);
@@ -1289,7 +1400,7 @@ mod tests {
             point: point("bacnet", 42, 2),
         }];
         assert_eq!(
-            hub.enqueue_trusted_batch(&binding, unauthorized_point),
+            hub.enqueue_trusted_batch(&binding, unauthorized_point, 100_000_000),
             Err(WorkerIngressError::PointNotAllowed(
                 "ahu.exhaust_temp".into()
             ))
@@ -1314,6 +1425,7 @@ mod tests {
                     point_id: "ahu.supply_temp".into(),
                     point: point("bacnet", 42, 1),
                 }],
+                100_000_000,
             ),
             Err(WorkerIngressError::MissingPointAllowlist)
         );
@@ -1339,6 +1451,84 @@ mod tests {
     }
 
     #[test]
+    fn trusted_command_binding_cannot_be_forged_by_changing_lease_or_artifact() {
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("active binding required");
+        assert!(runtime.validate_worker_ingress_binding(&binding, 101));
+
+        let mut wrong_lease = binding.clone();
+        wrong_lease.lease_id = "lease-for-another-session".into();
+        assert!(!runtime.validate_worker_ingress_binding(&wrong_lease, 101));
+
+        let mut wrong_artifact = binding.clone();
+        wrong_artifact.artifact_id = "unapproved-artifact".into();
+        assert!(!runtime.validate_worker_ingress_binding(&wrong_artifact, 101));
+
+        let mut wrong_driver = binding.clone();
+        wrong_driver.driver_instance_id = "another-driver".into();
+        assert!(!runtime.validate_worker_ingress_binding(&wrong_driver, 101));
+    }
+
+    #[test]
+    fn bacnet_command_reservation_uses_only_the_live_supervisor_lease() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-active-worker-command-{}-{}.jsonl",
+            std::process::id(),
+            902
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.attach_command_ledger(&path).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("active binding required");
+        let frame = CommandDispatchFrame {
+            protocol_major: COMMAND_CHANNEL_MAJOR,
+            protocol_minor: 0,
+            command_id: "bacnet-cmd-lease-1".into(),
+            correlation_id: "bacnet-corr-lease-1".into(),
+            worker_id: "bacnet".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            station_id: "site-a".into(),
+            artifact_id: "artifact-42".into(),
+            lease_id: "lease-7".into(),
+            point_id: "ahu.supply_temp".into(),
+            generation: 42,
+            fencing_epoch: 7,
+            deadline_monotonic_ns: 1_000_000_000,
+            operation: ProtocolWrite::BacnetWriteProperty {
+                device_instance: 1001,
+                object_type: 2,
+                object_instance: 7,
+                property_id: 85,
+                array_index: None,
+                priority: 8,
+                value: BacnetWriteValue::Real(22.5),
+            },
+        };
+
+        let mut forged = binding.clone();
+        forged.lease_id = "lease-forged".into();
+        assert_eq!(
+            runtime.reserve_command_from_active_worker(&frame, &forged, 101, 101_000_000,),
+            Err(crate::station_runtime::RuntimeCommandLedgerError::WorkerBindingNotActive)
+        );
+        assert_eq!(
+            runtime.reserve_command_from_active_worker(&frame, &binding, 101, 101_000_000,),
+            Ok(1)
+        );
+        assert_eq!(runtime.command_reservation_count(), Some(1));
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn queued_trusted_batch_is_quarantined_after_session_revoke() {
         let mut hub = WorkerIngressHub::new(limits()).unwrap();
         hub.register_worker_with_point_allowlist(
@@ -1360,6 +1550,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
         assert_eq!(hub.stats().queued_items, 1);
@@ -1405,6 +1596,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
 
@@ -1417,6 +1609,10 @@ mod tests {
         assert_eq!(
             runtime.point_snapshot("ahu.supply_temp").unwrap().sequence,
             1
+        );
+        assert_eq!(
+            runtime.point_receive_monotonic_ns("ahu.supply_temp"),
+            Some(100_000_000)
         );
     }
 
@@ -1441,6 +1637,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
 
@@ -1463,11 +1660,11 @@ mod tests {
             point: point("bacnet", 42, 1),
         }];
         assert_eq!(
-            hub.enqueue_bound_batch("bacnet", "", 7, batch.clone()),
+            hub.enqueue_bound_batch("bacnet", "", 7, batch.clone(), 100_000_000),
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(
-            hub.enqueue_bound_batch("bacnet", "session-7", 0, batch),
+            hub.enqueue_bound_batch("bacnet", "session-7", 0, batch, 100_000_000),
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(hub.stats().queued_items, 0);
@@ -1617,7 +1814,11 @@ mod tests {
     fn endpoint_activation_requires_exact_worker_artifact_runtime_and_live_lease() {
         let binding = TrustedWorkerIngressBinding {
             worker_id: "worker-test".into(),
+            station_id: "station-test".into(),
+            driver_instance_id: "driver-test".into(),
+            artifact_id: "artifact-test".into(),
             session_id: "session-9".into(),
+            lease_id: "lease-9".into(),
             generation: 17,
             epoch: 9,
             process_identity: ProcessIdentity {

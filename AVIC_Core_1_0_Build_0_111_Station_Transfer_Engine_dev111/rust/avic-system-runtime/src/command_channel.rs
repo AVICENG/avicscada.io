@@ -5,18 +5,10 @@ pub const COMMAND_CHANNEL_MAJOR: u16 = 1;
 pub const COMMAND_CHANNEL_MINOR: u16 = 0;
 pub const COMMAND_CHANNEL_MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const COMMAND_CHANNEL_MAX_ID_BYTES: usize = 128;
-pub const MODBUS_MAX_WRITE_COILS: usize = 1968;
-pub const MODBUS_MAX_WRITE_REGISTERS: usize = 123;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProtocolWrite {
-    Modbus {
-        unit_id: u8,
-        function_code: u8,
-        address: u16,
-        value: ModbusWriteValue,
-    },
     BacnetWriteProperty {
         device_instance: u32,
         object_type: u16,
@@ -27,17 +19,11 @@ pub enum ProtocolWrite {
         value: BacnetWriteValue,
     },
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "value", rename_all = "snake_case")]
-pub enum ModbusWriteValue {
-    Coil(bool),
-    Register(u16),
-    Coils(Vec<bool>),
-    Registers(Vec<u16>),
-}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum BacnetWriteValue {
+    /// BACnet NULL relinquishes the selected Priority_Array slot.
+    Null,
     Boolean(bool),
     Signed(i64),
     Unsigned(u64),
@@ -80,7 +66,6 @@ pub enum CommandChannelError {
     InvalidGenerationOrEpoch,
     DeadlineExpired,
     BindingMismatch,
-    InvalidModbusWrite,
     InvalidBacnetWrite,
     ResponseBindingMismatch,
     CommandReplay,
@@ -193,37 +178,29 @@ impl CommandDispatchFrame {
             return Err(CommandChannelError::BindingMismatch);
         }
         match &self.operation {
-            ProtocolWrite::Modbus {
-                unit_id,
-                function_code,
-                value,
-                ..
-            } => {
-                let valid = match (function_code, value) {
-                    (5, ModbusWriteValue::Coil(_)) | (6, ModbusWriteValue::Register(_)) => true,
-                    (15, ModbusWriteValue::Coils(v)) => {
-                        !v.is_empty() && v.len() <= MODBUS_MAX_WRITE_COILS
-                    }
-                    (16, ModbusWriteValue::Registers(v)) => {
-                        !v.is_empty() && v.len() <= MODBUS_MAX_WRITE_REGISTERS
-                    }
-                    _ => false,
-                };
-                if *unit_id == 0 || !valid {
-                    return Err(CommandChannelError::InvalidModbusWrite);
-                }
-            }
             ProtocolWrite::BacnetWriteProperty {
                 device_instance,
+                object_type,
                 object_instance,
+                property_id,
+                array_index,
                 priority,
                 value,
-                ..
             } => {
-                if *device_instance > 4_194_303
-                    || *object_instance > 4_194_303
+                let value_matches_object = match (object_type, value) {
+                    (1 | 2, BacnetWriteValue::Real(value)) => value.is_finite(),
+                    (4 | 5, BacnetWriteValue::Boolean(_)) => true,
+                    (14 | 19, BacnetWriteValue::Enumerated(value)) => *value > 0,
+                    (1 | 2 | 4 | 5 | 14 | 19, BacnetWriteValue::Null) => true,
+                    _ => false,
+                };
+                if *device_instance > 4_194_302
+                    || *object_instance > 4_194_302
+                    || !matches!(*object_type, 1 | 2 | 4 | 5 | 14 | 19)
+                    || *property_id != 85
+                    || array_index.is_some()
                     || !(1..=16).contains(priority)
-                    || matches!(value, BacnetWriteValue::Real(v) if !v.is_finite())
+                    || !value_matches_object
                 {
                     return Err(CommandChannelError::InvalidBacnetWrite);
                 }
@@ -366,7 +343,7 @@ mod tests {
     use super::*;
     fn binding() -> TrustedCommandBinding {
         TrustedCommandBinding {
-            worker_id: "worker-modbus-1".into(),
+            worker_id: "worker-bacnet-1".into(),
             driver_instance_id: "driver-1".into(),
             station_id: "station-1".into(),
             artifact_id: "artifact-9".into(),
@@ -375,13 +352,25 @@ mod tests {
             fencing_epoch: 3,
         }
     }
+    fn bacnet_write_operation() -> ProtocolWrite {
+        ProtocolWrite::BacnetWriteProperty {
+            device_instance: 10,
+            object_type: 2,
+            object_instance: 3,
+            property_id: 85,
+            array_index: None,
+            priority: 8,
+            value: BacnetWriteValue::Real(22.5),
+        }
+    }
+
     fn frame(operation: ProtocolWrite) -> CommandDispatchFrame {
         CommandDispatchFrame {
             protocol_major: 1,
             protocol_minor: 0,
             command_id: "cmd-1".into(),
             correlation_id: "corr-1".into(),
-            worker_id: "worker-modbus-1".into(),
+            worker_id: "worker-bacnet-1".into(),
             driver_instance_id: "driver-1".into(),
             station_id: "station-1".into(),
             artifact_id: "artifact-9".into(),
@@ -397,12 +386,7 @@ mod tests {
     fn command_requires_exact_lease_binding() {
         let mut trusted = binding();
         trusted.lease_id = "lease-other".into();
-        let f = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Register(42),
-        });
+        let f = frame(bacnet_write_operation());
         assert_eq!(
             f.validate(&trusted, 100),
             Err(CommandChannelError::BindingMismatch)
@@ -413,12 +397,7 @@ mod tests {
     fn replay_guard_reserves_before_dispatch_and_fails_closed() {
         let trusted = binding();
         let mut guard = CommandReplayGuard::new(&trusted).unwrap();
-        let f = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Register(42),
-        });
+        let f = frame(bacnet_write_operation());
         assert_eq!(guard.reserve(&f, &trusted, 100), Ok(()));
         assert_eq!(guard.reserved_count(), 1);
         assert_eq!(
@@ -450,12 +429,7 @@ mod tests {
     fn replay_guard_rejects_reused_correlation_id() {
         let trusted = binding();
         let mut guard = CommandReplayGuard::new(&trusted).unwrap();
-        let first = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Register(42),
-        });
+        let first = frame(bacnet_write_operation());
         guard.reserve(&first, &trusted, 100).unwrap();
         let mut second = first.clone();
         second.command_id = "cmd-2".into();
@@ -470,22 +444,12 @@ mod tests {
         let trusted = binding();
         let mut guard = CommandReplayGuard::new(&trusted).unwrap();
         for index in 0..COMMAND_SESSION_MAX_RESERVED_IDS {
-            let mut f = frame(ProtocolWrite::Modbus {
-                unit_id: 1,
-                function_code: 6,
-                address: 17,
-                value: ModbusWriteValue::Register(42),
-            });
+            let mut f = frame(bacnet_write_operation());
             f.command_id = format!("cmd-{index}");
             f.correlation_id = format!("corr-{index}");
             guard.reserve(&f, &trusted, 100).unwrap();
         }
-        let mut next = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Register(42),
-        });
+        let mut next = frame(bacnet_write_operation());
         next.command_id = "cmd-over-capacity".into();
         next.correlation_id = "corr-over-capacity".into();
         assert_eq!(
@@ -495,44 +459,6 @@ mod tests {
         assert_eq!(guard.reserved_count(), COMMAND_SESSION_MAX_RESERVED_IDS);
     }
 
-    #[test]
-    fn modbus_coil_frame_round_trips_and_binds() {
-        let f = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 5,
-            address: 17,
-            value: ModbusWriteValue::Coil(true),
-        });
-        let decoded = CommandDispatchFrame::decode(&f.encode().unwrap()).unwrap();
-        assert_eq!(decoded, f);
-        assert_eq!(decoded.validate(&binding(), 100), Ok(()));
-    }
-    #[test]
-    fn modbus_function_must_match_value_type() {
-        let f = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Coil(true),
-        });
-        assert_eq!(
-            f.validate(&binding(), 100),
-            Err(CommandChannelError::InvalidModbusWrite)
-        );
-    }
-    #[test]
-    fn modbus_register_batch_is_bounded() {
-        let f = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 16,
-            address: 0,
-            value: ModbusWriteValue::Registers(vec![0; MODBUS_MAX_WRITE_REGISTERS + 1]),
-        });
-        assert_eq!(
-            f.validate(&binding(), 100),
-            Err(CommandChannelError::InvalidModbusWrite)
-        );
-    }
     #[test]
     fn bacnet_priority_and_finite_real_are_required() {
         let f = frame(ProtocolWrite::BacnetWriteProperty {
@@ -563,13 +489,56 @@ mod tests {
         );
     }
     #[test]
-    fn stale_deadline_and_wrong_generation_fail_closed() {
-        let f = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Register(42),
+    fn bacnet_write_rejects_nonmatching_present_value_application_tags() {
+        let f = frame(ProtocolWrite::BacnetWriteProperty {
+            device_instance: 10,
+            object_type: 19,
+            object_instance: 3,
+            property_id: 85,
+            array_index: None,
+            priority: 8,
+            value: BacnetWriteValue::Unsigned(2),
         });
+        assert_eq!(
+            f.validate(&binding(), 100),
+            Err(CommandChannelError::InvalidBacnetWrite)
+        );
+    }
+    #[test]
+    fn bacnet_multistate_present_value_rejects_zero_state() {
+        let f = frame(ProtocolWrite::BacnetWriteProperty {
+            device_instance: 10,
+            object_type: 19,
+            object_instance: 3,
+            property_id: 85,
+            array_index: None,
+            priority: 8,
+            value: BacnetWriteValue::Enumerated(0),
+        });
+        assert_eq!(
+            f.validate(&binding(), 100),
+            Err(CommandChannelError::InvalidBacnetWrite)
+        );
+    }
+    #[test]
+    fn bacnet_null_is_a_valid_priority_array_relinquish_value() {
+        let f = frame(ProtocolWrite::BacnetWriteProperty {
+            device_instance: 10,
+            object_type: 2,
+            object_instance: 3,
+            property_id: 85,
+            array_index: None,
+            priority: 8,
+            value: BacnetWriteValue::Null,
+        });
+        assert_eq!(f.validate(&binding(), 100), Ok(()));
+        let encoded = f.encode().unwrap();
+        let decoded = CommandDispatchFrame::decode(&encoded).unwrap();
+        assert_eq!(decoded, f);
+    }
+    #[test]
+    fn stale_deadline_and_wrong_generation_fail_closed() {
+        let f = frame(bacnet_write_operation());
         assert_eq!(
             f.validate(&binding(), 500),
             Err(CommandChannelError::DeadlineExpired)
@@ -583,19 +552,14 @@ mod tests {
     }
     #[test]
     fn device_ack_must_match_command_correlation_worker_and_generation() {
-        let command = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Register(42),
-        });
+        let command = frame(bacnet_write_operation());
         let ack = CommandDeviceResult {
             protocol_major: COMMAND_CHANNEL_MAJOR,
             correlation_id: command.correlation_id.clone(),
             worker_id: command.worker_id.clone(),
             generation: command.generation,
             result: DeviceResultKind::Ack,
-            protocol_status: Some("modbus_write_response".into()),
+            protocol_status: Some("bacnet_write_property_response".into()),
         };
         assert_eq!(ack.validate_for(&command), Ok(()));
         let mut foreign = ack;
@@ -608,12 +572,7 @@ mod tests {
 
     #[test]
     fn command_and_result_stream_frames_round_trip() {
-        let command = frame(ProtocolWrite::Modbus {
-            unit_id: 1,
-            function_code: 6,
-            address: 17,
-            value: ModbusWriteValue::Register(42),
-        });
+        let command = frame(bacnet_write_operation());
         let mut wire = Vec::new();
         write_command_frame(&mut wire, &command).unwrap();
         let mut input = std::io::Cursor::new(wire);

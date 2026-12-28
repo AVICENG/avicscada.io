@@ -5,8 +5,6 @@
 //! One read-only request is handled per connection. Transport threads submit
 //! only through HostControlClient and never access WorkerSupervisor directly.
 
-#![cfg(windows)]
-
 use crate::host_control::HostControlRequest;
 use crate::host_control_runtime::{
     HostControlClient, HostControlRequestClient, HostControlSubmitError,
@@ -628,6 +626,9 @@ fn serve_one_request(
         }
         Err(HostControlSubmitError::EmptyFrame | HostControlSubmitError::FrameTooLarge) => {
             return Ok(())
+        }
+        Err(HostControlSubmitError::InvalidPayload) => {
+            error_response(&request_id, "invalid_request")
         }
     };
 

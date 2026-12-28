@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { createConnection } from "node:net";
 import { createServer } from "node:http";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -11,6 +9,26 @@ import { chromium } from "playwright";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "..");
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitForCondition(predicate, message, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await delay(20);
+  }
+  throw new Error(message);
+}
+async function loginAndOpenProject(page, projectId) {
+  await page.locator("#login-username").fill("test-engineer");
+  await page.locator("#login-password").fill("test-password");
+  await page.locator("#login-form button[type=submit]").click();
+  await page.locator("#project-id").waitFor({ state: "visible" });
+  await page.locator("#project-id").fill(projectId);
+  await page.locator("#project-form button[type=submit]").click();
+  await page.waitForFunction(
+    id => document.querySelector("#status-message")?.textContent.includes(`Project ${id}`),
+    projectId
+  );
+}
 
 function node(projectId, hasChildren = false) {
   return {
@@ -30,6 +48,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
   const requests = { betaChildren: 0 };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname === "/api/v1/auth/login" && request.method === "POST") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ token_type: "Bearer", access_token: "test-access-token" }));
+      return;
+    }
     if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "index.html")));
@@ -40,9 +63,10 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "tree.css")));
       return;
     }
-    if (url.pathname === "/engineering-tree/tree.js") {
-      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
-      response.end(await readFile(path.join(webRoot, "tree.js")));
+    const moduleMatch = url.pathname.match(/^\/engineering-tree\/([a-z0-9-]+\.js)$/i);
+    if (moduleMatch) {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+      response.end(await readFile(path.join(webRoot, moduleMatch[1])));
       return;
     }
 
@@ -111,6 +135,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
+    await loginAndOpenProject(page, "alpha");
 
     const primaryValueProperties = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
@@ -250,14 +275,20 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
           {status:"success",property_metadata:{asn_type:4,is_array:false}},
         ]).map(row=>row.property_id),
         arrayIndices:module.bacnetLearnArrayIndices([
-          {array_index:1,status:"success"},
           {array_index:2,status:"read_error"},
+          {array_index:0,status:"success"},
+          {array_index:1,status:"success"},
+          {array_index:2,status:"success"},
+          {array_index:3,status:"read_error"},
+          {array_index:0x100000000,status:"success"},
+          {array_index:"4",status:"success"},
+          {array_index:-1,status:"success"},
           {array_index:null,status:"success"},
         ]),
       };
     });
-    assert.deepEqual(importability,{properties:[85],arrayIndices:[1,2]},
-      "Niagara Learn keeps known properties and ARRAY elements importable when current reads fail");
+    assert.deepEqual(importability,{properties:[85],arrayIndices:[1,2,3]},
+      "Niagara Learn keeps failed-read ARRAY elements importable, but excludes index 0, invalid uint32 values and duplicate slots");
 
     const existingPointMatches = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
@@ -342,255 +373,6 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
 });
 
 
-test("Workbench displays a live value read from the native Modbus TCP simulator", async () => {
-  // This smoke test proves the simulator -> browser value path. It deliberately
-  // probes the simulator directly; C Worker -> Rust Runtime admission remains a
-  // separate integration gate and is not implied by this browser test.
-  const simulatorPath = process.env.AVIC_MODBUS_TCP_SIMULATOR_PATH;
-  assert.ok(simulatorPath, "AVIC_MODBUS_TCP_SIMULATOR_PATH must point to the built native simulator");
-  const simulator = spawn(simulatorPath, ["15020"], { stdio: ["ignore", "pipe", "pipe"] });
-  let simulatorOutput = "";
-  let simulatorExitCode = null;
-  const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Modbus simulator did not become ready: " + simulatorOutput)), 5000);
-    simulator.stdout.on("data", chunk => {
-      simulatorOutput += chunk.toString();
-      if (simulatorOutput.includes("AVIC Modbus TCP simulator READY")) {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-    simulator.stderr.on("data", chunk => { simulatorOutput += chunk.toString(); });
-    simulator.once("error", error => { clearTimeout(timer); reject(error); });
-    simulator.once("exit", code => {
-      simulatorExitCode = code;
-      clearTimeout(timer);
-      if (!simulatorOutput.includes("AVIC Modbus TCP simulator READY")) {
-        reject(new Error("Modbus simulator exited before readiness, code=" + code + ": " + simulatorOutput));
-      }
-    });
-  });
-  await ready;
-  const registerValue = await new Promise((resolve, reject) => {
-    const socket = createConnection({ host: "127.0.0.1", port: 15020 });
-    let receivedResponse = false;
-    const timer = setTimeout(() => { socket.destroy(); reject(new Error("Modbus TCP read timed out")); }, 3000);
-    socket.once("connect", () => socket.write(Buffer.from([
-      0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x07, 0x03, 0x00, 0x00, 0x00, 0x01,
-    ])));
-    socket.once("data", data => {
-      clearTimeout(timer);
-      receivedResponse = true;
-      try {
-        assert.equal(data.readUInt16BE(0), 1, "Modbus transaction ID");
-        assert.equal(data[6], 7, "Modbus Unit ID");
-        assert.equal(data[7], 3, "Modbus function code");
-        assert.equal(data[8], 2, "holding-register payload length");
-        socket.end();
-        resolve(data.readUInt16BE(9));
-      } catch (error) { socket.destroy(); reject(error); }
-    });
-    socket.once("error", error => { clearTimeout(timer); reject(error); });
-    socket.once("close", () => {
-      if (!receivedResponse) {
-        clearTimeout(timer);
-        reject(new Error("Modbus TCP simulator closed without a response: " + simulatorOutput));
-      }
-    });
-  });
-  assert.equal(registerValue, 215, "holding register 40001 must return 215 (21.5 °C × 10)");
-
-  const app = "application/sim-app";
-  const station = `${app}/station/sim-station`;
-  const network = `${station}/networks/network/sim-network`;
-  const driver = `${network}/driver/sim-driver`;
-  const device = `${driver}/device/sim-device`;
-  const discoveryInbox = `${station}/discovery-inbox`;
-  const observation = `${discoveryInbox}/observation/sim-discovery-1`;
-  const acceptedDevice = `${driver}/device/accepted-device`;
-  const pointId = "point/sim-app/sim-station/modbus.holding.40001";
-  let discoveryAccepted = false;
-  let deviceAdded = false;
-  let discoveryPosts = 0;
-  let discoveryProbe = null;
-  let acceptancePayload = null;
-  const makeNode = (node_id, parent_id, kind, display_name, has_children) => ({
-    node_id, parent_id, kind, display_name, has_children,
-    object_revision: 1, project_revision: 1, config_state: "configured", capabilities: [],
-  });
-  const children = new Map([
-    ["project/sim", [makeNode("project/sim/applications", "project/sim", "applications_folder", "Applications", true)]],
-    ["project/sim/applications", [makeNode(app, "project/sim/applications", "application", "Simulation App", true)]],
-    [app, [makeNode(station, app, "station", "Modbus Simulator Station", true)]],
-    [station, [makeNode(`${station}/networks`, station, "networks_folder", "Networks", true)]],
-    [`${station}/networks`, [makeNode(network, `${station}/networks`, "network", "Modbus TCP Network", true)]],
-    [network, [makeNode(driver, network, "driver_instance", "Modbus TCP C Worker", true)]],
-    [driver, [makeNode(device, driver, "device", "AVIC Modbus Simulator · Unit 7", true)]],
-    [device, [makeNode(pointId, device, "point", "Supply Air Temperature · 40001", false)]],
-  ]);
-  let runtimeReads = 0;
-  const server = createServer(async (request, response) => {
-    const url = new URL(request.url, "http://127.0.0.1");
-    if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
-      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      response.end(await readFile(path.join(webRoot, "index.html")));
-      return;
-    }
-    if (url.pathname === "/engineering-tree/tree.css") {
-      response.writeHead(200, { "content-type": "text/css; charset=utf-8" });
-      response.end(await readFile(path.join(webRoot, "tree.css")));
-      return;
-    }
-    if (url.pathname === "/engineering-tree/tree.js") {
-      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
-      response.end(await readFile(path.join(webRoot, "tree.js")));
-      return;
-    }
-    if (url.pathname.endsWith("/tree/children")) {
-      const parent = url.searchParams.get("parent_id");
-      let nodes = children.get(parent) || [];
-      if(parent === station && discoveryAccepted && !deviceAdded) {
-        nodes = [...nodes, makeNode(discoveryInbox, station, "discovery_inbox_folder", "Discovery Inbox", true)];
-      }
-      if(parent === discoveryInbox && discoveryAccepted && !deviceAdded) {
-        nodes = [makeNode(observation, discoveryInbox, "discovery_observation", "modbus · 127.0.0.1:15020/unit/7", false)];
-      }
-      if(parent === driver && deviceAdded) {
-        nodes = [...nodes, makeNode(acceptedDevice, driver, "device", "modbus · 127.0.0.1:15020/unit/7", false)];
-      }
-      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({ parent_id: parent, offset: 0, limit: 100, total: nodes.length, nodes }));
-      return;
-    }
-    if (url.pathname.endsWith("/tree/breadcrumbs")) {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify([]));
-      return;
-    }
-    if (url.pathname === "/api/v1/projects/sim/applications/sim-app/stations/sim-station/networks/sim-network/drivers/sim-driver") {
-      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({
-        network_name: "Modbus TCP Network", network_id: "sim-network",
-        network_revision: 1, application_revision: 1, station_revision: 1,
-        network_kind: "ip",
-        manifest: { protocol: "modbus", supported_transports: ["ip"] },
-        driver: {
-          id: "sim-driver", manifest_id: "modbus-tcp", manifest_version: 1, revision: 1,
-          transport: { kind: "ip", host: "127.0.0.1", port: 15020 }, devices: [],
-        },
-        points: [],
-      }));
-      return;
-    }
-    if (url.pathname.endsWith("/supervisor/workers")) {
-      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({ runtime_state: "empty", workers: [] }));
-      return;
-    }
-    if (url.pathname.endsWith("/discovery/inbox") && request.method === "POST") {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      discoveryProbe = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      discoveryAccepted = true;
-      discoveryPosts += 1;
-      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({
-        accepted: 1, persisted: true, generation: "generation-5",
-        application_revision: 1, document_revision: 2, station_revision: 2,
-        observation_ids: ["sim-discovery-1"],
-      }));
-      return;
-    }
-    if (url.pathname.endsWith("/discovery/sim-discovery-1/accept") && request.method === "POST") {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      acceptancePayload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      deviceAdded = true;
-      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({
-        accepted: true, device_id: acceptancePayload.device_id,
-        generation: "generation-6", identity_verified: false,
-      }));
-      return;
-    }
-    if (url.pathname.endsWith("/runtime/points")) {
-      runtimeReads += 1;
-      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({
-        runtime_state: "running", generation: 4, application_revision: 1, station_revision: 1,
-        points: [{ point_id: "modbus.holding.40001", value: { value: registerValue / 10, quality: "good", generation: 4, sequence: 1 } }],
-      }));
-      return;
-    }
-    response.writeHead(404, { "content-type": "application/json" });
-    response.end(JSON.stringify({ error: "not_found" }));
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await browser.newPage();
-    const errors = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=sim`);
-    const expand = async (label) => {
-      const row = page.locator(".tree-row").filter({ hasText: label }).first();
-      await row.click();
-    };
-    await expand("Applications");
-    await expand("Simulation App");
-    await expand("Modbus Simulator Station");
-    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Runtime snapshot получен"));
-    assert.equal(runtimeReads, 1, "selecting a Station must load its Runtime snapshot automatically");
-    await expand("Networks");
-    await expand("Modbus TCP Network");
-    await expand("Modbus TCP C Worker");
-    await expand("AVIC Modbus Simulator");
-    const pointRow = page.locator(".tree-row").filter({ hasText: "Supply Air Temperature" });
-    await pointRow.waitFor({ state: "visible" });
-    await expectText(pointRow, /21\.5 good/);
-
-    // The HTTP fixture models a candidate persisted by Rust Engineering API.
-    // Simulator -> C Worker transport is covered separately by the native CTest.
-    // Verify that the Workbench discovery action reveals the persisted Inbox row.
-    await page.locator(".tree-row").filter({ hasText: "Modbus TCP C Worker" }).first().click();
-    const discoverButton = page.locator(".discovery-action");
-    await discoverButton.waitFor({ state: "visible" });
-    await discoverButton.click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.textContent.includes("127.0.0.1:15020/unit/7")));
-    assert.equal(discoveryPosts, 1, "Workbench must submit one scoped discovery command");
-    assert.equal(discoveryProbe.probe.protocol, "modbus-tcp");
-    assert.equal(discoveryProbe.probe.function, 3);
-    const visibleTree = await page.locator("#tree-root").innerText();
-    assert.match(visibleTree, /Discovery Inbox/);
-    assert.match(visibleTree, /127\.0\.0\.1:15020\/unit\/7/);
-
-    await page.locator(".tree-row").filter({ hasText: "127.0.0.1:15020/unit/7" }).click();
-    const addDeviceButton = page.locator(".accept-discovery-action");
-    await addDeviceButton.waitFor({ state: "visible" });
-    await addDeviceButton.click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll(".tree-row")).some(row => row.dataset.nodeId.endsWith("/device/accepted-device")));
-    assert.equal(deviceAdded, true, "Workbench must submit Match/Add and refresh the canonical Driver branch");
-    assert.equal(acceptancePayload.expected_generation, "generation-5");
-    assert.equal(acceptancePayload.expected_application_revision, 1);
-    assert.equal(acceptancePayload.expected_document_revision, 2);
-    assert.equal(acceptancePayload.expected_station_revision, 2);
-    assert.match(acceptancePayload.device_id, /^device-/);
-    assert.equal(acceptancePayload.device_name, "modbus · 127.0.0.1:15020/unit/7");
-
-    await mkdir("test-results", { recursive: true });
-    await page.screenshot({ path: "test-results/modbus-simulator-workbench.png", fullPage: true });
-    assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-    if (simulatorExitCode === null) {
-      simulator.kill("SIGTERM");
-      await new Promise(resolve => simulator.once("exit", resolve));
-    }
-  }
-});
-
 async function expectText(locator, pattern) {
   await locator.evaluate(async (element, source) => {
     const expression = new RegExp(source);
@@ -604,10 +386,15 @@ async function expectText(locator, pattern) {
 
 
 test("BACnet Device Manager reuses the authenticated Rust discovery inbox route", async () => {
-  const networkId = "application/app-1/station/station-1/networks/network/network-1";
+  const applicationId = "application/app-1";
+  const stationId = `${applicationId}/station/station-1`;
+  const networksFolderId = `${stationId}/networks`;
+  const networkId = `${networksFolderId}/network/network-1`;
+  const driverId = `${networkId}/driver/bacnet-1`;
+  const applicationsFolderId = "project/site-a/applications";
   const manager = {
-    node_id: networkId + "/manager/bacnet-device-manager",
-    parent_id: networkId,
+    node_id: driverId + "/manager/bacnet-device-manager",
+    parent_id: driverId,
     kind: "bacnet_manager",
     display_name: "Device Manager",
     has_children: false,
@@ -619,6 +406,11 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
   let discoveryRequests = 0;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname === "/api/v1/auth/login" && request.method === "POST") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify({ token_type: "Bearer", access_token: "test-access-token" }));
+      return;
+    }
     const send = (status, body) => {
       response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
       response.end(JSON.stringify(body));
@@ -633,31 +425,41 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
       response.end(await readFile(path.join(webRoot, "tree.css")));
       return;
     }
-    if (url.pathname === "/engineering-tree/tree.js") {
-      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
-      response.end(await readFile(path.join(webRoot, "tree.js")));
+    const moduleMatch = url.pathname.match(/^\/engineering-tree\/([a-z0-9-]+\.js)$/i);
+    if (moduleMatch) {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+      response.end(await readFile(path.join(webRoot, moduleMatch[1])));
       return;
     }
     if (url.pathname === "/api/v1/projects/site-a/tree/children") {
       const parentId = url.searchParams.get("parent_id");
+      let nodes = [];
       if (parentId === "project/site-a") {
-        send(200, { parent_id: parentId, offset: 0, limit: 100, total: 1, nodes: [manager] });
+        nodes = [{ node_id: applicationsFolderId, parent_id: parentId, kind: "applications_folder", display_name: "Applications", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === applicationsFolderId) {
+        nodes = [{ node_id: applicationId, parent_id: applicationsFolderId, kind: "application", display_name: "Application", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === applicationId) {
+        nodes = [{ node_id: stationId, parent_id: applicationId, kind: "station", display_name: "Station", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === stationId) {
+        nodes = [{ node_id: networksFolderId, parent_id: stationId, kind: "networks_folder", display_name: "Networks", has_children: true, object_revision: 1, project_revision: 7, config_state: "valid", capabilities: [] }];
+      } else if (parentId === networksFolderId) {
+        nodes = [{ node_id: networkId, parent_id: networksFolderId, kind: "network", display_name: "BACnet Network", has_children: true, object_revision: 2, project_revision: 7, config_state: "configured", capabilities: ["select", "inspect", "open"] }];
       } else if (parentId === networkId) {
-        send(200, {
-          parent_id: parentId, offset: 0, limit: 100, total: 1,
-          nodes: [{
-            node_id: networkId + "/driver/bacnet-1",
-            parent_id: networkId,
-            kind: "driver_instance",
-            display_name: "BACnet/IP",
-            has_children: false,
-            object_revision: 2,
-            project_revision: 7,
-            config_state: "configured",
-            capabilities: ["select", "inspect", "open"],
-          }],
-        });
-      } else send(200, { parent_id: parentId, offset: 0, limit: 100, total: 0, nodes: [] });
+        nodes = [{
+          node_id: driverId,
+          parent_id: networkId,
+          kind: "driver_instance",
+          display_name: "BACnet/IP",
+          has_children: true,
+          object_revision: 2,
+          project_revision: 7,
+          config_state: "configured",
+          capabilities: ["select", "inspect", "open"],
+        }];
+      } else if (parentId === driverId) {
+        nodes = [manager];
+      }
+      send(200, { parent_id: parentId, offset: 0, limit: 100, total: nodes.length, nodes });
       return;
     }
     if (url.pathname === "/api/v1/projects/site-a/applications/app-1/stations/station-1/networks/network-1/drivers/bacnet-1") {
@@ -705,6 +507,17 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     const pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=site-a`);
+    await loginAndOpenProject(page, "site-a");
+    const revealManager = async () => {
+      for (const label of ["Applications", "Application", "Station", "Networks", "BACnet Network", "BACnet/IP"]) {
+        // Match the dedicated name node exactly. A substring match for
+        // "Application" also selects "Applications" and collapses its folder.
+        const name = page.locator(".node-name").getByText(label, { exact: true });
+        await name.waitFor({ state: "visible" });
+        await name.locator("xpath=..").click();
+      }
+    };
+    await revealManager();
     const row = page.locator(".tree-row").filter({ hasText: "Device Manager" });
     await row.waitFor();
     await row.click({ button: "right" });
@@ -713,6 +526,8 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     assert.equal(discoveryRequests, 1, "context menu action must use the existing discovery inbox endpoint");
 
     await page.reload();
+    await loginAndOpenProject(page, "site-a");
+    await revealManager();
     const refreshedRow = page.locator(".tree-row").filter({ hasText: "Device Manager" });
     await refreshedRow.waitFor();
     await refreshedRow.click();

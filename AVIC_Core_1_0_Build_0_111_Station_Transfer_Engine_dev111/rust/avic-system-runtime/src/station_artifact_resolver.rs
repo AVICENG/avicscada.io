@@ -2618,6 +2618,46 @@ type ModbusBindingKey = (u64, u64, u64);
 type BacnetBindingKey = (u64, u64, u64, u64, u64);
 type ParsedBinding<K> = (String, Value, K);
 
+fn parse_signed_bacnet_network_ports(
+    value: &Value,
+) -> Result<
+    Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    ArtifactResolveError,
+> {
+    use avic_engineering_core::bacnet_port_contract::{
+        dispatch_bacnet_network, BacnetNetworkPort, BacnetPortTransport,
+    };
+    let ports: Vec<BacnetNetworkPort> = serde_json::from_value(value.clone())
+        .map_err(|_| ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports"))?;
+    /* WorkerProcess inherits at most 32 serial handles on Unix and
+     * Windows. One signed BACnet Network may therefore contain one IP
+     * uplink plus at most 32 MS/TP links. Enforce this at artifact resolution,
+     * before deployment reaches Host lease acquisition. */
+    if ports.is_empty() || ports.len() > 33 {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_network_port_count",
+        ));
+    }
+    let network = dispatch_bacnet_network(&ports)
+        .map_err(|_| ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports"))?;
+    let ip_count = network
+        .ports
+        .iter()
+        .filter(|port| port.transport == BacnetPortTransport::Ip)
+        .count();
+    let mstp_count = network
+        .ports
+        .iter()
+        .filter(|port| port.transport == BacnetPortTransport::Mstp)
+        .count();
+    if ip_count != 1 || mstp_count + 1 != network.ports.len() || mstp_count > 32 {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_network_topology",
+        ));
+    }
+    Ok(network.ports)
+}
+
 fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveError> {
     let object = object_with_exact_keys(
         value,
@@ -2771,6 +2811,138 @@ fn parse_bacnet_binding(
     ))
 }
 
+fn parse_bacnet_point_ports(
+    value: Option<&Value>,
+    bindings: &[Value],
+    ports: &[avic_engineering_core::bacnet_port_contract::BacnetPortDispatch],
+) -> Result<Vec<crate::host_control::BacnetPointPortBinding>, ArtifactResolveError> {
+    use crate::host_control::BacnetPointPortBinding;
+
+    if ports.is_empty() {
+        return if value.is_none() {
+            Ok(Vec::new())
+        } else {
+            Err(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_ports_without_network_ports",
+            ))
+        };
+    }
+
+    let mut resolved = Vec::new();
+    match value {
+        Some(value) => {
+            let entries = value
+                .as_array()
+                .filter(|entries| {
+                    !entries.is_empty() && entries.len() <= MAX_STATION_POINT_BINDINGS
+                })
+                .ok_or(ArtifactResolveError::InvalidPointBindings(
+                    "bacnet_point_ports_count_out_of_bounds",
+                ))?;
+            for entry in entries {
+                let object = object_with_exact_keys(
+                    entry,
+                    &["point_id", "device_instance", "port_id", "network_number"],
+                    &[],
+                )?;
+                let point_id = required_string(object, "point_id")?;
+                let device_instance = u32::try_from(required_u64(object, "device_instance")?)
+                    .map_err(|_| {
+                        ArtifactResolveError::InvalidPointBindings(
+                            "bacnet_point_port_device_instance_invalid",
+                        )
+                    })?;
+                if device_instance > 4_194_302 {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "bacnet_point_port_device_instance_invalid",
+                    ));
+                }
+                let port_id = required_string(object, "port_id")?;
+                let network_number = u16::try_from(required_u64(object, "network_number")?)
+                    .map_err(|_| {
+                        ArtifactResolveError::InvalidPointBindings(
+                            "bacnet_point_port_network_number_invalid",
+                        )
+                    })?;
+                if port_id.trim().is_empty()
+                    || port_id.len() > 128
+                    || port_id.chars().any(char::is_control)
+                    || network_number == 0
+                    || network_number == u16::MAX
+                {
+                    return Err(ArtifactResolveError::InvalidPointBindings(
+                        "bacnet_point_port_identity_invalid",
+                    ));
+                }
+                validate_point_id(point_id)?;
+                resolved.push(BacnetPointPortBinding {
+                    point_id: point_id.to_owned(),
+                    device_instance,
+                    port_id: port_id.to_owned(),
+                    network_number,
+                });
+            }
+        }
+        None if ports.len() == 1 => {
+            let port = &ports[0];
+            for binding in bindings {
+                let object = binding
+                    .as_object()
+                    .ok_or(ArtifactResolveError::ManifestParseFailed)?;
+                resolved.push(BacnetPointPortBinding {
+                    point_id: required_string(object, "point_id")?.to_owned(),
+                    device_instance: u32::try_from(required_u64(object, "device_instance")?)
+                        .map_err(|_| {
+                            ArtifactResolveError::InvalidPointBindings(
+                                "bacnet_point_port_device_instance_invalid",
+                            )
+                        })?,
+                    port_id: port.port_id.clone(),
+                    network_number: port.network_number,
+                });
+            }
+        }
+        None => {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_ports_required_for_multi_port_network",
+            ));
+        }
+    }
+
+    if resolved.len() != bindings.len() {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "bacnet_point_ports_binding_count_mismatch",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for mapping in &resolved {
+        if !seen.insert(mapping.point_id.as_str()) {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "duplicate_bacnet_point_port_binding",
+            ));
+        }
+        let binding = bindings
+            .iter()
+            .find(|binding| {
+                binding.get("point_id").and_then(Value::as_str) == Some(mapping.point_id.as_str())
+            })
+            .ok_or(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_port_point_not_in_manifest",
+            ))?;
+        if binding.get("device_instance").and_then(Value::as_u64)
+            != Some(u64::from(mapping.device_instance))
+            || !ports.iter().any(|port| {
+                port.port_id == mapping.port_id && port.network_number == mapping.network_number
+            })
+        {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_port_does_not_match_signed_topology",
+            ));
+        }
+    }
+    Ok(resolved)
+}
+
 /// Strictly parses Station Manifest v1 after the caller has authenticated its
 /// exact raw bytes. This function itself performs no cryptographic verification.
 pub fn parse_and_validate_station_manifest_v1(
@@ -2802,7 +2974,12 @@ pub fn parse_and_validate_station_manifest_v1(
             "source_id",
             "point_bindings",
         ],
-        &["serial_config", "fbd_input_bindings"],
+        &[
+            "serial_config",
+            "fbd_input_bindings",
+            "bacnet_network_ports",
+            "bacnet_point_ports",
+        ],
     )?;
 
     if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {
@@ -2866,6 +3043,18 @@ pub fn parse_and_validate_station_manifest_v1(
         }
         _ => None,
     };
+    let bacnet_port_dispatches = match protocol {
+        DriverProtocol::BacnetIp => match root.get("bacnet_network_ports") {
+            Some(ports) => parse_signed_bacnet_network_ports(ports)?,
+            None => Vec::new(),
+        },
+        _ if root.contains_key("bacnet_network_ports") => {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_network_ports_only_valid_for_bacnet_ip",
+            ));
+        }
+        _ => Vec::new(),
+    };
 
     let bindings = root
         .get("point_bindings")
@@ -2917,6 +3106,20 @@ pub fn parse_and_validate_station_manifest_v1(
         _ => return Err(ArtifactResolveError::UnsupportedProtocol),
     }
 
+    let bacnet_point_ports = match protocol {
+        DriverProtocol::BacnetIp => parse_bacnet_point_ports(
+            root.get("bacnet_point_ports"),
+            bindings,
+            &bacnet_port_dispatches,
+        )?,
+        _ if root.contains_key("bacnet_point_ports") => {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_ports_only_valid_for_bacnet_ip",
+            ));
+        }
+        _ => Vec::new(),
+    };
+
     let fbd_input_bindings = match root.get("fbd_input_bindings") {
         None => Vec::new(),
         Some(value) => {
@@ -2967,6 +3170,8 @@ pub fn parse_and_validate_station_manifest_v1(
         point_ids,
         point_bindings: Value::Array(normalized_bindings),
         fbd_input_bindings,
+        bacnet_port_dispatches,
+        bacnet_point_ports,
         serial_config,
     })
 }
@@ -3171,6 +3376,144 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.protocol, DriverProtocol::BacnetIp);
         assert!(parsed.point_bindings[0].get("array_index").is_none());
+    }
+
+    #[test]
+    fn manifest_parser_resolves_one_bacnet_network_with_multiple_mstp_ports() {
+        let mut value = manifest(
+            "bacnet-ip",
+            json!([{
+                "device_instance": 2001,
+                "object_type": 2,
+                "object_instance": 1001,
+                "property_id": 85,
+                "point_id": "ahu_supply_temp"
+            }]),
+        );
+        value["bacnet_network_ports"] = json!([
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "ip-main",
+                    "network_number": 100
+                },
+                "transport": "ip",
+                "enabled": true,
+                "mstp": null
+            },
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "mstp-east",
+                    "network_number": 200
+                },
+                "transport": "mstp",
+                "enabled": true,
+                "mstp": {
+                    "serial_port": "/dev/ttyS4",
+                    "baud_rate": 38400,
+                    "node_role": "master",
+                    "station_mac": 5,
+                    "max_master": 127,
+                    "max_info_frames": 1,
+                    "direction_control": "kernel_managed"
+                }
+            },
+            {
+                "identity": {
+                    "network_id": "network-A",
+                    "port_id": "mstp-west",
+                    "network_number": 201
+                },
+                "transport": "mstp",
+                "enabled": true,
+                "mstp": {
+                    "serial_port": "/dev/ttyS5",
+                    "baud_rate": 76800,
+                    "node_role": "slave",
+                    "station_mac": 128,
+                    "max_master": 127,
+                    "max_info_frames": 1,
+                    "direction_control": "none"
+                }
+            }
+        ]);
+        value["bacnet_point_ports"] = json!([{
+            "point_id": "ahu_supply_temp",
+            "device_instance": 2001,
+            "port_id": "mstp-east",
+            "network_number": 200
+        }]);
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.bacnet_port_dispatches.len(), 3);
+        assert_eq!(parsed.bacnet_port_dispatches[0].port_id, "ip-main");
+        assert_eq!(parsed.bacnet_port_dispatches[1].network_number, 200);
+        assert_eq!(parsed.bacnet_port_dispatches[2].port_id, "mstp-west");
+        assert_eq!(parsed.bacnet_point_ports[0].network_number, 200);
+        let mut missing_point_ports = value.clone();
+        missing_point_ports
+            .as_object_mut()
+            .unwrap()
+            .remove("bacnet_point_ports");
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                missing_point_ports.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings(
+                "bacnet_point_ports_required_for_multi_port_network"
+            )
+        );
+    }
+
+    #[test]
+    fn manifest_parser_rejects_reserved_bacnet_device_instance_in_point_port_map() {
+        let mut value = manifest(
+            "bacnet-ip",
+            json!([{
+                "device_instance": 2001,
+                "object_type": 2,
+                "object_instance": 1001,
+                "property_id": 85,
+                "point_id": "ahu_supply_temp"
+            }]),
+        );
+        value["bacnet_network_ports"] = json!([{
+            "identity": {
+                "network_id": "network-A",
+                "port_id": "ip-main",
+                "network_number": 100
+            },
+            "transport": "ip",
+            "enabled": true,
+            "mstp": null
+        }]);
+        value["bacnet_point_ports"] = json!([{
+            "point_id": "ahu_supply_temp",
+            "device_instance": 4_194_303_u64,
+            "port_id": "ip-main",
+            "network_number": 100
+        }]);
+
+        assert_eq!(
+            parse_and_validate_station_manifest_v1(
+                value.to_string().as_bytes(),
+                &scope(),
+                "bacnet-profile-v1",
+                12,
+            )
+            .unwrap_err(),
+            ArtifactResolveError::InvalidPointBindings("bacnet_point_port_device_instance_invalid")
+        );
     }
 
     #[test]

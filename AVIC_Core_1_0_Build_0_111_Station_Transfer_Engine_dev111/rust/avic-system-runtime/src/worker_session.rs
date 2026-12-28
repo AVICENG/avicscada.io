@@ -12,8 +12,8 @@ pub struct SequenceGap {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequenceAcceptance {
     pub gap: Option<SequenceGap>,
-    /// Exact retry of the most recently accepted telemetry frame.
-    /// The caller must ACK it without enqueueing the payload a second time.
+    /// Exact retry of the most recently accepted telemetry or application RPC frame.
+    /// The caller must replay its response without applying the operation twice.
     pub duplicate: bool,
 }
 
@@ -49,6 +49,10 @@ pub struct WorkerSessionGuard {
     last_sequence: u64,
     last_telemetry_correlation_id: Option<u64>,
     last_telemetry_payload_hash: Option<[u8; 32]>,
+    last_app_request1_correlation_id: Option<u64>,
+    last_app_request1_payload_hash: Option<[u8; 32]>,
+    last_app_request2_correlation_id: Option<u64>,
+    last_app_request2_payload_hash: Option<[u8; 32]>,
     diagnostics: WorkerSequenceDiagnostics,
 }
 
@@ -72,6 +76,10 @@ impl WorkerSessionGuard {
             last_sequence: 0,
             last_telemetry_correlation_id: None,
             last_telemetry_payload_hash: None,
+            last_app_request1_correlation_id: None,
+            last_app_request1_payload_hash: None,
+            last_app_request2_correlation_id: None,
+            last_app_request2_payload_hash: None,
             diagnostics: WorkerSequenceDiagnostics {
                 generation,
                 ..Default::default()
@@ -102,7 +110,12 @@ impl WorkerSessionGuard {
         frame: &WorkerFrameHeader,
         payload_hash: Option<[u8; 32]>,
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
-        if frame.kind != crate::worker_contract::WorkerFrameKind::TelemetryBatch {
+        if !matches!(
+            frame.kind,
+            crate::worker_contract::WorkerFrameKind::TelemetryBatch
+                | crate::worker_contract::WorkerFrameKind::AppRequest1
+                | crate::worker_contract::WorkerFrameKind::AppRequest2
+        ) {
             return Err(WorkerSessionError::UnsupportedFrameKind);
         }
         if frame.worker_id != self.worker_id {
@@ -120,11 +133,29 @@ impl WorkerSessionGuard {
         if frame.sequence == 0 {
             return Err(WorkerSessionError::InvalidSequence);
         }
-        if frame.sequence == self.last_sequence
-            && frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch
-            && self.last_telemetry_correlation_id == Some(frame.correlation_id)
-        {
-            if payload_hash.is_some() && payload_hash == self.last_telemetry_payload_hash {
+        let retry_hash = match frame.kind {
+            crate::worker_contract::WorkerFrameKind::TelemetryBatch
+                if frame.sequence == self.last_sequence
+                    && self.last_telemetry_correlation_id == Some(frame.correlation_id) =>
+            {
+                Some(self.last_telemetry_payload_hash)
+            }
+            crate::worker_contract::WorkerFrameKind::AppRequest1
+                if frame.sequence == self.last_sequence
+                    && self.last_app_request1_correlation_id == Some(frame.correlation_id) =>
+            {
+                Some(self.last_app_request1_payload_hash)
+            }
+            crate::worker_contract::WorkerFrameKind::AppRequest2
+                if frame.sequence == self.last_sequence
+                    && self.last_app_request2_correlation_id == Some(frame.correlation_id) =>
+            {
+                Some(self.last_app_request2_payload_hash)
+            }
+            _ => None,
+        };
+        if let Some(expected_hash) = retry_hash {
+            if payload_hash.is_some() && payload_hash == expected_hash {
                 return Ok(SequenceAcceptance {
                     gap: None,
                     duplicate: true,
@@ -193,6 +224,14 @@ impl WorkerSessionGuard {
                 frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch;
             self.last_telemetry_correlation_id = is_telemetry.then_some(frame.correlation_id);
             self.last_telemetry_payload_hash = if is_telemetry { payload_hash } else { None };
+            let is_app_request1 =
+                frame.kind == crate::worker_contract::WorkerFrameKind::AppRequest1;
+            self.last_app_request1_correlation_id = is_app_request1.then_some(frame.correlation_id);
+            self.last_app_request1_payload_hash = if is_app_request1 { payload_hash } else { None };
+            let is_app_request2 =
+                frame.kind == crate::worker_contract::WorkerFrameKind::AppRequest2;
+            self.last_app_request2_correlation_id = is_app_request2.then_some(frame.correlation_id);
+            self.last_app_request2_payload_hash = if is_app_request2 { payload_hash } else { None };
         }
         Ok(acceptance)
     }
@@ -216,6 +255,10 @@ impl WorkerSessionGuard {
         self.last_sequence = 0;
         self.last_telemetry_correlation_id = None;
         self.last_telemetry_payload_hash = None;
+        self.last_app_request1_correlation_id = None;
+        self.last_app_request1_payload_hash = None;
+        self.last_app_request2_correlation_id = None;
+        self.last_app_request2_payload_hash = None;
         self.diagnostics = WorkerSequenceDiagnostics {
             generation,
             ..Default::default()
@@ -255,16 +298,16 @@ mod tests {
 
     #[test]
     fn accepts_monotonic_sequence_and_reports_gaps() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 7, 1)),
+            guard.accept(&frame("worker-a", 7, 1)),
             Ok(SequenceAcceptance {
                 gap: None,
                 duplicate: false
             })
         );
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 7, 4)),
+            guard.accept(&frame("worker-a", 7, 4)),
             Ok(SequenceAcceptance {
                 gap: Some(SequenceGap {
                     first_missing: 2,
@@ -291,9 +334,9 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_and_out_of_order_frames() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        guard.accept(&frame("bacnet-a", 7, 3)).unwrap();
-        let mut changed_retry = frame("bacnet-a", 7, 3);
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        guard.accept(&frame("worker-a", 7, 3)).unwrap();
+        let mut changed_retry = frame("worker-a", 7, 3);
         changed_retry.correlation_id = 9999;
         assert_eq!(
             guard.accept(&changed_retry),
@@ -303,15 +346,69 @@ mod tests {
             })
         );
         assert!(matches!(
-            guard.accept(&frame("bacnet-a", 7, 2)),
+            guard.accept(&frame("worker-a", 7, 2)),
             Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
         ));
     }
 
     #[test]
+    fn exact_retry_of_last_app_request1_frame_is_idempotently_accepted() {
+        use crate::worker_contract::WorkerFrameKind;
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut request = frame("worker-a", 7, 1);
+        request.kind = WorkerFrameKind::AppRequest1;
+        request.correlation_id = 9002;
+        let payload = br#"{"rpc_id":"one","value":42}"#;
+        assert!(
+            !guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
+        guard.commit_with_payload(&request, payload).unwrap();
+        assert!(
+            guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
+        assert_eq!(
+            guard.preview_with_payload(&request, br#"{"rpc_id":"one","value":43}"#),
+            Err(WorkerSessionError::CorrelationIdPayloadMismatch)
+        );
+    }
+
+    #[test]
+    fn exact_retry_of_last_app_request2_frame_is_idempotently_accepted() {
+        use crate::worker_contract::WorkerFrameKind;
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut request = frame("worker-a", 7, 1);
+        request.kind = WorkerFrameKind::AppRequest2;
+        request.correlation_id = 9003;
+        let payload = br#"{"action":"claim","rpc_id":"cov-one"}"#;
+        assert!(
+            !guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
+        guard.commit_with_payload(&request, payload).unwrap();
+        assert!(
+            guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
+        assert_eq!(
+            guard.preview_with_payload(&request, br#"{"action":"complete","rpc_id":"cov-one"}"#),
+            Err(WorkerSessionError::CorrelationIdPayloadMismatch)
+        );
+    }
+
+    #[test]
     fn exact_retry_of_last_telemetry_frame_is_idempotently_accepted() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        let mut original = frame("bacnet-a", 7, 1);
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut original = frame("worker-a", 7, 1);
         original.correlation_id = 9001;
         let payload = br#"{"items":[{"point_id":"AI-1","value":21.5}]}"#;
         assert_eq!(
@@ -339,7 +436,7 @@ mod tests {
             guard.preview_with_payload(&original, br#"{"items":[]}"#),
             Err(WorkerSessionError::CorrelationIdPayloadMismatch)
         );
-        let mut reused_correlation = frame("bacnet-a", 7, 1);
+        let mut reused_correlation = frame("worker-a", 7, 1);
         reused_correlation.correlation_id = 9002;
         assert!(matches!(
             guard.preview_with_payload(&reused_correlation, payload),
@@ -351,9 +448,40 @@ mod tests {
     }
 
     #[test]
+    fn accepts_station_cov_delivery_rpc_with_monotonic_sequence_and_rejects_replay() {
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut first = frame("worker-a", 7, 1);
+        first.kind = WorkerFrameKind::AppRequest2;
+        assert_eq!(
+            guard.accept(&first),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        let mut second = frame("worker-a", 7, 2);
+        second.kind = WorkerFrameKind::AppRequest2;
+        assert_eq!(
+            guard.accept(&second),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        assert_eq!(
+            guard.accept(&first),
+            Err(WorkerSessionError::ReplayOrOutOfOrder {
+                last_accepted: 2,
+                received: 1,
+            })
+        );
+        assert_eq!(guard.last_sequence(), 2);
+    }
+
+    #[test]
     fn rejects_non_telemetry_frames_before_sequence_mutation() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        let mut ready = frame("bacnet-a", 7, 1);
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut ready = frame("worker-a", 7, 1);
         ready.kind = WorkerFrameKind::Ready;
         assert_eq!(
             guard.accept(&ready),
@@ -365,13 +493,13 @@ mod tests {
 
     #[test]
     fn rejects_wrong_worker_and_stale_generation() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
         assert!(matches!(
-            guard.accept(&frame("modbus-b", 7, 1)),
+            guard.accept(&frame("worker-b", 7, 1)),
             Err(WorkerSessionError::WorkerIdentityMismatch { .. })
         ));
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 6, 1)),
+            guard.accept(&frame("worker-a", 6, 1)),
             Err(WorkerSessionError::StaleGeneration {
                 expected: 7,
                 actual: 6
@@ -381,8 +509,8 @@ mod tests {
 
     #[test]
     fn generation_advance_resets_sequence_and_fences_old_frames() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        guard.accept(&frame("bacnet-a", 7, 12)).unwrap();
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        guard.accept(&frame("worker-a", 7, 12)).unwrap();
         guard.advance_generation(8).unwrap();
         assert_eq!(guard.last_sequence(), 0);
         assert_eq!(guard.diagnostics().generation, 8);
@@ -390,11 +518,11 @@ mod tests {
         assert_eq!(guard.diagnostics().frame_gap_events, 0);
         assert_eq!(guard.diagnostics().last_gap, None);
         assert!(matches!(
-            guard.accept(&frame("bacnet-a", 7, 13)),
+            guard.accept(&frame("worker-a", 7, 13)),
             Err(WorkerSessionError::StaleGeneration { .. })
         ));
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 8, 1)),
+            guard.accept(&frame("worker-a", 8, 1)),
             Ok(SequenceAcceptance {
                 gap: None,
                 duplicate: false,

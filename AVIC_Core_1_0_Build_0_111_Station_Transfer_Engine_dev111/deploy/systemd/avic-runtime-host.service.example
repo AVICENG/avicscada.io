@@ -14,6 +14,17 @@ ExecStart=/usr/lib/avic/avic-runtime-host \
   --state-dir /var/lib/avic-runtime \
   --runtime-dir /run/avic-runtime \
   --installation-id REPLACE_WITH_INSTALLATION_ID \
+  --station-bootstrap /var/lib/avic-runtime/station-bootstrap.json \
+  --deployment-key-id REPLACE_WITH_DEPLOYMENT_KEY_ID \
+  --deployment-public-key-hex REPLACE_WITH_64_HEX_PUBLIC_KEY \
+  --trust-root /etc/avic-runtime/trust \
+  --manifest-key-ids REPLACE_WITH_MANIFEST_KEY_ID \
+  --admission-catalog /etc/avic-runtime/driver-admission.json \
+  --admission-key-id REPLACE_WITH_ADMISSION_KEY_ID \
+  --admission-public-key-hex REPLACE_WITH_64_HEX_PUBLIC_KEY \
+  --scan-period-ms 100 \
+  --execution-budget-ms 50 \
+  --lease-duration-ms 5000 \
   --core-uid REPLACE_WITH_CORE_UID \
   --core-gid REPLACE_WITH_CORE_GID
 Restart=on-failure

@@ -5,8 +5,6 @@
 //! One read-only request is handled per connection. Transport threads submit
 //! only through StationRuntimeControlClient and never access WorkerSupervisor directly.
 
-#![cfg(windows)]
-
 use crate::session_auth::SessionReplayGuard;
 use crate::station_control_handshake::{
     serve_authenticated_control_stream_until, StationControlCredentialProvider,
@@ -894,6 +892,7 @@ mod tests {
             generation: 8,
             epoch: 3,
             session_id: "session-windows-pipe".into(),
+            lease_id: "lease-windows-pipe".into(),
             control_revision: 1,
             protocol_version: 1,
         }

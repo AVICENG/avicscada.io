@@ -28,11 +28,17 @@ fn safe_environment() -> Vec<(OsString, OsString)> {
 }
 
 #[cfg(windows)]
-fn windows_environment_block(serial_handle: Option<usize>) -> Vec<u16> {
+fn windows_environment_block(serial_handles: &[usize]) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
     let mut entries = safe_environment();
-    if let Some(handle) = serial_handle {
+    for (index, handle) in serial_handles.iter().enumerate() {
+        entries.push((
+            OsString::from(format!("AVIC_WORKER_SERIAL_HANDLE_{index}")),
+            OsString::from(handle.to_string()),
+        ));
+    }
+    if let Some(handle) = serial_handles.first() {
         entries.push((
             OsString::from("AVIC_WORKER_SERIAL_HANDLE"),
             OsString::from(handle.to_string()),
@@ -136,37 +142,43 @@ pub(crate) struct WorkerProcess {
 }
 
 impl WorkerProcess {
+    #[cfg(test)]
     pub(crate) fn spawn(
         path: &Path,
         args: &[std::ffi::OsString],
     ) -> io::Result<(Self, ProcessContainment)> {
-        #[cfg(unix)]
-        {
-            spawn_unix(path, args, None)
-        }
-
-        #[cfg(windows)]
-        {
-            windows_spawn(path, args, None)
-        }
+        Self::spawn_with_serial_handles(path, args, &[])
     }
 
-    /// Spawn a Worker with the Supervisor-owned serial handle explicitly
-    /// inherited through the Unix FD mapping or Windows handle allowlist.
-    /// The parent retains its original lease handle until confirmed process reap.
+    #[cfg(test)]
     pub(crate) fn spawn_with_serial_handle(
         path: &Path,
         args: &[std::ffi::OsString],
         serial_handle: &File,
     ) -> io::Result<(Self, ProcessContainment)> {
+        Self::spawn_with_serial_handles(path, args, &[serial_handle])
+    }
+
+    /// Spawn with multiple Supervisor-owned serial leases using a strict
+    /// descriptor/handle allowlist. Parent lease handles remain owned by Supervisor.
+    pub(crate) fn spawn_with_serial_handles(
+        path: &Path,
+        args: &[std::ffi::OsString],
+        serial_handles: &[&File],
+    ) -> io::Result<(Self, ProcessContainment)> {
+        if serial_handles.len() > 32 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Worker supports at most 32 inherited serial leases",
+            ));
+        }
         #[cfg(unix)]
         {
-            spawn_unix(path, args, Some(serial_handle))
+            spawn_unix(path, args, serial_handles)
         }
-
         #[cfg(windows)]
         {
-            windows_spawn(path, args, Some(serial_handle))
+            windows_spawn(path, args, serial_handles)
         }
     }
 
@@ -422,7 +434,7 @@ const WORKER_SERIAL_FD: i32 = 198;
 fn spawn_unix(
     path: &Path,
     args: &[std::ffi::OsString],
-    serial_handle: Option<&File>,
+    serial_handles: &[&File],
 ) -> io::Result<(WorkerProcess, ProcessContainment)> {
     use std::os::fd::AsRawFd;
     use std::os::unix::process::CommandExt;
@@ -437,36 +449,53 @@ fn spawn_unix(
         .stderr(Stdio::piped());
     command.process_group(0);
 
-    if let Some(handle) = serial_handle {
-        let source_fd = handle.as_raw_fd();
-        if source_fd < 3 {
+    if !serial_handles.is_empty() {
+        let sources: Vec<i32> = serial_handles.iter().map(|file| file.as_raw_fd()).collect();
+        if sources.iter().any(|source| *source < 3) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Supervisor serial descriptor must not alias standard streams",
             ));
         }
-        // Never dup2(fd, fd): that would clear CLOEXEC on the Supervisor's
-        // retained lease in the parent process. Use the alternate child slot
-        // only in the rare case the lease itself already occupies 198.
-        let target_fd = if source_fd == WORKER_SERIAL_FD {
-            WORKER_SERIAL_FD + 1
-        } else {
-            WORKER_SERIAL_FD
-        };
-        command.env("AVIC_WORKER_SERIAL_FD", target_fd.to_string());
-        // SAFETY: the child-side hook uses only async-signal-safe dup2/fcntl
-        // operations. The source remains CLOEXEC in the parent; only the
-        // dedicated target descriptor is made inheritable in the child.
+        let mut target_base = WORKER_SERIAL_FD;
+        loop {
+            let range_end = target_base
+                .checked_add(sources.len() as i32)
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Worker descriptor range overflow",
+                    )
+                })?;
+            if sources
+                .iter()
+                .all(|source| *source < target_base || *source >= range_end)
+            {
+                break;
+            }
+            target_base = range_end;
+        }
+        let mappings: Vec<(i32, i32)> = sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| (*source, target_base + index as i32))
+            .collect();
+        for (index, (_, target)) in mappings.iter().enumerate() {
+            command.env(format!("AVIC_WORKER_SERIAL_FD_{index}"), target.to_string());
+        }
+        command.env("AVIC_WORKER_SERIAL_FD", mappings[0].1.to_string());
         unsafe {
             command.pre_exec(move || {
-                if libc::dup2(source_fd, target_fd) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                let flags = libc::fcntl(target_fd, libc::F_GETFD);
-                if flags == -1
-                    || libc::fcntl(target_fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
-                {
-                    return Err(io::Error::last_os_error());
+                for (source, target) in &mappings {
+                    if libc::dup2(*source, *target) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    let flags = libc::fcntl(*target, libc::F_GETFD);
+                    if flags == -1
+                        || libc::fcntl(*target, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });
@@ -507,7 +536,7 @@ fn spawn_unix(
 fn windows_spawn(
     path: &Path,
     args: &[std::ffi::OsString],
-    serial_handle: Option<&File>,
+    serial_handles: &[&File],
 ) -> io::Result<(WorkerProcess, ProcessContainment)> {
     use std::mem::{size_of, zeroed};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
@@ -639,9 +668,10 @@ fn windows_spawn(
 
     // Duplicate the Supervisor's already-open COM handle as inheritable. The
     // exact handle list below is the only route by which it reaches the child.
-    let serial_child_handle = if let Some(file) = serial_handle {
+    let current_process = unsafe { GetCurrentProcess() };
+    let mut serial_child_handles = Vec::with_capacity(serial_handles.len());
+    for file in serial_handles {
         let mut duplicate: HANDLE = null_mut();
-        let current_process = unsafe { GetCurrentProcess() };
         if unsafe {
             DuplicateHandle(
                 current_process,
@@ -656,10 +686,8 @@ fn windows_spawn(
         {
             return Err(io::Error::last_os_error());
         }
-        Some(Owned::new(duplicate)?)
-    } else {
-        None
-    };
+        serial_child_handles.push(Owned::new(duplicate)?);
+    }
 
     for handle in [parent_stdin.raw(), parent_stdout.raw(), parent_stderr.raw()] {
         if unsafe {
@@ -700,9 +728,7 @@ fn windows_spawn(
     let _attribute_guard = AttributeGuard(attribute_list);
     let job_handle = job.raw();
     let mut inherited_handles = vec![child_stdin.raw(), child_stdout.raw(), child_stderr.raw()];
-    if let Some(handle) = serial_child_handle.as_ref() {
-        inherited_handles.push(handle.raw());
-    }
+    inherited_handles.extend(serial_child_handles.iter().map(Owned::raw));
 
     if unsafe {
         UpdateProcThreadAttribute(
@@ -744,11 +770,11 @@ fn windows_spawn(
 
     let (application, mut command_line) = build_windows_command_line(path, args)?;
 
-    let environment = windows_environment_block(
-        serial_child_handle
-            .as_ref()
-            .map(|handle| handle.raw() as usize),
-    );
+    let serial_values: Vec<usize> = serial_child_handles
+        .iter()
+        .map(|handle| handle.raw() as usize)
+        .collect();
+    let environment = windows_environment_block(&serial_values);
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
     if unsafe {
         CreateProcessW(
@@ -1123,6 +1149,76 @@ mod tests {
         );
 
         std::env::remove_var(secret_key);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn multiple_serial_leases_are_inherited_by_one_worker() {
+        use std::ffi::OsString;
+        use std::os::fd::FromRawFd;
+
+        fn pty_endpoint() -> (File, String) {
+            let master_fd =
+                unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+            assert!(
+                master_fd >= 0,
+                "posix_openpt failed: {}",
+                io::Error::last_os_error()
+            );
+            let master = unsafe { File::from_raw_fd(master_fd) };
+            assert_eq!(unsafe { libc::grantpt(master_fd) }, 0);
+            assert_eq!(unsafe { libc::unlockpt(master_fd) }, 0);
+            let name = unsafe { libc::ptsname(master_fd) };
+            assert!(!name.is_null());
+            let endpoint = unsafe { std::ffi::CStr::from_ptr(name) }
+                .to_str()
+                .unwrap()
+                .to_owned();
+            (master, endpoint)
+        }
+
+        let (_master_a, endpoint_a) = pty_endpoint();
+        let (_master_b, endpoint_b) = pty_endpoint();
+        let lease_a =
+            crate::serial_lease::SerialLease::acquire("supervisor-multi-handoff-a", &endpoint_a)
+                .unwrap();
+        let lease_b =
+            crate::serial_lease::SerialLease::acquire("supervisor-multi-handoff-b", &endpoint_b)
+                .unwrap();
+
+        let (mut worker, containment) = WorkerProcess::spawn_with_serial_handles(
+            Path::new("/bin/sh"),
+            &[
+                OsString::from("-c"),
+                OsString::from(
+                    "test \"$AVIC_WORKER_SERIAL_FD\" = 198 && \
+                     test \"$AVIC_WORKER_SERIAL_FD_0\" = 198 && \
+                     test \"$AVIC_WORKER_SERIAL_FD_1\" = 199 && \
+                     test -t 198 && test -t 199 && \
+                     readlink /proc/self/fd/198 >/dev/null && \
+                     readlink /proc/self/fd/199 >/dev/null",
+                ),
+            ],
+            &[lease_a.worker_handle(), lease_b.worker_handle()],
+        )
+        .expect("one Worker must receive both Supervisor serial leases");
+        let exit = worker.wait().expect("Worker must be reaped");
+        assert_eq!(
+            exit.code(),
+            Some(0),
+            "Worker did not receive both inherited serial descriptors"
+        );
+        drop(containment);
+
+        for lease in [lease_a.worker_handle(), lease_b.worker_handle()] {
+            let flags =
+                unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(lease), libc::F_GETFD) };
+            assert_ne!(
+                flags & libc::FD_CLOEXEC,
+                0,
+                "child handoff must not clear CLOEXEC on Supervisor lease descriptors"
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]

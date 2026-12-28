@@ -347,7 +347,12 @@ mod tests {
                     quality_semantics: QualitySemantics::NotProvidedBySource,
                     bacnet_proxy: None,
                 }],
+                interlocks: vec![],
                 bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
             }],
             discovery_inbox: vec![],
         }
@@ -513,6 +518,7 @@ mod tests {
             name: "Building LAN".into(),
             revision: 4,
             kind: NetworkKind::Ip,
+            configuration: None,
             drivers: vec![DriverInstance {
                 id: "bacnet-main".into(),
                 name: "BACnet/IP".into(),
@@ -523,6 +529,12 @@ mod tests {
                     host: "10.10.10.2".into(),
                     port: 47808,
                 },
+                protocol_configuration: Some(
+                    crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                        protocol_id: "bacnet".into(),
+                        transport: crate::station_model::TransportKind::Ip,
+                    },
+                ),
                 bacnet_ports: vec![],
                 devices: vec![Device {
                     origin: crate::station_model::DeviceOrigin::Unknown,
@@ -579,6 +591,15 @@ mod tests {
                 host: "10.10.10.2".into(),
                 port: 47808,
             }
+        );
+        assert_eq!(
+            details.driver.protocol_configuration,
+            Some(
+                crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                    protocol_id: "bacnet".into(),
+                    transport: TransportKind::Ip,
+                }
+            )
         );
         assert_eq!(details.driver.devices[0].protocol_address, "device:1001");
         assert_eq!(details.points.len(), 1);

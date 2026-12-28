@@ -13,7 +13,9 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{SessionContext, SessionReplayGuard, VerifiedSession};
+use crate::session_auth::{
+    SessionContext, SessionKeyMaterial, SessionReplayGuard, VerifiedSession,
+};
 use crate::session_handshake::{
     HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello, RuntimeHandshake,
     SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
@@ -318,6 +320,22 @@ pub fn perform_supervisor_handshake<S: Read + Write>(
     context: SessionContext,
     replay_guard: &mut SessionReplayGuard,
 ) -> io::Result<VerifiedSession> {
+    let (verified, session_key) =
+        perform_supervisor_handshake_with_key(stream, key_id, secret, context, replay_guard)?;
+    drop(session_key);
+    Ok(verified)
+}
+
+/// Complete the same mutual handshake while retaining the derived session key
+/// for the authenticated AVCS request on this connection. The caller must keep
+/// the key in zeroizing memory only and must never serialize or log it.
+pub fn perform_supervisor_handshake_with_key<S: Read + Write>(
+    stream: &mut S,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    replay_guard: &mut SessionReplayGuard,
+) -> io::Result<(VerifiedSession, SessionKeyMaterial)> {
     if key_id.trim().is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -378,8 +396,7 @@ pub fn perform_supervisor_handshake<S: Read + Write>(
             "handshake context mismatch",
         ));
     }
-    drop(session_key);
-    Ok(verified_session)
+    Ok((verified_session, session_key))
 }
 
 /// Perform the mutual handshake and then process exactly one control frame.
@@ -490,6 +507,7 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
     // to the Supervisor. If registration fails, the peer never receives a
     // successful Confirm and no control frame can be admitted.
     let expected_context = session_key.context().clone();
+    let transport_session_id = expected_context.session_id.clone();
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(io::Error::new(
@@ -510,39 +528,65 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
                 "Station Runtime refused session registration",
             )
         })?;
-    write_handshake_frame(
-        stream,
-        &confirm.encode().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm")
-        })?,
-    )?;
+    let request_result = (|| -> io::Result<Option<Vec<u8>>> {
+        write_handshake_frame(
+            stream,
+            &confirm.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm")
+            })?,
+        )?;
 
-    let Some(control_frame) = read_control_stream_frame(stream)? else {
-        return Ok(());
-    };
-    let session_id = ControlEnvelope::peek_session_id(&control_frame)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame"))?;
-    if session_id != credential.expected_context.session_id {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "control frame session does not match authenticated handshake",
-        ));
+        let Some(control_frame) = read_control_stream_frame(stream)? else {
+            return Ok(None);
+        };
+        let session_id = ControlEnvelope::peek_session_id(&control_frame).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame")
+        })?;
+        if session_id != transport_session_id {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "control frame session does not match authenticated handshake",
+            ));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Station Control deadline expired before control admission",
+            ));
+        }
+        let (_, reply) = client.submit_frame(control_frame, remaining).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime rejected control frame",
+            )
+        })?;
+        Ok(Some(reply))
+    })();
+
+    // Every UDS connection authenticates one RPC. Release only its temporary
+    // MAC/replay state after the owner has processed the request; the Worker
+    // binding and its lease remain untouched.
+    // Cleanup has its own short bound: an expired request deadline must
+    // not strand a key and make the next authenticated RPC impossible.
+    let cleanup_result = client
+        .unregister_session_key(transport_session_id, Duration::from_secs(1))
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime refused control-session cleanup",
+            )
+        });
+
+    match (request_result, cleanup_result) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(None), Ok(())) => Ok(()),
+        (Ok(Some(reply)), Ok(())) => {
+            write_control_stream_frame(stream, &reply)?;
+            stream.flush()
+        }
     }
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "Station Control deadline expired before control admission",
-        ));
-    }
-    let (_, reply) = client.submit_frame(control_frame, remaining).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Station Runtime rejected control frame",
-        )
-    })?;
-    write_control_stream_frame(stream, &reply)?;
-    stream.flush()
 }
 
 fn read_handshake_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
@@ -608,6 +652,7 @@ mod supervisor_client_tests {
             generation: 19,
             epoch: 0x1_0000_0007,
             session_id: "session-handshake-test-7".into(),
+            lease_id: "lease-handshake-test-7".into(),
             control_revision: 23,
             protocol_version: 1,
         }
@@ -768,6 +813,7 @@ mod pinned_credential_provider_tests {
             generation: 7,
             epoch: 11,
             session_id: "session-credential-test".into(),
+            lease_id: "lease-credential-test".into(),
             control_revision: 13,
             protocol_version: 1,
         }

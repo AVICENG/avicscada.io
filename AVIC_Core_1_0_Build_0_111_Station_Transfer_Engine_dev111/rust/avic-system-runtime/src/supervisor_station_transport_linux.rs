@@ -366,6 +366,7 @@ mod tests {
             generation: 1,
             epoch: 1,
             session_id: "session-1".into(),
+            lease_id: "lease-1".into(),
             control_revision: 1,
             protocol_version: 1,
         };
@@ -407,6 +408,7 @@ mod tests {
             generation: 1,
             epoch: 1,
             session_id: "session-1".into(),
+            lease_id: "lease-1".into(),
             control_revision: 1,
             protocol_version: 1,
         };
@@ -452,6 +454,7 @@ mod tests {
             generation: 1,
             epoch: 1,
             session_id: "session-1".into(),
+            lease_id: "lease-1".into(),
             control_revision: 1,
             protocol_version: 1,
         };

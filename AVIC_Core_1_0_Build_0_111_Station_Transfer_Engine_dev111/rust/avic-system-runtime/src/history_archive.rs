@@ -57,7 +57,7 @@ impl HistoryArchiveRecord {
         }
         if self.runtime_generation == 0
             || self.device_instance > 4_194_303
-            || !matches!(self.object_type, 20 | 27)
+            || !matches!(self.object_type, 20 | 25 | 27)
             || self.object_instance > 4_194_302
             || self.sequence == 0
             || self.datum_tag > 10

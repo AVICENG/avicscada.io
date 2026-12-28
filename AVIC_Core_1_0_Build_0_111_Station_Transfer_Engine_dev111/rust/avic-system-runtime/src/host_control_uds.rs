@@ -465,6 +465,9 @@ fn serve_one_request(
         Err(HostControlSubmitError::ServiceStopped) => {
             error_response(&request_id, "host_unavailable")
         }
+        Err(HostControlSubmitError::InvalidPayload) => {
+            error_response(&request_id, "invalid_payload")
+        }
         Err(HostControlSubmitError::EmptyFrame | HostControlSubmitError::FrameTooLarge) => {
             return Ok(());
         }

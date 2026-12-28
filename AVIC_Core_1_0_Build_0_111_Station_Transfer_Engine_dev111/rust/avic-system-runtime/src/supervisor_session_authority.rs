@@ -309,6 +309,7 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
             generation: context.generation,
             epoch: context.epoch,
             session_id: context.session_id.clone(),
+            lease_id: context.lease_id.clone(),
             control_revision: context.control_revision,
             protocol_version: context.protocol_version,
             lease_duration_ms: self.lease_duration_ms,
@@ -399,6 +400,7 @@ mod tests {
             generation: 7,
             epoch: 11,
             session_id: "session-unique-1".into(),
+            lease_id: "lease-unique-1".into(),
             control_revision: 3,
             protocol_version: 1,
         }

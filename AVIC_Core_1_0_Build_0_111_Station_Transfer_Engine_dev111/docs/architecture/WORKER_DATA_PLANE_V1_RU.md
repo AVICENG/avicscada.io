@@ -40,6 +40,10 @@
 | 4 RESERVED | — | Зарезервировано; Worker Data Plane v1 обязан отклонять kind 4 |
 | 5 ACK | Runtime → Worker | Подтверждение конкретного correlation_id |
 | 6 NACK | Runtime → Worker | Отказ конкретного запроса/кадра с correlation_id |
+| 7 APP_REQUEST_1 / 8 APP_RESPONSE_1 | Worker ↔ Runtime | Первая application-defined RPC extension pair; payload schema принадлежит приложению |
+| 9 APP_REQUEST_2 / 10 APP_RESPONSE_2 | Worker ↔ Runtime | Вторая application-defined RPC extension pair; payload schema принадлежит приложению |
+
+Кадры 7–10 — нейтральные extension slots общего транспорта. Их числовые значения, framing, sequence и correlation проверяются SDK; семантику payload и распределение слотов определяет application layer. В `worker-data-plane-v1` запрещены имена и ветвления по BACnet/Modbus/KNX. Текущий BACnet Worker использует пары 7/8 для Server RPC и 9/10 для COV settlement; это назначение находится в BACnet publisher/runtime adapter, а не в общем протоколе.
 
 Process heartbeat не передаётся по Worker Data Plane: единственный владелец process heartbeat/watchdog — Rust Supervisor через свой Worker lifecycle control stream (не Python Core ↔ Supervisor Host Control IPC и не Worker Data Plane). Data Plane health наблюдается по аутентифицированным соединениям, telemetry admission и freshness конкретных точек; эти сигналы не заменяют процессный watchdog. Kind 4 зарезервирован и отклоняется одинаково в Rust и C SDK.
 
@@ -86,7 +90,7 @@ ACK подтверждает только атомарное помещение 
 
 ## 8. Обязательная изоляция каналов и проверка каждого драйвера
 
-Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. Все протокольные драйверы, включая KNXnet/IP, являются отдельными C Worker processes и используют C SDK после прохождения admission gate. Для каждого Worker создаётся отдельная аутентифицированная session/channel и отдельная bounded ingress lane; общего исполнительного канала нет. Python DriverManager не владеет протокольными процессами и не содержит Python fallback.
+Общее PointValue schema и общий IPC/Data Plane envelope — нейтральные контракты, а не указание на единый язык реализации драйверов. BACnet/IP и BACnet MS/TP остаются C protocol Workers под управлением Rust Supervisor. Modbus TCP/RTU и все остальные драйверы (включая KNXnet/IP, MQTT, SNMP, OPC UA и Siemens S7) реализуются на Rust; новые C Workers для них не добавляются. C SDK этого раздела предназначен для BACnet Worker, а не для переноса остальных драйверов в C. Для каждого активного драйвера сохраняются отдельные generation/session fences, bounded ingress и изоляция ошибок. Python DriverManager и Python fallback запрещены.
 
 Обязательные правила для каждого Driver Instance / Worker:
 - отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
@@ -100,7 +104,7 @@ ACK подтверждает только атомарное помещение 
 
 ### Обязательный Driver Admission Gate — без исключений
 
-Ни один протокольный драйвер (включая BACnet/IP, BACnet MS/TP, Modbus TCP/RTU, KNXnet/IP, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий протокол) не допускается к production enablement, пока для его конкретного отдельного C Worker не пройдены все проверки. Исключений по языку нет: KNXnet/IP — C Worker и проходит тот же C SDK / OS identity / generation / quality / fault-isolation admission gate. Python/xknx legacy path остаётся NON-EXECUTING и не может быть fallback. Для каждого C Worker действует единая acceptance matrix:
+Ни один драйвер не допускается к production enablement без собственного admission и acceptance gate. Для BACnet C Worker обязательны C SDK, OS process identity, generation/session fencing, quality и fault-isolation проверки из этой матрицы. Для Modbus TCP/RTU и остальных Rust-драйверов применяются соответствующие Rust release, security, runtime и protocol tests; создавать для них C Workers ради повторного использования этого SDK запрещено. Существующий legacy KNX C Worker не является целевой архитектурой и не должен расширяться или включаться как production-драйвер; его регрессионный CI не меняет Rust ownership policy. Python/xknx legacy path остаётся NON-EXECUTING и не может быть fallback. Для BACnet C Worker действует следующая acceptance matrix:
 
 1. Registry binding: уникальные Worker ID, Station/Driver Instance binding и source_id; frame identity не считается аутентификацией.
 2. OS isolation: отдельная transport session и проверка OS peer identity / Named Pipe token+ACL.
@@ -381,7 +385,7 @@ This is the first actual C-client ↔ Rust-endpoint integration test. It is Linu
 - Windows C client ↔ Rust `WorkerNamedPipeEndpoint` end-to-end acceptance now PASS: Rust CI builds the C helper with MSVC/CMake, starts it as a separate child process, binds the pipe to its real PID and TokenUser SID, receives telemetry, sends ACK, and verifies Point publication in StationRuntime.
 - Dedicated deployed Worker service-account/SID provisioning and Windows process DACL acceptance (including Host process token query rights under the final service accounts) remain pending.
 - No durable ACK receipt across Host restart, automatic reconnect/backoff policy, or real field-device acceptance.
-- Production BACnet/Modbus C Workers have not migrated; legacy stdio Host Control remains the active path. Never run both owners for the same Worker.
+- BACnet C Worker command/control requests still use legacy stdio Host Control; only telemetry and BACnet Server/COV application RPCs use the authenticated Worker Data Plane. This is a partial migration, not closure of the command path. Modbus TCP/RTU and all non-BACnet drivers are Rust-owned; no production Modbus C Worker belongs in the target architecture. The remaining BACnet gate is to migrate command/control without creating a second owner, then prove durable ACK receipts, reconnect/backoff and field-device acceptance.
 
 
 ### Windows C ↔ Rust end-to-end acceptance — PASS

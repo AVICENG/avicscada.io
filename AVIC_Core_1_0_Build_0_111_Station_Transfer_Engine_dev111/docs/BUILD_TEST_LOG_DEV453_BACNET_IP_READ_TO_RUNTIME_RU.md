@@ -49,3 +49,41 @@
 ## Следующий этап
 
 Rust-owned handoff: Station Runtime descriptor builders уже выдают endpoint + Runtime peer identity + Worker ID/Generation; следующий шаг — orchestration, которое после согласования ACTIVE binding добавляет этот descriptor в Supervisor configure без возможности подмены Python/Core; Artifact compiler должен выпускать единый immutable point manifest, который Host передаёт C Worker и использует для register_worker_with_point_allowlist. Проверить, что endpoint не активируется до совпадения обоих manifest и Artifact ID/Generation. После этого — Linux и Windows exact-head build, CTest, Rust tests и fault/restart/lease tests.
+
+
+## Уточнение статуса по последующей реализации Host Control (2026-12-20)
+
+Исторический статус выше фиксирует состояние DEV451–464 на момент аудита. В текущей ветке PR #278 часть перечисленных тогда блокеров уже закрыта последующими Rust-изменениями:
+
+- `provision_driver_instance_transaction` разрешает immutable Artifact manifest, проверяет Station/Project/Worker/Artifact identity, Generation, протокол и полное совпадение `point_ids` с `point_bindings`; регистрирует Runtime lane с тем же allowlist и сохраняет проверенный manifest.
+- `StagedStartDriverInstance::provision_ready` после READY измеряет process identity, подготавливает endpoint, выполняет Runtime prepare/worker_ready/activate handshake, сверяет binding и Generation/Epoch, создаёт и arm-ит endpoint, формирует Host-owned descriptor и передаёт descriptor + bindings в `inject_data_plane_provisioning` до продолжения Worker configure/start.
+- `commit_active` прикрепляет descriptor и point manifest к Host instance только после подтверждения RUNNING.
+- Rollback disarm/revoke/reap и quarantine тестируются для staged start; отдельные Linux UDS и Windows Named Pipe fault-injection сценарии проверяют отказ endpoint activation и безопасную очистку.
+- WorkerIngressHub требует point allowlist, проверяет trusted session/generation и не допускает публикацию point_id вне manifest.
+
+Поэтому пункты «Host descriptor handoff не подключён» и «Host не передаёт allowlist в Runtime» для текущего HEAD больше не являются корректным описанием исходников; считать их закрытыми можно в пределах Host orchestration и соответствующих Rust tests.
+
+**Оставшийся BACnet/IP acceptance gap:** текущий BACnet C Worker integration test `bacnet_ip_worker_supervisor.rs` доказывает Rust Supervisor lifecycle, BACnet UDP COV delivery/ACK и COV RPC через UDS; C publisher имеет собственные unit tests. Но отдельного exact-head теста, который запускает BACnet/IP C Worker, выполняет ReadProperty против BACnet/IP simulator, принимает именно `TELEMETRY_BATCH` через реальный Rust Station Runtime ingress и затем проверяет обновлённый Point Runtime snapshot, в этой проверке не обнаружено. Именно этот тест, вместе с Linux UDS и Windows Named Pipe acceptance, остаётся обязательным до объявления BACnet/IP telemetry end-to-end закрытой.
+
+Python в целевой архитектуре не участвует: конфигурация, Artifact manifest, lifecycle и Point Runtime принадлежат Rust; BACnet protocol I/O остаётся в C Worker.
+
+
+## DEV578 — добавлен сквозной BACnet/IP ReadProperty → Station Point Runtime acceptance test
+
+Дата: 2026-12-20  
+Кодовый HEAD на момент добавления: `8074fdc7dcc16ad19db11193bee0efe2caa094d1`
+
+Добавлен ignored Linux integration test:
+`rust/avic-system-runtime/src/worker_uds.rs::tests::real_bacnet_ip_readproperty_updates_station_point_runtime`
+
+Тест использует реальный BACnet C Worker и pinned BACnet/IP simulator, поднимает StationRuntimeControlService и ACTIVE Worker binding, передаёт Host-owned Data Plane descriptor + точный BACnet point manifest в C Worker, выполняет Who-Is/I-Am и ReadProperty(Device, 123, Object_Name), принимает TELEMETRY_BATCH через Rust WorkerUdsEndpoint и проверяет canonical Point snapshot через Station Runtime owner API.
+
+Acceptance assertions:
+- C Worker отвечает `discover_result` и `read_result`;
+- mapped ReadProperty получает `telemetry_delivery=ingress_admitted` от Rust UDS ingress;
+- endpoint принимает ровно один point sample;
+- Station Point snapshot существует, содержит непустое строковое значение, `Good` quality, ожидаемые source_id и Station Generation.
+
+Тест помечен `#[ignore]`, чтобы обычный Rust workspace CI не требовал simulator/Worker окружение; BACnet/IP CI запускает его явно с `--ignored --exact` после сборки pinned simulator. Python не используется.
+
+**Статус acceptance:** IMPLEMENTED IN TEST SOURCE / CI PENDING. До успешного выполнения exact-head Linux job этот тест не засчитывается как PASS. Windows UDS/Named Pipe production acceptance остаётся отдельной проверкой; текущий новый сквозной simulator test Linux-only.
