@@ -383,3 +383,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены TCP tests на реальный MBAP response → Station Point и timeout, Serial tests на single-flight, RTU response → Station Point и timeout.
 - Исправлены два тестовых обращения к несуществующему `ClientWireMode::Tcp`: TCP/RTU режим называется `TcpOrRtu`.
 - Следующий незакрытый перенос: Niagara BPollFrequency semantics / периодический Poll Scheduler и расписание отдельных device PollGroup; точные временные значения частот не подменять догадками, пока не восстановлены из Niagara API/архива.
+
+
+## Дополнение: BPollScheduler и BBasicPollGroup rate buckets (28.12.2026)
+
+- Повторно разобран байткод `basicDriver-rt.jar` из `niagara.zip`: `BBasicPollGroup.readSubscribed()` добавляет pollable в подписанный список и при первой подписке регистрирует его в `BPollScheduler`; `readUnsubscribed()` снимает регистрацию после ухода последнего подписанного ProxyExt.
+- `BBasicPollGroup.getPollFrequency()` начинает с `slow` и выбирает минимальный `BPollFrequency` среди подписанных ProxyExt, то есть группу обслуживает самая быстрая частота её точек. `BModbusClientDevice.pollFrequency` инициализируется значением `normal`.
+- Добавлен `poll_scheduler.rs`: Rust `StationPollScheduler`, buckets Fast/Normal/Slow, LIFO Dibs stack для новых подписок, single-flight выдача, распределение обычных pollables по интервалу, повторное построение расписания через 10 секунд, suspend/resume Poll Enabled, unsubscribe, изменение частоты и индивидуальное включение pollable.
+- `PollSchedulerConfig` имеет типовые Niagara defaults 1000/5000/30000 ms и 10000 ms rebuild, но все интервалы конфигурируемые и проверяются на ноль. Названия Fast/Normal/Slow не задают принудительный порядок фактической длительности: допустимы пользовательские интервалы в любом порядке.
+- `PollFrequency` в `config.rs` теперь преобразует только Niagara tags `fast`, `normal`, `slow` в rate buckets; неизвестный tag возвращает ошибку, не подменяется `normal`.
+- Добавлены тесты для enum tags/default rates, LIFO Dibs, распределения bucket, произвольного порядка интервалов, Poll Enabled, group fastest-frequency и некорректного завершения poll.
+- Граница текущего переноса: scheduler API и модель buckets реализованы и экспортированы; автоматическая регистрация Station ProxyExt/Device PollGroup из конфигурации и вызов `next_due()` из TCP/serial host pump ещё требуют интеграции. Сквозной транспортный acceptance не заявляется.
