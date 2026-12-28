@@ -368,7 +368,7 @@ impl SerialBusRuntime {
             last_receive_ms: None, last_rx_character_ms: None, rx_priority, generation }
     }
     pub fn transmit_allowed_at(&self, now_ms: u64) -> bool {
-        let quiet = self.last_rx_character_ms.map_or(true, |last|
+        let quiet = self.last_rx_character_ms.is_none_or(|last|
             now_ms.saturating_sub(last) >= u64::from(self.min_rx_frame_end_ms));
         let spacing = self.last_receive_ms.map_or(true, |last|
             now_ms.saturating_sub(last) >= u64::from(self.inter_message_delay_ms));
