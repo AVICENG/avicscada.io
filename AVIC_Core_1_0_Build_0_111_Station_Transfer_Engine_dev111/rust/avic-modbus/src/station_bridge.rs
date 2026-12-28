@@ -249,6 +249,42 @@ impl StationModbusBridge {
         Ok(proxy.config.clone())
     }
 
+    /// Enumerate the live ProxyExt members of one Device Poll Config span.
+    /// The ordered map keeps the fallback dispatch deterministic across reloads.
+    pub fn client_proxy_ids_for_poll_span(&self, span_index: usize) -> Vec<u64> {
+        self.client_proxies.iter()
+            .filter_map(|(proxy_id, binding)| {
+                let proxy = &binding.proxy;
+                (proxy.state == crate::runtime::ProxyRunState::Running
+                    && proxy.subscribed
+                    && !proxy.config_fault
+                    && proxy.last_poll_span == Some(span_index))
+                    .then_some(*proxy_id)
+            })
+            .collect()
+    }
+
+    /// Niagara ReadAllUnsubscribedProxies fallback. Unlike the ordinary
+    /// individual-poll accessor, this deliberately permits DevicePoll members,
+    /// but only when the caller proves the exact active span membership.
+    /// Address/type/width still come from the canonical Station ProxyExt.
+    pub fn client_proxy_unsubscribed_poll_config(
+        &self, proxy_id: u64, span_index: usize,
+    ) -> Result<ClientProxyConfig, BridgeError> {
+        let proxy = &self.client_proxies.get(&proxy_id)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))?.proxy;
+        if proxy.state != crate::runtime::ProxyRunState::Running {
+            return Err(BridgeError::ProxyNotRunning);
+        }
+        if !proxy.subscribed || proxy.last_poll_span != Some(span_index)
+            || proxy.config_fault || !proxy.config.valid_address || proxy.config.register_count == 0 {
+            return Err(BridgeError::ProxyReadFailed(
+                "ProxyExt is not an eligible member of the detached PollGroup".to_owned(),
+            ));
+        }
+        Ok(proxy.config.clone())
+    }
+
     pub fn client_proxy_mut(&mut self, proxy_id: u64) -> Result<&mut ProxyRuntime, BridgeError> {
         self.client_proxies.get_mut(&proxy_id).map(|entry| &mut entry.proxy)
             .ok_or(BridgeError::UnknownProxy(proxy_id))
