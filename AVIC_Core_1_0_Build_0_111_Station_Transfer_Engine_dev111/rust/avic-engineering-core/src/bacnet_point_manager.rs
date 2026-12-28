@@ -323,3 +323,117 @@ impl BacnetPointManagerPoint {
             .collect())
     }
 }
+
+
+/// Niagara PointLearn.toTypes() candidate set. These are engineering choices,
+/// not evidence that the remote property is writable. Actual writes remain
+/// gated by the signed Station ProxyExt binding and runtime priority proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetLearnPointType {
+    NumericPoint,
+    NumericWritable,
+    BooleanPoint,
+    BooleanWritable,
+    EnumPoint,
+    EnumWritable,
+    StringPoint,
+    StringWritable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnPropertyDescriptor {
+    pub object_type: u16,
+    /// BACnet application-data type: NULL=0, BOOLEAN=1, UNSIGNED=2,
+    /// INTEGER=3, REAL=4, DOUBLE=5, ENUMERATED=9, ARRAY=-2.
+    pub asn_type: i16,
+    /// Niagara PropertyInfo type name, when the catalog provides one.
+    pub property_info_type: Option<&'static str>,
+    /// ARRAY element index. Index zero is the array-length read, not a point.
+    pub array_index: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLearnCandidate {
+    pub point_type: BacnetLearnPointType,
+    pub writable_first: bool,
+}
+
+impl BacnetLearnPropertyDescriptor {
+    pub fn candidates(&self) -> Vec<BacnetLearnCandidate> {
+        // The Niagara Java implementation returns no point types for NULL,
+        // BACnet list, constructed values, or an ARRAY length (index zero).
+        if matches!(self.asn_type, 0 | -1 | -3)
+            || (self.asn_type == -2 && !self.array_index.is_some_and(|index| index > 0))
+        {
+            return Vec::new();
+        }
+
+        let array = self.asn_type == -2;
+        let writable_first = if array {
+            // Niagara's array-element branch always offers writable types first.
+            true
+        } else {
+            matches!(self.object_type, 1 | 4 | 14)
+        };
+
+        let ordered_groups: &[LearnCandidateGroup] = if array {
+            match self.object_type {
+                // AnalogOutput / AnalogValue
+                1 | 2 => &[LearnCandidateGroup::Numeric, LearnCandidateGroup::Boolean, LearnCandidateGroup::Enum],
+                // BinaryOutput / BinaryValue
+                4 | 5 => &[LearnCandidateGroup::Boolean, LearnCandidateGroup::Enum, LearnCandidateGroup::Numeric],
+                // MultiStateOutput / MultiStateValue
+                14 | 19 => &[LearnCandidateGroup::Enum, LearnCandidateGroup::Numeric, LearnCandidateGroup::Boolean],
+                _ => &[LearnCandidateGroup::Numeric, LearnCandidateGroup::Boolean, LearnCandidateGroup::Enum],
+            }
+        } else {
+            match self.asn_type {
+                1 => &[LearnCandidateGroup::Boolean],
+                2 | 3 => &[LearnCandidateGroup::Enum, LearnCandidateGroup::Boolean],
+                4 | 5 => &[LearnCandidateGroup::Numeric],
+                9 if self.property_info_type == Some("bacnet:BacnetBinaryPv") =>
+                    &[LearnCandidateGroup::Enum, LearnCandidateGroup::Boolean],
+                9 => &[LearnCandidateGroup::Enum],
+                // Unsupported application-data choices do not create numeric,
+                // boolean or enum point candidates.
+                _ => &[],
+            }
+        };
+
+        let mut result = Vec::with_capacity(8);
+        for group in ordered_groups {
+            append_learn_candidate_pair(&mut result, *group, writable_first);
+        }
+
+        // Niagara appends the String pair after every supported non-NULL
+        // scalar/array case and always offers the read-only type first.
+        if array || matches!(self.asn_type, 1 | 2 | 3 | 4 | 5 | 9) {
+            append_learn_candidate_pair(&mut result, LearnCandidateGroup::String, false);
+        }
+        result
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LearnCandidateGroup { Numeric, Boolean, Enum, String }
+
+fn append_learn_candidate_pair(
+    output: &mut Vec<BacnetLearnCandidate>,
+    group: LearnCandidateGroup,
+    writable_first: bool,
+) {
+    let (read_only, writable) = match group {
+        LearnCandidateGroup::Numeric => (BacnetLearnPointType::NumericPoint, BacnetLearnPointType::NumericWritable),
+        LearnCandidateGroup::Boolean => (BacnetLearnPointType::BooleanPoint, BacnetLearnPointType::BooleanWritable),
+        LearnCandidateGroup::Enum => (BacnetLearnPointType::EnumPoint, BacnetLearnPointType::EnumWritable),
+        LearnCandidateGroup::String => (BacnetLearnPointType::StringPoint, BacnetLearnPointType::StringWritable),
+    };
+    let ordered = if writable_first { [writable, read_only] } else { [read_only, writable] };
+    output.extend(ordered.into_iter().map(|point_type| BacnetLearnCandidate {
+        point_type,
+        writable_first,
+    }));
+}
