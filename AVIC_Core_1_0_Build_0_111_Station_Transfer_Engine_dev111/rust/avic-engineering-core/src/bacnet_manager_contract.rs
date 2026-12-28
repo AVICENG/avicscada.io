@@ -2720,11 +2720,23 @@ pub const fn niagara_point_learn_property_ids(object_type: u32) -> [u32; 2] {
 }
 
 pub fn point_facet_probe_property_ids(object_type: u32) -> Vec<u32> {
-    crate::bacnet_property_metadata_catalog::BACNET_NIAGARA_PROPERTY_CATALOG
+    let mut properties = crate::bacnet_property_metadata_catalog::BACNET_NIAGARA_PROPERTY_CATALOG
         .iter()
         .filter(|property| property.object_type == object_type && property.facet)
-        .map(|property| property.property_id)
-        .collect()
+        .collect::<Vec<_>>();
+    // Preserve Niagara BacnetDiscoveryUtil.getFacetProps order while deriving
+    // membership and metadata from the XML PropertyInfo catalog.
+    properties.sort_by_key(|property| match property.name {
+        "resolution" => 0u8,
+        "minPresValue" => 1,
+        "maxPresValue" => 2,
+        "units" => 3,
+        "activeText" => 0,
+        "inactiveText" => 1,
+        "stateText" => 0,
+        _ => 255,
+    });
+    properties.into_iter().map(|property| property.property_id).collect()
 }
 
 pub const BACNET_PROPERTY_PRIORITY_ARRAY: u32 = 87;
