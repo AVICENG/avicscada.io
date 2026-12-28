@@ -161,6 +161,9 @@ pub fn plan_poll_group_transport(
                     *function_code, *start_address, *quantity, mode,
                 )?);
             }
+            PollGroupAction::EmptyDevicePoll { response_buffer_bytes } => {
+                register_response_buffer_bytes = Some(*response_buffer_bytes);
+            }
             _ => {}
         }
     }
