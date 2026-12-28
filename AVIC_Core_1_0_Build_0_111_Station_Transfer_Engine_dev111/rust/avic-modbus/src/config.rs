@@ -481,12 +481,65 @@ impl PollConfigTable {
         &self.entries
     }
 
+    /// Niagara getDevicePollConfigList(): return an owned snapshot so callers
+    /// cannot mutate the Station-owned table outside its command boundary.
+    pub fn device_poll_config_list(&self) -> Vec<PollConfigEntry> {
+        self.entries.clone()
+    }
+
+    /// Niagara getPossible*PollEntries() counterparts: include enabled and
+    /// disabled entries of the requested register family for editor selection.
+    pub fn possible_entries(&self, register_kind: RegisterKind) -> Vec<&PollConfigEntry> {
+        self.entries.iter().filter(|entry| entry.register_kind == register_kind).collect()
+    }
+
+    pub fn possible_input_register_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.possible_entries(RegisterKind::InputRegister)
+    }
+
+    pub fn possible_holding_register_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.possible_entries(RegisterKind::HoldingRegister)
+    }
+
+    pub fn possible_binary_coil_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.possible_entries(RegisterKind::DiscreteCoil)
+    }
+
+    pub fn possible_binary_input_poll_entries(&self) -> Vec<&PollConfigEntry> {
+        self.possible_entries(RegisterKind::DiscreteInput)
+    }
+
+    /// Niagara isRegisterDevicePolled(): only enabled intervals satisfy a
+    /// point's poll requirement; disabled editor rows do not count.
+    pub fn is_register_device_polled(
+        &self,
+        register_kind: RegisterKind,
+        start_address: i32,
+        number_of_points: u16,
+    ) -> Option<&PollConfigEntry> {
+        let active = self.active_entries(register_kind);
+        Self::find_covering_entry(&active.into_iter().cloned().collect::<Vec<_>>(), start_address, number_of_points)
+            .map(|entry| {
+                self.entries.iter().find(|candidate| std::ptr::eq(candidate, entry)).expect("entry came from this table")
+            })
+    }
+
     pub fn add_entry(&mut self, entry: PollConfigEntry) {
         self.entries.push(entry);
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    /// Niagara setDevicePollConfigList(): replace the complete table snapshot.
+    pub fn set_device_poll_config_list(&mut self, entries: Vec<PollConfigEntry>) {
+        self.entries = entries;
+    }
+
+    /// Niagara clearEntries()/doClear() command target.
+    pub fn clear_entries(&mut self) {
+        self.clear();
     }
 
     /// Mirrors the table's active/possible entry selectors: enabled + register kind.
