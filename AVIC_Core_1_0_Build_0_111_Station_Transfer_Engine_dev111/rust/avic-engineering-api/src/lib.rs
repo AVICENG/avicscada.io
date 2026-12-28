@@ -3915,10 +3915,18 @@ async fn read_bacnet_event_log_page(
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest("Event Log import is available only for BACnet drivers"));
         }
-        let worker_payload = serde_json::json!({ "probe": request.worker_payload() });
+        let worker_payload = serde_json::json!({
+            "device_instance": request.device_instance,
+            "object_type": 25,
+            "object_instance": request.object_instance,
+            "first_sequence": request.first_sequence,
+            "count": request.count,
+            "range_mode": "sequence",
+            "timeout_ms": request.timeout_ms,
+        });
         let result = request_supervisor_bacnet_point_command_with_timeout(
             client, installation_id, project_id.clone(), station_id.clone(),
-            driver_id.clone(), request_id, "read_history", worker_payload,
+            driver_id.clone(), request_id, "read_bacnet_history", worker_payload,
             Duration::from_millis(request.timeout_ms as u64 + 5_000),
         )?;
         let worker_result = result.get("result").ok_or(ApiError::Unavailable)?;
