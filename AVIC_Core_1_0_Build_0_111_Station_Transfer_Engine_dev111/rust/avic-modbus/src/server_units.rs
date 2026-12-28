@@ -34,6 +34,33 @@ impl ServerUnitDevice {
         self.bridge.publish_server_point_bytes_to_memory(&mut self.memory, station_point_id, value)
     }
 
+    /// Niagara BModbusServerStringRecord input-property transition.
+    /// Returns an action payload only when writeOnInputChange is enabled.
+    pub fn set_string_record_input(
+        &mut self,
+        file_number: u16,
+        start_record: u16,
+        value: impl Into<String>,
+        encoded_input: &[u8],
+    ) -> Result<Option<Vec<u8>>, crate::server::ServerMemoryError> {
+        self.memory.set_string_record_input(file_number, start_record, value, encoded_input)
+    }
+
+    /// Complete a scheduled StringRecord write after the Station transport
+    /// reports success; the memory image and persisted snapshot stay aligned.
+    pub fn complete_string_record_write(
+        &mut self,
+        file_number: u16,
+        start_record: u16,
+        bytes: &[u8],
+    ) -> Result<(), crate::server::ServerMemoryError> {
+        self.memory.complete_string_record_write(file_number, start_record, bytes)
+    }
+
+    pub fn persisted_snapshot(&self) -> crate::server::ServerPersistedImage {
+        self.memory.persisted_snapshot()
+    }
+
     pub fn from_config(
         config: crate::profiles::ServerDeviceConfig,
         bridge: StationModbusBridge,
