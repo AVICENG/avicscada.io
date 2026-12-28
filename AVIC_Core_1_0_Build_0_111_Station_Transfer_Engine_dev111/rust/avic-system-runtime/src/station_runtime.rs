@@ -1045,6 +1045,36 @@ impl StationRuntime {
         Ok(())
     }
 
+    /// Retry a failed Station-owned PollList using Niagara's adaptive split
+    /// policy. This is deliberately separate from RPM capability downgrade:
+    /// first retry smaller lists; only a terminal single-entry failure should
+    /// drive the per-device ReadProperty fallback decision.
+    pub fn retry_failed_bacnet_poll_list(
+        &mut self,
+        list: &NiagaraPollList,
+        failed_count: u32,
+        split_count: u32,
+    ) -> Result<bool, StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if list.device_instance > 4_194_302
+            || list.entries.len() < 2
+            || list.entries.iter().any(|entry| {
+                entry.point_id.trim().is_empty()
+                    || entry.device_instance != list.device_instance
+                    || entry.network_number != list.network_number
+            })
+        {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        Ok(self.bacnet_poll_scheduler.retry_failed_poll_list(
+            list,
+            failed_count,
+            split_count,
+        ))
+    }
+
     /// Drain DIBS first, then take at most one due PollList per Fast/Normal/Slow
     /// bucket. The caller dispatches each returned list through Rust Host Control.
     pub fn take_due_bacnet_poll_lists(
