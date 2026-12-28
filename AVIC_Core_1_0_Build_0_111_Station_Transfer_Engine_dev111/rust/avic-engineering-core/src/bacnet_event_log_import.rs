@@ -314,6 +314,9 @@ impl EventLogImportCursor {
         if self.phase != EventLogImportPhase::ReadingPages { return Err(EventLogImportError::WrongPhase); }
         if current_generation != self.object.station_generation { return Err(EventLogImportError::StaleGeneration); }
         if page.records.is_empty() { return Err(EventLogImportError::EmptyPage); }
+        if page.records.len() > self.page_size as usize {
+            return Err(EventLogImportError::InvalidPageSize);
+        }
         if page.response_digest.is_empty() || page.response_digest.len() > 128 {
             return Err(EventLogImportError::DuplicatePage);
         }
@@ -459,7 +462,9 @@ mod tests {
         let mut cursor = EventLogImportCursor::new(object(), 9, 10).unwrap();
         cursor.accept_metadata(11, 4).unwrap();
         let _request = cursor.next_page_request(1_000).unwrap();
-        let response = page(10, "same-page");
+        let mut response = page(10, "same-page");
+        response.more_items = true;
+        response.includes_last_item = false;
         assert_eq!(cursor.prepare_page_commit(&response, 5), Err(EventLogImportError::StaleGeneration));
         let commit = cursor.prepare_page_commit(&response, 4).unwrap();
         cursor.confirm_page_commit(&commit).unwrap();
