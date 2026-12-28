@@ -368,8 +368,9 @@ impl BacnetForeignDeviceRegistrationRuntime {
         if generation == 0 || now_unix_seconds == 0 {
             return Err(BacnetBbmdError::InvalidRegistration);
         }
+        let enabled = config.enabled;
         Ok(Self {
-            phase: if config.enabled {
+            phase: if enabled {
                 BacnetForeignDevicePhase::Due
             } else {
                 BacnetForeignDevicePhase::Disabled
@@ -378,7 +379,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
             generation,
             revision: 1,
             registered_at_unix_seconds: None,
-            next_action_at_unix_seconds: Some(now_unix_seconds),
+            next_action_at_unix_seconds: enabled.then_some(now_unix_seconds),
             retry_attempt: 0,
             next_request_id: 1,
             pending: None,
@@ -469,8 +470,10 @@ impl BacnetForeignDeviceRegistrationRuntime {
             self.registered_at_unix_seconds = Some(now_unix_seconds);
         }
         self.retry_attempt = 0;
-        self.next_action_at_unix_seconds = Some(now_unix_seconds);
-        self.phase = if enabled || self.registered_at_unix_seconds.is_some() {
+        let cleanup_required = self.registered_at_unix_seconds.is_some();
+        self.next_action_at_unix_seconds =
+            (enabled || cleanup_required).then_some(now_unix_seconds);
+        self.phase = if enabled || cleanup_required {
             BacnetForeignDevicePhase::Due
         } else {
             BacnetForeignDevicePhase::Disabled
