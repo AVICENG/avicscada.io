@@ -515,9 +515,10 @@ impl StationModbusBridge {
         let expected_bytes = match function_code {
             5 if quantity == 1 => 2,
             6 if quantity == 1 => 2,
+            22 if quantity == 1 => 2,
             15 if quantity > 0 && quantity <= 1968 => usize::from(quantity).div_ceil(8),
             16 if quantity > 0 && quantity <= 123 => usize::from(quantity) * 2,
-            5 | 6 | 15 | 16 => return Err(BridgeError::InvalidWritePayload),
+            5 | 6 | 15 | 16 | 22 => return Err(BridgeError::InvalidWritePayload),
             other => return Err(BridgeError::InvalidWriteFunction(other)),
         };
         if data.len() != expected_bytes { return Err(BridgeError::InvalidWritePayload); }
@@ -545,7 +546,7 @@ impl StationModbusBridge {
                     plan.push((point_address, point.station_point_id, vec![u8::from(enabled)]));
                 }
             }
-            6 | 16 => {
+            6 | 16 | 22 => {
                 let mut cursor = address;
                 while cursor < end {
                     let numeric: Vec<_> = self.server_points.values().filter(|point| {
