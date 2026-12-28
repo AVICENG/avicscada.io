@@ -70,6 +70,7 @@ pub fn dispatch_serial_server_frame_for_units(
         TransportMode::Tcp => unreachable!(),
     };
     if response_frame.len() > 1024 { return Err(SerialServerError::ResponseTooLarge(response_frame.len())); }
+    registry.record_request(unit_id);
     Ok(Some(SerialServerResponse { unit_id, function_code, result, frame: response_frame }))
 }
 
