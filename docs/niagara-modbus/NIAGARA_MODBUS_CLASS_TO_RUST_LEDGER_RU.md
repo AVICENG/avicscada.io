@@ -68,11 +68,11 @@
 | `com.tridium.modbusCore.messages.ModbusOutputStream` | protocol.rs / message codecs | Rust RTU/ASCII/TCP request encoders transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReadExceptionStatusRequest` | protocol.rs / message codecs | Rust FC07 RTU/ASCII/TCP request transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReadExceptionStatusResponse` | protocol.rs / message codecs | Rust FC07 response/status-bit decoder transferred; acceptance pending |
-| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / message codecs | Rust FC20 file-record request parser/dispatcher transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / FileRecordReadRequest | Java constructor and writeRtu/writeAscii/writeTcp/getResponseMsgSize/toResponse bytecode ported: one reference-type-6 subrequest, file number, start record, record length; RTU/ASCII/TCP encoders and strict response reference/byte-count validation; regression tests added; client session queue/correlation and device acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReadRequest` | protocol.rs / message codecs | Rust FC01–04/23 request and response codecs transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusReceivedMessage` | protocol.rs / message codecs | Rust decoded response/exception model transferred; acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusResponse` | protocol.rs / message codecs | Rust response decoder and exception model transferred; acceptance pending |
-| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / message codecs | Rust FC21 parser/Station-gated write path transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / FileRecordWriteRequest | Java constructor and writeRtu/writeAscii/writeTcp/getResponseMsgSize/toResponse bytecode ported: inclusive inputData slice semantics represented as an exact byte payload, reference-type-6 record header, record length/data validation, RTU/ASCII/TCP encoders and strict echo verification; regression tests added; client session queue/correlation and device acceptance pending |
 | `com.tridium.modbusCore.messages.ModbusWriteRequest` | protocol.rs / message codecs | Rust FC05/06/15/16 encoders and echo decoders transferred; acceptance pending |
 | `com.tridium.modbusCore.point.BEnumBitsPoint` | core.rs / shared runtime service | Rust enum-bits data conversion transferred; Station tree integration pending |
 | `com.tridium.modbusCore.point.BEnumBitsWritable` | core.rs / shared runtime service | Rust enum-bits write conversion transferred; Station command integration pending |
@@ -521,6 +521,14 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Коммит: c0acf00c4d3589209d5e86100b03e09da666472a.
 - Тесты добавлены, но не исполнены: Rust toolchain локально отсутствует; workflow для HEAD требуется проверить. Физическая проверка с внешним Modbus TCP master остаётся отдельной acceptance-задачей.
 
+
+### Дополнение: Niagara client File Record message codecs (28.12.2026)
+
+- В `niagara.zip` повторно открыт `modbusCore-rt.jar`; `javap -p -c` выполнен для `ModbusReadFileRequest` и `ModbusWriteFileRequest`.
+- `protocol.rs` получил `FileRecordReadRequest` (FC20) и `FileRecordWriteRequest` (FC21), точные поля reference type `0x06`, file number, start record, record length, RTU CRC, ASCII LRC/CRLF, TCP MBAP length и response-size calculations по Java bytecode.
+- FC20 ответ проверяет Unit ID, function, внешний byte count, reference type, subrecord byte count и ожидаемую длину данных. FC21 проверяет полное эхо записи; запись с несовпадающими байтами не считается успешной.
+- Добавлены тесты FC20/FC21 для RTU/TCP/ASCII кодирования, FC20 ответа, FC21 echo и некорректных размеров. Эти тесты добавлены, но не исполнены: Rust toolchain в среде недоступен.
+- Ограничение: новые codecs пока не подключены к TCP/RTU client session queue/response correlation; это следующий участок, а не готовая клиентская File Record функция.
 
 ## Дополнение: Server File Manager / String Record lifecycle (28.12.2026)
 
