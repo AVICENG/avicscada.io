@@ -333,6 +333,16 @@ mod tests {
         assert_eq!(plans[0].device_address, 1);
         assert_eq!(plans[1].component_id, 103);
         assert_eq!(plans[1].device_address, 3);
+
+        let mut station_tree = crate::tree::ModbusTreeNode::new(
+            10, crate::tree::ModbusTreeKind::TcpClientNetwork,
+        );
+        assert_eq!(
+            crate::device_manager::commit_device_creation_batch(&mut station_tree, &plans),
+            Ok(vec![101, 103]),
+        );
+        assert_eq!(station_tree.find(101).unwrap().kind, crate::tree::ModbusTreeKind::TcpDevice);
+        assert_eq!(station_tree.find(103).unwrap().kind, crate::tree::ModbusTreeKind::TcpDevice);
     }
 
     #[test]
