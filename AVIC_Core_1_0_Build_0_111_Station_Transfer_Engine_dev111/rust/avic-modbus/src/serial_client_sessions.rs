@@ -1924,8 +1924,8 @@ mod niagara_individual_proxy_serial_poll_tests {
         station.start_client_proxy(91).unwrap();
         station.subscribe_client_proxy(91).unwrap();
         assert_eq!(
-            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 12)),
-            Some(&"ao-882".to_owned()),
+            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 12)).map(String::as_str),
+            Some("ao-882"),
         );
 
         station.update_client_proxy_config(90, proxy_config("ao-882", 13)).unwrap();
@@ -1943,8 +1943,8 @@ mod niagara_individual_proxy_serial_poll_tests {
         assert!(!recovered.writable_collision);
         assert_eq!(recovered.config.absolute_address, 14);
         assert_eq!(
-            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 14)),
-            Some(&"ao-882".to_owned()),
+            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 14)).map(String::as_str),
+            Some("ao-882"),
         );
     }
 
