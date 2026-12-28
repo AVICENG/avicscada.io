@@ -1417,6 +1417,50 @@ pub struct BacnetStationCreatorContext {
 /// Single Station-owned CreateObject Creator dispatch. Only Creator kinds with
 /// typed initial-value decoders are admitted; unsupported kinds fail closed
 /// instead of creating a partially initialized BACnet object.
+pub fn decode_station_object_create_plan(
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+    context: BacnetStationCreatorContext,
+) -> Result<BacnetStationObjectCreatePlan, BacnetCreatorInitialValueError> {
+    match object_id.object_type {
+        6 => Ok(BacnetStationObjectCreatePlan::Calendar(
+            decode_calendar_creator_initial_values(
+                object_id,
+                encoded,
+                context.component_binding.ok_or(BacnetCreatorInitialValueError::InvalidEventDescriptor)?,
+                context.folder_id,
+            )?,
+        )),
+        9 => Ok(BacnetStationObjectCreatePlan::EventEnrollment(
+            decode_event_enrollment_initial_values(
+                object_id,
+                encoded,
+                context.component_binding.ok_or(BacnetCreatorInitialValueError::InvalidEventDescriptor)?,
+                context.folder_id,
+            )?,
+        )),
+        17 => Ok(BacnetStationObjectCreatePlan::Schedule(Box::new(
+            decode_schedule_creator_initial_values(
+                object_id,
+                encoded,
+                context.schedule_binding.ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+                context.folder_id,
+            )?,
+        ))),
+        20 => {
+            let settings = decode_trend_log_creator_initial_values(object_id, encoded)?;
+            let descriptor = settings.history_export_descriptor(
+                object_id,
+                context.history_buffer_size,
+                context.history_bindings,
+                context.folder_id,
+            )?;
+            Ok(BacnetStationObjectCreatePlan::TrendLog(descriptor))
+        }
+        _ => Err(BacnetCreatorInitialValueError::UnsupportedCreator),
+    }
+}
+
 pub fn create_station_object_from_initial_values(
     device: &mut BacnetServerDevice,
     policy: BacnetObjectLifecyclePolicy,
@@ -1424,35 +1468,7 @@ pub fn create_station_object_from_initial_values(
     encoded: &[(u32, Vec<u8>)],
     context: BacnetStationCreatorContext,
 ) -> Result<BacnetObjectId, BacnetCreatorInitialValueError> {
-    match object_id.object_type {
-        9 => create_event_enrollment_from_initial_values(
-            device,
-            policy,
-            object_id,
-            encoded,
-            context.component_binding.ok_or(BacnetCreatorInitialValueError::InvalidEventDescriptor)?,
-            context.folder_id,
-        ),
-        17 => create_schedule_from_initial_values(
-            device,
-            policy,
-            object_id,
-            encoded,
-            context.schedule_binding.ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
-            context.folder_id,
-        ),
-        20 | 27 => {
-            let (created, _settings) = create_trend_log_from_initial_values(
-                device,
-                policy,
-                object_id,
-                encoded,
-                context.history_buffer_size,
-                context.history_bindings,
-                context.folder_id,
-            )?;
-            Ok(created)
-        }
-        _ => Err(BacnetCreatorInitialValueError::UnsupportedCreator),
-    }
+    let plan = decode_station_object_create_plan(object_id, encoded, context)?;
+    plan.apply(device, policy, Some(object_id.instance))
+        .map_err(BacnetCreatorInitialValueError::Lifecycle)
 }
