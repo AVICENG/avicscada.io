@@ -2573,6 +2573,24 @@ mod niagara_exception_status_serial_station_tests {
     }
 
     #[test]
+    fn serial_station_exposes_exception_status_child_property_snapshot() {
+        let mut station = station();
+        let mut component = crate::exception_status::ExceptionStatusRuntime::default();
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0x4002, bytes_returned: 2 }, 42,
+        );
+        component.set_component_status_flags(false, true, true);
+        station.set_exception_status_component(7110, component);
+        let snapshot = station.exception_status_children(7110).unwrap();
+        assert_eq!(snapshot.out, Some(16386.0));
+        assert_eq!(snapshot.bits.unwrap()[1], true);
+        assert_eq!(snapshot.bits.unwrap()[14], true);
+        assert_eq!(snapshot.flags, crate::exception_status::ExceptionStatusChildFlags {
+            down: false, fault: true, disabled: true,
+        });
+    }
+
+    #[test]
     fn serial_exception_status_poll_frequency_uses_station_scheduler_and_releases_on_response() {
         let mut station = station();
         station.register_scheduled_exception_status_poll(
