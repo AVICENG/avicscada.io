@@ -121,7 +121,7 @@ pub enum BacnetAwsDeviceServiceOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetAwsDeviceJobCommandKind {
     DeviceCommunicationControl {
         command: crate::bacnet_aws::BacnetAwsCommunicationControl,

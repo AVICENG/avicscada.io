@@ -1205,8 +1205,11 @@ pub fn decode_schedule_creator_initial_values(
     let value_type = infer_niagara_schedule_value_type_with_reference_lookup(
         &decoded_for_inference,
         |object_type, property_id| {
-            crate::bacnet_niagara_property_catalog::niagara_property_asn_type(object_type, property_id)
-                .and_then(|value| u32::try_from(value).ok())
+            crate::bacnet_niagara_property_catalog::niagara_property_asn_type(
+                u32::from(object_type),
+                property_id,
+            )
+            .and_then(|value| u32::try_from(value).ok())
         },
     ).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
 

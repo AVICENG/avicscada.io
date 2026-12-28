@@ -243,7 +243,7 @@ pub enum BacnetPointManagerAction {
     Relinquish,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetPointManagerActionState {
     pub action: BacnetPointManagerAction,

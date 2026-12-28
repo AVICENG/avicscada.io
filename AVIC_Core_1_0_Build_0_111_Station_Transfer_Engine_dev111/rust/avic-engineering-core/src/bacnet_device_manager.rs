@@ -11,8 +11,6 @@ pub const BACNET_DEVICE_MANAGER_MAX_EXTENSIONS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum BacnetDeviceManagerColumn {
     Name,
     Extensions,
@@ -34,6 +32,8 @@ pub enum BacnetDeviceManagerColumn {
     CurrentCovSubscriptions,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BacnetDeviceHealth {
     Unknown,
     Healthy,

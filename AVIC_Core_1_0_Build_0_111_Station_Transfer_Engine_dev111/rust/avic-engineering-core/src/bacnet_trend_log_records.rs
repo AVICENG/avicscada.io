@@ -408,7 +408,7 @@ impl BacnetLocalTrendLogBuffer {
         for record in &self.records {
             if !started {
                 let ordering = compare_timestamp(&record.timestamp, reference)?;
-                if ordering >= 0 { started = true; }
+                if ordering != std::cmp::Ordering::Less { started = true; }
             }
             if started && result.len() < count { result.push(record); }
         }

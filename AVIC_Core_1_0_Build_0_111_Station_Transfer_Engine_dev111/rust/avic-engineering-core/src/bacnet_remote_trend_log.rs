@@ -168,7 +168,11 @@ impl TrendLogRemoteRuntime {
         Ok(Self {
             config, phase: TrendLogPhase::Stopped, acquisition: None, generation,
             lifecycle_revision: 1, subscription: None, last_committed_sequence: None,
-            last_poll_due_at_ms: None, accepted_record_digests: BTreeSet::new(), failure: None,
+            last_poll_due_at_ms: None,
+            accepted_record_digests: BTreeSet::new(),
+            accepted_digest_order: VecDeque::new(),
+            pending_record_digests: std::collections::BTreeMap::new(),
+            failure: None,
         })
     }
 

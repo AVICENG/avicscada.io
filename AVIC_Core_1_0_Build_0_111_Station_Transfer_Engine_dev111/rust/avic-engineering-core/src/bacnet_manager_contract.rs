@@ -242,6 +242,8 @@ pub enum BacnetDiscoveryJob {
     PointRead,
     PointPoll,
     Configuration,
+    ConfigurationDiscover,
+    ConfigurationRead,
     Schedules,
     SchedulePropertyRead,
     TrendLogDiscover,

@@ -77,7 +77,7 @@ pub struct ScheduleTypeChangeWrite {
     pub encoded_value: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleTypeChangePlan {
     pub target: ScheduleTypeChangeTarget,
