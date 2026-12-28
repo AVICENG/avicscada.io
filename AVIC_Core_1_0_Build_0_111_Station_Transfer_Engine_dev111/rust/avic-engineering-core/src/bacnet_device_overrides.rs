@@ -380,6 +380,34 @@ mod tests {
     }
 
     #[test]
+    fn niagara_rpm_rejects_downgrade_only_the_affected_device() {
+        use crate::bacnet_manager_contract::{NiagaraRpmRecovery, NiagaraRpmReject};
+        let make_runtime = || BacnetDeviceTuningRuntime::new(
+            "device-1".into(), 9, capability(1, true, 480), capability(1, true, 480),
+            BacnetDeviceOverrideConfig { enabled: true, revision: 1, ..Default::default() },
+        ).unwrap();
+        let mut unsupported = make_runtime();
+        assert_eq!(
+            unsupported.apply_rpm_reject(NiagaraRpmReject::UnrecognizedService),
+            NiagaraRpmRecovery::UseReadPropertyFallback
+        );
+        assert_eq!(unsupported.read_strategy(), BacnetReadStrategy::ReadProperty);
+
+        let mut overflow = make_runtime();
+        assert_eq!(
+            overflow.apply_rpm_reject(NiagaraRpmReject::BufferOverflow),
+            NiagaraRpmRecovery::ReduceApduAndRetry
+        );
+        assert_eq!(overflow.max_apdu_length_accepted(), 475);
+        assert_eq!(overflow.read_strategy(), BacnetReadStrategy::ReadPropertyMultiple);
+        assert_eq!(
+            overflow.apply_rpm_reject(NiagaraRpmReject::Other(7)),
+            NiagaraRpmRecovery::NoAutomaticFallback
+        );
+        assert_eq!(overflow.max_apdu_length_accepted(), 475);
+    }
+
+    #[test]
     fn tuning_refresh_rejects_stale_discovery_and_tampered_snapshot() {
         let mut runtime = BacnetDeviceTuningRuntime::new(
             "device-1".into(), 9, capability(2, true, 1024), capability(3, true, 1024),
@@ -414,6 +442,12 @@ pub struct BacnetDeviceTuningRuntime {
     pub worker_capabilities: BacnetDeviceCapabilitySnapshot,
     pub overrides: BacnetDeviceOverrideConfig,
     pub effective: BacnetEffectiveDeviceCapabilities,
+    /// Dynamic per-device downgrade learned from real BACnet RPM Reject APDUs.
+    #[serde(default)]
+    pub rpm_disabled_after_reject: bool,
+    /// Reduced per-device APDU ceiling after a BufferOverflow Reject.
+    #[serde(default)]
+    pub max_apdu_after_reject: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -441,6 +475,8 @@ impl BacnetDeviceTuningRuntime {
             worker_capabilities,
             overrides,
             effective,
+            rpm_disabled_after_reject: false,
+            max_apdu_after_reject: None,
         })
     }
 
@@ -492,7 +528,7 @@ impl BacnetDeviceTuningRuntime {
     }
 
     pub fn read_strategy(&self) -> BacnetReadStrategy {
-        if self.effective.supports_rpm() {
+        if !self.rpm_disabled_after_reject && self.effective.supports_rpm() {
             BacnetReadStrategy::ReadPropertyMultiple
         } else {
             BacnetReadStrategy::ReadProperty
@@ -500,7 +536,38 @@ impl BacnetDeviceTuningRuntime {
     }
 
     pub fn max_apdu_length_accepted(&self) -> u16 {
-        self.effective.max_apdu_length_accepted
+        self.max_apdu_after_reject
+            .unwrap_or(self.effective.max_apdu_length_accepted)
+            .min(self.effective.max_apdu_length_accepted)
+    }
+
+    /// Apply Niagara's per-device BBacnetDevice.poll() reject downgrade.
+    /// Reject reason 9 disables RPM for this peer; reason 1 reduces the APDU
+    /// ceiling by five octets and retries with a smaller request until the
+    /// ceiling reaches the fallback threshold. Other Reject reasons are not
+    /// silently reinterpreted.
+    pub fn apply_rpm_reject(
+        &mut self,
+        reject: crate::bacnet_manager_contract::NiagaraRpmReject,
+    ) -> crate::bacnet_manager_contract::NiagaraRpmRecovery {
+        use crate::bacnet_manager_contract::{NiagaraRpmRecovery, NiagaraRpmReject};
+        match reject {
+            NiagaraRpmReject::UnrecognizedService => {
+                self.rpm_disabled_after_reject = true;
+                NiagaraRpmRecovery::UseReadPropertyFallback
+            }
+            NiagaraRpmReject::BufferOverflow => {
+                let reduced = self.max_apdu_length_accepted().saturating_sub(5);
+                self.max_apdu_after_reject = Some(reduced);
+                if reduced <= 50 {
+                    self.rpm_disabled_after_reject = true;
+                    NiagaraRpmRecovery::UseReadPropertyFallback
+                } else {
+                    NiagaraRpmRecovery::ReduceApduAndRetry
+                }
+            }
+            NiagaraRpmReject::Other(_) => NiagaraRpmRecovery::NoAutomaticFallback,
+        }
     }
 
     /// Validate persisted Station state and reject a tampered/stale derived
@@ -515,7 +582,13 @@ impl BacnetDeviceTuningRuntime {
             &self.device_capabilities,
             &self.worker_capabilities,
         )?;
-        if effective != self.effective {
+        if effective != self.effective
+            || self.max_apdu_after_reject.is_some_and(|limit| {
+                limit > self.effective.max_apdu_length_accepted
+            })
+            || (self.rpm_disabled_after_reject
+                && self.read_strategy() != BacnetReadStrategy::ReadProperty)
+        {
             return Err(BacnetDeviceOverrideError::InconsistentEffectiveCapabilities);
         }
         Ok(())
