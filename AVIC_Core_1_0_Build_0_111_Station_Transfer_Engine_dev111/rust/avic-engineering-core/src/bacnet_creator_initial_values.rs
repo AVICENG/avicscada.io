@@ -1336,3 +1336,57 @@ pub fn create_trend_log_from_initial_values(
         .map_err(BacnetCreatorInitialValueError::Lifecycle)?;
     Ok((created, initial_values))
 }
+
+
+#[derive(Clone, Debug)]
+pub struct BacnetStationCreatorContext {
+    /// Station-resolved bindings. Never populate these from peer initial values.
+    pub component_binding: Option<BacnetServerComponentBinding>,
+    pub schedule_binding: Option<crate::bacnet_server_resources::BacnetScheduleBinding>,
+    pub history_bindings: Vec<BacnetHistoryBinding>,
+    pub history_buffer_size: u32,
+    pub folder_id: Option<String>,
+}
+
+/// Single Station-owned CreateObject Creator dispatch. Only Creator kinds with
+/// typed initial-value decoders are admitted; unsupported kinds fail closed
+/// instead of creating a partially initialized BACnet object.
+pub fn create_station_object_from_initial_values(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+    context: BacnetStationCreatorContext,
+) -> Result<BacnetObjectId, BacnetCreatorInitialValueError> {
+    match object_id.object_type {
+        9 => create_event_enrollment_from_initial_values(
+            device,
+            policy,
+            object_id,
+            encoded,
+            context.component_binding.ok_or(BacnetCreatorInitialValueError::InvalidEventDescriptor)?,
+            context.folder_id,
+        ),
+        17 => create_schedule_from_initial_values(
+            device,
+            policy,
+            object_id,
+            encoded,
+            context.schedule_binding.ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?,
+            context.folder_id,
+        ),
+        20 | 27 => {
+            let (created, _settings) = create_trend_log_from_initial_values(
+                device,
+                policy,
+                object_id,
+                encoded,
+                context.history_buffer_size,
+                context.history_bindings,
+                context.folder_id,
+            )?;
+            Ok(created)
+        }
+        _ => Err(BacnetCreatorInitialValueError::UnsupportedCreator),
+    }
+}
