@@ -216,6 +216,7 @@ impl TcpClientSessionManager {
     /// Gateway variant retains Unit ID so the Station can update the exact
     /// BModbusTcpGatewayDevice that owns the completed request.
     pub fn receive_routed(&mut self, bytes: &[u8]) -> Result<Vec<(u16, u8, DecodedResponse)>, TcpClientSessionError> {
+        let buffered_before = self.decoder.buffered_bytes();
         let frames = match self.decoder.push(bytes) {
             Ok(frames) => frames,
             Err(error) => {
@@ -276,7 +277,7 @@ impl TcpClientSessionManager {
                 }
             }
         }
-        if self.decoder.buffered_bytes() > 0 {
+        if self.decoder.buffered_bytes() > 0 && (buffered_before == 0 || !frames.is_empty()) {
             self.diagnostics.record_partial_rx_message();
         }
         Ok(decoded)
