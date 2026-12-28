@@ -294,6 +294,16 @@ impl AsyncSerialClientSession {
 
     pub fn receiver_thread_priority(&self) -> u8 { self.bus.receiver_thread_priority() }
     pub fn pending_unit_id(&self) -> Option<u8> { self.pending.as_ref().map(PendingSerialRequest::unit_id) }
+    /// Cancel only the active request while keeping the physical serial bus online.
+    /// Used when a single Niagara component is unsubscribed or removed.
+    pub fn cancel_pending_request(&mut self) -> Option<u8> {
+        let unit_id = self.pending.take().map(|pending| pending.unit_id());
+        if unit_id.is_some() {
+            self.receiver = SerialRx::new(self.config.receiver_config(self.frame_start));
+        }
+        unit_id
+    }
+
     pub fn stop(&mut self) {
         self.pending = None;
         self.bus.stop();
@@ -474,7 +484,7 @@ impl AsyncSerialClientStationRuntime {
             ))?;
         if self.pending_exception_status == Some(device_id) {
             self.pending_exception_status = None;
-            self.session.stop();
+            self.session.cancel_pending_request();
             let _ = self.poll_scheduler.retry_poll(device_id);
         }
         self.poll_scheduler.unsubscribe(device_id)
