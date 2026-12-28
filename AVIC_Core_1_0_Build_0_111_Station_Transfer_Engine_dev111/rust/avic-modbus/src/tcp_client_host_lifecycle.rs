@@ -184,7 +184,7 @@ impl TcpClientHostLifecycle {
             }
         };
         match read {
-            TcpClientSocketRead::Data(bytes) => station.receive(&bytes)
+            TcpClientSocketRead::Data(bytes) => station.receive_at(&bytes, now_ms)
                 .map(Some).map_err(|e| TcpClientLifecycleError::Station(format!("{e:?}"))),
             TcpClientSocketRead::WouldBlock => Ok(None),
             TcpClientSocketRead::Closed => {
@@ -238,13 +238,21 @@ impl TcpClientHostLifecycle {
             Ok(TcpClientSocketRead::WouldBlock) => {}
             Ok(TcpClientSocketRead::Data(bytes)) => {
                 report.received_bytes = bytes.len();
-                report.delivered_station_updates = station.receive(&bytes)
+                report.delivered_station_updates = station.receive_at(&bytes, now_ms)
                     .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
             }
         }
 
         report.expired_poll_spans = station.expire_timeouts(now_ms, request_timeout_ms)
             .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))?;
+
+        if let Some(requests) = station.schedule_due_proxy_poll(now_ms)
+            .map_err(|error| TcpClientLifecycleError::Station(format!("{error:?}")))? {
+            let adapter = self.adapter.as_mut().ok_or(TcpClientLifecycleError::NotRunning)?;
+            for (_, frame) in requests {
+                adapter.queue_write(&frame)?;
+            }
+        }
 
         let flush = self.adapter.as_mut()
             .ok_or(TcpClientLifecycleError::NotRunning)?
