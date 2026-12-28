@@ -1078,6 +1078,46 @@ mod tests {
     }
 
     #[test]
+    fn local_broadcast_uses_bdt_directed_broadcast_address() {
+        let mut bdt = BacnetBdt::default();
+        bdt.upsert(BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        }).unwrap();
+        let fdt = BacnetFdt::default();
+        let targets = plan_broadcast_forwarding(&bdt, &fdt, None, 100).unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].endpoint, BacnetIpEndpoint {
+            address: Ipv4Addr::new(192, 0, 2, 255),
+            port: 47808,
+        });
+        assert_eq!(targets[0].kind, BacnetBvllForwardKind::BdtSubnetBroadcast);
+    }
+
+    #[test]
+    fn forwarded_npdu_is_not_rebroadcast_to_bdt_peers() {
+        let mut bdt = BacnetBdt::default();
+        bdt.upsert(BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        }).unwrap();
+        let mut fdt = BacnetFdt::default();
+        fdt.register(endpoint(20), 120, 100).unwrap();
+        fdt.register(endpoint(21), 120, 100).unwrap();
+
+        let targets = plan_forwarded_npdu_to_foreign_devices(&fdt, endpoint(10), 110).unwrap();
+        assert_eq!(targets.len(), 2);
+        assert!(targets.iter().all(|target| {
+            target.kind == BacnetBvllForwardKind::FdtForeignDeviceUnicast
+                && target.endpoint != endpoint(10)
+        }));
+        assert_eq!(
+            plan_forwarded_npdu_to_foreign_devices(&fdt, endpoint(10), 250).unwrap(),
+            Vec::new()
+        );
+    }
+
+    #[test]
     fn bdt_replace_is_atomic_and_uses_optimistic_revision() {
         let mut bdt = BacnetBdt::default();
         let first = BacnetBdtEntry {
