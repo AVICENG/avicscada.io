@@ -469,3 +469,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - TCP Station теперь находит fallback ProxyExt, отменяет их MBAP transaction IDs, удаляет transaction correlation и завершает соответствующие Station point polls ошибкой до удаления scheduler group. Поздний MBAP response больше не может пройти в Station Point update после unregister.
 - Это изменение ограничено detached fallback группами; обычные Device PollGroup и отдельные ProxyExt subscription semantics не ослаблены.
 - Проверка компиляции и тестов не заявляется: локальные cargo/rustc отсутствуют; требуется CI на новом commit SHA.
+
+
+## Дополнение: TCP unregister для обычного и detached Device PollGroup (28.12.2026)
+
+- Niagara lifecycle unregister теперь retire-ит не только detached fallback ProxyExt reads, но и обычный Device PollGroup batch, если он находится in-flight.
+- Для обычной группы Station удаляет span→poll и transaction→poll correlation, отменяет все активные MBAP transaction IDs и публикует ошибку завершения группового чтения до удаления scheduler registration.
+- Для detached fallback отменяются все ожидающие ProxyExt transaction IDs, удаляются transaction correlation и закрывается fallback membership. Поздние MBAP frames не имеют активной привязки к удалённой группе/ProxyExt и не должны менять Station Point.
+- Добавлен тест: detached PollGroup unregister во время активного MBAP ProxyExt read удаляет transaction correlation, очищает pending point batch, освобождает scheduler in-flight и переводит Station Point в Fault.
+- Проверка теста требует запуска Rust toolchain/CI; результат исполнения пока не подтверждён.
