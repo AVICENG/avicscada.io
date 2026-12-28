@@ -520,6 +520,30 @@ mod tests {
     }
 
     #[test]
+    fn exception_encoder_matches_niagara_special_event_context_sequence() {
+        let mut program = sample();
+        program.exception_schedule.push(BacnetScheduleWireException {
+            dates: vec![ScheduleExceptionDate::CalendarEntry {
+                entry: BacnetCalendarEntry::Date {
+                    date: BacnetCalendarDate {
+                        year: 126, month: 12, day: 24, weekday: 4,
+                    },
+                },
+            }],
+            daily_program: program.weekly_schedule.days[0].clone(),
+            event_priority: 2,
+        });
+        assert_eq!(
+            encode_exception_schedule(&program).unwrap(),
+            vec![
+                0x0e, 0x04, 126, 12, 24, 4, 0x0f,
+                0x2e, 0xb4, 6, 30, 15, 25, 0x11, 0x2f,
+                0x31, 2,
+            ]
+        );
+    }
+
+    #[test]
     fn exception_encoder_rejects_invalid_priority() {
         let mut program = sample();
         program.exception_schedule.push(BacnetScheduleWireException {
