@@ -53,11 +53,11 @@ impl PresetAddressState {
 
         let base = device_base_address.data_address().unwrap_or(0);
         let start = if self.starting_address.format() == crate::enums::AddressFormat::Modbus {
-            self.starting_address.address().parse::<i32>()
+            self.starting_address.address().parse::<i32>().ok()
         } else {
-            self.starting_address.data_address()
+            self.starting_address.data_address().ok()
         };
-        let Ok(start) = start else {
+        let Some(start) = start else {
             self.absolute_starting_address = self.starting_address.clone();
             self.absolute_starting_address.set_address_from_int(base);
             return;
