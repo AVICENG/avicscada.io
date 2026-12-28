@@ -23,12 +23,15 @@ impl BacnetSegmentation {
     /// actually execute. A no-segmentation side always wins.
     pub fn intersect(self, worker: Self) -> Self {
         use BacnetSegmentation::*;
-        match (self, worker) {
-            (NoSegmentation, _) | (_, NoSegmentation) => NoSegmentation,
-            (SegmentedBoth, other) | (other, SegmentedBoth) => other,
-            (SegmentedTransmit, SegmentedReceive) | (SegmentedReceive, SegmentedTransmit) => NoSegmentation,
-            (SegmentedTransmit, SegmentedTransmit) => SegmentedTransmit,
-            (SegmentedReceive, SegmentedReceive) => SegmentedReceive,
+        let peer_can_transmit = matches!(self, SegmentedTransmit | SegmentedBoth);
+        let peer_can_receive = matches!(self, SegmentedReceive | SegmentedBoth);
+        let worker_can_receive = matches!(worker, SegmentedReceive | SegmentedBoth);
+        let worker_can_transmit = matches!(worker, SegmentedTransmit | SegmentedBoth);
+        match (peer_can_transmit && worker_can_receive, peer_can_receive && worker_can_transmit) {
+            (true, true) => SegmentedBoth,
+            (true, false) => SegmentedTransmit,
+            (false, true) => SegmentedReceive,
+            (false, false) => NoSegmentation,
         }
     }
 }
