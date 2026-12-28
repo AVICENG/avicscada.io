@@ -266,26 +266,56 @@ impl TcpServerHostAdapter {
 
         let connection_ids: Vec<u64> = self.peers.keys().copied().collect();
         for connection_id in connection_ids {
-            match self.read_ready(connection_id)? {
+            let read = match self.read_ready(connection_id) {
+                Ok(read) => read,
+                Err(error) => {
+                    let _ = station.close(connection_id);
+                    return Err(error.into());
+                }
+            };
+            match read {
                 TcpPeerRead::Data { bytes, .. } => {
                     report.received_bytes = report.received_bytes.saturating_add(bytes.len());
-                    let responses = station.receive(connection_id, now_ms, &bytes, admission)?;
+                    let responses = match station.receive(connection_id, now_ms, &bytes, admission) {
+                        Ok(responses) => responses,
+                        Err(error) => {
+                            self.close(connection_id);
+                            let _ = station.close(connection_id);
+                            return Err(error.into());
+                        }
+                    };
                     for response in responses {
-                        self.queue_write(connection_id, &response)?;
+                        if let Err(error) = self.queue_write(connection_id, &response) {
+                            self.close(connection_id);
+                            let _ = station.close(connection_id);
+                            return Err(error.into());
+                        }
                         report.response_frames = report.response_frames.saturating_add(1);
                         report.queued_response_bytes =
                             report.queued_response_bytes.saturating_add(response.len());
                     }
-                    report.written_bytes = report.written_bytes
-                        .saturating_add(self.flush_writable(connection_id)?);
+                    match self.flush_writable(connection_id) {
+                        Ok(written) => report.written_bytes =
+                            report.written_bytes.saturating_add(written),
+                        Err(error) => {
+                            let _ = station.close(connection_id);
+                            return Err(error.into());
+                        }
+                    }
                 }
                 TcpPeerRead::Closed { .. } => {
                     let _ = station.close(connection_id);
                     report.closed_connections += 1;
                 }
                 TcpPeerRead::WouldBlock { .. } => {
-                    report.written_bytes = report.written_bytes
-                        .saturating_add(self.flush_writable(connection_id)?);
+                    match self.flush_writable(connection_id) {
+                        Ok(written) => report.written_bytes =
+                            report.written_bytes.saturating_add(written),
+                        Err(error) => {
+                            let _ = station.close(connection_id);
+                            return Err(error.into());
+                        }
+                    }
                 }
             }
         }
