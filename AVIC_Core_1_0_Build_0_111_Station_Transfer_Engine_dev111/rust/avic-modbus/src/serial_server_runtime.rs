@@ -115,6 +115,18 @@ pub fn dispatch_serial_server_frame(
 /// Station facade joining Niagara's existing serial stream/framer with
 /// the shared multi-Unit-ID server dispatcher. There is one receive/framing
 /// implementation (SerialServerStream) for both standalone and Station use.
+/// Result of Niagara BModbusAsyncNetwork/BModbusSerialSlaveNetwork
+/// changed() handling for the Station-owned serial server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SerialServerNetworkChange {
+    Unchanged,
+    ReceiverReset {
+        dropped_partial_bytes: usize,
+        previous_mode: crate::profiles::ModbusDataMode,
+        new_mode: crate::profiles::ModbusDataMode,
+    },
+}
+
 pub struct SerialServerStationRuntime {
     config: crate::profiles::SerialSlaveNetworkConfig,
     devices: crate::server_units::ServerUnitRegistry,
@@ -140,6 +152,50 @@ impl SerialServerStationRuntime {
             },
         )?;
         Ok(Self { config, devices, stream, diagnostics: crate::diagnostics::NetworkCommunicationCounters::default() })
+    }
+
+    /// Apply an edited Niagara network property set without replacing child
+    /// devices or their Station register images. A framing/timing change
+    /// retires only the in-progress receive frame; data-order changes are
+    /// propagated to every child proxy bridge immediately.
+    pub fn apply_network_config(
+        &mut self,
+        next: crate::profiles::SerialSlaveNetworkConfig,
+    ) -> Result<SerialServerNetworkChange, crate::serial_server_stream::SerialStreamError> {
+        let previous_mode = self.config.data_mode;
+        let framing_changed = previous_mode != next.data_mode
+            || self.config.inter_message_delay_ms != next.inter_message_delay_ms;
+        let dropped_partial_bytes = if framing_changed { self.stream.buffered_len() } else { 0 };
+
+        if self.config.data_order != next.data_order {
+            self.devices.apply_network_data_order(&next.data_order);
+        }
+
+        if framing_changed {
+            let mode = match next.data_mode {
+                crate::profiles::ModbusDataMode::Rtu => TransportMode::Rtu,
+                crate::profiles::ModbusDataMode::Ascii => TransportMode::Ascii,
+            };
+            self.stream = crate::serial_server_stream::SerialServerStream::new(
+                crate::serial_server_stream::SerialServerStreamConfig {
+                    mode,
+                    max_inter_character_delay_ms: 50,
+                    inter_message_delay_ms: u64::from(next.inter_message_delay_ms),
+                    maximum_frame_bytes: 260,
+                    rx_priority: false,
+                },
+            )?;
+        }
+        self.config = next.clone();
+        if framing_changed {
+            Ok(SerialServerNetworkChange::ReceiverReset {
+                dropped_partial_bytes,
+                previous_mode,
+                new_mode: next.data_mode,
+            })
+        } else {
+            Ok(SerialServerNetworkChange::Unchanged)
+        }
     }
 
     /// Niagara BModbusDevice spy snapshot, keyed by configured Unit ID.
