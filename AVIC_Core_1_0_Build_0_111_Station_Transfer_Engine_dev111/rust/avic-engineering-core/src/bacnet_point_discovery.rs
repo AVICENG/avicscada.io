@@ -40,7 +40,7 @@ pub struct BacnetLearnReadRequest {
 
 impl BacnetLearnReadRequest {
     pub fn worker_payload(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut payload = serde_json::json!({
             "device_instance": self.device_instance,
             "object_type": self.object.object_type,
             "object_instance": self.object.instance,
