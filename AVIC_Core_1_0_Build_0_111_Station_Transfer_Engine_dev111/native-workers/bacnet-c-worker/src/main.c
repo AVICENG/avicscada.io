@@ -3342,6 +3342,64 @@ static int probe_priority_array(
     uint32_t object_instance,
     unsigned timeout_ms);
 
+/* Generic BACnet ReadPropertyMultiple ALL operation. Rust owns the
+ * selected-point discovery policy and PropertyInfo enrichment. */
+static json_t *do_read_object_all_properties_rpm(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, type_value, instance_value, timeout_value;
+    if (!valid_point_property_discovery_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &type_value) ||
+        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+        !intval(payload, "object_instance", &instance_value) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value > w->timeout_ms) {
+        *kind = "object_all_properties_rpm_error";
+        return error_payload("INVALID_OBJECT_RPM_READ",
+            "Expected device/object identity and configured timeout_ms");
+    }
+    const discovery_entry_t *entry = NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "object_all_properties_rpm_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "ReadPropertyMultiple requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "object_all_properties_rpm_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "ReadPropertyMultiple requires a previously discovered, unambiguous device");
+    }
+    json_t *properties = read_object_all_properties_rpm(
+        entry, (uint32_t)type_value, (uint32_t)instance_value,
+        (unsigned)timeout_value);
+    if (!properties) {
+        *kind = "object_all_properties_rpm_error";
+        return error_payload("RPM_ALL_FAILED",
+            "BACnet ReadPropertyMultiple ALL failed for the selected object");
+    }
+    json_t *result = json_pack("{s:i,s:i,s:I,s:o}",
+        "device_instance", (int)device_value,
+        "object_type", (int)type_value,
+        "object_instance", instance_value,
+        "properties", properties);
+    if (!result) {
+        json_decref(properties);
+        *kind = "object_all_properties_rpm_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build ReadPropertyMultiple result");
+    }
+    *kind = "object_all_properties_rpm_result";
+    return result;
+}
+
 static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, type_value, instance_value, property_value;
@@ -3872,173 +3930,7 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
 /* Selected-point Discover: Niagara first requests property ALL (8) through
  * RPM. If the device rejects ALL or returns property 8, use XML r=true
  * required-property IDs individually. */
-static json_t *do_discover_point_properties(
-    worker_t *w, json_t *payload, const char **kind)
-{
-    json_int_t device_value, type_value, instance_value, timeout_value;
-    if (!valid_point_property_discovery_keys(payload) ||
-        !intval(payload, "device_instance", &device_value) ||
-        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
-        !intval(payload, "object_type", &type_value) ||
-        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
-        !intval(payload, "object_instance", &instance_value) ||
-        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
-        !intval(payload, "timeout_ms", &timeout_value) ||
-        timeout_value < 100 || timeout_value > 30000 ||
-        (unsigned)timeout_value != w->timeout_ms) {
-        *kind = "point_property_discovery_error";
-        return error_payload("INVALID_POINT_PROPERTY_DISCOVERY",
-            "Expected device_instance, object_type, object_instance and configured timeout_ms");
-    }
 
-    const avic_bacnet_object_type_metadata *metadata =
-        avic_bacnet_object_type_metadata_find((uint32_t)type_value);
-    if (!metadata || metadata->required_property_count == 0u) {
-        *kind = "point_property_discovery_error";
-        return error_payload("OBJECT_TYPE_METADATA_NOT_FOUND",
-            "Niagara required-property metadata is unavailable for this BACnet object type");
-    }
-
-    const discovery_entry_t *entry = NULL;
-    for (unsigned i = 0; i < discovery_count; ++i) {
-        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
-            if (entry) {
-                *kind = "point_property_discovery_error";
-                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
-                    "The discovered Device Instance has conflicting BACnet source addresses");
-            }
-            entry = &discovery_entries[i];
-        }
-    }
-    if (!entry || entry->address_conflict) {
-        *kind = "point_property_discovery_error";
-        return error_payload("DEVICE_NOT_UNIQUE",
-            "Selected-point discovery requires one unambiguous I-Am source address");
-    }
-
-    json_t *services_value = read_object_property(entry, OBJECT_DEVICE,
-        entry->device_instance, PROP_PROTOCOL_SERVICES_SUPPORTED,
-        BACNET_ARRAY_ALL, (unsigned)timeout_value);
-    json_t *services_bits = services_value
-        ? json_object_get(services_value, "value") : NULL;
-    int rpm_supported = 0;
-    if (json_is_array(services_bits) &&
-        json_array_size(services_bits) > SERVICE_SUPPORTED_READ_PROP_MULTIPLE) {
-        rpm_supported = json_is_true(json_array_get(
-            services_bits, SERVICE_SUPPORTED_READ_PROP_MULTIPLE));
-    }
-    if (services_value) json_decref(services_value);
-
-    json_t *properties = NULL;
-    const char *strategy = "required_property_read_property";
-    if (rpm_supported) {
-        properties = read_object_all_properties_rpm(
-            entry, (uint32_t)type_value, (uint32_t)instance_value,
-            (unsigned)timeout_value);
-        if (properties) strategy = "rpm_all";
-        else strategy = "required_property_read_property_fallback";
-    } else {
-        strategy = "required_property_read_property";
-    }
-
-    if (!properties) {
-        properties = json_array();
-        if (!properties) {
-            *kind = "point_property_discovery_error";
-            return error_payload("OUT_OF_MEMORY", "Unable to allocate point property result");
-        }
-        for (size_t i = 0; i < metadata->required_property_count; ++i) {
-            uint32_t property_id = metadata->required_property_ids[i];
-            int duplicate = 0;
-            for (size_t j = 0; j < i; ++j) {
-                if (metadata->required_property_ids[j] == property_id) {
-                    duplicate = 1;
-                    break;
-                }
-            }
-            if (duplicate) continue;
-            json_t *value = read_object_property(entry, (uint32_t)type_value,
-                (uint32_t)instance_value, property_id, BACNET_ARRAY_ALL,
-                (unsigned)timeout_value);
-            json_t *object = json_pack("{s:i,s:I}",
-                "object_type", (int)type_value,
-                "object_instance", instance_value);
-            json_t *record = json_pack("{s:o,s:i,s:I,s:s}",
-                "object", object,
-                "property_id", (int)property_id,
-                "array_index", (json_int_t)BACNET_ARRAY_ALL,
-                "status", value ? "success" : "read_error");
-            if (record && value) {
-                if (json_object_set_new(record, "typed_value", value) != 0) {
-                    json_decref(record);
-                    json_decref(properties);
-                    *kind = "point_property_discovery_error";
-                    return error_payload("OUT_OF_MEMORY", "Unable to append typed property value");
-                }
-            } else if (value) {
-                json_decref(value);
-            }
-            if (!record || json_array_append(properties, record) != 0) {
-                if (record) json_decref(record);
-                json_decref(properties);
-                *kind = "point_property_discovery_error";
-                return error_payload("OUT_OF_MEMORY", "Unable to append required property row");
-            }
-            json_decref(record);
-        }
-    }
-
-    /* Enrich every returned property with the exact Niagara PropertyInfo
-     * contract (ASN type, Niagara type, facet flag/control, enum and array
-     * metadata). This is metadata only; it never changes the wire value. */
-    for (size_t i = 0; i < json_array_size(properties); ++i) {
-        json_t *record = json_array_get(properties, i);
-        json_t *property_id_value = json_object_get(record, "property_id");
-        if (!json_is_integer(property_id_value)) continue;
-        json_int_t property_id = json_integer_value(property_id_value);
-        if (property_id < 0) continue;
-        const avic_bacnet_property_metadata *property_metadata =
-            avic_bacnet_property_metadata_find((uint32_t)type_value,
-                (uint32_t)property_id);
-        if (!property_metadata) continue;
-        json_t *metadata_row = json_pack("{s:s,s:i,s:s,s:b,s:b,s:b,s:s,s:i,s:b,s:s,s:i}",
-            "name", property_metadata->name,
-            "asn_type", property_metadata->asn_type,
-            "niagara_type", property_metadata->type,
-            "required", property_metadata->required != 0u,
-            "extensible", property_metadata->extensible != 0u,
-            "facet", property_metadata->facet != 0u,
-            "facet_control", property_metadata->facet_control,
-            "array_size", property_metadata->array_size,
-            "is_array", property_metadata->asn_type == -2,
-            "bit_string_name", property_metadata->bit_string_name,
-            "priority", property_metadata->priority);
-        if (!metadata_row ||
-            json_object_set_new(record, "property_metadata", metadata_row) != 0) {
-            if (metadata_row) json_decref(metadata_row);
-            json_decref(properties);
-            *kind = "point_property_discovery_error";
-            return error_payload("OUT_OF_MEMORY",
-                "Unable to attach Niagara PropertyInfo metadata");
-        }
-        json_object_set_new(record, "facet_eligible",
-            json_boolean(strcmp(property_metadata->facet_control, "no") != 0));
-    }
-
-    json_t *result = json_pack("{s:i,s:I,s:s,s:o,s:s}",
-        "object_type", (int)type_value,
-        "object_instance", instance_value,
-        "metadata_name", metadata->name,
-        "properties", properties,
-        "strategy", strategy);
-    if (!result) {
-        json_decref(properties);
-        *kind = "point_property_discovery_error";
-        return error_payload("OUT_OF_MEMORY", "Unable to build selected-point Discover result");
-    }
-    *kind = "point_property_discovery_result";
-    return result;
-}
 
 
 typedef struct {
@@ -5805,21 +5697,11 @@ static int process(worker_t *w,json_t *r) {
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_poll_batch(w,p,&out_kind);
-    } else if(!strcmp(kind,"discover_point_properties")){
+    } else if(!strcmp(kind,"read_object_all_properties_rpm")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_discover_point_properties(w,p,&out_kind);
-    } else if(!strcmp(kind,"read_history")){
-        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
-        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
-        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_read_history(w,p,&out_kind);
-    } else if(!strcmp(kind,"discover_point_array_elements")){
-        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
-        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
-        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_discover_point_array_elements(w,p,&out_kind);
+        else out=do_read_object_all_properties_rpm(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_facets")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
