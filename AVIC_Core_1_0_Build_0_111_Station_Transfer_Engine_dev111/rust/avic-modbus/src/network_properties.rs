@@ -158,7 +158,7 @@ impl NetworkPropertyDraft {
             (Self::TcpSlave { port, socket_timeout_ms, maximum_connections, data_order },
              NetworkPropertyConfig::TcpSlave(old)) => {
                 if *port == 0 { return Err(NetworkPropertyError::InvalidTcpPort(*port)); }
-                if *socket_timeout_ms == 0 { return Err(NetworkPropertyError::ZeroSocketTimeout); }
+                // Niagara TCP Slave uses zero to disable idle socket expiry.
                 if *maximum_connections == 0 { return Err(NetworkPropertyError::ZeroMaximumConnections); }
                 Ok(NetworkPropertyConfig::TcpSlave(TcpSlaveNetworkConfig {
                     port: *port,
@@ -256,6 +256,27 @@ mod tests {
             data_order: ModbusDataOrderConfig::default(),
         };
         assert_eq!(no_connections.save(&config), Err(NetworkPropertyError::ZeroMaximumConnections));
+    }
+
+    #[test]
+    fn tcp_slave_editor_preserves_zero_socket_timeout_as_never_expire() {
+        let original = TcpSlaveNetworkConfig {
+            socket_timeout_ms: 0,
+            current_connections: 2,
+            ..TcpSlaveNetworkConfig::default()
+        };
+        let config = NetworkPropertyConfig::TcpSlave(original);
+        let draft = NetworkPropertyDraft::TcpSlave {
+            port: 502,
+            socket_timeout_ms: 0,
+            maximum_connections: 8,
+            data_order: ModbusDataOrderConfig::default(),
+        };
+        let NetworkPropertyConfig::TcpSlave(saved) = draft.save(&config).unwrap() else {
+            panic!("wrong saved config");
+        };
+        assert_eq!(saved.socket_timeout_ms, 0);
+        assert_eq!(saved.current_connections, 2);
     }
 
     #[test]
