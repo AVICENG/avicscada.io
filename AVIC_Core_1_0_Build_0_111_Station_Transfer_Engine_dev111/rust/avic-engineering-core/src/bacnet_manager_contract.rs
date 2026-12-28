@@ -447,6 +447,28 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
     },
 ];
 
+/// Station-local BBMD table operations. These are deliberately not C Worker
+/// IPC commands: BDT/FDT configuration and lease state belong to the Station.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetStationManagerOperation {
+    ReadBdt,
+    WriteBdt,
+    ReadFdt,
+    WriteFdt,
+}
+
+pub fn station_operation_for_manager_operation(
+    operation: BacnetManagerOperation,
+) -> Option<BacnetStationManagerOperation> {
+    match operation {
+        BacnetManagerOperation::ReadBdt => Some(BacnetStationManagerOperation::ReadBdt),
+        BacnetManagerOperation::WriteBdt => Some(BacnetStationManagerOperation::WriteBdt),
+        BacnetManagerOperation::ReadFdt => Some(BacnetStationManagerOperation::ReadFdt),
+        BacnetManagerOperation::WriteFdt => Some(BacnetStationManagerOperation::WriteFdt),
+        _ => None,
+    }
+}
+
 /// A manager command routed through one selected BACnet Network port.
 /// Manager identity and C worker remain shared; the selected port determines
 /// which link-layer profile the worker uses.
@@ -459,6 +481,8 @@ pub struct BacnetManagerPortDispatch {
     /// None means the manager operation is modeled but not yet wired to a
     /// versioned C Worker IPC command. Callers must not invent a command.
     pub worker_ipc_kind: Option<&'static str>,
+    /// Station-local manager operation, when no C Worker command is involved.
+    pub station_operation: Option<BacnetStationManagerOperation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -493,6 +517,7 @@ pub fn resolve_manager_port_dispatch(
         operation,
         port,
         worker_ipc_kind: worker_ipc_kind_for_operation(operation),
+        station_operation: station_operation_for_manager_operation(operation),
     })
 }
 
@@ -6008,6 +6033,32 @@ impl BacnetWhoHasRequest {
 mod niagara_device_manager_job_contract_tests {
     use super::*;
     use crate::bacnet_manager_contract::niagara_device_config_manager_parity::BacnetObjectIdentity;
+
+    #[test]
+    fn bbmd_table_operations_are_station_owned_not_worker_ipc() {
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::ReadBdt),
+            Some(BacnetStationManagerOperation::ReadBdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::WriteBdt),
+            Some(BacnetStationManagerOperation::WriteBdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::ReadFdt),
+            Some(BacnetStationManagerOperation::ReadFdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::WriteFdt),
+            Some(BacnetStationManagerOperation::WriteFdt)
+        );
+        assert_eq!(
+            station_operation_for_manager_operation(BacnetManagerOperation::DiscoverDevices),
+            None
+        );
+        assert_eq!(worker_ipc_kind_for_operation(BacnetManagerOperation::ReadBdt), None);
+        assert_eq!(worker_ipc_kind_for_operation(BacnetManagerOperation::WriteFdt), None);
+    }
 
     #[test]
     fn change_device_id_validates_the_entire_batch_before_network_work() {
