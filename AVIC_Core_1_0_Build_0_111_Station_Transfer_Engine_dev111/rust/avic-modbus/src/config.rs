@@ -698,3 +698,35 @@ mod tests {
         assert_eq!(CommStatus::from_error_code(2).display_value(), "2:illegalDataAddress");
     }
 }
+
+
+#[cfg(test)]
+mod ping_request_tests {
+    use super::*;
+    use crate::AddressFormat;
+
+    #[test]
+    fn ping_request_uses_device_address_register_family_and_numeric_width() {
+        let mut config = ClientDeviceConfig::default();
+        config.device_address = 17;
+        config.ping_address = FlexAddress::new(AddressFormat::Decimal, "123");
+        let request = build_ping_request(&config).unwrap();
+        assert_eq!(request.unit_id, 17);
+        assert_eq!(request.function_code, 3);
+        assert_eq!(request.start_address, 123);
+        assert_eq!(request.quantity, 1);
+
+        config.ping_address_data_type = DataType::Float;
+        config.ping_address_register_type = PingRegisterType::Input;
+        let request = build_ping_request(&config).unwrap();
+        assert_eq!(request.function_code, 4);
+        assert_eq!(request.quantity, 2);
+    }
+
+    #[test]
+    fn ping_request_rejects_addresses_outside_modbus_wire_range() {
+        let mut config = ClientDeviceConfig::default();
+        config.ping_address = FlexAddress::new(AddressFormat::Decimal, "65536");
+        assert_eq!(build_ping_request(&config), Err(PingRequestError::AddressOutOfRange(65536)));
+    }
+}
