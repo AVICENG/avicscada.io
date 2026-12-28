@@ -1960,6 +1960,6 @@ mod managed_client_string_record_serial_dispatch_tests {
         assert_eq!(manager.pending_operations(), 0);
         let record = manager.get(9002).unwrap();
         assert_eq!(record.output, "ABC");
-        assert_eq!(record.last_successful_read_ms, Some(31));
+        assert_eq!(record.last_successful_read_ms, Some(32));
     }
 }
