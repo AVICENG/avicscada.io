@@ -437,7 +437,7 @@ impl BacnetBbmdTableSnapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BacnetBvllForwardKind { BdtPeerUnicast, FdtForeignDeviceUnicast }
+pub enum BacnetBvllForwardKind { BdtSubnetBroadcast, FdtForeignDeviceUnicast }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -457,12 +457,21 @@ pub fn plan_broadcast_forwarding(
 ) -> Result<Vec<BacnetBvllForwardTarget>, BacnetBbmdError> {
     bdt.validate()?;
     fdt.validate()?;
+    if now_unix_seconds == 0 {
+        return Err(BacnetBbmdError::InvalidFdt);
+    }
+    if let Some(source) = source {
+        source.validate()?;
+    }
     let mut targets = Vec::with_capacity(bdt.entries.len() + fdt.entries.len());
     for peer in &bdt.entries {
         if Some(peer.endpoint) != source {
+            // The BDT mask determines the directed broadcast destination for
+            // the peer subnet. Sending to the BBMD unicast address bypasses
+            // the subnet distribution behavior.
             targets.push(BacnetBvllForwardTarget {
-                endpoint: BacnetIpEndpoint { address: peer.endpoint.address, port: peer.endpoint.port },
-                kind: BacnetBvllForwardKind::BdtPeerUnicast,
+                endpoint: BacnetIpEndpoint { address: peer.directed_broadcast(), port: peer.endpoint.port },
+                kind: BacnetBvllForwardKind::BdtSubnetBroadcast,
             });
         }
     }
@@ -474,6 +483,33 @@ pub fn plan_broadcast_forwarding(
             });
         }
     }
+    targets.sort_by_key(|target| target.endpoint);
+    targets.dedup_by_key(|target| target.endpoint);
+    Ok(targets)
+}
+
+/// A Forwarded-NPDU received from another BBMD is already on the distribution
+/// path. Do not send it to BDT peers again: that can create forwarding loops.
+/// Only live Foreign Device registrations receive the unicast copy. Delivery
+/// to the local subnet is performed by the receiving BACnet/IP link.
+pub fn plan_forwarded_npdu_to_foreign_devices(
+    fdt: &BacnetFdt,
+    source_bbmd: BacnetIpEndpoint,
+    now_unix_seconds: u64,
+) -> Result<Vec<BacnetBvllForwardTarget>, BacnetBbmdError> {
+    fdt.validate()?;
+    source_bbmd.validate()?;
+    if now_unix_seconds == 0 {
+        return Err(BacnetBbmdError::InvalidFdt);
+    }
+    let mut targets: Vec<_> = fdt.entries.values()
+        .filter(|entry| !entry.is_expired_at(now_unix_seconds)
+            && entry.endpoint != source_bbmd)
+        .map(|entry| BacnetBvllForwardTarget {
+            endpoint: entry.endpoint,
+            kind: BacnetBvllForwardKind::FdtForeignDeviceUnicast,
+        })
+        .collect();
     targets.sort_by_key(|target| target.endpoint);
     targets.dedup_by_key(|target| target.endpoint);
     Ok(targets)
