@@ -26,6 +26,7 @@ pub mod bacnet_device_id_job;
 pub mod bacnet_device_discovery;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
+pub mod bacnet_management_jobs;
 pub mod bacnet_niagara_property_catalog;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
