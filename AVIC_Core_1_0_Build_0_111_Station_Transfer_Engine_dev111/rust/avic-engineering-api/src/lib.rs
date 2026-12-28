@@ -26,6 +26,9 @@ use avic_engineering_core::{
         BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
         BacnetSchedulePrimitiveValue,
     },
+    bacnet_ows_event_queries::{
+        BacnetOwsEventQueryKind, BacnetOwsEventQueryPlan, BacnetOwsEventQueryResult,
+    },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_file_resource::{StationFileResource, StationFileResourceStore},
@@ -727,6 +730,43 @@ struct BacnetPointDiscoverCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetOwsEventQueryCommand {
+    device_instance: u32,
+    kind: BacnetOwsEventQueryKind,
+    timeout_ms: u32,
+    last_received_object_identifier: Option<avic_engineering_core::bacnet_server_contract::BacnetObjectId>,
+}
+
+impl BacnetOwsEventQueryCommand {
+    fn validate(&self) -> Result<(), ApiError> {
+        let plan = BacnetOwsEventQueryPlan {
+            kind: self.kind,
+            device_instance: self.device_instance,
+            station_generation: 1,
+            timeout_ms: self.timeout_ms,
+            last_received_object_identifier: self.last_received_object_identifier,
+        };
+        plan.validate().map_err(|_| ApiError::BadRequest("Invalid BACnet OWS event query"))?;
+        Ok(())
+    }
+
+    fn worker_payload(&self) -> serde_json::Value {
+        let mut payload = serde_json::json!({
+            "device_instance": self.device_instance,
+            "timeout_ms": self.timeout_ms,
+        });
+        if let Some(object) = self.last_received_object_identifier {
+            payload["last_received_object_identifier"] = serde_json::json!({
+                "object_type": object.object_type,
+                "instance": object.instance,
+            });
+        }
+        payload
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetPointWriteCommand {
     point_id: String,
     device_instance: u32,
@@ -1340,6 +1380,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/time-synchronize",
                 post(time_synchronize_bacnet_device),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/events/query",
+                post(query_bacnet_device_events),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/change-device-ids",
@@ -3699,6 +3743,94 @@ async fn time_synchronize_bacnet_device(
         }))
     });
     match time::timeout(Duration::from_secs(30), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+/// Niagara OWS Device Manager: GetEventInformation with continuation and
+/// GetAlarmSummary fallback. C owns only APDU transport/decode; Rust validates
+/// the complete response against the selected service and active runtime epoch.
+async fn query_bacnet_device_events(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetOwsEventQueryCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    request.validate()?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let session_token = principal.session_token.clone().ok_or(ApiError::Unauthorized)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest("Event queries are available only for BACnet drivers"));
+        }
+        let worker_payload = serde_json::json!({
+            "session_token": session_token,
+            "probe": request.worker_payload(),
+        });
+        let result = request_supervisor_bacnet_point_command_with_timeout(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            request.kind.worker_command(),
+            worker_payload,
+            Duration::from_secs(35),
+        )?;
+        let worker_result = result.get("result").ok_or(ApiError::Unavailable)?;
+        let runtime_generation = result.get("runtime_generation")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or(ApiError::Unavailable)?;
+        let validated = BacnetOwsEventQueryResult::from_worker_json(
+            worker_result,
+            request.kind,
+            request.device_instance,
+            runtime_generation,
+        ).map_err(|_| ApiError::Unavailable)?;
+        let next_page = validated.next_page_plan(request.timeout_ms)
+            .map_err(|_| ApiError::Unavailable)?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "worker_id": result.get("worker_id"),
+            "runtime_generation": runtime_generation,
+            "event_query": validated,
+            "next_page": next_page,
+        }))
+    });
+    match time::timeout(Duration::from_secs(40), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
