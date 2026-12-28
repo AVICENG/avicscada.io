@@ -281,6 +281,12 @@ pub enum PollConfigError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollConfigTransportError {
+    Config(PollConfigError),
+    Transport(crate::poll_group::PollGroupTransportError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PollConfigEntry {
     pub enabled: bool,
     pub start_address: FlexAddress,
@@ -507,6 +513,23 @@ impl PollConfigTable {
                 },
             ))
         }).collect()
+    }
+
+    /// Full Niagara table → scheduler → Modbus request bridge. Each table row
+    /// becomes one independently ordered transport plan; the caller can enqueue
+    /// plans on the TCP transaction lane or the serial half-duplex cursor.
+    pub fn to_poll_group_transport_plans(
+        &self,
+        device_attached: bool,
+        mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+    ) -> Result<Vec<crate::poll_group::PollGroupTransportPlan>, PollConfigTransportError> {
+        self.to_poll_group_items(device_attached)
+            .map_err(PollConfigTransportError::Config)?
+            .iter()
+            .map(|item| crate::poll_group::plan_poll_group_transport(item, mode, unit_id)
+                .map_err(PollConfigTransportError::Transport))
+            .collect()
     }
 
     /// Niagara getDevicePollConfigList(): return an owned snapshot so callers
@@ -793,6 +816,53 @@ mod tests {
             crate::poll_group::plan_poll_group(&items[1]).unwrap(),
             vec![crate::poll_group::PollGroupAction::Noop],
         );
+    }
+
+    #[test]
+    fn poll_table_builds_ordered_wire_plans_for_register_and_status_rows() {
+        let register = PollConfigEntry::new(
+            true, RegisterKind::HoldingRegister,
+            FlexAddress::new(AddressFormat::Modbus, "40001"), 8, 2,
+        ).unwrap();
+        let status = PollConfigEntry::new(
+            true, RegisterKind::DiscreteInput,
+            FlexAddress::new(AddressFormat::Modbus, "10011"), 5, 1,
+        ).unwrap();
+        let mut table = PollConfigTable::default();
+        table.set_device_poll_config_list(vec![register, status]);
+
+        let plans = table.to_poll_group_transport_plans(
+            true, crate::runtime::ClientWireMode::Tcp, 17,
+        ).unwrap();
+        assert_eq!(plans.len(), 2);
+        assert_eq!(plans[0].wire_requests, vec![
+            crate::protocol::ReadRequest::new(17, 3, 0, 2),
+            crate::protocol::ReadRequest::new(17, 3, 2, 2),
+            crate::protocol::ReadRequest::new(17, 3, 4, 2),
+            crate::protocol::ReadRequest::new(17, 3, 6, 2),
+        ]);
+        assert_eq!(plans[1].wire_requests, vec![
+            crate::protocol::ReadRequest::new(17, 2, 10, 5),
+        ]);
+        assert_eq!(plans[0].actions.last(), Some(
+            &crate::poll_group::PollGroupAction::DeliverDevicePollToProxies,
+        ));
+    }
+
+    #[test]
+    fn poll_table_transport_planning_preserves_disabled_rows_as_noop_plans() {
+        let disabled = PollConfigEntry::new(
+            false, RegisterKind::HoldingRegister,
+            FlexAddress::new(AddressFormat::Modbus, "40001"), 4, 1,
+        ).unwrap();
+        let mut table = PollConfigTable::default();
+        table.set_device_poll_config_list(vec![disabled]);
+        let plans = table.to_poll_group_transport_plans(
+            true, crate::runtime::ClientWireMode::Tcp, 1,
+        ).unwrap();
+        assert_eq!(plans.len(), 1);
+        assert!(plans[0].wire_requests.is_empty());
+        assert_eq!(plans[0].actions, vec![crate::poll_group::PollGroupAction::Noop]);
     }
 
     #[test]
