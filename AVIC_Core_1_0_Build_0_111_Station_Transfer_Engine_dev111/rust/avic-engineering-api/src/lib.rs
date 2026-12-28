@@ -757,6 +757,8 @@ struct BacnetEventLogReadRangeCommand {
     first_sequence: u32,
     count: u16,
     timeout_ms: u32,
+    range_mode: Option<String>,
+    reference_time: Option<BacnetHistoryReferenceTime>,
 }
 
 impl BacnetEventLogReadRangeCommand {
@@ -767,6 +769,10 @@ impl BacnetEventLogReadRangeCommand {
             || self.count == 0
             || self.count > 100
             || !(100..=30_000).contains(&self.timeout_ms)
+            || self.range_mode.as_deref().is_some_and(|mode| mode != "sequence" && mode != "time")
+            || self.reference_time.is_some_and(|time| !time.is_valid())
+            || (self.range_mode.as_deref() == Some("time") && self.reference_time.is_none())
+            || (self.range_mode.as_deref() != Some("time") && self.reference_time.is_some())
         {
             return Err(ApiError::BadRequest("Invalid BACnet Event Log ReadRange request"));
         }
@@ -4019,9 +4025,16 @@ async fn read_bacnet_event_log_page(
             "object_instance": request.object_instance,
             "first_sequence": request.first_sequence,
             "count": request.count,
-            "range_mode": "sequence",
+            "range_mode": request.range_mode.as_deref().unwrap_or("sequence"),
             "timeout_ms": request.timeout_ms,
         });
+        let worker_payload = if let Some(reference_time) = request.reference_time {
+            let mut payload = worker_payload;
+            payload["reference_time"] = reference_time.to_json();
+            payload
+        } else {
+            worker_payload
+        };
         let result = request_supervisor_bacnet_point_command_with_timeout(
             client, installation_id, project_id.clone(), station_id.clone(),
             driver_id.clone(), request_id, "read_bacnet_history", worker_payload,
