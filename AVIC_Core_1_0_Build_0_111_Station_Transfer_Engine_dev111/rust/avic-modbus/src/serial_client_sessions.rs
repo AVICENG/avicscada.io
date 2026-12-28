@@ -663,8 +663,8 @@ impl AsyncSerialClientStationRuntime {
                 self.pending_ping = false;
                 self.device.record_ping_response(None);
             } else if let Some(discovery_unit_id) = self.pending_discovery_unit_id.take() {
-            self.expired_discovery_unit_ids.push(discovery_unit_id);
-        } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
+                self.expired_discovery_unit_ids.push(discovery_unit_id);
+            } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
                 self.fail_pending("serial network receiver configuration changed");
             } else if let Some(unit_id) = change.cancelled_unit_id {
                 self.expired_write_units.push(unit_id);
@@ -680,6 +680,9 @@ impl AsyncSerialClientStationRuntime {
         self.fail_pending("serial client stopped");
         self.pending_ping = false;
         self.poll_chunk_waiting = false;
+        if let Some(unit_id) = self.pending_discovery_unit_id.take() {
+            self.expired_discovery_unit_ids.push(unit_id);
+        }
         self.session.stop();
         self.device.stop_polling();
     }
@@ -1028,6 +1031,8 @@ impl AsyncSerialClientStationRuntime {
         if self.pending_ping {
             self.pending_ping = false;
             self.device.record_ping_response(None);
+        } else if let Some(discovery_unit_id) = self.pending_discovery_unit_id.take() {
+            self.expired_discovery_unit_ids.push(discovery_unit_id);
         } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
             if let Some(proxy_id) = self.pending_point_poll.as_ref().map(|pending| pending.proxy_id) {
                 if self.poll_scheduler.in_flight() == Some(proxy_id) {
