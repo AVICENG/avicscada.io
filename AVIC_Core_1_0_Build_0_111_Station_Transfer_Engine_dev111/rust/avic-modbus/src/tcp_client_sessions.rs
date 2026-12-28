@@ -402,6 +402,7 @@ pub enum TcpClientStationError {
     Poll(crate::poll_group::PollGroupTransportError),
     Bridge(crate::station_bridge::BridgeError),
     PollAlreadyPending(usize),
+    PointPollAlreadyPending(u64),
     InvalidSpan(usize),
     IncompleteResponseBatch, 
     BatchIdExhausted,
@@ -431,6 +432,17 @@ struct PendingStationPoll {
     responses: Vec<Option<DecodedResponse>>,
 }
 
+/// One individual Niagara ProxyExt read, correlated independently from
+/// device PollGroup spans but sharing the same MBAP transaction/session lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingStationPointPoll {
+    proxy_id: u64,
+    chunks: Vec<crate::runtime::ReadChunk>,
+    transaction_ids: Vec<u16>,
+    response_buffer_bytes: usize,
+    responses: Vec<Option<DecodedResponse>>,
+}
+
 /// One Station-owned Niagara TCP client device. It coordinates the real
 /// socket adapter's connect/read/write callbacks with PollGroup planning,
 /// MBAP transaction correlation, original-buffer assembly and proxy fan-out.
@@ -442,6 +454,8 @@ pub struct TcpClientStationRuntime {
     pending_polls: BTreeMap<u64, PendingStationPoll>,
     transaction_to_poll: BTreeMap<u16, u64>,
     span_to_poll: BTreeMap<usize, u64>,
+    pending_point_polls: BTreeMap<u64, PendingStationPointPoll>,
+    transaction_to_point_poll: BTreeMap<u16, u64>,
     next_poll_id: u64,
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
     expired_write_transactions: Vec<(u16, u8)>,
@@ -488,6 +502,8 @@ impl TcpClientStationRuntime {
             pending_polls: BTreeMap::new(),
             transaction_to_poll: BTreeMap::new(),
             span_to_poll: BTreeMap::new(),
+            pending_point_polls: BTreeMap::new(),
+            transaction_to_point_poll: BTreeMap::new(),
             next_poll_id: 1,
             completed_write_responses: Vec::new(),
             expired_write_transactions: Vec::new(),
@@ -601,6 +617,53 @@ impl TcpClientStationRuntime {
         Ok(queued)
     }
 
+    /// Niagara BModbusProxyExt.poll()/readUnsubscribed(): queue one proxy
+    /// read through the same Station-owned MBAP session as device PollGroups.
+    pub fn queue_proxy_poll(
+        &mut self,
+        proxy_id: u64,
+        config: &crate::runtime::ClientProxyConfig,
+        wire_mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        if self.pending_point_polls.values().any(|poll| poll.proxy_id == proxy_id) {
+            return Err(TcpClientStationError::PointPollAlreadyPending(proxy_id));
+        }
+        let plan = crate::poll_group::plan_unsubscribed_proxy_read(
+            proxy_id, config, wire_mode, unit_id,
+        )?;
+        let poll_id = self.next_poll_id;
+        self.next_poll_id = self.next_poll_id.checked_add(1)
+            .ok_or(TcpClientStationError::BatchIdExhausted)?;
+        let queued = self.session.queue_read_batch_at(&plan.wire_requests, now_ms)?;
+        if queued.len() != plan.requests.len() || queued.is_empty() {
+            for (transaction_id, _) in &queued {
+                self.session.cancel_transaction(*transaction_id);
+            }
+            return Err(TcpClientStationError::Poll(
+                crate::poll_group::PollGroupTransportError::Scheduler(
+                    crate::poll_group::PollGroupError::InvalidQuantity,
+                ),
+            ));
+        }
+        self.device.record_request_count(queued.len());
+        let transaction_ids: Vec<u16> = queued.iter().map(|(id, _)| *id).collect();
+        let response_buffer_bytes = plan.register_response_buffer_bytes.unwrap_or_else(|| {
+            plan.requests.iter().map(|chunk| {
+                chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
+            }).max().unwrap_or(0)
+        });
+        for transaction_id in &transaction_ids {
+            self.transaction_to_point_poll.insert(*transaction_id, poll_id);
+        }
+        self.pending_point_polls.insert(poll_id, PendingStationPointPoll {
+            proxy_id, chunks: plan.requests, transaction_ids: transaction_ids.clone(),
+            response_buffer_bytes, responses: vec![None; transaction_ids.len()],
+        });
+        Ok(queued)
+    }
+
     /// Route decoded responses to their originating PollGroup. A group is
     /// published only after every chunk has arrived and the Niagara response
     /// buffer has been rebuilt in request order.
@@ -615,12 +678,24 @@ impl TcpClientStationRuntime {
             }
         };
         let mut completed_ids = Vec::new();
+        let mut completed_point_ids = Vec::new();
         for (transaction_id, _unit_id, response) in decoded {
             if self.pending_ping_transactions.remove(&transaction_id) {
                 self.device.record_ping_response(Some(&response));
                 continue;
             }
             let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
+                if let Some(point_poll_id) = self.transaction_to_point_poll.remove(&transaction_id) {
+                    if let Some(batch) = self.pending_point_polls.get_mut(&point_poll_id) {
+                        if let Some(index) = batch.transaction_ids.iter().position(|id| *id == transaction_id) {
+                            batch.responses[index] = Some(response);
+                            if batch.responses.iter().all(Option::is_some) {
+                                completed_point_ids.push(point_poll_id);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 self.completed_write_responses.push((transaction_id, _unit_id, response));
                 continue;
             };
@@ -643,6 +718,19 @@ impl TcpClientStationRuntime {
                 &responses, batch.response_buffer_bytes,
             )?;
         }
+        for poll_id in completed_point_ids {
+            let Some(batch) = self.pending_point_polls.remove(&poll_id) else { continue };
+            for transaction_id in &batch.transaction_ids {
+                self.transaction_to_point_poll.remove(transaction_id);
+            }
+            let responses = batch.responses.into_iter().collect::<Option<Vec<_>>>()
+                .ok_or(TcpClientStationError::IncompleteResponseBatch)?;
+            let result = crate::runtime::assemble_poll_read_responses(
+                &batch.chunks, &responses, batch.response_buffer_bytes,
+            ).map_err(|error| error.to_string());
+            self.bridge.complete_client_point_poll(batch.proxy_id, result)?;
+            delivered = delivered.saturating_add(1);
+        }
         Ok(delivered)
     }
 
@@ -659,6 +747,16 @@ impl TcpClientStationRuntime {
             }
             if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
                 if !failed_poll_ids.contains(&poll_id) { failed_poll_ids.push(poll_id); }
+            } else if let Some(point_poll_id) = self.transaction_to_point_poll.remove(&transaction_id) {
+                if let Some(batch) = self.pending_point_polls.remove(&point_poll_id) {
+                    for sibling in batch.transaction_ids {
+                        self.transaction_to_point_poll.remove(&sibling);
+                        self.session.cancel_transaction(sibling);
+                    }
+                    self.bridge.complete_client_point_poll(
+                        batch.proxy_id, Err("TCP individual proxy poll timeout".to_owned()),
+                    )?;
+                }
             } else {
                 self.expired_write_transactions.push((transaction_id, unit_id));
             }
@@ -689,6 +787,13 @@ impl TcpClientStationRuntime {
         self.transaction_to_poll.clear();
         self.span_to_poll.clear();
         self.pending_ping_transactions.clear();
+        self.transaction_to_point_poll.clear();
+        let point_polls = std::mem::take(&mut self.pending_point_polls);
+        for (_, batch) in point_polls {
+            let _ = self.bridge.complete_client_point_poll(
+                batch.proxy_id, Err(reason.to_owned()),
+            );
+        }
         for (_, batch) in batches {
             let _ = self.bridge.complete_client_device_poll(
                 &mut self.device, batch.span_index, Err(reason.to_owned()),
