@@ -183,7 +183,7 @@ fn application_date_range(
     Ok(())
 }
 
-/// Encode Schedule.Effective_Period using the BACnet application DateRange tag.
+/// Encode Schedule.Effective_Period exactly as Niagara writes its two application Date values.
 pub fn encode_effective_period(
     program: &BacnetScheduleWireProgram,
 ) -> Result<Vec<u8>, ScheduleEncodeError> {
