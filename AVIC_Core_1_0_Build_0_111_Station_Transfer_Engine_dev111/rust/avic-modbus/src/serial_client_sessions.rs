@@ -1411,6 +1411,25 @@ impl AsyncSerialClientStationRuntime {
         discarded
     }
 
+    /// Station equivalent of BModbusClientDevice.changed(baseAddress/devicePollConfig):
+    /// update poll spans and rebuild every subscribed ProxyExt assignment while
+    /// preserving the single-flight serial lane.
+    pub fn set_device_poll_spans_and_rebuild_proxy_subscriptions(
+        &mut self,
+        spans: Vec<crate::runtime::PollSpan>,
+    ) -> Result<usize, SerialClientStationError> {
+        if let Some(batch) = self.pending_poll.as_ref() {
+            return Err(SerialClientStationError::PollAlreadyPending(batch.span_index));
+        }
+        if let Some(batch) = self.pending_point_poll.as_ref() {
+            return Err(SerialClientStationError::PointPollAlreadyPending(batch.proxy_id));
+        }
+        self.device.set_poll_spans(spans);
+        let snapshot = self.device.clone();
+        self.bridge.rebuild_all_client_proxy_subscriptions(&snapshot)
+            .map_err(SerialClientStationError::Bridge)
+    }
+
     pub fn network_diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters {
         self.network_diagnostics
     }
