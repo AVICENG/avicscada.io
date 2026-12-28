@@ -1314,7 +1314,12 @@ pub fn decode_trend_log_settings_from_descriptor(
     let encoded = descriptor.creator_initial_properties.iter()
         .map(|(property_id, bytes)| (*property_id, bytes.clone()))
         .collect::<Vec<_>>();
-    decode_trend_log_creator_initial_values(object_id, &encoded)
+    let mut settings = decode_trend_log_creator_initial_values(object_id, &encoded)?;
+    settings.object_name = descriptor.object_name.clone();
+    settings.description = descriptor.description.clone();
+    settings.enable = descriptor.enable;
+    settings.stop_when_full = descriptor.stop_when_full;
+    Ok(settings)
 }
 
 pub fn create_trend_log_from_initial_values(
