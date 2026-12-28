@@ -31,6 +31,7 @@ pub mod preset;
 pub mod exception_status;
 pub mod comm_status;
 pub mod serial_client_sessions;
+pub use serial_client_sessions::{AsyncSerialClientSession, AsyncSerialClientStationRuntime, SerialClientSessionError, SerialClientStationError};
 pub mod server_queue;
 pub mod tree;
 
