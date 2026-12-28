@@ -11,6 +11,7 @@ use crate::protocol::{DecodedResponse, FileRecordReadRequest, FileRecordWriteReq
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientStringRecordError {
     InvalidRecordLength,
+    RecordLengthOutOfRange { actual: u16, maximum: u16 },
     WrongFunctionCode { expected: u8, actual: u8 },
     WrongResponseKind,
     ResponseLength { expected: usize, actual: usize },
@@ -74,6 +75,9 @@ impl ClientStringRecordRuntime {
         write_on_input_change: bool,
     ) -> Result<Self, ClientStringRecordError> {
         if record_length == 0 { return Err(ClientStringRecordError::InvalidRecordLength); }
+        if record_length > 122 {
+            return Err(ClientStringRecordError::RecordLengthOutOfRange { actual: record_length, maximum: 122 });
+        }
         let output_bytes = vec![0; usize::from(record_length) * 2];
         Ok(Self {
             unit_id, file_number, start_record, record_length,
@@ -121,7 +125,7 @@ impl ClientStringRecordRuntime {
             return Err(ClientStringRecordError::ResponseLength { expected, actual: data.len() });
         }
         self.output_bytes = data.clone();
-        self.output = String::from_utf8_lossy(data).into_owned();
+        self.output = String::from_utf8_lossy(data).trim_end_matches('\0').to_owned();
         self.read_status = NiagaraCommStatus::from_error_code(0);
         self.last_successful_read_ms = Some(now_ms);
         Ok(())
