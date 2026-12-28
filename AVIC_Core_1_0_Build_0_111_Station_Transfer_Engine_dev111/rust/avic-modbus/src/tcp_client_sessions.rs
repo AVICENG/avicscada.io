@@ -843,12 +843,24 @@ impl TcpClientStationRuntime {
         let responses = std::mem::take(&mut self.completed_discovery_responses);
         let expired = std::mem::take(&mut self.expired_discovery_unit_ids);
         let mut applied = 0usize;
-        for (unit_id, strategy, response) in responses {
-            job.record_probe_response(unit_id, &strategy, &response)?;
+        let mut response_iter = responses.into_iter();
+        while let Some(item) = response_iter.next() {
+            let (unit_id, strategy, response) = &item;
+            if let Err(error) = job.record_probe_response(*unit_id, strategy, response) {
+                self.completed_discovery_responses.push(item);
+                self.completed_discovery_responses.extend(response_iter);
+                self.expired_discovery_unit_ids.extend(expired);
+                return Err(error);
+            }
             applied += 1;
         }
-        for unit_id in expired {
-            job.record_no_response(unit_id)?;
+        let mut expired_iter = expired.into_iter();
+        while let Some(unit_id) = expired_iter.next() {
+            if let Err(error) = job.record_no_response(unit_id) {
+                self.expired_discovery_unit_ids.push(unit_id);
+                self.expired_discovery_unit_ids.extend(expired_iter);
+                return Err(error);
+            }
             applied += 1;
         }
         Ok(applied)
