@@ -259,6 +259,7 @@ fn valid_apdu_size(value: u16) -> bool {
 pub enum BacnetDeviceOverrideError {
     InvalidCapabilitySnapshot,
     InvalidOverride,
+    InvalidServiceBitString,
     StaleRevision,
     RevisionExhausted,
 }
