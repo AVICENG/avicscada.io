@@ -284,6 +284,7 @@ impl TcpGatewayRuntime {
     }
 
     pub fn pending_transactions(&self) -> usize { self.session.pending_transactions() }
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
 }
 
 
@@ -351,6 +352,7 @@ impl TcpGatewayStationRuntime {
     }
 
     pub fn gateway(&self) -> &TcpGatewayRuntime { &self.gateway }
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.gateway.diagnostics() }
     pub fn gateway_mut(&mut self) -> &mut TcpGatewayRuntime { &mut self.gateway }
 
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
