@@ -182,7 +182,7 @@ impl BacnetWiretapConfig {
         if self.port == 0 || self.generation == 0 {
             return Err(BacnetDiagnosticsError::InvalidWiretapConfig);
         }
-        if self.destination.is_multicast() || self.destination.is_unspecified() || self.destination.is_broadcast() {
+        if self.destination.is_multicast() || self.destination.is_unspecified() || self.destination == IpAddr::V4(std::net::Ipv4Addr::BROADCAST) {
             return Err(BacnetDiagnosticsError::InvalidWiretapDestination);
         }
         Ok(())
