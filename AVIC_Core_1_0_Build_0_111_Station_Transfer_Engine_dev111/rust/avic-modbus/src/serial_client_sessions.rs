@@ -316,6 +316,7 @@ pub enum SerialClientStationError {
     Config(crate::config::PollConfigError),
     Discovery(crate::discovery::DiscoveryError),
     ClientStringRecord(crate::client_string_record::ClientStringRecordManagerError),
+    ExceptionStatus(crate::exception_status::ExceptionStatusError),
 }
 impl From<crate::discovery::DiscoveryError> for SerialClientStationError {
     fn from(value: crate::discovery::DiscoveryError) -> Self { Self::Discovery(value) }
@@ -374,6 +375,9 @@ pub struct AsyncSerialClientStationRuntime {
     completed_write_responses: Vec<SerialClientResponse>,
     /// One in-flight operation token scoped to this physical serial session.
     managed_client_string_record_operation: Option<u64>,
+    /// Niagara BModbusClientExceptionStatus components owned by this Station device.
+    exception_statuses: std::collections::BTreeMap<u64, crate::exception_status::ExceptionStatusRuntime>,
+    pending_exception_status: Option<u64>,
     pending_discovery_unit_id: Option<u8>,
     pending_discovery_strategy: Option<crate::discovery::DiscoveryProbeStrategy>,
     completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, SerialClientResponse)>,
@@ -404,6 +408,8 @@ impl AsyncSerialClientStationRuntime {
             expired_write_units: Vec::new(),
             completed_write_responses: Vec::new(),
             managed_client_string_record_operation: None,
+            exception_statuses: std::collections::BTreeMap::new(),
+            pending_exception_status: None,
             pending_discovery_unit_id: None,
             pending_discovery_strategy: None,
             completed_discovery_responses: Vec::new(),
@@ -758,6 +764,39 @@ impl AsyncSerialClientStationRuntime {
         Ok(frame)
     }
 
+    /// Install/update one Niagara BModbusClientExceptionStatus component.
+    pub fn set_exception_status_component(
+        &mut self,
+        device_id: u64,
+        component: crate::exception_status::ExceptionStatusRuntime,
+    ) {
+        self.exception_statuses.insert(device_id, component);
+    }
+
+    pub fn exception_status_component(
+        &self,
+        device_id: u64,
+    ) -> Option<&crate::exception_status::ExceptionStatusRuntime> {
+        self.exception_statuses.get(&device_id)
+    }
+
+    /// Queue FC07 through the same single-request RTU/ASCII bus lane as points.
+    pub fn queue_exception_status(
+        &mut self,
+        device_id: u64,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientStationError> {
+        if self.pending_exception_status.is_some() {
+            return Err(SerialClientStationError::Session(SerialClientSessionError::RequestAlreadyPending));
+        }
+        let request = self.exception_statuses.entry(device_id).or_default()
+            .request(unit_id).map_err(SerialClientStationError::ExceptionStatus)?;
+        let frame = self.session.queue_exception_status(request, now_ms)?;
+        self.pending_exception_status = Some(device_id);
+        Ok(frame)
+    }
+
     /// Queue a Station-managed FC20 operation on the one-request serial
     /// lane. The caller retains operation_id for receive/timeout completion.
     pub fn queue_managed_client_string_record_read(
@@ -1016,6 +1055,12 @@ impl AsyncSerialClientStationRuntime {
         if self.pending_ping {
             self.pending_ping = false;
             self.device.record_ping_response(Some(&response.response));
+            return Ok(None);
+        }
+        if let Some(device_id) = self.pending_exception_status.take() {
+            if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                component.apply_response(&response.response, now_ms);
+            }
             return Ok(None);
         }
         if let Some(unit_id) = self.pending_discovery_unit_id.take() {
@@ -1321,6 +1366,7 @@ impl AsyncSerialClientStationRuntime {
         let change = self.apply_network_config(next);
         if change.receiver_reset {
             self.cancel_managed_client_string_record_operation(manager);
+            self.pending_exception_status = None;
         }
         change
     }
@@ -1331,6 +1377,7 @@ impl AsyncSerialClientStationRuntime {
         manager: &mut crate::client_string_record::ClientStringRecordManager,
     ) {
         self.cancel_managed_client_string_record_operation(manager);
+        self.pending_exception_status = None;
         self.session.stop();
         self.fail_pending("serial station stopped");
         self.device.stop_polling();
@@ -1408,6 +1455,11 @@ impl AsyncSerialClientStationRuntime {
     ) -> Result<bool, SerialClientStationError> {
         let expired = self.expire_timeout(now_ms, timeout_ms)?;
         if expired {
+            if let Some(device_id) = self.pending_exception_status.take() {
+                if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                    component.fail_timeout(now_ms);
+                }
+            }
             self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
         }
         Ok(expired)
@@ -2103,3 +2155,60 @@ mod managed_client_string_record_serial_dispatch_tests {
     }
 
 }
+
+#[cfg(test)]
+mod niagara_exception_status_serial_station_tests {
+    use super::*;
+
+    fn station() -> AsyncSerialClientStationRuntime {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 1, 3, bridge,
+        )
+    }
+
+    fn fc07_rtu_response(unit_id: u8, data: u8) -> Vec<u8> {
+        let mut frame = vec![unit_id, 7, data];
+        let crc = crate::protocol::niagara_crc_value(&frame);
+        frame.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+        frame
+    }
+
+    #[test]
+    fn serial_fc07_response_updates_exact_niagara_exception_status_component() {
+        let mut station = station();
+        station.set_exception_status_component(7101, crate::exception_status::ExceptionStatusRuntime::default());
+        let _request = station.queue_exception_status(7101, 1, 10).unwrap();
+        for (index, byte) in fc07_rtu_response(1, 0b0101_0010).into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        let component = station.exception_status_component(7101).unwrap();
+        assert_eq!(component.value.unwrap().data, 0b0101_0010);
+        assert_eq!(component.status.error_code, 0);
+        assert_eq!(component.last_success_ms, Some(24));
+        assert_eq!(component.status_bits()[1], true);
+        assert_eq!(component.status_bits()[4], true);
+    }
+
+    #[test]
+    fn serial_fc07_timeout_preserves_last_good_status_bits() {
+        let mut station = station();
+        let mut component = crate::exception_status::ExceptionStatusRuntime::default();
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0x0081, bytes_returned: 1 }, 5,
+        );
+        station.set_exception_status_component(7102, component);
+        station.queue_exception_status(7102, 1, 10).unwrap();
+        let mut manager = crate::client_string_record::ClientStringRecordManager::default();
+        assert_eq!(station.expire_timeout_with_managed_client_string_records(
+            &mut manager, 30, 20,
+        ).unwrap(), true);
+        let component = station.exception_status_component(7102).unwrap();
+        assert_eq!(component.status.error_code, 9);
+        assert_eq!(component.last_failed_ms, Some(30));
+        assert_eq!(component.value.unwrap().data, 0x0081);
+        assert_eq!(component.status_bits()[0], true);
+        assert_eq!(component.status_bits()[7], true);
+    }
+}
+
