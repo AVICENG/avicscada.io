@@ -6,7 +6,7 @@
 //! transport session.
 
 use crate::address::FlexAddress;
-use crate::enums::{AddressFormat, DataType, RegisterKind};
+use crate::enums::{AddressFormat, DataType, RegisterKind, ReplaceExistingMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointManagerKind {
@@ -179,6 +179,81 @@ impl PointCreateRequest {
             bit_offset: self.bit_offset,
         })
     }
+}
+
+/// Fully validated Niagara Point Manager Learn/Import operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointLearnPlan {
+    pub manager: PointManagerKind,
+    pub parent_id: u64,
+    pub replace_mode: ReplaceExistingMode,
+    pub remove_proxy_ids: Vec<u64>,
+    pub create_points: Vec<PointCreatePlan>,
+}
+
+/// Build a Learn plan from the discovered device rows. Discovery itself is
+/// transport-specific; this function applies Niagara Replace Existing vs
+/// Append semantics before any Station tree mutation occurs.
+pub fn plan_point_learn(
+    manager: PointManagerKind,
+    parent_id: u64,
+    requests: &[PointCreateRequest],
+    existing_proxy_ids: &[u64],
+    replace_mode: ReplaceExistingMode,
+) -> Result<PointLearnPlan, PointManagerError> {
+    if parent_id == 0 {
+        return Err(PointManagerError::UnknownParent(parent_id));
+    }
+    let mut existing = std::collections::BTreeSet::new();
+    for id in existing_proxy_ids {
+        if *id == 0 || !existing.insert(*id) {
+            return Err(PointManagerError::DuplicateProxyRemoval(*id));
+        }
+    }
+    let create_points = plan_point_creation_batch(manager, requests)?;
+    if replace_mode == ReplaceExistingMode::AppendToExistingEntries {
+        for point in &create_points {
+            if existing.contains(&point.proxy_id) {
+                return Err(PointManagerError::ExistingProxyId(point.proxy_id));
+            }
+        }
+    }
+    Ok(PointLearnPlan {
+        manager,
+        parent_id,
+        replace_mode,
+        remove_proxy_ids: if replace_mode == ReplaceExistingMode::ReplaceExistingEntries {
+            existing_proxy_ids.to_vec()
+        } else {
+            Vec::new()
+        },
+        create_points,
+    })
+}
+
+/// Commit replacement/removal and learned proxy creation as one atomic tree
+/// transaction. A failed removal, ownership check, parent check or create
+/// validation leaves the original Station tree byte-for-byte unchanged.
+pub fn commit_point_learn(
+    root: &mut crate::tree::ModbusTreeNode,
+    plan: &PointLearnPlan,
+) -> Result<Vec<u64>, PointManagerError> {
+    let mut candidate = root.clone();
+    if !plan.remove_proxy_ids.is_empty() {
+        commit_point_removal_batch(
+            &mut candidate,
+            plan.manager,
+            &plan.remove_proxy_ids,
+        )?;
+    }
+    let created = commit_point_creation_batch(
+        &mut candidate,
+        plan.parent_id,
+        plan.manager,
+        &plan.create_points,
+    )?;
+    *root = candidate;
+    Ok(created)
 }
 
 /// Commit proxy nodes into the canonical Station tree as one transaction.
@@ -362,6 +437,67 @@ mod tests {
             Err(PointManagerError::DuplicateProxyRemoval(11))
         );
         assert!(root.find(11).is_some());
+    }
+
+    #[test]
+    fn niagara_learn_replace_commits_delete_and_create_atomically() {
+        let mut root = crate::tree::ModbusTreeNode::new(1, crate::tree::ModbusTreeKind::ClientPointDeviceExt);
+        root.add_child(crate::tree::ModbusTreeNode::new(20, crate::tree::ModbusTreeKind::ClientProxy)).unwrap();
+        let mut learned = request(ManagedPointKind::Boolean, "00002", RegisterKind::DiscreteCoil);
+        learned.proxy_id = 21;
+        let plan = plan_point_learn(
+            PointManagerKind::Client, 1, &[learned], &[20],
+            ReplaceExistingMode::ReplaceExistingEntries,
+        ).unwrap();
+        assert_eq!(plan.remove_proxy_ids, vec![20]);
+        assert_eq!(commit_point_learn(&mut root, &plan), Ok(vec![21]));
+        assert!(root.find(20).is_none());
+        assert!(root.find(21).is_some());
+    }
+
+    #[test]
+    fn niagara_learn_append_preserves_existing_and_rejects_collision() {
+        let mut root = crate::tree::ModbusTreeNode::new(1, crate::tree::ModbusTreeKind::ClientPointDeviceExt);
+        root.add_child(crate::tree::ModbusTreeNode::new(20, crate::tree::ModbusTreeKind::ClientProxy)).unwrap();
+        let mut learned = request(ManagedPointKind::Boolean, "00002", RegisterKind::DiscreteCoil);
+        learned.proxy_id = 21;
+        let plan = plan_point_learn(
+            PointManagerKind::Client, 1, &[learned.clone()], &[20],
+            ReplaceExistingMode::AppendToExistingEntries,
+        ).unwrap();
+        assert!(plan.remove_proxy_ids.is_empty());
+        assert_eq!(commit_point_learn(&mut root, &plan), Ok(vec![21]));
+        assert!(root.find(20).is_some() && root.find(21).is_some());
+
+        learned.proxy_id = 20;
+        assert_eq!(
+            plan_point_learn(
+                PointManagerKind::Client, 1, &[learned], &[20],
+                ReplaceExistingMode::AppendToExistingEntries,
+            ),
+            Err(PointManagerError::ExistingProxyId(20))
+        );
+    }
+
+    #[test]
+    fn niagara_learn_failed_replace_leaves_tree_unchanged() {
+        let mut root = crate::tree::ModbusTreeNode::new(1, crate::tree::ModbusTreeKind::ClientPointDeviceExt);
+        root.add_child(crate::tree::ModbusTreeNode::new(20, crate::tree::ModbusTreeKind::ServerProxy)).unwrap();
+        let mut learned = request(ManagedPointKind::Boolean, "00002", RegisterKind::DiscreteCoil);
+        learned.proxy_id = 21;
+        let plan = PointLearnPlan {
+            manager: PointManagerKind::Client,
+            parent_id: 1,
+            replace_mode: ReplaceExistingMode::ReplaceExistingEntries,
+            remove_proxy_ids: vec![20],
+            create_points: vec![learned.plan(PointManagerKind::Client).unwrap()],
+        };
+        assert!(matches!(
+            commit_point_learn(&mut root, &plan),
+            Err(PointManagerError::WrongProxyKind { proxy_id: 20, .. })
+        ));
+        assert!(root.find(20).is_some());
+        assert!(root.find(21).is_none());
     }
 
     #[test]
