@@ -3952,7 +3952,7 @@ async fn read_bacnet_event_log_metadata(
         let record_generation = record_response.get("runtime_generation")
             .and_then(serde_json::Value::as_u64).filter(|value| *value > 0)
             .ok_or(ApiError::Unavailable)?;
-        if total_generation != record_generation || record_count > total_record_count {
+        if total_generation != record_generation {
             return Err(ApiError::Unavailable);
         }
         Ok::<_, ApiError>(serde_json::json!({
