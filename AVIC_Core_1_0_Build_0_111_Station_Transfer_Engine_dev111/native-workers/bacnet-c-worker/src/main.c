@@ -4049,6 +4049,52 @@ static int parse_history_reference_time(json_t *value, BACNET_DATE_TIME *out)
     return datetime_is_valid(&out->date, &out->time) ? 1 : 0;
 }
 
+static int resolve_remote_object_target(
+    worker_t *w, json_t *payload, const char **kind,
+    const discovery_entry_t **entry, uint32_t *object_type,
+    uint32_t *object_instance, unsigned *timeout_ms, json_t **error)
+{
+    json_int_t device_value, type_value, instance_value, timeout_value;
+    *entry = NULL;
+    *error = NULL;
+    if (!valid_point_property_discovery_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &type_value) ||
+        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+        !intval(payload, "object_instance", &instance_value) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "point_property_discovery_error";
+        *error = error_payload("INVALID_POINT_PROPERTY_DISCOVERY",
+            "Expected device_instance, object_type, object_instance and configured timeout_ms");
+        return 0;
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (*entry) {
+                *kind = "point_property_discovery_error";
+                *error = error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "The discovered Device Instance has conflicting BACnet source addresses");
+                return 0;
+            }
+            *entry = &discovery_entries[i];
+        }
+    }
+    if (!*entry || (*entry)->address_conflict) {
+        *kind = "point_property_discovery_error";
+        *error = error_payload("DEVICE_NOT_UNIQUE",
+            "Selected-point discovery requires one unambiguous I-Am source address");
+        return 0;
+    }
+    *object_type = (uint32_t)type_value;
+    *object_instance = (uint32_t)instance_value;
+    *timeout_ms = (unsigned)timeout_value;
+    return 1;
+}
+
 static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
 {
     const discovery_entry_t *entry = NULL;
@@ -4100,7 +4146,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         *kind = "history_read_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate history target scope");
     }
-    int target_ok = resolve_point_target(w, target_payload, kind, &entry,
+    int target_ok = resolve_remote_object_target(w, target_payload, kind, &entry,
         &object_type, &object_instance, &timeout_ms, &error);
     json_decref(target_payload);
     if (!target_ok) {
