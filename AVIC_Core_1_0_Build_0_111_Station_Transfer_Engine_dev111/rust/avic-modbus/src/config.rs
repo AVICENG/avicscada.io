@@ -836,10 +836,7 @@ mod tests {
         ).unwrap();
         assert_eq!(plans.len(), 2);
         assert_eq!(plans[0].wire_requests, vec![
-            crate::protocol::ReadRequest::new(17, 3, 0, 2),
-            crate::protocol::ReadRequest::new(17, 3, 2, 2),
-            crate::protocol::ReadRequest::new(17, 3, 4, 2),
-            crate::protocol::ReadRequest::new(17, 3, 6, 2),
+            crate::protocol::ReadRequest::new(17, 3, 0, 8),
         ]);
         assert_eq!(plans[1].wire_requests, vec![
             crate::protocol::ReadRequest::new(17, 2, 10, 5),
