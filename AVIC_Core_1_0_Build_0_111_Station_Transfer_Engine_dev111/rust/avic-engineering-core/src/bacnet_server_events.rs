@@ -961,6 +961,18 @@ impl BacnetEventNotificationOutbox {
         weekday_index: u8,
         minute_of_day: u16,
     ) -> Result<Vec<u64>, BacnetEventError> {
+        self.enqueue_transition_at_time(intent, notification_class, weekday_index, minute_of_day, 0, 0)
+    }
+
+    pub fn enqueue_transition_at_time(
+        &mut self,
+        intent: BacnetEventTransitionIntent,
+        notification_class: &BacnetNotificationClassDescriptor,
+        weekday_index: u8,
+        minute_of_day: u16,
+        second: u8,
+        hundredths: u8,
+    ) -> Result<Vec<u64>, BacnetEventError> {
         notification_class.validate()?;
         if intent.notification_class_instance != notification_class.id.instance {
             return Err(BacnetEventError::MissingNotificationClass);
@@ -985,12 +997,14 @@ impl BacnetEventNotificationOutbox {
         {
             return Err(BacnetEventError::InvalidTransitionIntent);
         }
-        if weekday_index > 6 || minute_of_day > 1_439 {
+        if weekday_index > 6 || minute_of_day > 1_439 || second > 59 || hundredths > 99 {
             return Err(BacnetEventError::InvalidScheduleTime);
         }
-        let recipients = notification_class.recipients_for_transition_at(
+        let recipients = notification_class.recipients_for_transition_at_time(
             weekday_index,
             minute_of_day,
+            second,
+            hundredths,
             intent.transition,
         );
         // Reserve the entire ID range before mutating the outbox. A counter
