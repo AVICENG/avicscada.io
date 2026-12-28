@@ -541,8 +541,15 @@ impl TcpClientStationRuntime {
     pub fn schedule_due_proxy_poll(
         &mut self, now_ms: u64,
     ) -> Result<Option<Vec<(u16, Vec<u8>)>>, TcpClientStationError> {
+        if !self.pending_point_polls.is_empty() { return Ok(None); }
         let Some(proxy_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
-        let config = self.bridge.client_proxy_poll_config(proxy_id)?;
+        let config = match self.bridge.client_proxy_poll_config(proxy_id) {
+            Ok(config) => config,
+            Err(error) => {
+                let _ = self.poll_scheduler.complete_poll(proxy_id, now_ms);
+                return Err(TcpClientStationError::Bridge(error));
+            }
+        };
         match self.queue_proxy_poll(
             proxy_id, crate::runtime::ClientWireMode::TcpOrRtu,
             config.device_address, now_ms,
