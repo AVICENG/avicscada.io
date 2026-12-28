@@ -397,7 +397,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         BacnetDiscoveryJob::TimeSynchronize => Some("time_synchronize"),
         BacnetDiscoveryJob::WhoHas => Some("who_has"),
         BacnetDiscoveryJob::PointLearn => Some("read_object_list_page"),
-        BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
+        BacnetDiscoveryJob::PointDiscover => Some("read_object_all_properties_rpm"),
         BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
         BacnetDiscoveryJob::PointArrayElements => Some("discover_point_array_elements"),
         BacnetDiscoveryJob::PriorityArray => Some("check_point_priority_array"),
@@ -2501,7 +2501,7 @@ mod tests {
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPoints),
-            Some("discover_point_properties")
+            Some("read_object_all_properties_rpm")
         );
         assert_eq!(
             worker_ipc_kind_for_operation(BacnetManagerOperation::DiscoverPointFacets),
