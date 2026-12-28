@@ -142,6 +142,15 @@ impl SerialServerStationRuntime {
         Ok(Self { config, devices, stream, diagnostics: crate::diagnostics::NetworkCommunicationCounters::default() })
     }
 
+    /// Niagara BModbusDevice spy snapshot, keyed by configured Unit ID.
+    pub fn device_spy_snapshot(&self, unit_id: u8) -> Option<crate::diagnostics::DeviceSpySnapshot> {
+        self.devices.device_spy_snapshot(unit_id)
+    }
+
+    pub fn all_device_spy_snapshots(&self) -> Vec<(u8, crate::diagnostics::DeviceSpySnapshot)> {
+        self.devices.all_device_spy_snapshots()
+    }
+
     pub fn device_registry(&self) -> &crate::server_units::ServerUnitRegistry {
         &self.devices
     }
