@@ -449,7 +449,6 @@ impl AsyncSerialClientStationRuntime {
     pub fn queue_proxy_poll(
         &mut self,
         proxy_id: u64,
-        config: &crate::runtime::ClientProxyConfig,
         wire_mode: crate::runtime::ClientWireMode,
         unit_id: u8,
         now_ms: u64,
@@ -469,8 +468,9 @@ impl AsyncSerialClientStationRuntime {
                 | (ModbusDataMode::Ascii, crate::runtime::ClientWireMode::Ascii)
         );
         if !mode_matches { return Err(SerialClientStationError::WireModeMismatch); }
+        let config = self.bridge.client_proxy_poll_config(proxy_id)?;
         let plan = crate::poll_group::plan_unsubscribed_proxy_read(
-            proxy_id, config, wire_mode, unit_id,
+            proxy_id, &config, wire_mode, unit_id,
         )?;
         let Some(first_request) = plan.wire_requests.first().copied() else {
             return Ok(None);
@@ -792,7 +792,7 @@ mod niagara_individual_proxy_serial_poll_tests {
         let (mut station, proxy) = station_with_proxy(17, 117);
         station.start();
         let frame = station.queue_proxy_poll(
-            17, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
+            17, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
         ).unwrap().unwrap();
         assert_eq!(frame[0], 1);
         assert_eq!(frame[1], 3);
@@ -806,11 +806,11 @@ mod niagara_individual_proxy_serial_poll_tests {
         let (mut station, proxy) = station_with_proxy(18, 118);
         station.start();
         station.queue_proxy_poll(
-            18, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
+            18, crate::runtime::ClientWireMode::TcpOrRtu, 1, 10,
         ).unwrap();
         assert_eq!(
             station.queue_proxy_poll(
-                18, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, 1, 11,
+                18, crate::runtime::ClientWireMode::TcpOrRtu, 1, 11,
             ).unwrap_err(),
             SerialClientStationError::PointPollAlreadyPending(18),
         );
