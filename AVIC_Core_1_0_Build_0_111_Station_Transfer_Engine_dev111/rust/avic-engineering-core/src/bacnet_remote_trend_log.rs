@@ -8,7 +8,7 @@
 //! before advancing their durable cursor.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 pub const BACNET_TREND_LOG_OBJECT_TYPE: u16 = 20;
 pub const BACNET_TREND_LOG_MULTIPLE_OBJECT_TYPE: u16 = 27;
@@ -141,6 +141,7 @@ pub struct TrendLogRemoteRuntime {
     pub last_committed_sequence: Option<u64>,
     pub last_poll_due_at_ms: Option<u64>,
     pub accepted_record_digests: BTreeSet<String>,
+    pub accepted_digest_order: VecDeque<String>,
     pub pending_record_digests: std::collections::BTreeMap<String, Option<u64>>,
     pub failure: Option<String>,
 }
@@ -182,6 +183,7 @@ impl TrendLogRemoteRuntime {
         self.failure = None;
         self.subscription = None;
         self.accepted_record_digests.clear();
+        self.accepted_digest_order.clear();
         self.pending_record_digests.clear();
         let acquisition = if self.config.cov_supported { TrendLogAcquisition::Cov } else { TrendLogAcquisition::Polling };
         self.acquisition = Some(acquisition);
@@ -316,11 +318,12 @@ impl TrendLogRemoteRuntime {
         }
         self.pending_record_digests.remove(digest);
         if self.accepted_record_digests.len() >= MAX_TREND_LOG_RECORD_DIGESTS {
-            if let Some(oldest) = self.accepted_record_digests.iter().next().cloned() {
+            if let Some(oldest) = self.accepted_digest_order.pop_front() {
                 self.accepted_record_digests.remove(&oldest);
             }
         }
         self.accepted_record_digests.insert(digest.to_owned());
+        self.accepted_digest_order.push_back(digest.to_owned());
         if let Some(value) = sequence { self.last_committed_sequence = Some(value); }
         Ok(())
     }
@@ -340,6 +343,7 @@ impl TrendLogRemoteRuntime {
         let next_generation = self.generation.checked_add(1).ok_or(TrendLogError::CounterOverflow)?;
         self.bump_revision()?;
         self.phase = TrendLogPhase::Stopping;
+        self.pending_record_digests.clear();
         self.subscription = None;
         self.last_poll_due_at_ms = None;
         self.acquisition = None;
@@ -352,6 +356,7 @@ impl TrendLogRemoteRuntime {
         self.check_generation(generation)?;
         if self.phase == TrendLogPhase::Stopped { return Err(TrendLogError::WrongPhase); }
         self.phase = TrendLogPhase::Failed;
+        self.pending_record_digests.clear();
         self.acquisition = None;
         self.subscription = None;
         self.last_poll_due_at_ms = None;
@@ -365,6 +370,9 @@ impl TrendLogRemoteRuntime {
         if self.generation == 0 || self.lifecycle_revision == 0
             || self.accepted_record_digests.len() > MAX_TREND_LOG_RECORD_DIGESTS
             || self.pending_record_digests.len() > MAX_TREND_LOG_RECORD_DIGESTS
+            || self.accepted_digest_order.len() != self.accepted_record_digests.len()
+            || self.accepted_digest_order.iter().collect::<BTreeSet<_>>().len() != self.accepted_digest_order.len()
+            || self.accepted_digest_order.iter().any(|digest| !self.accepted_record_digests.contains(digest))
             || self.accepted_record_digests.iter().any(|v| v.is_empty() || v.len() > 256)
             || self.pending_record_digests.iter().any(|(v, sequence)| {
                 v.is_empty() || v.len() > 256
