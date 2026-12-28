@@ -91,8 +91,8 @@ impl AsyncSerialClientSession {
         self.ensure_transmit_ready(now_ms)?;
         self.receiver.prepare_request(request.unit_id, request.rtu_response_size(), now_ms)?;
         let frame = match self.config.data_mode {
-            ModbusDataMode::Rtu => request.encode_rtu()?,
-            ModbusDataMode::Ascii => request.encode_ascii()?,
+            ModbusDataMode::Rtu => request.encode_rtu(),
+            ModbusDataMode::Ascii => request.encode_ascii(),
         };
         self.pending = Some(PendingSerialRequest::Read { request, sent_at_ms: now_ms });
         Ok(frame)
