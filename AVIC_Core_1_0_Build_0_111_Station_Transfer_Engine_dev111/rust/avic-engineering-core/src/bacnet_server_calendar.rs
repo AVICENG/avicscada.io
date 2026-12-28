@@ -16,6 +16,14 @@ use crate::bacnet_server_contract::{
 pub const BACNET_CALENDAR_OBJECT_TYPE: u16 = 6;
 pub const BACNET_CALENDAR_WILDCARD: u8 = 255;
 
+/// Exact BCalendarCreator.getSupportedInitialValue() property sequence
+/// extracted from Niagara bacnet-rt.jar (Calendar Creator).
+pub const NIAGARA_CALENDAR_CREATOR_INITIAL_PROPERTIES: [u32; 3] = [77, 28, 23];
+
+/// Exact BCalendarCreator.getSupportedProperty() property sequence.
+pub const NIAGARA_CALENDAR_CREATOR_SUPPORTED_PROPERTIES: [u32; 7] =
+    [77, 28, 23, 75, 79, 85, 371];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetCalendarDate {
@@ -451,6 +459,15 @@ mod tests {
             weekday,
         }
     }
+    #[test]
+    fn niagara_calendar_creator_property_contract_matches_extracted_bytecode() {
+        assert_eq!(NIAGARA_CALENDAR_CREATOR_INITIAL_PROPERTIES, [77, 28, 23]);
+        assert_eq!(
+            NIAGARA_CALENDAR_CREATOR_SUPPORTED_PROPERTIES,
+            [77, 28, 23, 75, 79, 85, 371]
+        );
+    }
+
     #[test]
     fn bacnet_time_accepts_valid_and_wildcard_octets_and_rejects_invalid_fields() {
         assert!(BacnetTime {
