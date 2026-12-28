@@ -54,8 +54,16 @@ pub struct BacnetNotificationRecipient {
     pub valid_days_mask: u8,
     /// Minutes after midnight, inclusive.
     pub from_minutes: u16,
+    #[serde(default)]
+    pub from_seconds: u8,
+    #[serde(default)]
+    pub from_hundredths: u8,
     /// Minutes after midnight, inclusive.
     pub to_minutes: u16,
+    #[serde(default)]
+    pub to_seconds: u8,
+    #[serde(default)]
+    pub to_hundredths: u8,
     /// Bit mask: offnormal=1, fault=2, normal=4.
     pub transitions_mask: u8,
     pub issue_confirmed_notifications: bool,
@@ -68,6 +76,8 @@ impl BacnetNotificationRecipient {
             || self.valid_days_mask & !0x7f != 0
             || self.from_minutes > 1_439
             || self.to_minutes > 1_439
+            || self.from_seconds > 59 || self.to_seconds > 59
+            || self.from_hundredths > 99 || self.to_hundredths > 99
             || self.transitions_mask == 0
             || self.transitions_mask & !0x07 != 0
         {
@@ -87,7 +97,20 @@ impl BacnetNotificationRecipient {
         minute_of_day: u16,
         transition: BacnetEventTransition,
     ) -> bool {
-        if weekday_index > 6 || minute_of_day > 1_439 {
+        self.accepts_at_time(weekday_index, minute_of_day, 0, 0, transition)
+    }
+
+    /// Full BACnet Time precision used by Niagara BTimeRange. Time is
+    /// inclusive and can cross midnight; weekday filtering is independent.
+    pub fn accepts_at_time(
+        &self,
+        weekday_index: u8,
+        minute_of_day: u16,
+        second: u8,
+        hundredths: u8,
+        transition: BacnetEventTransition,
+    ) -> bool {
+        if weekday_index > 6 || minute_of_day > 1_439 || second > 59 || hundredths > 99 {
             return false;
         }
         if self.valid_days_mask & (1u8 << weekday_index) == 0
@@ -95,20 +118,19 @@ impl BacnetNotificationRecipient {
         {
             return false;
         }
-        // Niagara BTimeRange treats 00:00 as the end of the day.
-        // Preserve the midnight instant itself when a range starts later
-        // than midnight (for example 08:00..00:00), while 00:00..00:00
-        // remains the all-day range handled by the equal-endpoint case.
-        if self.to_minutes == 0 {
-            return self.from_minutes == 0
-                || minute_of_day >= self.from_minutes
-                || minute_of_day == 0;
+        let to_centiseconds = |minutes: u16, seconds: u8, fractions: u8| {
+            (u64::from(minutes) * 60 + u64::from(seconds)) * 100 + u64::from(fractions)
+        };
+        let from = to_centiseconds(self.from_minutes, self.from_seconds, self.from_hundredths);
+        let to = to_centiseconds(self.to_minutes, self.to_seconds, self.to_hundredths);
+        let current = to_centiseconds(minute_of_day, second, hundredths);
+        if to == 0 {
+            return from == 0 || current >= from || current == 0;
         }
-        if self.from_minutes < self.to_minutes {
-            minute_of_day >= self.from_minutes && minute_of_day <= self.to_minutes
+        if from < to {
+            current >= from && current <= to
         } else {
-            // Equal endpoints denote a full-day range in Niagara.
-            minute_of_day >= self.from_minutes || minute_of_day <= self.to_minutes
+            current >= from || current <= to
         }
     }
 }
@@ -154,6 +176,22 @@ impl BacnetNotificationClassDescriptor {
     /// Selects recipients using Niagara's valid-day, time-range and transition
     /// filtering. Confirmed/unconfirmed delivery remains a per-recipient
     /// transport decision through issue_confirmed_notifications.
+    pub fn recipients_for_transition_at_time(
+        &self,
+        weekday_index: u8,
+        minute_of_day: u16,
+        second: u8,
+        hundredths: u8,
+        transition: BacnetEventTransition,
+    ) -> Vec<&BacnetNotificationRecipient> {
+        self.recipients
+            .iter()
+            .filter(|recipient| recipient.accepts_at_time(
+                weekday_index, minute_of_day, second, hundredths, transition,
+            ))
+            .collect()
+    }
+
     pub fn recipients_for_transition_at(
         &self,
         weekday_index: u8,
@@ -1323,7 +1361,11 @@ mod tests {
                 process_identifier: 7,
                 valid_days_mask: 0x7f,
                 from_minutes: 0,
+                from_seconds: 0,
+                from_hundredths: 0,
                 to_minutes: 1_439,
+                to_seconds: 59,
+                to_hundredths: 99,
                 transitions_mask: 0x07,
                 issue_confirmed_notifications: true,
             }],
@@ -2072,7 +2114,11 @@ mod tests {
                 process_identifier: 1,
                 valid_days_mask: 0x7f,
                 from_minutes: 0,
+                from_seconds: 0,
+                from_hundredths: 0,
                 to_minutes: 1_439,
+                to_seconds: 59,
+                to_hundredths: 99,
                 transitions_mask: 0x07,
                 issue_confirmed_notifications: true,
             },
