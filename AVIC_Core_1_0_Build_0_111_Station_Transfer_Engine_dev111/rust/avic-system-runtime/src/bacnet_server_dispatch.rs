@@ -2085,6 +2085,155 @@ fn schedule_wire_references_from_nodes(
 }
 
 // Niagara Schedule object type 17 is decoded before the Station transaction is committed.
+fn decode_creator_hex_bytes(value: &str) -> Option<Vec<u8>> {
+    let bytes = value.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    bytes
+        .chunks_exact(2)
+        .map(|pair| {
+            let high = (pair[0] as char).to_digit(16)?;
+            let low = (pair[1] as char).to_digit(16)?;
+            Some(((high << 4) | low) as u8)
+        })
+        .collect()
+}
+
+fn decode_niagara_trend_log_creator(
+    candidate: &BacnetServerDevice,
+    principal: &BacnetWritePrincipal,
+    request: &BacnetCreateObjectApduRequest,
+    decoded: &[BacnetDecodedCreateObjectInitialValue],
+    object_id: BacnetObjectId,
+    server_device_instance: u32,
+    store: &Arc<Mutex<TransactionalEngineeringStore>>,
+) -> Result<BacnetStationObjectCreatePlan, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+    use avic_engineering_core::bacnet_server_resources::{
+        BacnetHistoryExportDescriptor, BacnetHistoryRecordMode, BacnetTrendLogKind,
+    };
+
+    let invalid = |element_number| BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::TrendLogInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    let mut object_name = format!("TrendLog_{}", object_id.instance);
+    let mut description = String::new();
+    let mut enable = true;
+    let mut stop_when_full = false;
+    let mut target_reference = None;
+    let mut creator_initial_properties = std::collections::BTreeMap::new();
+
+    for (index, value) in decoded.iter().enumerate() {
+        let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        if value.array_index.is_some() || value.priority.is_some() {
+            return Err(invalid(element_number));
+        }
+        let raw = request
+            .initial_values
+            .get(index)
+            .and_then(|initial| decode_creator_hex_bytes(&initial.application_data_hex))
+            .filter(|bytes| !bytes.is_empty())
+            .ok_or_else(|| invalid(element_number))?;
+        creator_initial_properties.insert(value.property_id, raw);
+
+        match value.property_id {
+            77 | 28 => {
+                let [Value::CharacterString { encoding, bytes }] = value.values.as_slice() else {
+                    return Err(invalid(element_number));
+                };
+                let text = match *encoding {
+                    0 if bytes.is_ascii() => std::str::from_utf8(bytes)
+                        .map(str::to_owned)
+                        .map_err(|_| invalid(element_number))?,
+                    5 => String::from_utf8(bytes.clone()).map_err(|_| invalid(element_number))?,
+                    _ => return Err(invalid(element_number)),
+                };
+                if value.property_id == 77 {
+                    if text.trim().is_empty() {
+                        return Err(invalid(element_number));
+                    }
+                    object_name = text;
+                } else {
+                    description = text;
+                }
+            }
+            132 => {
+                if target_reference.is_some() {
+                    return Err(invalid(element_number));
+                }
+                target_reference = Some(
+                    decode_event_enrollment_object_property_reference(
+                        value,
+                        server_device_instance,
+                        element_number,
+                    )
+                    .map_err(|_| invalid(element_number))?,
+                );
+            }
+            133 | 144 => {
+                let [Value::Boolean(flag)] = value.values.as_slice() else {
+                    return Err(invalid(element_number));
+                };
+                if value.property_id == 133 {
+                    enable = *flag;
+                } else {
+                    stop_when_full = *flag;
+                }
+            }
+            // Niagara accepts these initial properties on BTrendLogCreator.
+            // Their exact ASN.1 payloads are retained for lossless descriptor
+            // round-tripping; acquisition cadence remains Station History-owned.
+            17 | 35 | 72 | 127 | 128 | 134 | 137 | 142 | 143 => {}
+            _ => return Err(invalid(element_number)),
+        }
+    }
+
+    let (source_object, source_property) = target_reference.ok_or_else(|| invalid(0))?;
+    if source_property.property_identifier != 85 || source_property.array_index.is_some() {
+        return Err(invalid(0));
+    }
+    let source = candidate
+        .export_table
+        .get(source_object)
+        .map_err(|_| invalid(0))?;
+    if source.point.station_id != principal.station_id
+        || source.point.generation != principal.expected_station_generation
+    {
+        return Err(invalid(0));
+    }
+
+    let history_manager = store
+        .lock()
+        .map_err(|_| invalid(0))?
+        .load_station_history_manager(&principal.station_id)
+        .map_err(|_| invalid(0))?;
+    if history_manager.generation != principal.expected_station_generation {
+        return Err(invalid(0));
+    }
+    let history_binding = history_manager
+        .resolve_point_history(&source.point.point_id)
+        .map_err(|_| invalid(0))?;
+
+    Ok(BacnetStationObjectCreatePlan::TrendLog(
+        BacnetHistoryExportDescriptor {
+            object_instance: object_id.instance,
+            object_name,
+            description,
+            log_kind: BacnetTrendLogKind::TrendLog,
+            record_mode: BacnetHistoryRecordMode::TimestampedValue,
+            histories: vec![history_binding],
+            buffer_size: 1_000,
+            stop_when_full,
+            enable,
+            folder_id: None,
+            property_revision: 1,
+            creator_initial_properties,
+        },
+    ))
+}
+
 fn decode_niagara_schedule_creator(
     principal: &BacnetWritePrincipal,
     object_id: BacnetObjectId,
@@ -3185,6 +3334,7 @@ impl BacnetServerRuntimeDispatcher {
         Authorize:
             FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send + 'static,
         ResolvePlan: FnMut(
+                &BacnetServerDevice,
                 &BacnetWritePrincipal,
                 &BacnetCreateObjectApduRequest,
                 &[BacnetDecodedCreateObjectInitialValue],
@@ -3253,7 +3403,7 @@ impl BacnetServerRuntimeDispatcher {
                     },
                 )?;
                 let decoded = decode_create_initial_values(request)?;
-                let plan = resolve_plan(principal, request, &decoded, object_id)?;
+                let plan = resolve_plan(candidate, principal, request, &decoded, object_id)?;
                 if plan.object_type() != request.object_type {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
@@ -3291,6 +3441,7 @@ impl BacnetServerRuntimeDispatcher {
         Authorize:
             FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send + 'static,
         ResolvePlan: FnMut(
+                &BacnetServerDevice,
                 &BacnetWritePrincipal,
                 &BacnetCreateObjectApduRequest,
                 &[BacnetDecodedCreateObjectInitialValue],
@@ -3330,10 +3481,10 @@ impl BacnetServerRuntimeDispatcher {
     /// recipient forms and malformed references remain fail-closed.
     ///
     /// Schedule Creator inputs are decoded into the typed, lossless wire
-    /// program and committed through the same Station transaction. TrendLog
-    /// remains fail-closed until its complete Creator inputs are mapped to a
-    /// trusted Station History binding. Never widen the object-type gate
-    /// without that mapping.
+    /// program. TrendLog Creator inputs resolve the local DeviceObjectProperty
+    /// reference to a Station point and then to exactly one enabled Station
+    /// History binding. The same lifecycle manifest transaction advances the
+    /// History dependency graph, so no TrendLog can outlive its source History.
     /// No incomplete descriptor is exported and no false ComplexACK is returned.
     pub fn with_transactional_station_store(
         self,
@@ -3361,8 +3512,8 @@ impl BacnetServerRuntimeDispatcher {
             policy,
             authorize_create,
             // The dispatcher retains this resolver for its lifetime; move the shared store Arc into it.
-            move |principal, request, decoded, object_id| {
-                if !matches!(request.object_type, 6 | 9 | 15 | 17) {
+            move |candidate, principal, request, decoded, object_id| {
+                if !matches!(request.object_type, 6 | 9 | 15 | 17 | 20) {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
                         first_failed_element_number: 0,
@@ -3381,10 +3532,22 @@ impl BacnetServerRuntimeDispatcher {
                             9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
                             15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                             17 => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
+                            20 => BacnetObjectLifecycleError::TrendLogInvalidDescriptor,
                             _ => BacnetObjectLifecycleError::UnsupportedCreator,
                         },
                         first_failed_element_number: u32::try_from(index + 1).unwrap_or(u32::MAX),
                     })?;
+                }
+                if request.object_type == 20 {
+                    return decode_niagara_trend_log_creator(
+                        candidate,
+                        principal,
+                        request,
+                        decoded,
+                        object_id,
+                        server_device_instance,
+                        &store,
+                    );
                 }
                 let default_name = match request.object_type {
                     6 => format!("calendar_{}", object_id.instance),
