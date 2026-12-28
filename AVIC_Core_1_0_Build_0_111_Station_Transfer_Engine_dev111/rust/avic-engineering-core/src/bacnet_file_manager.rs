@@ -129,6 +129,143 @@ pub enum BacnetFileManagerError {
     InstanceSpaceExhausted,
 }
 
+/// A user-confirmed Niagara File Export Manager Learn selection. The binding
+/// identifies a Station resource; the BACnet object identity and editable
+/// Object_Name are deliberately separate fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetFileExportSelection {
+    pub binding: BacnetServerFileBinding,
+    pub object: BacnetObjectId,
+    pub object_name: String,
+    pub archive: bool,
+    pub folder_id: Option<String>,
+}
+
+/// Convert Unix milliseconds to BACnet Date/Time in UTC without a locale or
+/// host-timezone dependency. Values outside BACnet's year-octet range fail
+/// rather than silently wrapping.
+fn unix_ms_to_bacnet_date_time(
+    unix_ms: i64,
+) -> Result<
+    (crate::bacnet_server_calendar::BacnetCalendarDate, crate::bacnet_server_calendar::BacnetTime),
+    BacnetFileManagerError,
+> {
+    let seconds = unix_ms.div_euclid(1_000);
+    let days = seconds.div_euclid(86_400);
+    let day_seconds = seconds.rem_euclid(86_400);
+    let z = days.checked_add(719_468).ok_or(BacnetFileManagerError::InvalidMetadata)?;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    year += i64::from(month <= 2);
+    let year_octet = year.checked_sub(1900)
+        .filter(|value| (0..=254).contains(value))
+        .ok_or(BacnetFileManagerError::InvalidMetadata)? as u8;
+    let weekday = (days + 3).rem_euclid(7) as u8 + 1; // 1970-01-01 was Thursday.
+    let date = crate::bacnet_server_calendar::BacnetCalendarDate {
+        year: year_octet,
+        month: month as u8,
+        day: day as u8,
+        weekday,
+    };
+    let time = crate::bacnet_server_calendar::BacnetTime {
+        hour: (day_seconds / 3_600) as u8,
+        minute: ((day_seconds % 3_600) / 60) as u8,
+        second: (day_seconds % 60) as u8,
+        hundredths: ((unix_ms.rem_euclid(1_000) / 10) as u8),
+    };
+    date.validate().map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
+    time.validate().map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
+    Ok((date, time))
+}
+
+/// Niagara File Export Manager's Learn → Add/Commit projection. The whole
+/// selection is validated before descriptors are returned, so a duplicate,
+/// stale Station resource, occupied object ID, or invalid row cannot yield a
+/// partially-created export set. The caller commits this result through the
+/// existing Station Manager transaction.
+pub fn prepare_file_export_descriptors(
+    device: &BacnetServerDevice,
+    candidates: &[BacnetFileExportCandidate],
+    selections: &[BacnetFileExportSelection],
+) -> Result<Vec<BacnetServerFileDescriptor>, BacnetFileManagerError> {
+    let candidate_by_binding: std::collections::BTreeMap<_, _> = candidates
+        .iter()
+        .map(|candidate| ((candidate.binding.station_id.as_str(), candidate.binding.file_id.as_str()), candidate))
+        .collect();
+    if candidate_by_binding.len() != candidates.len() {
+        return Err(BacnetFileManagerError::DuplicateMetadata);
+    }
+
+    let mut used_ids: BTreeSet<BacnetObjectId> = device.object_list().into_iter().collect();
+    let mut used_names: BTreeSet<String> = device
+        .file_descriptors
+        .objects
+        .values()
+        .map(|descriptor| descriptor.object_name.clone())
+        .collect();
+    let mut used_bindings: BTreeSet<(String, String)> = device.file_descriptors.objects.values()
+        .map(|descriptor| (descriptor.file.station_id.clone(), descriptor.file.file_id.clone()))
+        .collect();
+    let mut prepared = Vec::with_capacity(selections.len());
+
+    for selection in selections {
+        if selection.object.object_type != BACNET_FILE_OBJECT_TYPE
+            || selection.object.validate().is_err()
+            || selection.object_name.trim().is_empty()
+            || selection.object_name.len() > 255
+            || selection.folder_id.as_ref().is_some_and(|id| id.trim().is_empty())
+        {
+            return Err(BacnetFileManagerError::InvalidDescriptor);
+        }
+        let key = (selection.binding.station_id.as_str(), selection.binding.file_id.as_str());
+        let candidate = candidate_by_binding.get(&key)
+            .ok_or(BacnetFileManagerError::MissingMetadata)?;
+        if candidate.binding.generation != selection.binding.generation
+            || candidate.exported_object.is_some()
+        {
+            return Err(BacnetFileManagerError::StaleMetadata);
+        }
+        if !used_ids.insert(selection.object)
+            || !used_names.insert(selection.object_name.clone())
+            || !used_bindings.insert((selection.binding.station_id.clone(), selection.binding.file_id.clone()))
+        {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+        let (modification_date, modification_time) = match candidate.last_modified_unix_ms {
+            Some(timestamp) => unix_ms_to_bacnet_date_time(timestamp)?,
+            None => (
+                crate::bacnet_server_calendar::BacnetCalendarDate { year: 255, month: 255, day: 255, weekday: 255 },
+                crate::bacnet_server_calendar::BacnetTime { hour: 255, minute: 255, second: 255, hundredths: 255 },
+            ),
+        };
+        let descriptor = BacnetServerFileDescriptor {
+            id: selection.object,
+            object_name: selection.object_name.clone(),
+            description: candidate.file_name.clone(),
+            file_type: candidate.file_type.clone(),
+            archive: selection.archive,
+            modification_date,
+            modification_time,
+            file: selection.binding.clone(),
+            access_method: BacnetServerFileAccessMethod::Stream,
+            read_only: candidate.read_only,
+            file_size: candidate.file_size,
+            content_revision: 1,
+            folder_id: selection.folder_id.clone(),
+        };
+        descriptor.validate().map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+        prepared.push(descriptor);
+    }
+    Ok(prepared)
+}
+
 /// Niagara BBacnetExportTable.getNextInstance(type): first free non-negative
 /// instance of the requested object type across the entire exported Object_List.
 pub fn next_file_object_instance(
