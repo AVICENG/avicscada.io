@@ -451,3 +451,13 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлен TCP Station test: detached Device Poll Config → индивидуальный MBAP read → decoded response → Station Point с Good quality → освобождение group scheduler slot.
 - Ограничение: эквивалентное последовательное исполнение на Async Serial ещё не перенесено. Для RS-485 оно должно сохранять единственную half-duplex lane и RX quiet-window между отдельными ProxyExt. HTML5 Modbus Device/Point Manager и реальные TCP/RTU controller acceptance также остаются открытыми.
 - Проверка компиляции и тестов не заявляется: в рабочей среде нет cargo/rustc; CI проверяется по новому commit SHA.
+
+
+## Дополнение: ReadAllUnsubscribedProxies на Async Serial (28.12.2026)
+
+- Реализован detached Device PollGroup fallback на Station-owned Async Serial runtime: активная группа удерживает один scheduler lease, ProxyExt читаются последовательно по одной RTU/ASCII транзакции на физической линии.
+- Следующий ProxyExt выпускается только на очередном Host pump tick после RX completion и проверки SerialBusRuntime transmit/quiet-window gate; параллельных запросов на RS-485 не создаётся.
+- Каждый ответ проходит штатную сборку chunk response и Station Bridge Point update. Ошибка/timeout отдельного ProxyExt не подменяет адреса и не мешает обработке следующих участников группы.
+- При unregister detached-группы уже переданный в линию запрос дренируется для сохранения framing, но его поздний ответ fenced и не обновляет Station Point. При смене framing/физического порта fallback scheduler lease возвращается в retry.
+- Добавлен тест двух ProxyExt: первый RTU response обновляет первый Station Point, второй запрос не ставится параллельно, второй response обновляет второй Point, после чего общий scheduler lease освобождается.
+- Тесты и сборка ещё не запускались: локально отсутствуют cargo/rustc; CI для нового HEAD должен быть проверен отдельно. Физический RS-485 acceptance остаётся открытым.
