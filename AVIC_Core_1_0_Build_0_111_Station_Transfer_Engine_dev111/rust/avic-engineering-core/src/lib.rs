@@ -20,6 +20,8 @@ pub mod bacnet_atomic_file;
 pub mod bacnet_application_value;
 /// Shared nested-tag decoder and property-envelope validator for all BACnet Creators.
 pub mod bacnet_creator_decode;
+/// Niagara typed CreateObject initial-value decoders for Station managers.
+pub mod bacnet_creator_initial_values;
 pub mod bacnet_config_discovery;
 /// Niagara Device Manager Change Device ID preflight/ACK/readback job state machine.
 pub mod bacnet_device_id_job;
