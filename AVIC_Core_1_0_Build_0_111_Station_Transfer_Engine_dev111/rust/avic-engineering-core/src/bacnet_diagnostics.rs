@@ -277,6 +277,13 @@ pub struct BacnetWiretapBuffer {
     pub capacity: usize,
     pub dropped_frames: u64,
     pub frames: VecDeque<BacnetWiretapFrame>,
+    /// Monotonic capture watermarks survive draining and ring eviction.
+    /// Defaults preserve compatibility with snapshots written before these
+    /// fields existed; the first accepted frame seeds the watermark.
+    #[serde(default)]
+    pub last_sequence: Option<u64>,
+    #[serde(default)]
+    pub last_monotonic_time_ms: Option<u64>,
 }
 
 impl BacnetWiretapBuffer {
@@ -284,7 +291,13 @@ impl BacnetWiretapBuffer {
         if capacity == 0 || capacity > BACNET_DIAGNOSTIC_SAMPLE_CAPACITY {
             return Err(BacnetDiagnosticsError::InvalidBufferCapacity);
         }
-        Ok(Self { capacity, dropped_frames: 0, frames: VecDeque::with_capacity(capacity) })
+        Ok(Self {
+            capacity,
+            dropped_frames: 0,
+            frames: VecDeque::with_capacity(capacity),
+            last_sequence: None,
+            last_monotonic_time_ms: None,
+        })
     }
 
     /// Validate a persisted sink before restoring it. Retained frames must
@@ -310,22 +323,37 @@ impl BacnetWiretapBuffer {
             }
             previous = Some(frame);
         }
+        if let Some(last) = self.frames.back() {
+            if self.last_sequence.is_some_and(|sequence| sequence < last.sequence)
+                || self.last_monotonic_time_ms
+                    .is_some_and(|timestamp| timestamp < last.monotonic_time_ms)
+            {
+                return Err(BacnetDiagnosticsError::InvalidWiretapSnapshot);
+            }
+        }
+        if self.last_sequence.is_some() != self.last_monotonic_time_ms.is_some()
+            || self.last_sequence == Some(0)
+        {
+            return Err(BacnetDiagnosticsError::InvalidWiretapSnapshot);
+        }
         Ok(())
     }
 
     pub fn push(&mut self, frame: BacnetWiretapFrame) -> Result<(), BacnetDiagnosticsError> {
         frame.validate()?;
-        if let Some(previous) = self.frames.back() {
-            if frame.sequence <= previous.sequence
-                || frame.monotonic_time_ms < previous.monotonic_time_ms
-            {
-                return Err(BacnetDiagnosticsError::NonMonotonicWiretapFrame);
-            }
+        let previous_sequence = self.last_sequence.or_else(|| self.frames.back().map(|f| f.sequence));
+        let previous_time = self.last_monotonic_time_ms.or_else(|| self.frames.back().map(|f| f.monotonic_time_ms));
+        if previous_sequence.is_some_and(|sequence| frame.sequence <= sequence)
+            || previous_time.is_some_and(|timestamp| frame.monotonic_time_ms < timestamp)
+        {
+            return Err(BacnetDiagnosticsError::NonMonotonicWiretapFrame);
         }
         if self.frames.len() == self.capacity {
             self.frames.pop_front();
             self.dropped_frames = self.dropped_frames.saturating_add(1);
         }
+        self.last_sequence = Some(frame.sequence);
+        self.last_monotonic_time_ms = Some(frame.monotonic_time_ms);
         self.frames.push_back(frame);
         Ok(())
     }
@@ -465,6 +493,57 @@ mod tests {
         assert_eq!(buffer.dropped_frames, 1);
         assert_eq!(buffer.validate_snapshot(), Ok(()));
         assert_eq!(buffer.drain(1)[0].sequence, 2);
+    }
+
+    #[test]
+    fn wiretap_watermarks_reject_replay_after_drain_and_eviction() {
+        let mut buffer = BacnetWiretapBuffer::new(1).unwrap();
+        let frame = |sequence, monotonic_time_ms| BacnetWiretapFrame {
+            sequence,
+            monotonic_time_ms,
+            port_id: "ip/eth0".to_string(),
+            direction: BacnetWiretapDirection::Incoming,
+            source: None,
+            destination: None,
+            forwarded: false,
+            frame: vec![1, 2, 3],
+        };
+        buffer.push(frame(10, 100)).unwrap();
+        buffer.push(frame(11, 101)).unwrap(); // evicts sequence 10
+        assert_eq!(buffer.drain(1).len(), 1);
+        assert!(buffer.frames.is_empty());
+        assert_eq!(
+            buffer.push(frame(10, 102)),
+            Err(BacnetDiagnosticsError::NonMonotonicWiretapFrame)
+        );
+        assert_eq!(
+            buffer.push(frame(12, 100)),
+            Err(BacnetDiagnosticsError::NonMonotonicWiretapFrame)
+        );
+        buffer.push(frame(12, 102)).unwrap();
+        assert_eq!(buffer.last_sequence, Some(12));
+        assert_eq!(buffer.last_monotonic_time_ms, Some(102));
+        assert_eq!(buffer.validate_snapshot(), Ok(()));
+    }
+
+    #[test]
+    fn wiretap_rejects_inconsistent_persisted_watermarks() {
+        let mut buffer = BacnetWiretapBuffer::new(2).unwrap();
+        buffer.push(BacnetWiretapFrame {
+            sequence: 4,
+            monotonic_time_ms: 40,
+            port_id: "ip/eth0".to_string(),
+            direction: BacnetWiretapDirection::Incoming,
+            source: None,
+            destination: None,
+            forwarded: false,
+            frame: vec![1],
+        }).unwrap();
+        buffer.last_sequence = Some(3);
+        assert_eq!(
+            buffer.validate_snapshot(),
+            Err(BacnetDiagnosticsError::InvalidWiretapSnapshot)
+        );
     }
 
     #[test]
