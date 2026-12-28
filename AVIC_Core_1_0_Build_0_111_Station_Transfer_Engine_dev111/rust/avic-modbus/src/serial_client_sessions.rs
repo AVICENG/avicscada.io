@@ -328,6 +328,8 @@ pub struct AsyncSerialClientStationRuntime {
     poll_scheduler: crate::poll_scheduler::StationPollScheduler,
     scheduled_proxy_unit_ids: std::collections::BTreeMap<u64, u8>,
     scheduled_device_groups: std::collections::BTreeMap<u64, ScheduledSerialDevicePollGroup>,
+    /// Device PollGroup scheduler ID -> remaining detached ProxyExt reads.
+    detached_fallback_proxy_ids: std::collections::BTreeMap<u64, std::collections::VecDeque<u64>>,
 }
 impl AsyncSerialClientStationRuntime {
     pub fn new(
@@ -353,6 +355,7 @@ impl AsyncSerialClientStationRuntime {
             ).expect("default Modbus poll scheduler config is valid"),
             scheduled_proxy_unit_ids: std::collections::BTreeMap::new(),
             scheduled_device_groups: std::collections::BTreeMap::new(),
+            detached_fallback_proxy_ids: std::collections::BTreeMap::new(),
         }
     }
 
@@ -479,8 +482,72 @@ impl AsyncSerialClientStationRuntime {
         if self.pending_poll.is_some() || self.pending_point_poll.is_some() || self.pending_ping {
             return Ok(None);
         }
+
+        // A detached PollGroup retains its one scheduler lease while each
+        // ProxyExt is sent serially, never in parallel on the physical bus.
+        if let Some(scheduler_id) = self.poll_scheduler.in_flight() {
+            if let Some(queue) = self.detached_fallback_proxy_ids.get(&scheduler_id) {
+                if queue.is_empty() {
+                    self.detached_fallback_proxy_ids.remove(&scheduler_id);
+                    self.poll_scheduler.complete_poll(scheduler_id, now_ms)
+                        .map_err(SerialClientStationError::Scheduler)?;
+                    return Ok(None);
+                }
+                if !self.session.bus.transmit_allowed_at(now_ms) {
+                    return Ok(None);
+                }
+                let proxy_id = *queue.front().ok_or(SerialClientStationError::IncompleteResponseBatch)?;
+                let group = self.scheduled_device_groups.get(&scheduler_id)
+                    .cloned().ok_or(SerialClientStationError::Scheduler(
+                        crate::poll_scheduler::PollSchedulerError::UnknownPollable(scheduler_id),
+                    ))?;
+                let config = self.bridge.client_proxy_unsubscribed_poll_config(
+                    proxy_id, group.span_index,
+                )?;
+                match self.queue_proxy_poll_with_config(
+                    proxy_id, &config, group.wire_mode, group.unit_id, now_ms,
+                ) {
+                    Ok(Some(frame)) => {
+                        if let Some(queue) = self.detached_fallback_proxy_ids.get_mut(&scheduler_id) {
+                            queue.pop_front();
+                        }
+                        return Ok(Some(frame));
+                    }
+                    Ok(None) => {
+                        if let Some(queue) = self.detached_fallback_proxy_ids.get_mut(&scheduler_id) {
+                            queue.pop_front();
+                        }
+                        return Ok(None);
+                    }
+                    Err(error) => {
+                        if let Some(queue) = self.detached_fallback_proxy_ids.get_mut(&scheduler_id) {
+                            queue.pop_front();
+                        }
+                        let _ = self.bridge.complete_client_point_poll(
+                            proxy_id, Err("detached serial ProxyExt could not be queued".to_owned()),
+                        );
+                        return Err(error);
+                    }
+                }
+            }
+        }
+
         let Some(pollable_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
         if let Some(group) = self.scheduled_device_groups.get(&pollable_id).cloned() {
+            if let crate::poll_group::PollGroupItem::Device(work) = &group.item {
+                if work.enabled && !work.device_attached {
+                    let proxy_ids = self.bridge.client_proxy_ids_for_poll_span(group.span_index);
+                    if proxy_ids.is_empty() {
+                        self.poll_scheduler.complete_poll(pollable_id, now_ms)
+                            .map_err(SerialClientStationError::Scheduler)?;
+                        return Ok(None);
+                    }
+                    self.detached_fallback_proxy_ids.insert(
+                        pollable_id, proxy_ids.into_iter().collect(),
+                    );
+                    return self.schedule_due_proxy_poll(now_ms);
+                }
+            }
             match self.queue_poll_group(
                 group.span_index, &group.item, group.wire_mode, group.unit_id, now_ms,
             ) {
@@ -528,6 +595,11 @@ impl AsyncSerialClientStationRuntime {
     ) -> AsyncSerialNetworkChange {
         let change = self.session.apply_network_config(next);
         if change.receiver_reset {
+            if let Some(scheduler_id) = self.poll_scheduler.in_flight() {
+                if self.detached_fallback_proxy_ids.remove(&scheduler_id).is_some() {
+                    let _ = self.poll_scheduler.retry_poll(scheduler_id);
+                }
+            }
             if self.pending_ping {
                 self.pending_ping = false;
                 self.device.record_ping_response(None);
@@ -651,8 +723,28 @@ impl AsyncSerialClientStationRuntime {
         );
         if !mode_matches { return Err(SerialClientStationError::WireModeMismatch); }
         let config = self.bridge.client_proxy_poll_config(proxy_id)?;
+        self.queue_proxy_poll_with_config(proxy_id, &config, wire_mode, unit_id, now_ms)
+    }
+
+    fn queue_proxy_poll_with_config(
+        &mut self,
+        proxy_id: u64,
+        config: &crate::runtime::ClientProxyConfig,
+        wire_mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        if self.pending_point_poll.is_some() || self.pending_poll.is_some() || self.pending_ping {
+            return Ok(None);
+        }
+        let mode_matches = matches!(
+            (self.session.config.data_mode, wire_mode),
+            (ModbusDataMode::Rtu, crate::runtime::ClientWireMode::TcpOrRtu)
+                | (ModbusDataMode::Ascii, crate::runtime::ClientWireMode::Ascii)
+        );
+        if !mode_matches { return Err(SerialClientStationError::WireModeMismatch); }
         let plan = crate::poll_group::plan_unsubscribed_proxy_read(
-            proxy_id, &config, wire_mode, unit_id,
+            proxy_id, config, wire_mode, unit_id,
         )?;
         let Some(first_request) = plan.wire_requests.first().copied() else {
             return Ok(None);
