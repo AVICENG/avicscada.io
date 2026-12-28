@@ -800,3 +800,4 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Проверка `maximum_connections > 0` и `port > 0` сохранена. Ограничение `ZeroSocketTimeout` остаётся для TCP Client profile, где это отдельная настройка сокетного connect/read timeout.
 - Добавлен regression test `tcp_slave_editor_preserves_zero_socket_timeout_as_never_expire`.
 - Коммит: `1700a14c`. Тест добавлен, но не исполнен: локальный Cargo toolchain недоступен, CI run для нового HEAD ещё не подтверждён.
+- Дополнительный lifecycle regression: переход `socket_timeout_ms: 10_000 → 0` через `apply_network_property_change` возвращает все старые connection IDs, сбрасывает счётчик, требует повторного listener start и после старта сохраняет новый peer даже при `now_ms = u64::MAX`. Тест `zero_socket_timeout_property_change_restarts_listener_and_disables_idle_expiry`; коммит `23f1619a`.
