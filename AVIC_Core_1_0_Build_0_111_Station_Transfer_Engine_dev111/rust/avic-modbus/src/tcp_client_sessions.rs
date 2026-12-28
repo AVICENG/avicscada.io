@@ -600,6 +600,21 @@ impl TcpClientStationRuntime {
         self.session.apply_device_config_change(config, network)
     }
 
+    /// Configuration-change wrapper that also retires this socket's managed
+    /// String Record operations when Niagara requires a reconnect.
+    pub fn apply_device_config_change_with_managed_client_string_records(
+        &mut self,
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) -> TcpClientConfigChange {
+        let change = self.apply_device_config_change(config, network);
+        if matches!(change, TcpClientConfigChange::ReconnectRequired { .. }) {
+            self.cancel_managed_client_string_record_operations(manager);
+        }
+        change
+    }
+
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
     pub fn network_spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.session.spy_snapshot() }
     pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
@@ -1627,6 +1642,15 @@ impl TcpClientStationRuntime {
     }
 
     /// Host lifecycle wrappers preserve manager cleanup on disconnect and Stop.
+    pub fn connect_failed_with_managed_client_string_records(
+        &mut self,
+        error: impl Into<String>,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) {
+        self.cancel_managed_client_string_record_operations(manager);
+        self.connect_failed(error);
+    }
+
     pub fn disconnected_with_managed_client_string_records(
         &mut self,
         manager: &mut crate::client_string_record::ClientStringRecordManager,
