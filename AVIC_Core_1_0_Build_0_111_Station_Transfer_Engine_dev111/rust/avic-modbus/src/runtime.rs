@@ -226,8 +226,7 @@ impl ClientDeviceRuntime {
     }
 
     pub fn record_ping_failure(&mut self) -> bool {
-        self.ping_failures = self.ping_failures.saturating_add(1);
-        self.record_failure()
+        self.record_ping_response(None)
     }
 
     /// Apply the dedicated Niagara status-monitor result to this device.
