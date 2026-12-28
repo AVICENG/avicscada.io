@@ -3915,6 +3915,9 @@ async fn read_bacnet_event_log_metadata(
     validate_id(&station_id)?;
     validate_id(&driver_id)?;
     request.validate()?;
+    if !principal.scopes.contains(DRIVER_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
@@ -3924,6 +3927,9 @@ async fn read_bacnet_event_log_metadata(
     let supervisor_entry = state.supervisors.get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let store = command.store.clone();
