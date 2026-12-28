@@ -196,3 +196,220 @@ impl AsyncSerialClientSession {
         self.bus.stop();
     }
 }
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialClientStationError {
+    Session(SerialClientSessionError),
+    Poll(crate::poll_group::PollGroupTransportError),
+    Bridge(crate::station_bridge::BridgeError),
+    InvalidSpan(usize),
+    PollAlreadyPending(usize),
+    IncompleteResponseBatch,
+}
+impl From<SerialClientSessionError> for SerialClientStationError {
+    fn from(value: SerialClientSessionError) -> Self { Self::Session(value) }
+}
+impl From<crate::poll_group::PollGroupTransportError> for SerialClientStationError {
+    fn from(value: crate::poll_group::PollGroupTransportError) -> Self { Self::Poll(value) }
+}
+impl From<crate::station_bridge::BridgeError> for SerialClientStationError {
+    fn from(value: crate::station_bridge::BridgeError) -> Self { Self::Bridge(value) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingSerialStationPoll {
+    span_index: usize,
+    chunks: Vec<crate::runtime::ReadChunk>,
+    response_buffer_bytes: usize,
+    responses: Vec<DecodedResponse>,
+    next_chunk: usize,
+}
+
+/// Station-owned Niagara asynchronous serial client. It deliberately keeps
+/// exactly one RTU/ASCII request in flight per physical bus and advances the
+/// PollGroup only after the matching response has been decoded.
+pub struct AsyncSerialClientStationRuntime {
+    session: AsyncSerialClientSession,
+    device: crate::runtime::ClientDeviceRuntime,
+    bridge: crate::station_bridge::StationModbusBridge,
+    pending_poll: Option<PendingSerialStationPoll>,
+    expired_write_units: Vec<u8>,
+}
+impl AsyncSerialClientStationRuntime {
+    pub fn new(
+        config: AsyncSerialNetworkConfig,
+        frame_start: u8,
+        generation: u64,
+        max_fails_until_down: u32,
+        bridge: crate::station_bridge::StationModbusBridge,
+    ) -> Self {
+        Self {
+            session: AsyncSerialClientSession::new(config, frame_start, generation),
+            device: crate::runtime::ClientDeviceRuntime::new(max_fails_until_down),
+            bridge,
+            pending_poll: None,
+            expired_write_units: Vec::new(),
+        }
+    }
+
+    /// Host calls this after acquiring and opening the configured physical port.
+    pub fn start(&mut self) { self.device.start_polling(); }
+    pub fn stop(&mut self) {
+        self.fail_pending("serial client stopped");
+        self.session.stop();
+        self.device.stop_polling();
+    }
+
+    /// Queue the first request of a Niagara PollGroup. Subsequent requests are
+    /// emitted by receive_byte() after each preceding response completes.
+    pub fn queue_poll_group(
+        &mut self,
+        span_index: usize,
+        item: &crate::poll_group::PollGroupItem,
+        wire_mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        if self.pending_poll.is_some() {
+            return Err(SerialClientStationError::PollAlreadyPending(
+                self.pending_poll.as_ref().map(|p| p.span_index).unwrap_or(span_index),
+            ));
+        }
+        if span_index >= self.device.poll_spans.len() {
+            return Err(SerialClientStationError::InvalidSpan(span_index));
+        }
+        let plan = crate::poll_group::plan_poll_group_transport(item, wire_mode, unit_id)?;
+        if plan.wire_requests.is_empty() {
+            if plan.actions.iter().any(|action| matches!(action, crate::poll_group::PollGroupAction::EmptyDevicePoll { .. })) {
+                let buffer_bytes = plan.register_response_buffer_bytes.unwrap_or(0);
+                self.bridge.complete_client_device_poll(
+                    &mut self.device, span_index, Ok(vec![0; buffer_bytes]),
+                )?;
+            }
+            return Ok(None);
+        }
+
+        let response_buffer_bytes = plan.register_response_buffer_bytes.unwrap_or_else(|| {
+            plan.requests.iter().map(|chunk| {
+                chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
+            }).max().unwrap_or(0)
+        });
+        let first = self.session.queue_read(plan.wire_requests[0], now_ms)?;
+        self.pending_poll = Some(PendingSerialStationPoll {
+            span_index,
+            chunks: plan.requests,
+            response_buffer_bytes,
+            responses: Vec::with_capacity(plan.wire_requests.len()),
+            next_chunk: 1,
+        });
+        Ok(Some(first))
+    }
+
+    /// Feed one byte from the Host COM pump. On each completed response this
+    /// either returns the next request frame or completes the Station poll.
+    pub fn receive_byte(
+        &mut self,
+        byte: u8,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        let Some(result) = self.session.feed_byte(byte, now_ms) else { return Ok(None); };
+        let response = match result {
+            Ok(response) => response.response,
+            Err(error) => {
+                self.fail_pending("serial response decode failed");
+                return Err(SerialClientStationError::Session(error));
+            }
+        };
+        let Some(pending) = self.pending_poll.as_mut() else {
+            return Ok(None);
+        };
+        pending.responses.push(response);
+        let plan_count = pending.chunks.len();
+        if pending.next_chunk < plan_count {
+            let request = pending.chunks[pending.next_chunk];
+            let wire = crate::protocol::ReadRequest::new(
+                self.session.pending_unit_id().unwrap_or(0),
+                request.function_code,
+                u16::try_from(request.start_address).map_err(|_| {
+                    SerialClientStationError::Poll(
+                        crate::poll_group::PollGroupTransportError::Protocol(
+                            crate::runtime::ClientReadError::AddressOverflow,
+                        ),
+                    )
+                })?,
+                request.quantity,
+            );
+            let next_frame = self.session.queue_read(wire, now_ms)?;
+            pending.next_chunk += 1;
+            return Ok(Some(next_frame));
+        }
+
+        let completed = self.pending_poll.take().ok_or(
+            SerialClientStationError::IncompleteResponseBatch,
+        )?;
+        if completed.responses.len() != completed.chunks.len() {
+            return Err(SerialClientStationError::IncompleteResponseBatch);
+        }
+        self.bridge.complete_client_device_poll_responses(
+            &mut self.device,
+            completed.span_index,
+            &completed.chunks,
+            &completed.responses,
+            completed.response_buffer_bytes,
+        )?;
+        Ok(None)
+    }
+
+    /// Host calls on each idle tick to let the Niagara receiver discard an
+    /// incomplete frame without confusing it with the request-level timeout.
+    pub fn on_idle(&mut self, now_ms: u64) -> bool {
+        self.session.on_idle(now_ms)
+    }
+
+    /// Expire the one in-flight request. The entire logical PollGroup is failed,
+    /// while the serial port remains open for later scheduling.
+    pub fn expire_timeout(
+        &mut self,
+        now_ms: u64,
+        timeout_ms: u64,
+    ) -> Result<bool, SerialClientStationError> {
+        if self.session.expire_timeout(now_ms, timeout_ms).is_none() {
+            return Ok(false);
+        }
+        if self.pending_poll.is_some() {
+            self.fail_pending("serial poll request timeout");
+        } else {
+            if let Some(unit_id) = self.session.pending_unit_id() {
+                self.expired_write_units.push(unit_id);
+            }
+        }
+        Ok(true)
+    }
+
+    fn fail_pending(&mut self, reason: &str) {
+        if let Some(pending) = self.pending_poll.take() {
+            let _ = self.bridge.complete_client_device_poll(
+                &mut self.device, pending.span_index, Err(reason.to_owned()),
+            );
+        }
+    }
+
+    pub fn queue_write(
+        &mut self,
+        request: WriteRequest,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientStationError> {
+        self.session.queue_write(request, now_ms).map_err(Into::into)
+    }
+
+    pub fn device(&self) -> &crate::runtime::ClientDeviceRuntime { &self.device }
+    pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
+    pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
+    pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
+    pub fn session(&self) -> &AsyncSerialClientSession { &self.session }
+    pub fn session_mut(&mut self) -> &mut AsyncSerialClientSession { &mut self.session }
+    pub fn take_expired_write_units(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.expired_write_units)
+    }
+}
