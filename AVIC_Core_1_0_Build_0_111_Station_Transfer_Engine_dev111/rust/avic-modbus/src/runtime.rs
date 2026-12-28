@@ -219,6 +219,14 @@ impl ClientDeviceRuntime {
         self.communication_counters
     }
 
+    pub fn spy_snapshot(&self) -> crate::diagnostics::DeviceSpySnapshot {
+        self.communication_counters.spy_snapshot()
+    }
+
+    pub fn record_crc_error(&mut self) { self.communication_counters.record_crc_error(); }
+    pub fn record_lrc_error(&mut self) { self.communication_counters.record_lrc_error(); }
+    pub fn record_transaction_id_error(&mut self) { self.communication_counters.record_transaction_id_error(); }
+
     pub fn record_request_count(&mut self, count: usize) {
         self.communication_counters.record_requests(u64::try_from(count).unwrap_or(u64::MAX));
     }
