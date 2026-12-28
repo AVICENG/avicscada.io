@@ -409,6 +409,7 @@ pub enum TcpClientStationError {
     Preset(crate::preset::PresetPlanError),
     Ping(crate::config::PingRequestError),
     PingAlreadyPending,
+    Scheduler(crate::poll_scheduler::PollSchedulerError),
 }
 impl From<crate::preset::PresetPlanError> for TcpClientStationError {
     fn from(value: crate::preset::PresetPlanError) -> Self { Self::Preset(value) }
@@ -460,6 +461,7 @@ pub struct TcpClientStationRuntime {
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
     expired_write_transactions: Vec<(u16, u8)>,
     pending_ping_transactions: BTreeSet<u16>,
+    poll_scheduler: crate::poll_scheduler::StationPollScheduler,
 }
 impl TcpClientStationRuntime {
     /// Station-level Niagara changed() bridge. Retires all pending point polls
@@ -508,7 +510,64 @@ impl TcpClientStationRuntime {
             completed_write_responses: Vec::new(),
             expired_write_transactions: Vec::new(),
             pending_ping_transactions: BTreeSet::new(),
+            poll_scheduler: crate::poll_scheduler::StationPollScheduler::new(
+                crate::poll_scheduler::PollSchedulerConfig::default(),
+            ).expect("default Modbus poll scheduler config is valid"),
         }
+    }
+
+    /// Register a Station ProxyExt in Niagara's periodic poll scheduler.
+    pub fn register_scheduled_proxy_poll(
+        &mut self, proxy_id: u64, rate: crate::poll_scheduler::PollRate, now_ms: u64,
+    ) -> Result<(), TcpClientStationError> {
+        self.bridge.client_proxy_poll_config(proxy_id)?;
+        self.poll_scheduler.subscribe(proxy_id, rate, now_ms)
+            .map_err(TcpClientStationError::Scheduler)
+    }
+
+    pub fn unregister_scheduled_proxy_poll(
+        &mut self, proxy_id: u64,
+    ) -> Result<(), TcpClientStationError> {
+        self.poll_scheduler.unsubscribe(proxy_id)
+            .map_err(TcpClientStationError::Scheduler)
+    }
+
+    pub fn poll_scheduler_mut(&mut self) -> &mut crate::poll_scheduler::StationPollScheduler {
+        &mut self.poll_scheduler
+    }
+
+    /// Host pump calls this on each scheduler tick. The selected ProxyExt is
+    /// queued through the same Station MBAP transaction manager as manual polls.
+    pub fn schedule_due_proxy_poll(
+        &mut self, now_ms: u64,
+    ) -> Result<Option<Vec<(u16, Vec<u8>)>>, TcpClientStationError> {
+        let Some(proxy_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
+        let config = self.bridge.client_proxy_poll_config(proxy_id)?;
+        match self.queue_proxy_poll(
+            proxy_id, crate::runtime::ClientWireMode::TcpOrRtu,
+            config.device_address, now_ms,
+        ) {
+            Ok(requests) => Ok(Some(requests)),
+            Err(error) => {
+                let _ = self.poll_scheduler.complete_poll(proxy_id, now_ms);
+                Err(error)
+            }
+        }
+    }
+
+    /// Timestamped response entry point for Host pumps. A completed or failed
+    /// individual ProxyExt transaction releases the scheduler's single-flight slot.
+    pub fn receive_at(
+        &mut self, bytes: &[u8], now_ms: u64,
+    ) -> Result<usize, TcpClientStationError> {
+        let result = self.receive(bytes);
+        if let Some(proxy_id) = self.poll_scheduler.in_flight() {
+            if !self.pending_point_polls.values().any(|poll| poll.proxy_id == proxy_id) {
+                self.poll_scheduler.complete_poll(proxy_id, now_ms)
+                    .map_err(TcpClientStationError::Scheduler)?;
+            }
+        }
+        result
     }
 
     /// Host calls connected() only after the OS socket connect succeeds.
@@ -749,6 +808,9 @@ impl TcpClientStationRuntime {
                 if !failed_poll_ids.contains(&poll_id) { failed_poll_ids.push(poll_id); }
             } else if let Some(point_poll_id) = self.transaction_to_point_poll.remove(&transaction_id) {
                 if let Some(batch) = self.pending_point_polls.remove(&point_poll_id) {
+                    if self.poll_scheduler.in_flight() == Some(batch.proxy_id) {
+                        let _ = self.poll_scheduler.complete_poll(batch.proxy_id, now_ms);
+                    }
                     for sibling in batch.transaction_ids {
                         self.transaction_to_point_poll.remove(&sibling);
                         self.session.cancel_transaction(sibling);
