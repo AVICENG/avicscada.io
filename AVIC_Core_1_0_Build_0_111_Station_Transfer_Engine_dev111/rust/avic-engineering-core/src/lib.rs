@@ -31,6 +31,8 @@ pub mod bacnet_device_overrides;
 pub mod bacnet_diagnostics;
 /// Niagara AWS Event Log Import ReadRange cursor and durable archive batches.
 pub mod bacnet_event_log_import;
+/// Niagara BACnet EventProcessor alarm correlation and AcknowledgeAlarm workflow.
+pub mod bacnet_event_processor;
 /// Niagara BACnet TrendLog/TrendLogMultiple ReadRange history import workflow.
 pub mod bacnet_history_import;
 /// Niagara BBacnetTrendLogRemoteExt lifecycle, COV renewal and polling fallback.
