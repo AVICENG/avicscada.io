@@ -259,6 +259,66 @@ mod tests {
         assert_eq!(station.current_connections(), 0);
     }
 
+    struct AllowCommands;
+    impl StationCommandAdmission for AllowCommands {
+        fn admit_and_execute(&mut self, _station_point_id: u64, _value: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn idle_socket_timeout_closes_host_peer_and_station_session_together() {
+        let reservation = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let available_port = reservation.local_addr().unwrap().port();
+        drop(reservation);
+
+        let mut config = TcpSlaveNetworkConfig::default();
+        config.port = available_port;
+        config.socket_timeout_ms = 10;
+        config.maximum_connections = 2;
+
+        let mut station = TcpServerStationRuntime::from_config(&config);
+        let mut host = TcpServerHostLifecycle::default();
+        host.activate(11, 3, true, false, false, &config, &mut station).unwrap();
+        let _client = std::net::TcpStream::connect(("127.0.0.1", available_port)).unwrap();
+        let mut admission = AllowCommands;
+
+        let accepted = host.pump(11, 3, 0, 10, 100, &mut station, &mut admission).unwrap();
+        assert_eq!(accepted.accepted_connections, 1);
+        assert_eq!(station.current_connections(), 1);
+
+        let expired = host.pump(11, 3, 10, 10, 100, &mut station, &mut admission).unwrap();
+        assert_eq!(expired.closed_connections, 1);
+        assert_eq!(station.current_connections(), 0);
+        assert_eq!(station.active_sessions(), 0);
+        host.stop(11, &mut station).unwrap();
+    }
+
+    #[test]
+    fn tcp_slave_accept_path_obeys_configured_connection_limit() {
+        let reservation = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let available_port = reservation.local_addr().unwrap().port();
+        drop(reservation);
+
+        let mut config = TcpSlaveNetworkConfig::default();
+        config.port = available_port;
+        config.socket_timeout_ms = 0;
+        config.maximum_connections = 1;
+
+        let mut station = TcpServerStationRuntime::from_config(&config);
+        let mut host = TcpServerHostLifecycle::default();
+        host.activate(12, 4, true, false, false, &config, &mut station).unwrap();
+        let _first = std::net::TcpStream::connect(("127.0.0.1", available_port)).unwrap();
+        let _second = std::net::TcpStream::connect(("127.0.0.1", available_port)).unwrap();
+        let mut admission = AllowCommands;
+
+        let report = host.pump(12, 4, 0, 10, 100, &mut station, &mut admission).unwrap();
+        assert_eq!(report.accepted_connections, 1);
+        assert_eq!(station.current_connections(), 1);
+        assert_eq!(station.active_sessions(), 1);
+        host.stop(12, &mut station).unwrap();
+    }
+
     #[test]
     fn lifecycle_backoff_is_bounded_and_generation_fenced() {
         assert_eq!(TcpServerHostLifecycle::backoff_delay(1, 100, 500), 100);
