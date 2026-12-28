@@ -826,7 +826,7 @@ fn schedule_decode_exception_date(node: &BacnetCreatorNode) -> Result<ScheduleEx
             Ok(ScheduleExceptionDate::DateRange { range: schedule_date_range(node)? }),
         BacnetCreatorNode::Constructed { tag_number: 1, .. }
         | BacnetCreatorNode::Value(Value::ObjectIdentifier { .. })
-        | BacnetCreatorNode::Value(Value::ContextPrimitive { .. }) => {
+        | BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 1, .. }) => {
             let (object_type, instance) = schedule_find_object_identifier(node)
                 .ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?;
             if object_type != 6 || instance > 4_194_302 {
