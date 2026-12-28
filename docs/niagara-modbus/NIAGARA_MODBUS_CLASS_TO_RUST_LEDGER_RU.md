@@ -888,3 +888,4 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены тесты `niagara_serial_slave_sniffer_validates_frames_without_dispatching_requests` и `toggling_niagara_sniffer_mode_retires_partial_frame_before_mode_switch`.
 - Ограничение: Java `ModbusSlaveRxDriver` также пишет принятые кадры в Niagara Log и считает общее количество received; текущий Rust diagnostics пока имеет CRC/LRC/transaction/partial counters, но не полный аналог message log/received total. Эти поля не заявлены перенесёнными.
 - Коммиты: `11340142`, `f148b93f`. Проверка bytecode выполнена непосредственно по сохранённому `niagara.zip`; Cargo/rustfmt/Clippy и CI для новых тестов ещё не запускались.
+- Дополнительно добавлен ASCII regression `niagara_serial_slave_ascii_sniffer_validates_lrc_without_dispatching`: корректный ASCII/LRC кадр не запускает серверную команду, повреждённый LRC увеличивает только сетевой LRC counter. Коммит: `57a542bb`.
