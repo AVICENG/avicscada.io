@@ -321,7 +321,6 @@ pub enum BacnetDeviceManagerError {
     RevisionExhausted,
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,10 +372,7 @@ mod tests {
     fn device_manager_row_rejects_invalid_record_before_projection() {
         let mut invalid = record();
         invalid.current_cov_subscriptions = invalid.max_cov_subscriptions + 1;
-        assert_eq!(
-            invalid.row(),
-            Err(BacnetDeviceManagerError::InvalidRecord)
-        );
+        assert_eq!(invalid.row(), Err(BacnetDeviceManagerError::InvalidRecord));
     }
 
     #[test]
