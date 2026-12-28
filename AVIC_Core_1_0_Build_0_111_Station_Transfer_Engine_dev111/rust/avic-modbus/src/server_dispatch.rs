@@ -427,4 +427,40 @@ mod tests {
         assert_eq!(result, ServerDispatchResult::Exception { function_code: 0x16, exception_code: 3 });
         assert!(admission.commands.is_empty());
     }
+
+    #[test]
+    fn fc22_unmapped_station_address_is_rejected_without_admission() {
+        let mut memory = one_register_memory();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        let request = [1, 0x16, 0, 1, 0xff, 0xff, 0, 0];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception {
+            function_code: 0x16,
+            exception_code: 4,
+        });
+        assert!(admission.commands.is_empty());
+    }
+
+    #[test]
+    fn fc22_does_not_fall_back_to_non_atomic_station_write_contract() {
+        struct LegacyAdmission;
+        impl StationCommandAdmission for LegacyAdmission {
+            fn admit_and_execute(&mut self, _point_id: u64, _value: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let mut memory = one_register_memory();
+        let bridge = one_register_bridge();
+        let mut admission = LegacyAdmission;
+        let request = [1, 0x16, 0, 0, 0, 0xff, 0xab, 0];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception {
+            function_code: 0x16,
+            exception_code: 4,
+        });
+    }
 }
