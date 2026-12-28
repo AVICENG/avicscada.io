@@ -309,6 +309,7 @@ struct PendingSerialPointPoll {
     response_buffer_bytes: usize,
     responses: Vec<DecodedResponse>,
     next_chunk: usize,
+    retired: bool,
 }
 
 /// Station-owned Niagara asynchronous serial client. It deliberately keeps
@@ -430,21 +431,19 @@ impl AsyncSerialClientStationRuntime {
     pub fn unregister_scheduled_device_poll_group(
         &mut self, scheduler_id: u64,
     ) -> Result<(), SerialClientStationError> {
+        let was_in_flight = self.poll_scheduler.in_flight() == Some(scheduler_id);
+        let was_detached_fallback = self.detached_fallback_proxy_ids.remove(&scheduler_id).is_some();
         self.poll_scheduler.unsubscribe(scheduler_id)
             .map_err(SerialClientStationError::Scheduler)?;
         self.scheduled_device_groups.remove(&scheduler_id);
-        self.detached_fallback_proxy_ids.remove(&scheduler_id);
-        if self.poll_scheduler.in_flight() == Some(scheduler_id) {
-            // A serial request already on the wire cannot be safely cancelled
-            // without resetting the shared bus receiver. Retire its Station
-            // completion target; the late frame is consumed by the RX lane.
-            if let Some(pending) = self.pending_point_poll.take() {
+        if was_in_flight && was_detached_fallback {
+            // The serial request already on the wire must drain to preserve
+            // framing, but its late response is fenced from Station Point state.
+            if let Some(pending) = self.pending_point_poll.as_mut() {
+                pending.retired = true;
                 let _ = self.bridge.complete_client_point_poll(
                     pending.proxy_id, Err("detached PollGroup was unregistered".to_owned()),
                 );
-            }
-            if self.pending_poll.is_none() {
-                let _ = self.poll_scheduler.retry_poll(scheduler_id);
             }
         }
         Ok(())
@@ -784,7 +783,7 @@ impl AsyncSerialClientStationRuntime {
         self.poll_chunk_waiting = false;
         self.pending_point_poll = Some(PendingSerialPointPoll {
             proxy_id, unit_id, chunks: plan.requests,
-            response_buffer_bytes, responses: Vec::new(), next_chunk: 1,
+            response_buffer_bytes, responses: Vec::new(), next_chunk: 1, retired: false,
         });
         Ok(Some(frame))
     }
@@ -839,10 +838,12 @@ impl AsyncSerialClientStationRuntime {
                     return Err(SerialClientStationError::IncompleteResponseBatch);
                 }
                 self.poll_chunk_waiting = false;
-                let result = crate::runtime::assemble_poll_read_responses(
-                    &completed.chunks, &completed.responses, completed.response_buffer_bytes,
-                ).map_err(|error| error.to_string());
-                self.bridge.complete_client_point_poll(completed.proxy_id, result)?;
+                if !completed.retired {
+                    let result = crate::runtime::assemble_poll_read_responses(
+                        &completed.chunks, &completed.responses, completed.response_buffer_bytes,
+                    ).map_err(|error| error.to_string());
+                    self.bridge.complete_client_point_poll(completed.proxy_id, result)?;
+                }
                 if self.poll_scheduler.in_flight() == Some(completed_proxy_id) {
                     self.poll_scheduler.complete_poll(completed_proxy_id, now_ms)
                         .map_err(SerialClientStationError::Scheduler)?;
@@ -1006,9 +1007,11 @@ impl AsyncSerialClientStationRuntime {
             if self.poll_scheduler.in_flight() == Some(pending.proxy_id) {
                 let _ = self.poll_scheduler.retry_poll(pending.proxy_id);
             }
-            let _ = self.bridge.complete_client_point_poll(
-                pending.proxy_id, Err(reason.to_owned()),
-            );
+            if !pending.retired {
+                let _ = self.bridge.complete_client_point_poll(
+                    pending.proxy_id, Err(reason.to_owned()),
+                );
+            }
         }
     }
 
