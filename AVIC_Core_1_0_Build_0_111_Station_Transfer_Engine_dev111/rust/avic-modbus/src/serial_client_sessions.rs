@@ -1411,6 +1411,22 @@ impl AsyncSerialClientStationRuntime {
         discarded
     }
 
+    /// Niagara ProxyExt changed(dataAddress) update through the canonical Station bridge.
+    pub fn update_client_proxy_config(
+        &mut self,
+        proxy_id: u64,
+        config: crate::runtime::ClientProxyConfig,
+    ) -> Result<(), SerialClientStationError> {
+        if let Some(batch) = self.pending_poll.as_ref() {
+            return Err(SerialClientStationError::PollAlreadyPending(batch.span_index));
+        }
+        if let Some(batch) = self.pending_point_poll.as_ref() {
+            return Err(SerialClientStationError::PointPollAlreadyPending(batch.proxy_id));
+        }
+        self.bridge.update_client_proxy_config(proxy_id, config, &mut self.device)
+            .map_err(SerialClientStationError::Bridge)
+    }
+
     /// Station equivalent of BModbusClientDevice.changed(baseAddress/devicePollConfig):
     /// update poll spans and rebuild every subscribed ProxyExt assignment while
     /// preserving the single-flight serial lane.
