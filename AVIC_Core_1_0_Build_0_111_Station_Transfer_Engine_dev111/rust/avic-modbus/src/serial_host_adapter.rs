@@ -162,6 +162,12 @@ impl<P: Read + Write> SerialHostAdapter<P> {
             report.queued_frames = report.queued_frames.saturating_add(1);
             report.queued_bytes = report.queued_bytes.saturating_add(frame.len());
         }
+        if let Some(frame) = station.schedule_due_proxy_poll(now_ms)? {
+            self.enqueue_frame(&frame)?;
+            report.queued_frames = report.queued_frames.saturating_add(1);
+            report.queued_bytes = report.queued_bytes.saturating_add(frame.len());
+        }
+
         if station.expire_timeout(now_ms, request_timeout_ms)? {
             report.timed_out_requests = 1;
         }
