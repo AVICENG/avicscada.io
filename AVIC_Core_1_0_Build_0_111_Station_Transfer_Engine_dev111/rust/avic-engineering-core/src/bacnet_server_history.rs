@@ -675,6 +675,69 @@ impl BacnetHistoryRuntimeTable {
         })
     }
 
+    /// Restore a persisted runtime snapshot only when it exactly matches the
+    /// current Station export table and registered history generations. This
+    /// is the crash-recovery gate: stale or partially-written snapshots are
+    /// rejected as a whole; no buffer is silently dropped or rebound.
+    pub fn restore_snapshot(
+        snapshot: Self,
+        exports: &BacnetHistoryExportTable,
+        manager: &crate::station_history_manager::StationHistoryManager,
+    ) -> Result<Self, BacnetHistoryError> {
+        exports
+            .validate()
+            .map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
+        if snapshot.buffers.len() != exports.descriptors.len() {
+            return Err(BacnetHistoryError::SnapshotMismatch);
+        }
+
+        for descriptor in exports.descriptors.values() {
+            manager
+                .validate_bindings(&descriptor.histories)
+                .map_err(|_| BacnetHistoryError::StationHistoryNotRegistered)?;
+            let key = format!(
+                "{}:{}",
+                descriptor.log_kind.object_type_id(),
+                descriptor.object_instance
+            );
+            let buffer = snapshot
+                .buffers
+                .get(&key)
+                .ok_or(BacnetHistoryError::SnapshotMismatch)?;
+
+            if buffer.object_type != descriptor.log_kind.object_type_id()
+                || buffer.object_instance != descriptor.object_instance
+                || buffer.stop_when_full != descriptor.stop_when_full
+                || buffer.buffer_size != descriptor.buffer_size
+                || buffer.expected_values != descriptor.histories.len()
+                || buffer.bindings != descriptor.histories
+                || buffer.revision < descriptor.property_revision
+                || buffer.records.len() > buffer.buffer_size as usize
+                || (buffer.stopped
+                    && (!buffer.stop_when_full
+                        || buffer.records.len() != buffer.buffer_size as usize))
+            {
+                return Err(BacnetHistoryError::SnapshotMismatch);
+            }
+
+            let mut previous = None;
+            for record in &buffer.records {
+                record.validate(buffer.expected_values)
+                    .map_err(|_| BacnetHistoryError::CorruptSnapshot)?;
+                if previous.is_some_and(|sequence| {
+                    !bacnet_sequence_after(record.sequence_number, sequence)
+                }) {
+                    return Err(BacnetHistoryError::CorruptSnapshot);
+                }
+                previous = Some(record.sequence_number);
+            }
+            if previous.is_some_and(|sequence| sequence != buffer.total_record_count) {
+                return Err(BacnetHistoryError::CorruptSnapshot);
+            }
+        }
+        Ok(snapshot)
+    }
+
     pub fn get(&self, kind: BacnetTrendLogKind, instance: u32) -> Option<&BacnetHistoryBuffer> {
         self.buffers
             .get(&format!("{}:{instance}", kind.object_type_id()))
@@ -709,6 +772,8 @@ pub enum BacnetHistoryError {
     UnknownBuffer,
     StaleSourceGeneration,
     StationHistoryNotRegistered,
+    SnapshotMismatch,
+    CorruptSnapshot,
 }
 
 #[cfg(test)]
