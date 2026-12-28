@@ -622,6 +622,7 @@ pub enum BacnetAwsError {
     TransferChunkOutOfOrder,
     ConflictingTransferChunk,
     TransferChecksumMismatch,
+    TransferChunkCapacityExceeded,
     InvalidSpecializedObject,
 }
 
@@ -792,6 +793,9 @@ impl BacnetAwsTransferLedger {
         }
         if chunk.offset != self.next_offset {
             return Err(BacnetAwsError::TransferChunkOutOfOrder);
+        }
+        if self.chunks.len() >= 16_384 {
+            return Err(BacnetAwsError::TransferChunkCapacityExceeded);
         }
         let next = self.next_offset.checked_add(u64::from(chunk.byte_length))
             .filter(|value| *value <= self.expected_total_bytes)
