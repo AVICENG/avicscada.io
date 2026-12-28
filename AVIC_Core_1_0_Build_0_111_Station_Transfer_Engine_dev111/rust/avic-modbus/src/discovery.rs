@@ -247,14 +247,14 @@ mod tests {
     fn discovery_deduplicates_retries_and_rejects_conflicting_evidence() {
         let mut job = job();
         job.start().unwrap();
-        assert_eq!(job.record(observation(3, "read-device-id", &[1, 2])).unwrap(), true);
-        assert_eq!(job.record(observation(3, "read-device-id", &[1, 2])).unwrap(), false);
+        assert!(job.record(observation(3, "read-device-id", &[1, 2])).unwrap());
+        assert!(!job.record(observation(3, "read-device-id", &[1, 2])).unwrap());
         assert_eq!(job.discovered_count(), 1);
         assert_eq!(
             job.record(observation(3, "read-device-id", &[9])).unwrap_err(),
             DiscoveryError::ConflictingObservation { unit_id: 3, probe_id: "read-device-id".to_owned() }
         );
-        assert_eq!(job.record(observation(3, "read-status", &[7])).unwrap(), true);
+        assert!(job.record(observation(3, "read-status", &[7])).unwrap());
         assert_eq!(job.page(0).items[0].observations.len(), 2);
     }
 
