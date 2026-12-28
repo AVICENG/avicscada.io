@@ -108,7 +108,7 @@ pub use serial_server_stream::{dispatch_next_serial_frame, dispatch_next_serial_
 pub use tcp_server_sessions::{TcpServerSessionConfig, TcpServerSessionManager, TcpServerStationRuntime, TcpSessionError};
 
 pub use point_manager::{commit_point_creation_batch, commit_point_removal_batch, plan_point_creation_batch, ManagedPointKind, PointCreatePlan, PointCreateRequest, PointManagerError, PointManagerKind};
-pub use device_manager::{commit_device_creation_batch, plan_device_creation_batch, DeviceCreatePlan, DeviceCreateRequest, DeviceManagerColumn, DeviceManagerDefaultConfig, DeviceManagerError, DeviceManagerKind, DeviceManagerModel, DeviceTypeDescriptor};
+pub use device_manager::{commit_device_creation_batch, commit_device_removal_batch, plan_device_creation_batch, DeviceCreatePlan, DeviceCreateRequest, DeviceManagerColumn, DeviceManagerDefaultConfig, DeviceManagerError, DeviceManagerKind, DeviceManagerModel, DeviceTypeDescriptor};
 
 pub use device_properties::{DevicePropertyConfig, DevicePropertyDraft, DevicePropertyError};
 pub use point_properties::{PointPropertyDraft, PointPropertyError};
