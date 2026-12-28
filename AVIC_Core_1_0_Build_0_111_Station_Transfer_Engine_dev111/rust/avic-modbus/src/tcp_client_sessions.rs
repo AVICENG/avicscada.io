@@ -1019,7 +1019,7 @@ mod niagara_individual_proxy_poll_station_tests {
         station.queue_proxy_poll(
             10, crate::runtime::ClientWireMode::TcpOrRtu, config.device_address, 10,
         ).unwrap();
-        assert!(station.expire_timeouts(111, 100).unwrap().is_empty());
+        assert!(station.expire_timeouts(111, 100).is_err());
         let image = station.bridge().point_image(101).unwrap();
         assert_eq!(image.quality, PointQuality::Fault);
         assert!(image.error.as_deref().unwrap_or_default().contains("timeout"));
