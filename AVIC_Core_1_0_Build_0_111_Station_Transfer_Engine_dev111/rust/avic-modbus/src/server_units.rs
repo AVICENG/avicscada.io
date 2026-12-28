@@ -161,6 +161,17 @@ impl ServerUnitRegistry {
         removed
     }
 
+    /// Niagara network data-order property propagation for every child
+    /// ServerDevice. The register image remains intact; only proxy codecs change.
+    pub fn apply_network_data_order(
+        &mut self,
+        order: &crate::profiles::ModbusDataOrderConfig,
+    ) {
+        for device in self.devices.values_mut() {
+            device.bridge.apply_server_network_data_order(order);
+        }
+    }
+
     pub fn get(&self, unit_id: u8) -> Option<&ServerUnitDevice> {
         self.devices.get(&unit_id)
     }
