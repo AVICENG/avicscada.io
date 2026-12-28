@@ -433,6 +433,12 @@ impl ClientStringRecordManager {
         Ok(())
     }
 
+    /// Whether this manager owns a pending operation for the exact transport key.
+    /// Host dispatchers use this to leave unrelated write completions untouched.
+    pub fn has_transport(&self, key: ClientStringRecordTransportKey) -> bool {
+        self.transport_operations.contains_key(&key)
+    }
+
     /// Resolve a TCP MBAP completion to its exact Station record operation.
     pub fn complete_tcp(
         &mut self,
