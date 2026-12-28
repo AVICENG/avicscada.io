@@ -48,6 +48,7 @@ fn validate_gateway_endpoint(address: &str, port: u16) -> Result<(), TcpGatewayE
     else { Err(TcpGatewayEndpointError::InvalidAddress(address.to_owned())) }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpGatewayError {
     DuplicateDeviceAddress(u8),
     UnknownDeviceAddress(u8),
