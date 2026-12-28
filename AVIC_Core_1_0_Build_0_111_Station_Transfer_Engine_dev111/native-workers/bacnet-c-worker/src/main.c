@@ -3481,12 +3481,13 @@ static json_t *ows_alarm_summary_json(const BACNET_GET_ALARM_SUMMARY_DATA *alarm
         return NULL;
     }
     json_t *timestamps = json_array();
-    if (!timestamps || json_object_set_new(record, "event_timestamps", timestamps) != 0) {
+    if (!timestamps || json_object_set(record, "event_timestamps", timestamps) != 0) {
         if (timestamps) json_decref(timestamps);
         json_decref(record);
         json_decref(state);
         return NULL;
     }
+    json_decref(timestamps);
     json_decref(state);
     return record;
 }
