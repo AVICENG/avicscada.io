@@ -3,7 +3,7 @@
 //! per-connection MBAP decoder, transaction table, request encoding and
 //! response correlation so partial/coalesced reads cannot leak across peers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::profiles::TcpClientDeviceConfig;
 use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
@@ -350,6 +350,8 @@ pub enum TcpClientStationError {
     IncompleteResponseBatch, 
     BatchIdExhausted,
     Preset(crate::preset::PresetPlanError),
+    Ping(crate::config::PingRequestError),
+    PingAlreadyPending,
 }
 impl From<crate::preset::PresetPlanError> for TcpClientStationError {
     fn from(value: crate::preset::PresetPlanError) -> Self { Self::Preset(value) }
@@ -387,6 +389,7 @@ pub struct TcpClientStationRuntime {
     next_poll_id: u64,
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
     expired_write_transactions: Vec<(u16, u8)>,
+    pending_ping_transactions: BTreeSet<u16>,
 }
 impl TcpClientStationRuntime {
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
@@ -409,6 +412,7 @@ impl TcpClientStationRuntime {
             next_poll_id: 1,
             completed_write_responses: Vec::new(),
             expired_write_transactions: Vec::new(),
+            pending_ping_transactions: BTreeSet::new(),
         }
     }
 
@@ -434,6 +438,24 @@ impl TcpClientStationRuntime {
         self.clear_pending("TCP client stopped");
         self.session.stop();
         self.device.stop_polling();
+    }
+
+    /// Queue Niagara BModbusClientDevice.doPing() through the same MBAP
+    /// transaction/session path as ordinary reads. The result is consumed by
+    /// ClientDeviceRuntime's dedicated strict-threshold ping health state.
+    pub fn queue_ping(
+        &mut self,
+        config: &crate::config::ClientDeviceConfig,
+        now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        if !self.pending_ping_transactions.is_empty() {
+            return Err(TcpClientStationError::PingAlreadyPending);
+        }
+        let request = crate::config::build_ping_request(config)
+            .map_err(TcpClientStationError::Ping)?;
+        let (transaction_id, frame) = self.session.queue_read_at(request, now_ms)?;
+        self.pending_ping_transactions.insert(transaction_id);
+        Ok((transaction_id, frame))
     }
 
     /// Plan and atomically queue one Niagara device PollGroup. Returned frames
@@ -513,6 +535,10 @@ impl TcpClientStationRuntime {
         };
         let mut completed_ids = Vec::new();
         for (transaction_id, _unit_id, response) in decoded {
+            if self.pending_ping_transactions.remove(&transaction_id) {
+                self.device.record_ping_response(Some(&response));
+                continue;
+            }
             let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
                 self.completed_write_responses.push((transaction_id, _unit_id, response));
                 continue;
@@ -545,6 +571,10 @@ impl TcpClientStationRuntime {
         let expired = self.session.expire_timeouts(now_ms, timeout_ms);
         let mut failed_poll_ids = Vec::new();
         for (transaction_id, unit_id) in expired {
+            if self.pending_ping_transactions.remove(&transaction_id) {
+                self.device.record_ping_response(None);
+                continue;
+            }
             if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
                 if !failed_poll_ids.contains(&poll_id) { failed_poll_ids.push(poll_id); }
             } else {
@@ -572,6 +602,7 @@ impl TcpClientStationRuntime {
         let batches = std::mem::take(&mut self.pending_polls);
         self.transaction_to_poll.clear();
         self.span_to_poll.clear();
+        self.pending_ping_transactions.clear();
         for (_, batch) in batches {
             let _ = self.bridge.complete_client_device_poll(
                 &mut self.device, batch.span_index, Err(reason.to_owned()),
