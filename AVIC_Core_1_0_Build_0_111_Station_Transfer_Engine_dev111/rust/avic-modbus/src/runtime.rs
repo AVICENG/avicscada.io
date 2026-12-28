@@ -69,12 +69,15 @@ impl ProxyRuntime {
         self.stale = true;
         if self.config.writable && self.config.valid_address {
             let key = (self.config.register_kind, self.config.absolute_address);
-            if writable_addresses.contains_key(&key) {
-                self.writable_collision = true;
-                self.config_fault = true;
-                self.config.valid_address = false;
-            } else {
-                writable_addresses.insert(key, self.config.point_id.clone());
+            match writable_addresses.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(self.config.point_id.clone());
+                }
+                std::collections::btree_map::Entry::Occupied(_) => {
+                    self.writable_collision = true;
+                    self.config_fault = true;
+                    self.config.valid_address = false;
+                }
             }
         }
     }
@@ -460,7 +463,7 @@ pub fn build_status_read_plan(
     let mut chunks = Vec::new();
     while remaining > 0 {
         let take = remaining.min(cap);
-        let bytes = (usize::from(take) + 7) / 8;
+        let bytes = usize::from(take).div_ceil(8);
         chunks.push(ReadChunk { function_code, start_address: address, quantity: take,
             destination_byte_offset: bit_offset / 8, expected_data_bytes: bytes });
         remaining -= take;
@@ -534,7 +537,7 @@ pub fn slice_poll_status_values(span: &PollSpan, address: u32, count: u16) -> Re
     let bit_offset = (address - span.start_address) as usize;
     let first_byte = bit_offset / 8;
     let bit_shift = bit_offset % 8;
-    let output_len = (bit_shift + usize::from(count) + 7) / 8;
+    let output_len = (bit_shift + usize::from(count)).div_ceil(8);
     let end = first_byte.checked_add(output_len).ok_or(ClientReadError::AddressOverflow)?;
     if end > span.response_bytes.len() {
         return Err(ClientReadError::PollBufferTooShort { required: end, actual: span.response_bytes.len() });
