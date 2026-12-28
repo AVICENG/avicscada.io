@@ -915,4 +915,36 @@ mod niagara_individual_proxy_serial_poll_tests {
             SerialClientStationError::PointPollAlreadyPending(18),
         );
     }
+    #[test]
+    fn station_scheduler_dispatches_serial_proxy_poll_and_releases_on_response() {
+        let (mut station, _) = station_with_proxy(21, 121);
+        station.start();
+        station.register_scheduled_proxy_poll(
+            21, 1, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+        let frame = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(frame[0], 1);
+        assert_eq!(frame[1], 3);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(21));
+
+        let mut response = vec![1, 3, 2, 0x56, 0x78];
+        let mut crc = 0xffffu16;
+        for byte in &response {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
+            }
+        }
+        let crc = crc.swap_bytes();
+        response.push((crc >> 8) as u8);
+        response.push(crc as u8);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.bridge().point_image(121).unwrap().value, Some(vec![0x56, 0x78]));
+        assert!(station.schedule_due_proxy_poll(1_000).unwrap().is_none());
+        assert!(station.schedule_due_proxy_poll(2_000).unwrap().is_some());
+    }
+
 }
