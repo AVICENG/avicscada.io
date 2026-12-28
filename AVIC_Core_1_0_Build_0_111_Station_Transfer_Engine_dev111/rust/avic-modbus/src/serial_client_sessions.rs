@@ -316,6 +316,7 @@ pub struct AsyncSerialClientStationRuntime {
     poll_chunk_waiting: bool,
     network_diagnostics: crate::diagnostics::NetworkCommunicationCounters,
     poll_scheduler: crate::poll_scheduler::StationPollScheduler,
+    scheduled_proxy_unit_ids: std::collections::BTreeMap<u64, u8>,
 }
 impl AsyncSerialClientStationRuntime {
     pub fn new(
@@ -339,23 +340,28 @@ impl AsyncSerialClientStationRuntime {
             poll_scheduler: crate::poll_scheduler::StationPollScheduler::new(
                 crate::poll_scheduler::PollSchedulerConfig::default(),
             ).expect("default Modbus poll scheduler config is valid"),
+            scheduled_proxy_unit_ids: std::collections::BTreeMap::new(),
         }
     }
 
     /// Register a Station ProxyExt in Niagara's periodic poll scheduler.
     pub fn register_scheduled_proxy_poll(
-        &mut self, proxy_id: u64, rate: crate::poll_scheduler::PollRate, now_ms: u64,
+        &mut self, proxy_id: u64, unit_id: u8, rate: crate::poll_scheduler::PollRate, now_ms: u64,
     ) -> Result<(), SerialClientStationError> {
         self.bridge.client_proxy_poll_config(proxy_id)?;
         self.poll_scheduler.subscribe(proxy_id, rate, now_ms)
-            .map_err(SerialClientStationError::Scheduler)
+            .map_err(SerialClientStationError::Scheduler)?;
+        self.scheduled_proxy_unit_ids.insert(proxy_id, unit_id);
+        Ok(())
     }
 
     pub fn unregister_scheduled_proxy_poll(
         &mut self, proxy_id: u64,
     ) -> Result<(), SerialClientStationError> {
         self.poll_scheduler.unsubscribe(proxy_id)
-            .map_err(SerialClientStationError::Scheduler)
+            .map_err(SerialClientStationError::Scheduler)?;
+        self.scheduled_proxy_unit_ids.remove(&proxy_id);
+        Ok(())
     }
 
     pub fn poll_scheduler_mut(&mut self) -> &mut crate::poll_scheduler::StationPollScheduler {
@@ -371,18 +377,20 @@ impl AsyncSerialClientStationRuntime {
             return Ok(None);
         }
         let Some(proxy_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
-        let config = match self.bridge.client_proxy_poll_config(proxy_id) {
-            Ok(config) => config,
-            Err(error) => {
+        let unit_id = match self.scheduled_proxy_unit_ids.get(&proxy_id).copied() {
+            Some(unit_id) => unit_id,
+            None => {
                 let _ = self.poll_scheduler.complete_poll(proxy_id, now_ms);
-                return Err(SerialClientStationError::Bridge(error));
+                return Err(SerialClientStationError::Scheduler(
+                    crate::poll_scheduler::PollSchedulerError::UnknownPollable(proxy_id),
+                ));
             }
         };
         let wire_mode = match self.session.config.data_mode {
             ModbusDataMode::Rtu => crate::runtime::ClientWireMode::TcpOrRtu,
             ModbusDataMode::Ascii => crate::runtime::ClientWireMode::Ascii,
         };
-        match self.queue_proxy_poll(proxy_id, wire_mode, config.device_address, now_ms) {
+        match self.queue_proxy_poll(proxy_id, wire_mode, unit_id, now_ms) {
             Ok(frame) => Ok(frame),
             Err(error) => {
                 let _ = self.poll_scheduler.complete_poll(proxy_id, now_ms);
