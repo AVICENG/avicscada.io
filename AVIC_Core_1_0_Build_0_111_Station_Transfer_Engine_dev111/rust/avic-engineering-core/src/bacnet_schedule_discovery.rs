@@ -218,6 +218,17 @@ pub struct ScheduleProgramReadPlan {
     pub complete: bool,
 }
 
+fn decode_unsigned_count_wire_hex(hex: &str) -> Result<u32, ScheduleDiscoveryError> {
+    let values = crate::bacnet_application_value::decode_application_values_hex(hex)
+        .map_err(|_| ScheduleDiscoveryError::InvalidWireResponse)?;
+    match values.as_slice() {
+        [crate::bacnet_application_value::BacnetApplicationValue::Unsigned(value)] => {
+            u32::try_from(*value).map_err(|_| ScheduleDiscoveryError::InvalidPage)
+        }
+        _ => Err(ScheduleDiscoveryError::InvalidWireResponse),
+    }
+}
+
 impl ScheduleProgramReadPlan {
     pub fn new(
         device_instance: u32,
@@ -262,6 +273,13 @@ impl ScheduleProgramReadPlan {
         }).collect())
     }
 
+    pub fn set_exception_count_wire_hex(
+        &mut self,
+        wire_hex: &str,
+    ) -> Result<(), ScheduleDiscoveryError> {
+        self.set_exception_count(decode_unsigned_count_wire_hex(wire_hex)?)
+    }
+
     pub fn set_exception_count(&mut self, count: u32) -> Result<(), ScheduleDiscoveryError> {
         if self.complete || self.exception_count.is_some() || count > 256 {
             return Err(ScheduleDiscoveryError::InvalidPage);
@@ -296,6 +314,22 @@ impl ScheduleProgramReadPlan {
                 timeout_ms,
             }
         }).collect())
+    }
+
+    /// Decode raw event octets in Rust before advancing the indexed page cursor.
+    pub fn accept_exception_wire_page(
+        &mut self,
+        offset: u32,
+        wire_values: &[String],
+    ) -> Result<(bool, Vec<Vec<u8>>), ScheduleDiscoveryError> {
+        if wire_values.is_empty() || wire_values.len() > 16 {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        let decoded = wire_values.iter()
+            .map(|hex| decode_wire_hex(hex))
+            .collect::<Result<Vec<_>, _>>()?;
+        let complete = self.accept_exception_page(offset, decoded.len() as u32)?;
+        Ok((complete, decoded))
     }
 
     pub fn accept_exception_page(
@@ -362,6 +396,13 @@ impl CalendarDateListReadPlan {
         })
     }
 
+    pub fn set_entry_count_wire_hex(
+        &mut self,
+        wire_hex: &str,
+    ) -> Result<(), ScheduleDiscoveryError> {
+        self.set_entry_count(decode_unsigned_count_wire_hex(wire_hex)?)
+    }
+
     pub fn set_entry_count(&mut self, count: u32) -> Result<(), ScheduleDiscoveryError> {
         if self.entry_count.is_some() || count > 512 {
             return Err(ScheduleDiscoveryError::InvalidPage);
@@ -390,6 +431,22 @@ impl CalendarDateListReadPlan {
             array_index: Some(index),
             timeout_ms,
         }).collect())
+    }
+
+    /// Decode raw Date_List CalendarEntry octets in Rust before advancing.
+    pub fn accept_wire_page(
+        &mut self,
+        offset: u32,
+        wire_values: &[String],
+    ) -> Result<(bool, Vec<Vec<u8>>), ScheduleDiscoveryError> {
+        if wire_values.is_empty() || wire_values.len() > 32 {
+            return Err(ScheduleDiscoveryError::InvalidPage);
+        }
+        let decoded = wire_values.iter()
+            .map(|hex| decode_wire_hex(hex))
+            .collect::<Result<Vec<_>, _>>()?;
+        let complete = self.accept_page(offset, decoded.len() as u32)?;
+        Ok((complete, decoded))
     }
 
     pub fn accept_page(
