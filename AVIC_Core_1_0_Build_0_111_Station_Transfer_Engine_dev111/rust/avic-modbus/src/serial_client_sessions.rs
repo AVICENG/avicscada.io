@@ -1435,4 +1435,40 @@ mod niagara_individual_proxy_serial_poll_tests {
         assert_eq!(station.session().pending_unit_id(), None);
     }
 
+    #[test]
+    fn unregister_serial_proxy_poll_drains_current_frame_without_late_point_update() {
+        let (mut station, _) = station_with_proxy(61, 161);
+        station.start();
+        station.register_scheduled_proxy_poll(
+            61, 1, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+        let frame = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(frame[0], 1);
+        assert_eq!(frame[1], 3);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(61));
+        station.unregister_scheduled_proxy_poll(61).unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.bridge().point_image(161).unwrap().quality, PointQuality::Fault);
+        assert!(station.session().pending_unit_id().is_some());
+
+        let mut response = vec![1, 3, 2, 0xDE, 0xAD];
+        let mut crc = 0xffffu16;
+        for byte in &response {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
+            }
+        }
+        let crc = crc.swap_bytes();
+        response.push((crc >> 8) as u8);
+        response.push(crc as u8);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        let image = station.bridge().point_image(161).unwrap();
+        assert_eq!(image.value, None);
+        assert_eq!(image.quality, PointQuality::Fault);
+        assert_eq!(station.session().pending_unit_id(), None);
+    }
+
 }
