@@ -63,6 +63,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/datetime.h"
 #include "bacnet/baclog.h"
 #include "bacnet/apdu.h"
+#include "bacnet/bacdcode.h"
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/service/h_iam.h"
@@ -3481,6 +3482,26 @@ static json_t *ows_alarm_summary_json(const BACNET_GET_ALARM_SUMMARY_DATA *alarm
 /* Station-owned OWS query; C performs only confirmed BACnet service encoding,
  * response decoding and transport. All filters, paging state and alarm routing
  * remain in Rust. */
+static int ows_encode_request_apdu(
+    uint8_t *apdu, size_t capacity, uint8_t invoke_id,
+    uint8_t service_choice, uint16_t peer_max_apdu,
+    const BACNET_OBJECT_ID *last_object)
+{
+    if (!apdu || capacity < 4u || peer_max_apdu < 50u) return 0;
+    uint16_t accepted_apdu = peer_max_apdu > MAX_APDU ? MAX_APDU : peer_max_apdu;
+    apdu[0] = PDU_TYPE_CONFIRMED_SERVICE_REQUEST;
+    apdu[1] = encode_max_segs_max_apdu(0u, accepted_apdu);
+    apdu[2] = invoke_id;
+    apdu[3] = service_choice;
+    if (service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION) {
+        int body_length = getevent_apdu_encode(apdu + 4u, last_object);
+        if (body_length < 0 || (size_t)body_length > capacity - 4u) return 0;
+        return 4 + body_length;
+    }
+    if (service_choice == SERVICE_CONFIRMED_GET_ALARM_SUMMARY) return 4;
+    return 0;
+}
+
 static json_t *do_ows_event_query(
     worker_t *worker, json_t *payload, uint8_t service_choice,
     const char **kind)
@@ -3552,10 +3573,10 @@ static json_t *do_ows_event_query(
         *kind = "ows_query_error";
         return error_payload("NO_INVOKE_ID", "No BACnet transaction identifier is available");
     }
-    if (service_choice == SERVICE_CONFIRMED_GET_EVENT_INFORMATION)
-        request_length = getevent_encode_apdu(request_apdu, invoke_id, last_object_ptr);
-    else
-        request_length = get_alarm_summary_encode_apdu(request_apdu, invoke_id);
+    request_length = ows_encode_request_apdu(
+        request_apdu, sizeof(request_apdu), invoke_id, service_choice,
+        (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
+        last_object_ptr);
     if (request_length <= 0 || (size_t)request_length > sizeof(request_apdu)) {
         tsm_free_invoke_id(invoke_id);
         *kind = "ows_query_error";
