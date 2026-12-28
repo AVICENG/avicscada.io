@@ -33,6 +33,27 @@ impl ServerUnitDevice {
         self.bridge.publish_server_point_bytes_to_memory(&mut self.memory, station_point_id, value)
     }
 
+    /// Read the String Record descriptor shown by Niagara File Manager.
+    pub fn get_string_record(
+        &self, file_number: u16, start_record: u16,
+    ) -> Result<crate::file_manager::FileRecordDescriptor, crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::get(&self.memory, file_number, start_record)
+    }
+
+    /// List String Record components for this Unit ID only.
+    pub fn list_string_records(&self) -> Vec<crate::file_manager::FileRecordDescriptor> {
+        crate::file_manager::StationFileManager::list(&self.memory)
+    }
+
+    /// Read an FC20 range from this Unit ID's Station-owned File Manager image.
+    pub fn read_file_records(
+        &self, file_number: u16, start_record: u16, record_count: u16,
+    ) -> Result<Vec<u8>, crate::file_manager::FileManagerError> {
+        crate::file_manager::StationFileManager::read(
+            &self.memory, file_number, start_record, record_count,
+        )
+    }
+
     /// Station Device Manager File Manager: create a String Record and
     /// its FC20/FC21 image in the Unit-ID-owned memory transaction.
     pub fn create_string_record(
@@ -101,29 +122,6 @@ impl ServerUnitDevice {
         crate::file_manager::StationFileManager::apply_remote_write(
             &mut self.memory, file_number, start_record, record_count, bytes,
         )
-    }
-
-    /// Niagara BModbusServerStringRecord input-property transition.
-    /// Returns an action payload only when writeOnInputChange is enabled.
-    pub fn set_string_record_input(
-        &mut self,
-        file_number: u16,
-        start_record: u16,
-        value: impl Into<String>,
-        encoded_input: &[u8],
-    ) -> Result<Option<Vec<u8>>, crate::server::ServerMemoryError> {
-        self.memory.set_string_record_input(file_number, start_record, value, encoded_input)
-    }
-
-    /// Complete a scheduled StringRecord write after the Station transport
-    /// reports success; the memory image and persisted snapshot stay aligned.
-    pub fn complete_string_record_write(
-        &mut self,
-        file_number: u16,
-        start_record: u16,
-        bytes: &[u8],
-    ) -> Result<(), crate::server::ServerMemoryError> {
-        self.memory.complete_string_record_write(file_number, start_record, bytes)
     }
 
     pub fn persisted_snapshot(&self) -> crate::server::ServerPersistedImage {
