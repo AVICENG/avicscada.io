@@ -159,9 +159,9 @@ impl EventLogReadRangeRequest {
     /// ReadRange is not Niagara-compatible and fails on conforming devices.
     pub fn worker_command(&self) -> &'static str {
         if self.property_id == BACNET_EVENT_LOG_BUFFER_PROPERTY {
-            "read_history"
+            "read_bacnet_history"
         } else {
-            "read"
+            "read_bacnet_point"
         }
     }
 
@@ -199,7 +199,6 @@ impl EventLogReadRangeRequest {
                 "device_instance": self.object.device_instance,
                 "object_type": BACNET_EVENT_LOG_OBJECT_TYPE,
                 "object_instance": self.object.object_instance,
-                "property_id": self.property_id,
                 "first_sequence": self.range_by_sequence,
                 "count": self.count,
                 "range_mode": "sequence",
@@ -541,15 +540,15 @@ mod tests {
     fn metadata_uses_read_property_and_buffer_uses_read_range() {
         let cursor = EventLogImportCursor::new(object(), 0, 10).unwrap();
         let reads = cursor.metadata_reads(1_000).unwrap();
-        assert_eq!(reads[0].worker_command(), "read");
-        assert_eq!(reads[1].worker_command(), "read");
+        assert_eq!(reads[0].worker_command(), "read_bacnet_point");
+        assert_eq!(reads[1].worker_command(), "read_bacnet_point");
         assert_eq!(reads[0].worker_payload()["array_index"], u32::MAX);
         assert!(reads[0].validate().is_ok());
 
         let mut cursor = cursor;
         cursor.accept_metadata(10, 4).unwrap();
         let page = cursor.next_page_request(1_000).unwrap();
-        assert_eq!(page.worker_command(), "read_history");
+        assert_eq!(page.worker_command(), "read_bacnet_history");
         assert_eq!(page.worker_payload()["first_sequence"], page.range_by_sequence);
         assert_eq!(page.worker_payload()["range_mode"], "sequence");
         assert!(page.validate().is_ok());
