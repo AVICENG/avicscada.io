@@ -461,7 +461,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
     /// Change enablement only through a newer Station generation. If an
     /// earlier registration exists, disabling schedules an explicit BVLL
     /// Delete-Foreign-Device instead of silently forgetting the remote lease.
-    pub fn set_enabled(
+    pub fn set_enabled_inner(
         &mut self,
         enabled: bool,
         generation: u64,
@@ -496,7 +496,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
 
     /// Produce at most one outstanding BVLL action. Callers send the returned
     /// action through the worker and feed its correlated response to complete.
-    pub fn begin_due_action(
+    pub fn begin_due_action_inner(
         &mut self,
         now_unix_seconds: u64,
     ) -> Result<Option<BacnetForeignDeviceAction>, BacnetBbmdError> {
@@ -541,7 +541,7 @@ impl BacnetForeignDeviceRegistrationRuntime {
     /// Correlate a worker result with both request id and Station generation.
     /// Failed registrations back off exponentially (capped at 60 seconds);
     /// successful registrations schedule renewal before the configured TTL.
-    pub fn complete(
+    pub fn complete_inner(
         &mut self,
         request_id: u64,
         generation: u64,
@@ -660,4 +660,25 @@ mod tests {
         let disabled = BacnetForeignDeviceRegistrationConfig { enabled: false, ..cfg };
         assert_eq!(disabled.renewal_due_at(1_000).unwrap(), None);
     }
-}
+}    pub fn set_enabled( {
+        let mut candidate = self.clone();
+        let result = candidate.set_enabled_inner(enabled, generation, now_unix_seconds)?;
+        *self = candidate;
+        Ok(result)
+    }
+
+    pub fn begin_due_action( {
+        let mut candidate = self.clone();
+        let result = candidate.begin_due_action_inner(now_unix_seconds)?;
+        *self = candidate;
+        Ok(result)
+    }
+
+    pub fn complete( {
+        let mut candidate = self.clone();
+        let result = candidate.complete_inner(request_id, generation, succeeded, now_unix_seconds)?;
+        *self = candidate;
+        Ok(result)
+    }
+
+
