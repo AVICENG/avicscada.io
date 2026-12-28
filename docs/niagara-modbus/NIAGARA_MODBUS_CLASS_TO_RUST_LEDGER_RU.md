@@ -876,3 +876,5 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлены тесты `host_reopens_uart_before_committing_niagara_port_properties` и `failed_uart_reopen_keeps_old_station_config_and_transmit_queue`.
 - `SerialServerStationRuntime::serial_port_config()` предоставляет Host только текущий снимок физических параметров; открытие COM/TTY остаётся обязанностью платформенного callback.
 - Коммиты: `0a679b41`, `d8a533c2`, `dbb646dd`. Исходники повторно проверены после коммитов. Cargo tests, Clippy, rustfmt и физический COM acceptance не запускались.
+
+- Дополнительная compile-review после расширения `PortReopenRequired`: удалён некорректный `Copy` derive у `SerialServerNetworkChange`, поскольку варианты теперь содержат `SerialPortConfig` с `BTreeMap`; `Clone/PartialEq/Eq` сохранены. Host сопоставляет результат по ссылке, сохраняя значение для возврата. Коммит: `9cae1806`.
