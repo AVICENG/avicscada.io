@@ -81,7 +81,7 @@ impl AsyncSerialClientSession {
     ) -> Result<Option<Vec<u8>>, SerialClientSessionError> {
         let Some(request) = requests.get(*next_index).copied() else { return Ok(None); };
         let frame = self.queue_read(request, now_ms)?;
-        *next_index = next_index.saturating_add(1);
+        *next_index = (*next_index).saturating_add(1);
         Ok(Some(frame))
     }
 
