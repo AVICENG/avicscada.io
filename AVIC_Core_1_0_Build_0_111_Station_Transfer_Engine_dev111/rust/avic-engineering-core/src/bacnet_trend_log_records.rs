@@ -439,6 +439,11 @@ impl BacnetLocalTrendLogBuffer {
             }
             previous = Some(record.sequence_number);
         }
+        if previous.is_some_and(|last| self.next_sequence_number != next_sequence(last))
+            || self.total_record_count < self.records.len() as u32
+        {
+            return Err(TrendLogRecordError::InvalidRecord);
+        }
         Ok(())
     }
 }
