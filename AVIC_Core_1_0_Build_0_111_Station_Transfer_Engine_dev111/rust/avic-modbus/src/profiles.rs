@@ -219,6 +219,10 @@ impl Default for SerialSlaveDeviceConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialSlaveNetworkConfig {
     pub inter_message_delay_ms: u32,
+    /// Niagara serial RX frame boundary: maximum silence between RTU characters.
+    pub max_rx_inter_character_delay_ms: u32,
+    /// Niagara receiver thread scheduling priority (7 when enabled, 5 otherwise).
+    pub rx_priority: bool,
     pub serial_port_config: SerialPortConfig,
     pub data_mode: ModbusDataMode,
     pub sniffer_mode: bool,
@@ -229,6 +233,8 @@ impl Default for SerialSlaveNetworkConfig {
     fn default() -> Self {
         Self {
             inter_message_delay_ms: 0,
+            max_rx_inter_character_delay_ms: 50,
+            rx_priority: false,
             serial_port_config: SerialPortConfig::default(),
             data_mode: ModbusDataMode::Rtu,
             sniffer_mode: false,
@@ -346,6 +352,8 @@ mod tests {
             SerialSlaveNetworkConfig::default(),
             SerialSlaveNetworkConfig {
                 inter_message_delay_ms: 0,
+                max_rx_inter_character_delay_ms: 50,
+                rx_priority: false,
                 serial_port_config: SerialPortConfig::default(),
                 data_mode: ModbusDataMode::Rtu,
                 sniffer_mode: false,
