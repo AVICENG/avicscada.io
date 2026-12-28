@@ -205,6 +205,57 @@ impl BacnetBdt {
         Ok(())
     }
 
+    /// Apply a Niagara BDT editor's multi-row add/update as one optimistic
+    /// Station transaction. Duplicate endpoints in the submitted edit are
+    /// rejected, every row is validated before mutation, and the revision is
+    /// advanced once regardless of the number of changed peers.
+    pub fn upsert_many(
+        &mut self,
+        expected_revision: u64,
+        entries: &[BacnetBdtEntry],
+    ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        if expected_revision != self.revision {
+            return Err(BacnetBbmdError::RevisionConflict);
+        }
+        let mut requested = BTreeSet::new();
+        for entry in entries {
+            entry.validate()?;
+            if !requested.insert(entry.endpoint) {
+                return Err(BacnetBbmdError::DuplicateBdtPeer);
+            }
+        }
+        let mut candidate = self.clone();
+        let mut changed = Vec::new();
+        for entry in entries {
+            match candidate.entries.iter_mut().find(|row| row.endpoint == entry.endpoint) {
+                Some(existing) if existing != entry => {
+                    *existing = *entry;
+                    changed.push(entry.endpoint);
+                }
+                Some(_) => {}
+                None => {
+                    if candidate.entries.len() >= BACNET_BBMD_MAX_BDT_ENTRIES {
+                        return Err(BacnetBbmdError::BdtCapacity);
+                    }
+                    candidate.entries.push(*entry);
+                    changed.push(entry.endpoint);
+                }
+            }
+        }
+        if changed.is_empty() {
+            return Ok(changed);
+        }
+        candidate.entries.sort_by_key(|entry| entry.endpoint);
+        candidate.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        candidate.validate()?;
+        *self = candidate;
+        changed.sort();
+        Ok(changed)
+    }
+
     pub fn remove(&mut self, endpoint: BacnetIpEndpoint) -> Result<bool, BacnetBbmdError> {
         let before = self.entries.len();
         if self.entries.iter().any(|entry| entry.endpoint == endpoint) {
@@ -386,6 +437,64 @@ impl BacnetFdt {
         self.entries
             .get(&endpoint)
             .ok_or(BacnetBbmdError::InvalidFdt)
+    }
+
+    /// Apply a set of foreign-device lease updates atomically. This is
+    /// intended for Station-side FDT reconciliation/import, not for accepting
+    /// unauthenticated BVLL registrations (those use register()).
+    pub fn register_many(
+        &mut self,
+        expected_revision: u64,
+        registrations: &[(BacnetIpEndpoint, u32)],
+        now_unix_seconds: u64,
+    ) -> Result<Vec<BacnetIpEndpoint>, BacnetBbmdError> {
+        if expected_revision != self.revision {
+            return Err(BacnetBbmdError::RevisionConflict);
+        }
+        if now_unix_seconds == 0 {
+            return Err(BacnetBbmdError::InvalidRegistration);
+        }
+        let mut requested = BTreeSet::new();
+        let mut candidate = self.clone();
+        let mut changed = Vec::new();
+        for (endpoint, ttl_seconds) in registrations {
+            endpoint.validate()?;
+            if !(1..=BACNET_FDT_MAX_TTL_SECONDS).contains(ttl_seconds) {
+                return Err(BacnetBbmdError::InvalidRegistration);
+            }
+            if !requested.insert(*endpoint) {
+                return Err(BacnetBbmdError::DuplicateFdtEndpoint);
+            }
+            let effective_ttl = ttl_seconds
+                .saturating_add(BACNET_FDT_PURGE_GRACE_SECONDS)
+                .min(BACNET_FDT_MAX_TTL_SECONDS);
+            let expires_at = now_unix_seconds
+                .checked_add(u64::from(effective_ttl))
+                .ok_or(BacnetBbmdError::TimeOverflow)?;
+            let entry = BacnetFdtEntry {
+                endpoint: *endpoint,
+                time_to_live_seconds: *ttl_seconds,
+                expires_at_unix_seconds: expires_at,
+            };
+            if candidate.entries.get(endpoint) != Some(&entry) {
+                candidate.entries.insert(*endpoint, entry);
+                changed.push(*endpoint);
+            }
+        }
+        if candidate.entries.len() > BACNET_BBMD_MAX_FDT_ENTRIES {
+            return Err(BacnetBbmdError::FdtCapacity);
+        }
+        if changed.is_empty() {
+            return Ok(changed);
+        }
+        candidate.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetBbmdError::RevisionExhausted)?;
+        candidate.validate()?;
+        *self = candidate;
+        changed.sort();
+        Ok(changed)
     }
 
     /// Restore a persisted FDT snapshot after process restart. Expired
@@ -1222,6 +1331,63 @@ mod tests {
         assert_eq!(fdt.revision, 3);
         assert_eq!(fdt.entries.len(), 1);
         assert!(fdt.entries.contains_key(&second));
+        assert!(fdt.validate().is_ok());
+    }
+
+    #[test]
+    fn bdt_upsert_many_is_atomic_and_bumps_revision_once() {
+        let mut bdt = BacnetBdt::default();
+        let first = BacnetBdtEntry {
+            endpoint: endpoint(10),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        let second = BacnetBdtEntry {
+            endpoint: endpoint(11),
+            broadcast_mask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        let invalid = BacnetBdtEntry {
+            endpoint: endpoint(12),
+            broadcast_mask: Ipv4Addr::new(255, 0, 255, 0),
+        };
+        assert_eq!(
+            bdt.upsert_many(1, &[first, invalid]),
+            Err(BacnetBbmdError::InvalidBroadcastMask)
+        );
+        assert_eq!(bdt, BacnetBdt::default());
+        assert_eq!(
+            bdt.upsert_many(1, &[first, first]),
+            Err(BacnetBbmdError::DuplicateBdtPeer)
+        );
+        assert_eq!(bdt, BacnetBdt::default());
+        assert_eq!(bdt.upsert_many(1, &[first, second]).unwrap(), vec![endpoint(10), endpoint(11)]);
+        assert_eq!(bdt.revision, 2);
+        assert_eq!(bdt.entries.len(), 2);
+        assert!(bdt.validate().is_ok());
+    }
+
+    #[test]
+    fn fdt_register_many_is_atomic_and_bumps_revision_once() {
+        let mut fdt = BacnetFdt::default();
+        let first = endpoint(20);
+        let second = endpoint(21);
+        assert_eq!(
+            fdt.register_many(1, &[(first, 120), (first, 240)], 1_000),
+            Err(BacnetBbmdError::DuplicateFdtEndpoint)
+        );
+        assert_eq!(fdt, BacnetFdt::default());
+        assert_eq!(
+            fdt.register_many(1, &[(first, 120), (second, 0)], 1_000),
+            Err(BacnetBbmdError::InvalidRegistration)
+        );
+        assert_eq!(fdt, BacnetFdt::default());
+        assert_eq!(
+            fdt.register_many(1, &[(first, 120), (second, 240)], 1_000).unwrap(),
+            vec![first, second]
+        );
+        assert_eq!(fdt.revision, 2);
+        assert_eq!(fdt.entries.len(), 2);
+        assert_eq!(fdt.entries[&first].expires_at_unix_seconds, 1_150);
+        assert_eq!(fdt.entries[&second].expires_at_unix_seconds, 1_270);
         assert!(fdt.validate().is_ok());
     }
 
