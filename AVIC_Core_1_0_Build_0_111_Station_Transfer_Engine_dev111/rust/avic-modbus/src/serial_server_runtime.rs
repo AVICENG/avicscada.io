@@ -114,7 +114,6 @@ pub fn dispatch_serial_server_frame(
 /// Station facade joining Niagara's existing serial stream/framer with
 /// the shared multi-Unit-ID server dispatcher. There is one receive/framing
 /// implementation (SerialServerStream) for both standalone and Station use.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialServerStationRuntime {
     config: crate::profiles::SerialSlaveNetworkConfig,
     devices: crate::server_units::ServerUnitRegistry,
