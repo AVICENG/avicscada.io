@@ -7,9 +7,10 @@
 //! the authoritative destination.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub const BACNET_EVENT_PROCESSOR_MAX_ALARMS: usize = 32_768;
+pub const BACNET_EVENT_PROCESSOR_MAX_EVENT_DIGESTS: usize = 65_536;
 pub const BACNET_EVENT_PROCESSOR_MAX_TEXT_BYTES: usize = 1_024;
 pub const BACNET_MAX_EVENT_INSTANCE: u32 = 4_194_302;
 
@@ -136,6 +137,7 @@ pub enum EventProcessorError {
     AcknowledgementNotRequired,
     AcknowledgementAlreadyPending,
     AcknowledgementAlreadyCompleted,
+    AlarmNotResolved,
     InvalidDeviceAddress,
     CapacityExceeded,
     RevisionOverflow,
@@ -146,6 +148,10 @@ pub enum EventProcessorError {
 #[serde(deny_unknown_fields)]
 pub struct BacnetEventProcessor {
     alarms: BTreeMap<AlarmCorrelationKey, StationAlarmRecord>,
+    #[serde(default)]
+    seen_payload_digests: BTreeSet<String>,
+    #[serde(default)]
+    digest_order: VecDeque<String>,
 }
 
 impl BacnetEventProcessor {
@@ -155,6 +161,7 @@ impl BacnetEventProcessor {
     /// Niagara identity facets, not merely the event object identifier.
     pub fn ingest(&mut self, notification: AlarmEventNotification) -> Result<bool, EventProcessorError> {
         notification.validate()?;
+        if self.seen_payload_digests.contains(&notification.payload_digest) { return Ok(false); }
         if let Some(existing) = self.alarms.get_mut(&notification.key) {
             if existing.last_payload_digest == notification.payload_digest { return Ok(false); }
             if existing.current_state != notification.from_state {
@@ -173,6 +180,7 @@ impl BacnetEventProcessor {
                 AlarmAcknowledgementState::NotRequired
             };
             existing.revision = next_revision;
+            self.remember_payload_digest(&notification.payload_digest);
             return Ok(true);
         }
         if self.alarms.len() >= BACNET_EVENT_PROCESSOR_MAX_ALARMS {
@@ -194,7 +202,35 @@ impl BacnetEventProcessor {
             last_payload_digest: notification.payload_digest,
             revision: 1,
         });
+        self.remember_payload_digest(&notification.payload_digest);
         Ok(true)
+    }
+
+    fn remember_payload_digest(&mut self, digest: &str) {
+        if self.seen_payload_digests.len() >= BACNET_EVENT_PROCESSOR_MAX_EVENT_DIGESTS {
+            if let Some(oldest) = self.digest_order.pop_front() {
+                self.seen_payload_digests.remove(&oldest);
+            }
+        }
+        self.seen_payload_digests.insert(digest.to_owned());
+        self.digest_order.push_back(digest.to_owned());
+    }
+
+    /// Niagara's hashed event buffer suppresses repeated event payloads even
+    /// after the alarm's latest transition digest has changed.
+    pub fn remove_resolved_alarm(
+        &mut self,
+        key: &AlarmCorrelationKey,
+        expected_revision: u64,
+    ) -> Result<StationAlarmRecord, EventProcessorError> {
+        let record = self.alarms.get(key).ok_or(EventProcessorError::UnknownAlarm)?;
+        if record.revision != expected_revision { return Err(EventProcessorError::StaleRevision); }
+        if record.current_state != AlarmEventState::Normal
+            || !matches!(record.acknowledgement, AlarmAcknowledgementState::Acknowledged | AlarmAcknowledgementState::NotRequired)
+        {
+            return Err(EventProcessorError::AlarmNotResolved);
+        }
+        self.alarms.remove(key).ok_or(EventProcessorError::UnknownAlarm)
     }
 
     pub fn get(&self, key: &AlarmCorrelationKey) -> Option<&StationAlarmRecord> {
@@ -267,7 +303,12 @@ impl BacnetEventProcessor {
     }
 
     pub fn validate(&self) -> Result<(), EventProcessorError> {
-        if self.alarms.len() > BACNET_EVENT_PROCESSOR_MAX_ALARMS {
+        if self.alarms.len() > BACNET_EVENT_PROCESSOR_MAX_ALARMS
+            || self.seen_payload_digests.len() > BACNET_EVENT_PROCESSOR_MAX_EVENT_DIGESTS
+            || self.digest_order.len() != self.seen_payload_digests.len()
+            || self.digest_order.iter().collect::<BTreeSet<_>>().len() != self.digest_order.len()
+            || self.digest_order.iter().any(|digest| !self.seen_payload_digests.contains(digest) || digest.is_empty() || digest.len() > 256)
+        {
             return Err(EventProcessorError::CapacityExceeded);
         }
         for (key, record) in &self.alarms {
