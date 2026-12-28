@@ -448,6 +448,31 @@ mod network_change_tests {
     }
 
     #[test]
+    fn niagara_serial_slave_ascii_sniffer_validates_lrc_without_dispatching() {
+        let mut config = crate::profiles::SerialSlaveNetworkConfig::default();
+        config.data_mode = crate::profiles::ModbusDataMode::Ascii;
+        config.sniffer_mode = true;
+        let mut runtime = SerialServerStationRuntime::new(
+            config,
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap();
+        let mut admission = AllowStationCommands;
+        let frame = crate::protocol::ReadRequest::new(1, 3, 0, 1).encode_ascii();
+        for (index, byte) in frame.iter().copied().enumerate() {
+            assert!(runtime.feed_byte(byte, 10 + index as u64, &mut admission).unwrap().is_none());
+        }
+        assert_eq!(runtime.spy_snapshot().total_lrc_errors, 0);
+
+        let mut damaged = frame;
+        let lrc_high_nibble = damaged.len() - 4;
+        damaged[lrc_high_nibble] ^= 0x01;
+        for (index, byte) in damaged.iter().copied().enumerate() {
+            assert!(runtime.feed_byte(byte, 100 + index as u64, &mut admission).unwrap().is_none());
+        }
+        assert_eq!(runtime.spy_snapshot().total_lrc_errors, 1);
+    }
+
+    #[test]
     fn toggling_niagara_sniffer_mode_retires_partial_frame_before_mode_switch() {
         let mut config = crate::profiles::SerialSlaveNetworkConfig::default();
         let mut runtime = SerialServerStationRuntime::new(
