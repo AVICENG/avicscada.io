@@ -226,3 +226,102 @@ fn dispatch_inner(
         other => Err(ServerDispatchError::UnsupportedFunction(other)),
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enums::{DataByteOrder, RegisterKind};
+    use crate::point_data::NiagaraDataType;
+    use crate::server::{RegisterRangeEntry, RegisterRangeTable};
+    use crate::server_points::{ServerPointBinding, ServerPointKind};
+    use crate::station_bridge::StationModbusBridge;
+
+    #[derive(Default)]
+    struct RecordingAdmission {
+        commands: Vec<(u64, Vec<u8>)>,
+        fail: bool,
+    }
+
+    impl StationCommandAdmission for RecordingAdmission {
+        fn admit_and_execute(&mut self, point_id: u64, value: &[u8]) -> Result<(), String> {
+            if self.fail { return Err("rejected".into()); }
+            self.commands.push((point_id, value.to_vec()));
+            Ok(())
+        }
+
+        fn admit_and_execute_batch(&mut self, commands: &[(u64, Vec<u8>)]) -> Result<(), String> {
+            if self.fail { return Err("rejected".into()); }
+            self.commands.extend_from_slice(commands);
+            Ok(())
+        }
+    }
+
+    fn one_register_memory() -> ServerDeviceMemory {
+        let mut holding = RegisterRangeTable::default();
+        holding.add_range(RegisterRangeEntry { starting_address_offset: 1, size: 1, ..RegisterRangeEntry::default() });
+        ServerDeviceMemory::from_ranges(
+            holding,
+            RegisterRangeTable::default(),
+            RegisterRangeTable::default(),
+            RegisterRangeTable::default(),
+        )
+    }
+
+    fn one_register_bridge() -> StationModbusBridge {
+        StationModbusBridge::new(&[ServerPointBinding {
+            station_point_id: 77,
+            data_address: 0,
+            kind: ServerPointKind::Numeric {
+                data_type: NiagaraDataType::Integer,
+                register: RegisterKind::HoldingRegister,
+            },
+            byte_order: DataByteOrder::Order0123,
+            enabled: true,
+        }]).unwrap()
+    }
+
+    #[test]
+    fn fc22_applies_and_or_masks_and_admits_station_write() {
+        let mut memory = one_register_memory();
+        memory.write_holding_registers(0, &0x1234u16.to_be_bytes()).unwrap();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        // AND=0x00FF preserves the low byte; OR=0xAB00 replaces the high byte.
+        let request = [1, 0x16, 0, 0, 0, 0xff, 0xab, 0];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Raw {
+            function_code: 0x16,
+            data: request[2..].to_vec(),
+        });
+        assert_eq!(admission.commands, vec![(77, vec![0xab, 0x34])]);
+        // The Modbus server image is read-only to remote writes; only Station admission is invoked.
+        assert_eq!(memory.read_holding_registers(0, 1).unwrap(), [0x12, 0x34]);
+    }
+
+    #[test]
+    fn fc22_station_rejection_returns_exception_and_does_not_acknowledge() {
+        let mut memory = one_register_memory();
+        memory.write_holding_registers(0, &0x1234u16.to_be_bytes()).unwrap();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission { fail: true, ..RecordingAdmission::default() };
+        let request = [1, 0x16, 0, 0, 0xff, 0xff, 0, 0];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception { function_code: 0x16, exception_code: 4 });
+        assert!(admission.commands.is_empty());
+        assert_eq!(memory.read_holding_registers(0, 1).unwrap(), [0x12, 0x34]);
+    }
+
+    #[test]
+    fn fc22_rejects_truncated_masks_before_station_admission() {
+        let mut memory = one_register_memory();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        let result = dispatch_server_request(&[1, 0x16, 0, 0, 0xff, 0xff, 0], &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception { function_code: 0x16, exception_code: 3 });
+        assert!(admission.commands.is_empty());
+    }
+}
