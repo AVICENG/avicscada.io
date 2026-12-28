@@ -724,6 +724,30 @@ impl NiagaraScheduleManagerState {
 
     /// A running schedule job cannot be deleted from the Station model.
     /// Terminal jobs are retained until an explicit, revision-fenced cleanup.
+    pub fn update_job(
+        &mut self,
+        expected_manager_revision: u64,
+        job: NiagaraScheduleJob,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        job.validate()?;
+        let current = self.jobs.get(&job.job_id).ok_or(ScheduleManagerError::UnknownExtension)?;
+        if job.station_id != current.station_id
+            || job.generation != current.generation
+            || job.revision <= current.revision
+        {
+            return Err(ScheduleManagerError::StaleManagerRevision);
+        }
+        let next = self.next_revision()?;
+        self.jobs.insert(job.job_id.clone(), job);
+        self.revision = next;
+        Ok(self.revision)
+    }
+
+    pub fn job(&self, job_id: &str) -> Option<&NiagaraScheduleJob> {
+        self.jobs.get(job_id)
+    }
+
     pub fn remove_terminal_job(
         &mut self,
         expected_manager_revision: u64,
