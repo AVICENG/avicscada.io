@@ -245,6 +245,21 @@ impl DiscoveryJob {
         Ok(())
     }
 
+    /// Release a reserved Unit ID when the Host could not enqueue its frame.
+    /// The cursor and attempt counter are unchanged, so the same probe can retry.
+    pub fn release_probe_for_retry(&mut self, unit_id: u8) -> Result<(), DiscoveryError> {
+        match self.in_flight_unit_id {
+            Some(expected) if expected == unit_id => {
+                self.in_flight_unit_id = None;
+                Ok(())
+            }
+            Some(expected) => Err(DiscoveryError::ProbeResultUnitMismatch {
+                expected, actual: unit_id,
+            }),
+            None => Err(DiscoveryError::NoProbeInFlight),
+        }
+    }
+
     /// Record one successful transport observation. Repeated identical
     /// observations are idempotent; conflicting bytes for the same probe are
     /// rejected rather than silently overwriting evidence.
