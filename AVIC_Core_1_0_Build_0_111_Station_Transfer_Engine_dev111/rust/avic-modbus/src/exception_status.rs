@@ -59,6 +59,17 @@ pub struct ExceptionStatusRuntime {
     pub fault_cause: Option<String>,
 }
 
+/// Niagara child-property image for Out and Bit0..Bit15.
+///
+/// Option values distinguish "not read yet" from a valid all-zero status word.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExceptionStatusChildrenSnapshot {
+    pub out: Option<f64>,
+    pub bits: Option<[bool; 16]>,
+    pub flags: ExceptionStatusChildFlags,
+    pub bytes_returned: u8,
+}
+
 impl Default for ExceptionStatusRuntime {
     fn default() -> Self {
         Self {
@@ -157,6 +168,16 @@ impl ExceptionStatusRuntime {
 
     pub fn status_bits(&self) -> [bool; 16] {
         self.value.map_or([false; 16], ExceptionStatusValue::status_bits)
+    }
+
+    /// Materialize Niagara child values and inherited BIStatus flags atomically.
+    pub fn children_snapshot(&self) -> ExceptionStatusChildrenSnapshot {
+        ExceptionStatusChildrenSnapshot {
+            out: self.out_value(),
+            bits: self.value.map(ExceptionStatusValue::status_bits),
+            flags: self.child_status_flags(),
+            bytes_returned: self.value.map_or(self.bytes_returned, |value| value.bytes_returned),
+        }
     }
 }
 
@@ -275,6 +296,29 @@ mod niagara_component_status_tests {
         assert_eq!(component.child_status_flags(), ExceptionStatusChildFlags {
             down: true, fault: true, disabled: true,
         });
+    }
+
+    #[test]
+    fn child_snapshot_preserves_unread_state_and_inherits_parent_flags() {
+        let mut component = ExceptionStatusRuntime::default();
+        let unread = component.children_snapshot();
+        assert_eq!(unread.out, None);
+        assert_eq!(unread.bits, None);
+        assert_eq!(unread.flags, ExceptionStatusChildFlags::default());
+
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0x8001, bytes_returned: 2 }, 42,
+        );
+        component.set_component_status_flags(true, false, true);
+        let snapshot = component.children_snapshot();
+        assert_eq!(snapshot.out, Some(32769.0));
+        assert_eq!(snapshot.bits, Some(ExceptionStatusValue {
+            data: 0x8001, bytes_returned: 2,
+        }.status_bits()));
+        assert_eq!(snapshot.flags, ExceptionStatusChildFlags {
+            down: true, fault: false, disabled: true,
+        });
+        assert_eq!(snapshot.bytes_returned, 2);
     }
 
     #[test]
