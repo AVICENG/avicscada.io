@@ -35,7 +35,7 @@ pub mod tcp_client_sessions;
 pub mod tcp_client_host_adapter;
 pub use tcp_client_host_adapter::{TcpClientHostAdapter, TcpClientHostIoError, TcpClientSocketRead};
 pub mod tcp_client_host_lifecycle;
-pub use tcp_client_host_lifecycle::{TcpClientHostLifecycle, TcpClientLifecycleError, TcpClientLifecyclePhase, TcpClientHostPumpReport};
+pub use tcp_client_host_lifecycle::{TcpClientDiscoverPumpReport, TcpClientHostLifecycle, TcpClientLifecycleError, TcpClientLifecyclePhase, TcpClientHostPumpReport};
 pub mod tcp_gateway;
 pub mod tcp_gateway_host_lifecycle;
 pub use tcp_gateway_host_lifecycle::{TcpGatewayHostError, TcpGatewayHostLifecycle, TcpGatewayHostPhase, TcpGatewayHostPumpReport};
@@ -50,7 +50,7 @@ pub use discovery::{plan_discovered_device_import, DiscoveredDevice, DiscoveryEr
 pub mod serial_client_sessions;
 pub mod serial_host_adapter;
 pub mod serial_host_lifecycle;
-pub use serial_host_lifecycle::{SerialPortLifecycle, SerialPortLifecycleError, SerialPortLifecyclePhase, SerialPortPumpError};
+pub use serial_host_lifecycle::{SerialDiscoverPumpReport, SerialPortLifecycle, SerialPortLifecycleError, SerialPortLifecyclePhase, SerialPortPumpError};
 pub use serial_host_adapter::{SerialHostAdapter, SerialHostAdapterError, SerialHostPumpReport};
 pub mod server_queue;
 pub mod tree;
