@@ -1948,6 +1948,7 @@ mod managed_client_string_record_serial_dispatch_tests {
         let (_, frame) = station.queue_managed_client_string_record_write(
             &mut manager, 202, 9003, intent, 0,
         ).unwrap();
+        let completion_ms = 40 + frame.len() as u64 - 1;
         for (index, byte) in frame.into_iter().enumerate() {
             station.receive_byte_with_managed_client_string_records(
                 byte, &mut manager, 40 + index as u64,
@@ -1955,7 +1956,7 @@ mod managed_client_string_record_serial_dispatch_tests {
         }
         let record = manager.get(9003).unwrap();
         assert_eq!(record.output, "OK");
-        assert_eq!(record.last_successful_write_ms, Some(47));
+        assert_eq!(record.last_successful_write_ms, Some(completion_ms));
         assert_eq!(manager.pending_operations(), 0);
     }
 
