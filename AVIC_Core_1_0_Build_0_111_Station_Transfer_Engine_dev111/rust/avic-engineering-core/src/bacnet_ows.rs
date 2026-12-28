@@ -570,6 +570,42 @@ impl BacnetOwsEventQuery {
         Ok(())
     }
 
+    pub fn validate(&self) -> Result<(), BacnetOwsError> {
+        if self.generation == 0 || self.summaries.len() > BACNET_OWS_MAX_EVENT_SUMMARIES
+            || self.page_count > BACNET_OWS_MAX_EVENT_SUMMARIES as u32
+        {
+            return Err(BacnetOwsError::InvalidWorkerResponse);
+        }
+        if self.plan.mode == BacnetOwsEventInformationMode::Unsupported
+            && self.phase != BacnetOwsEventQueryPhase::Unsupported
+        {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        for (id, summary) in &self.summaries {
+            summary.validate()?;
+            if *id != (summary.object_type, summary.object_instance) {
+                return Err(BacnetOwsError::InvalidEventSummary);
+            }
+        }
+        if let Some(last) = self.summaries.keys().next_back() {
+            if self.last_received_object_identifier != Some(*last) {
+                return Err(BacnetOwsError::InvalidContinuation);
+            }
+        } else if self.last_received_object_identifier.is_some() {
+            return Err(BacnetOwsError::InvalidContinuation);
+        }
+        if self.phase == BacnetOwsEventQueryPhase::Complete && self.more_events {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        if self.phase == BacnetOwsEventQueryPhase::Cancelled && self.more_events {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        if self.phase == BacnetOwsEventQueryPhase::Unsupported && self.plan.mode != BacnetOwsEventInformationMode::Unsupported {
+            return Err(BacnetOwsError::WrongPhase);
+        }
+        Ok(())
+    }
+
     pub fn cancel(&mut self, active_generation: u64) -> Result<(), BacnetOwsError> {
         self.check_generation(active_generation)?;
         if matches!(self.phase, BacnetOwsEventQueryPhase::Complete | BacnetOwsEventQueryPhase::Unsupported | BacnetOwsEventQueryPhase::Cancelled) {
@@ -675,6 +711,23 @@ impl BacnetOwsEnrollmentSummaryQuery {
 
     pub fn filtered_summaries(&self) -> Vec<&BacnetOwsEnrollmentSummary> {
         self.summaries.values().filter(|summary| summary.matches_config(&self.config)).collect()
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetOwsError> {
+        self.config.validate()?;
+        if self.generation == 0 || self.summaries.len() > BACNET_OWS_MAX_EVENT_SUMMARIES {
+            return Err(BacnetOwsError::InvalidWorkerResponse);
+        }
+        for (id, summary) in &self.summaries {
+            summary.validate()?;
+            if *id != (summary.enrollment_object_type, summary.enrollment_object_instance) {
+                return Err(BacnetOwsError::InvalidEnrollmentSummary);
+            }
+        }
+        if self.phase == BacnetOwsEnrollmentQueryPhase::Complete && self.summaries.len() > BACNET_OWS_MAX_EVENT_SUMMARIES {
+            return Err(BacnetOwsError::EventCapacityExceeded);
+        }
+        Ok(())
     }
 
     pub fn cancel(&mut self, active_generation: u64) -> Result<(), BacnetOwsError> {
