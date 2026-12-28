@@ -300,3 +300,237 @@ impl TcpClientSessionManager {
         self.pending.clear();
     }
 }
+
+
+/// Errors crossing the Niagara TCP Client → PollGroup → Station point path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientStationError {
+    Session(TcpClientSessionError),
+    Poll(crate::poll_group::PollGroupTransportError),
+    Bridge(crate::station_bridge::BridgeError),
+    BatchIdExhausted,
+}
+impl From<TcpClientSessionError> for TcpClientStationError {
+    fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
+}
+impl From<crate::poll_group::PollGroupTransportError> for TcpClientStationError {
+    fn from(value: crate::poll_group::PollGroupTransportError) -> Self { Self::Poll(value) }
+}
+impl From<crate::station_bridge::BridgeError> for TcpClientStationError {
+    fn from(value: crate::station_bridge::BridgeError) -> Self { Self::Bridge(value) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingStationPoll {
+    span_index: usize,
+    chunks: Vec<crate::runtime::ReadChunk>,
+    response_buffer_bytes: usize,
+    transaction_ids: Vec<u16>,
+    responses: Vec<Option<DecodedResponse>>,
+}
+
+/// One Station-owned Niagara TCP client device. It coordinates the real
+/// socket adapter's connect/read/write callbacks with PollGroup planning,
+/// MBAP transaction correlation, original-buffer assembly and proxy fan-out.
+/// The OS socket and reconnect timer remain Host-owned.
+pub struct TcpClientStationRuntime {
+    session: TcpClientSessionManager,
+    device: crate::runtime::ClientDeviceRuntime,
+    bridge: crate::station_bridge::StationModbusBridge,
+    pending_polls: BTreeMap<u64, PendingStationPoll>,
+    transaction_to_poll: BTreeMap<u16, u64>,
+    span_to_poll: BTreeMap<usize, u64>,
+    next_poll_id: u64,
+}
+impl TcpClientStationRuntime {
+    pub fn from_config(
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        maximum_buffer_bytes: usize,
+        max_fails_until_down: u32,
+        bridge: crate::station_bridge::StationModbusBridge,
+    ) -> Self {
+        Self {
+            session: TcpClientSessionManager::from_config_with_network(
+                config, network, maximum_buffer_bytes,
+            ),
+            device: crate::runtime::ClientDeviceRuntime::new(max_fails_until_down),
+            bridge,
+            pending_polls: BTreeMap::new(),
+            transaction_to_poll: BTreeMap::new(),
+            span_to_poll: BTreeMap::new(),
+            next_poll_id: 1,
+        }
+    }
+
+    /// Host calls connected() only after the OS socket connect succeeds.
+    pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TcpClientStationError> {
+        self.session.begin_connect(enabled).map_err(|error| {
+            TcpClientStationError::Session(TcpClientSessionError::Transport(error))
+        })
+    }
+    pub fn connected(&mut self) {
+        self.clear_pending("TCP connection established; previous poll batch retired");
+        self.session.connected();
+    }
+    pub fn connect_failed(&mut self, error: impl Into<String>) {
+        self.clear_pending("TCP connect failed");
+        self.session.connect_failed(error);
+    }
+    pub fn disconnected(&mut self) {
+        self.clear_pending("TCP connection closed");
+        self.session.disconnected();
+    }
+    pub fn stop(&mut self) {
+        self.clear_pending("TCP client stopped");
+        self.session.stop();
+        self.device.stop_polling();
+    }
+
+    /// Plan and atomically queue one Niagara device PollGroup. Returned frames
+    /// are written by the Host in order; responses may arrive in any order.
+    pub fn queue_poll_group(
+        &mut self,
+        span_index: usize,
+        item: &crate::poll_group::PollGroupItem,
+        wire_mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        if self.span_to_poll.contains_key(&span_index) {
+            return Err(TcpClientStationError::Poll(
+                crate::poll_group::PollGroupTransportError::Scheduler(
+                    crate::poll_group::PollGroupError::InvalidQuantity,
+                ),
+            ));
+        }
+        let plan = crate::poll_group::plan_poll_group_transport(item, wire_mode, unit_id)?;
+        if plan.wire_requests.is_empty() {
+            if let Some(buffer_bytes) = plan.register_response_buffer_bytes {
+                self.bridge.complete_client_device_poll(
+                    &mut self.device, span_index, Ok(vec![0; buffer_bytes]),
+                )?;
+            }
+            return Ok(Vec::new());
+        }
+
+        let poll_id = self.next_poll_id;
+        self.next_poll_id = self.next_poll_id.checked_add(1)
+            .ok_or(TcpClientStationError::BatchIdExhausted)?;
+        let queued = self.session.queue_read_batch_at(&plan.wire_requests, now_ms)?;
+        if queued.len() != plan.requests.len() {
+            for (transaction_id, _) in &queued {
+                self.session.cancel_transaction(*transaction_id);
+            }
+            return Err(TcpClientStationError::Poll(
+                crate::poll_group::PollGroupTransportError::Scheduler(
+                    crate::poll_group::PollGroupError::InvalidQuantity,
+                ),
+            ));
+        }
+        let transaction_ids: Vec<u16> = queued.iter().map(|(id, _)| *id).collect();
+        let response_slots = vec![None; transaction_ids.len()];
+        for transaction_id in &transaction_ids {
+            self.transaction_to_poll.insert(*transaction_id, poll_id);
+        }
+        self.span_to_poll.insert(span_index, poll_id);
+        self.pending_polls.insert(poll_id, PendingStationPoll {
+            span_index,
+            chunks: plan.requests,
+            response_buffer_bytes: plan.register_response_buffer_bytes.unwrap_or(0),
+            transaction_ids,
+            responses: response_slots,
+        });
+        Ok(queued)
+    }
+
+    /// Route decoded responses to their originating PollGroup. A group is
+    /// published only after every chunk has arrived and the Niagara response
+    /// buffer has been rebuilt in request order.
+    pub fn receive(
+        &mut self, bytes: &[u8],
+    ) -> Result<usize, TcpClientStationError> {
+        let decoded = match self.session.receive_routed(bytes) {
+            Ok(items) => items,
+            Err(error) => {
+                self.clear_pending("TCP response framing/correlation failure");
+                return Err(TcpClientStationError::Session(error));
+            }
+        };
+        let mut completed_ids = Vec::new();
+        for (transaction_id, _unit_id, response) in decoded {
+            let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
+                continue;
+            };
+            let Some(batch) = self.pending_polls.get_mut(&poll_id) else { continue };
+            let Some(index) = batch.transaction_ids.iter().position(|id| *id == transaction_id) else { continue };
+            batch.responses[index] = Some(response);
+            if batch.responses.iter().all(Option::is_some) {
+                completed_ids.push(poll_id);
+            }
+        }
+
+        let mut delivered = 0usize;
+        for poll_id in completed_ids {
+            let Some(batch) = self.pending_polls.remove(&poll_id) else { continue };
+            self.span_to_poll.remove(&batch.span_index);
+            let responses = batch.responses.into_iter().collect::<Option<Vec<_>>>()
+                .ok_or(TcpClientStationError::BatchIdExhausted)?;
+            delivered += self.bridge.complete_client_device_poll_responses(
+                &mut self.device, batch.span_index, &batch.chunks,
+                &responses, batch.response_buffer_bytes,
+            )?;
+        }
+        Ok(delivered)
+    }
+
+    /// A timed-out chunk fails its entire logical poll batch, retires sibling
+    /// transaction IDs, and leaves the connected TCP socket alive.
+    pub fn expire_timeouts(&mut self, now_ms: u64, timeout_ms: u64) -> Result<Vec<usize>, TcpClientStationError> {
+        let expired = self.session.expire_timeouts(now_ms, timeout_ms);
+        let mut failed_poll_ids = Vec::new();
+        for (transaction_id, _) in expired {
+            if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
+                if !failed_poll_ids.contains(&poll_id) { failed_poll_ids.push(poll_id); }
+            }
+        }
+        let mut failed_spans = Vec::new();
+        for poll_id in failed_poll_ids {
+            if let Some(batch) = self.pending_polls.remove(&poll_id) {
+                self.span_to_poll.remove(&batch.span_index);
+                for transaction_id in batch.transaction_ids {
+                    self.transaction_to_poll.remove(&transaction_id);
+                    self.session.cancel_transaction(transaction_id);
+                }
+                self.bridge.complete_client_device_poll(
+                    &mut self.device, batch.span_index, Err("TCP poll request timeout".to_owned()),
+                )?;
+                failed_spans.push(batch.span_index);
+            }
+        }
+        Ok(failed_spans)
+    }
+
+    fn clear_pending(&mut self, reason: &str) {
+        let batches = std::mem::take(&mut self.pending_polls);
+        self.transaction_to_poll.clear();
+        self.span_to_poll.clear();
+        for (_, batch) in batches {
+            let _ = self.bridge.complete_client_device_poll(
+                &mut self.device, batch.span_index, Err(reason.to_owned()),
+            );
+        }
+    }
+
+    pub fn queue_write(
+        &mut self, request: WriteRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        self.session.queue_write_at(request, now_ms).map_err(Into::into)
+    }
+    pub fn device(&self) -> &crate::runtime::ClientDeviceRuntime { &self.device }
+    pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
+    pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
+    pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
+    pub fn session(&self) -> &TcpClientSessionManager { &self.session }
+    pub fn session_mut(&mut self) -> &mut TcpClientSessionManager { &mut self.session }
+}
