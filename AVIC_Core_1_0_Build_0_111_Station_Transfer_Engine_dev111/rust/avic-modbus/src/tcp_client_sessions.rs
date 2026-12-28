@@ -2223,6 +2223,53 @@ mod niagara_individual_proxy_poll_station_tests {
     use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
 
     #[test]
+    fn proxy_data_address_changed_releases_old_write_owner_and_revalidates_new_address() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(880).unwrap();
+        bridge.register_station_client_point(881).unwrap();
+        let proxy_config = |point_id: &str, address| ClientProxyConfig {
+            point_id: point_id.to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: address,
+            register_count: 1,
+            writable: true,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(88, 880, proxy_config("ao-880", 12)).unwrap();
+        bridge.register_client_proxy(89, 881, proxy_config("ao-881", 13)).unwrap();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &TcpClientNetworkConfig::default(), 4096, 3, bridge,
+        );
+        station.start_client_proxy(88).unwrap();
+        station.subscribe_client_proxy(88).unwrap();
+        station.start_client_proxy(89).unwrap();
+        station.subscribe_client_proxy(89).unwrap();
+        assert_eq!(
+            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 12)),
+            Some(&"ao-880".to_owned()),
+        );
+
+        station.update_client_proxy_config(88, proxy_config("ao-880", 13)).unwrap();
+        assert!(!station.device().writable_addresses.contains_key(&(PollRegisterKind::HoldingRegister, 12)));
+        let collided = station.bridge_mut().client_proxy_mut(88).unwrap();
+        assert!(collided.config_fault);
+        assert!(collided.writable_collision);
+        assert_eq!(station.bridge().point_image(880).unwrap().quality, PointQuality::Fault);
+
+        station.update_client_proxy_config(88, proxy_config("ao-880", 14)).unwrap();
+        let recovered = station.bridge_mut().client_proxy_mut(88).unwrap();
+        assert!(!recovered.config_fault);
+        assert!(!recovered.writable_collision);
+        assert_eq!(recovered.config.absolute_address, 14);
+        assert_eq!(
+            station.device().writable_addresses.get(&(PollRegisterKind::HoldingRegister, 14)),
+            Some(&"ao-880".to_owned()),
+        );
+    }
+
+    #[test]
     fn device_poll_config_change_rebuilds_all_child_proxy_subscriptions() {
         let mut bridge = StationModbusBridge::new(&[]).unwrap();
         bridge.register_station_client_point(777).unwrap();
