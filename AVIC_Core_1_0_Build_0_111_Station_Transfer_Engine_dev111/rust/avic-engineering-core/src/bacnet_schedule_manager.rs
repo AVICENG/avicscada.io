@@ -1104,7 +1104,14 @@ impl NiagaraScheduleManagerState {
         expected_manager_revision: u64,
         import_ids: &[String],
         export_ids: &[String],
-    ) -> Result<(Vec<NiagaraScheduleImportExtension>, Vec<NiagaraScheduleExportExtension>, u64), ScheduleManagerError> {
+    ) -> Result<
+        (
+            Vec<NiagaraScheduleImportExtension>,
+            Vec<NiagaraScheduleExportExtension>,
+            u64,
+        ),
+        ScheduleManagerError,
+    > {
         self.check_revision(expected_manager_revision)?;
         let mut seen_imports = BTreeSet::new();
         for id in import_ids {
@@ -1133,11 +1140,21 @@ impl NiagaraScheduleManagerState {
         let next_revision = self.next_revision()?;
         let mut next_imports = self.imports.clone();
         let mut next_exports = self.exports.clone();
-        let removed_imports = import_ids.iter()
-            .map(|id| next_imports.remove(id).ok_or(ScheduleManagerError::UnknownExtension))
+        let removed_imports = import_ids
+            .iter()
+            .map(|id| {
+                next_imports
+                    .remove(id)
+                    .ok_or(ScheduleManagerError::UnknownExtension)
+            })
             .collect::<Result<Vec<_>, _>>()?;
-        let removed_exports = export_ids.iter()
-            .map(|id| next_exports.remove(id).ok_or(ScheduleManagerError::UnknownExtension))
+        let removed_exports = export_ids
+            .iter()
+            .map(|id| {
+                next_exports
+                    .remove(id)
+                    .ok_or(ScheduleManagerError::UnknownExtension)
+            })
             .collect::<Result<Vec<_>, _>>()?;
 
         self.imports = next_imports;
