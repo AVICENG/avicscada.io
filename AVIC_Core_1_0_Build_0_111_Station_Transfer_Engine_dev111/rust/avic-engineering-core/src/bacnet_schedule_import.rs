@@ -5,6 +5,50 @@
 //! this module performs no protocol I/O and grants no write authority.
 
 use serde::{Deserialize, Serialize};
+
+/// Niagara BBacnetScheduleDeviceExt.checkForCalendarReferences/addCalendarImport
+/// discovery request. The client reads Calendar.Object_Name (77) first, then
+/// imports Date_List (23) through BacnetCalendarImportAccumulator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NiagaraCalendarImportRequest {
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub object_name_property_id: u32,
+    pub date_list_property_id: u32,
+}
+
+/// Return missing local calendar imports in first-reference order, de-duplicated.
+/// Existing imports and exports are supplied as Calendar object instances.
+pub fn discover_niagara_calendar_imports(
+    program: &crate::bacnet_server_schedule::BacnetScheduleWireProgram,
+    existing_calendar_instances: &[u32],
+) -> Vec<NiagaraCalendarImportRequest> {
+    use crate::bacnet_server_schedule::ScheduleExceptionDate;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut requests = Vec::new();
+    let mut add = |instance: u32| {
+        if existing_calendar_instances.contains(&instance) || !seen.insert(instance) {
+            return;
+        }
+        requests.push(NiagaraCalendarImportRequest {
+            object_type: 6,
+            object_instance: instance,
+            object_name_property_id: 77,
+            date_list_property_id: 23,
+        });
+    };
+    if let Some(instance) = program.calendar_reference {
+        add(instance);
+    }
+    for event in &program.exception_schedule {
+        for date in &event.dates {
+            if let ScheduleExceptionDate::CalendarReference { instance } = date {
+                add(*instance);
+            }
+        }
+    }
+    requests
+}
 use serde_json::Value;
 
 pub const MAX_CALENDAR_ENTRIES: usize = 512;
@@ -2027,6 +2071,44 @@ mod tests {
     }
 
     #[test]
+    fn niagara_calendar_reference_discovery_reads_missing_object_names_first() {
+        use crate::bacnet_server_schedule::{
+            BacnetScheduleWireDailyProgram, BacnetScheduleWireException,
+            BacnetScheduleWireProgram, BacnetScheduleWireWeeklyProgram, ScheduleDate,
+            ScheduleDateRange, ScheduleExceptionDate, ScheduleValue, ScheduleValueType,
+        };
+        let program = BacnetScheduleWireProgram {
+            value_type: ScheduleValueType::Boolean,
+            present_value: ScheduleValue::Boolean(false),
+            out_of_service: false,
+            effective_period: ScheduleDateRange {
+                start: ScheduleDate { year: 2026, month: 1, day: 1 },
+                end: ScheduleDate { year: 2026, month: 12, day: 31 },
+            },
+            weekly_schedule: BacnetScheduleWireWeeklyProgram {
+                days: std::array::from_fn(|_| BacnetScheduleWireDailyProgram { entries: vec![] }),
+            },
+            exception_schedule: vec![BacnetScheduleWireException {
+                dates: vec![
+                    ScheduleExceptionDate::CalendarReference { instance: 9 },
+                    ScheduleExceptionDate::CalendarReference { instance: 8 },
+                ],
+                daily_program: BacnetScheduleWireDailyProgram { entries: vec![] },
+                event_priority: 2,
+            }],
+            schedule_default: ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![],
+            priority_for_writing: 8,
+            calendar_reference: Some(8),
+        };
+        let missing = discover_niagara_calendar_imports(&program, &[9]);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].object_type, 6);
+        assert_eq!(missing[0].object_instance, 8);
+        assert_eq!(missing[0].object_name_property_id, 77);
+        assert_eq!(missing[0].date_list_property_id, 23);
+    }
+
     fn calendar_import_accumulates_contiguous_date_list_pages() {
         let mut accumulator = BacnetCalendarImportAccumulator::new(
             BacnetScheduleImportBinding {
