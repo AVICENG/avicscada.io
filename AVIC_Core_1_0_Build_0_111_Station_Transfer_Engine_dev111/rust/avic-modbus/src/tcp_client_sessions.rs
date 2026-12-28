@@ -634,6 +634,7 @@ impl TcpClientStationRuntime {
 
     /// Niagara ModbusWriteFloatRequest: serialize a typed numeric value
     /// using the configured Niagara byte order, then queue FC06/FC16 chunks.
+    #[allow(clippy::too_many_arguments)]
     pub fn queue_preset_numeric(
         &mut self,
         unit_id: u8,
