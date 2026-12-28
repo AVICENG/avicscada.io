@@ -322,7 +322,7 @@ mod network_change_tests {
         ).unwrap();
         runtime.stream.feed_byte(1, 10).unwrap();
         let mut next = config;
-        next.data_order.float_byte_order = crate::profiles::DataByteOrder::ByteSwap;
+        next.data_order.float_byte_order = crate::profiles::DataByteOrder::Order1032;
         let change = runtime.apply_network_config(next).unwrap();
         assert_eq!(change, SerialServerNetworkChange::Unchanged);
         assert_eq!(runtime.buffered_bytes(), 1);
