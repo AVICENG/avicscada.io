@@ -1377,4 +1377,52 @@ mod niagara_individual_proxy_serial_poll_tests {
         assert_eq!(station.bridge().point_image(131).unwrap().quality, PointQuality::Good);
     }
 
+    #[test]
+    fn unregister_serial_device_poll_group_drains_current_frame_without_station_update() {
+        let (mut station, _) = station_with_proxy(51, 151);
+        station.start();
+        station.device_mut().set_poll_spans(vec![crate::runtime::PollSpan {
+            register_kind: PollRegisterKind::HoldingRegister,
+            start_address: 5, consecutive_points: 1, read_group_size: 1,
+            active: true, response_bytes: Vec::new(), last_error: None,
+        }]);
+        let snapshot = station.device().clone();
+        station.bridge_mut().rebuild_client_proxy_subscription(51, &snapshot).unwrap();
+        let item = crate::poll_group::PollGroupItem::Device(crate::poll_group::DevicePollWork {
+            enabled: true, device_attached: true,
+            register_kind: crate::enums::RegisterKind::HoldingRegister,
+            start_address: 5, consecutive_points: 1, read_group_size: 1,
+        });
+        station.register_scheduled_device_poll_group(
+            9_051, 0, item, crate::runtime::ClientWireMode::TcpOrRtu,
+            1, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+        let frame = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(frame[0], 1);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(9_051));
+        station.unregister_scheduled_device_poll_group(9_051).unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert!(station.session().pending_unit_id().is_some());
+        assert_eq!(station.bridge().point_image(151).unwrap().quality, PointQuality::Fault);
+
+        let mut response = vec![1, 3, 2, 0xCA, 0xFE];
+        let mut crc = 0xffffu16;
+        for byte in &response {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xa001 } else { crc >> 1 };
+            }
+        }
+        let crc = crc.swap_bytes();
+        response.push((crc >> 8) as u8);
+        response.push(crc as u8);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte(byte, 20 + index as u64).unwrap();
+        }
+        let image = station.bridge().point_image(151).unwrap();
+        assert_eq!(image.value, None);
+        assert_eq!(image.quality, PointQuality::Fault);
+        assert_eq!(station.session().pending_unit_id(), None);
+    }
+
 }
