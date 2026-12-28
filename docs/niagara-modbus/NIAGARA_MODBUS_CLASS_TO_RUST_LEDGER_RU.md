@@ -609,3 +609,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Добавлен регрессионный тест `niagara_learn_replace_cannot_delete_proxy_from_another_device`: попытка передать proxy соседнего устройства отклоняется, дерево остаётся идентичным исходному.
 - Это закрывает опасный сценарий Replace Existing, когда глобальный поиск ID мог удалить ProxyExt из другого устройства. Append и успешный Replace сохраняют прежнюю семантику.
 - Проверки после переноса пока не исполнены: Rust toolchain в рабочей среде недоступен; ожидается GitHub Actions для PR #288.
+
+
+### Дополнение: Niagara Device Manager — удаление только из выбранной сети (28.12.2026)
+
+- `commit_device_removal_batch` теперь принимает `parent_id` выбранного Device Manager и до удаления проверяет, что каждый выбранный device является непосредственным child этой сети/папки.
+- Добавлена ошибка `WrongDeviceParent` и регрессионный тест `device_manager_cannot_remove_same_kind_device_from_another_network`.
+- Это предотвращает удаление устройства того же типа из другой сети при передаче чужого ID в batch; проверка всех строк выполняется до изменения дерева.
+- Сигнатура commit API изменена, старые внутренние тестовые вызовы переведены на обязательный parent ID.
+- Cargo fmt/test/Clippy ещё не выполнены; запуск CI для нового commit пока не подтверждён.
