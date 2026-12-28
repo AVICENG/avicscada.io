@@ -195,10 +195,8 @@ impl ReadRangePage {
         }
         if let Some(first) = self.first_sequence_number {
             if first == 0 || first > BACNET_MAX_SEQUENCE { return Err(HistoryImportError::InvalidPageShape); }
-            if first.saturating_add(self.records.len() as u64 - 1) > BACNET_MAX_SEQUENCE {
-                // Wrap is handled by sequence_increment while assigning records.
-                if first < BACNET_MAX_SEQUENCE { return Err(HistoryImportError::InvalidPageShape); }
-            }
+            // Sequence rollover is valid; sequence_increment_number() assigns
+            // the following record numbers with BACnet's 1..=u32::MAX wrap.
         }
         if self.records.iter().any(|r| r.timestamp.is_empty() || r.timestamp.len() > 128 || r.value.len() > 65_536) {
             return Err(HistoryImportError::InvalidPageShape);
@@ -224,6 +222,7 @@ pub struct HistoryArchiveRow {
 pub struct HistoryImportBatch {
     pub expected_generation: u64,
     pub expected_last_sequence: u64,
+    pub first_sequence_number: u64,
     pub next_last_sequence: u64,
     pub next_reference_time: String,
     pub rows: Vec<HistoryArchiveRow>,
@@ -279,6 +278,7 @@ impl HistoryImportCursor {
         Ok(HistoryImportBatch {
             expected_generation: self.config.device_generation,
             expected_last_sequence: self.config.last_sequence_processed,
+            first_sequence_number: first,
             next_last_sequence: last.sequence_number,
             next_reference_time: last.timestamp.clone(),
             rows,
@@ -325,8 +325,9 @@ impl HistoryImportCursor {
         if history_id.is_empty() || history_id.len() > MAX_HISTORY_IMPORT_ID_BYTES {
             return Err(HistoryImportError::InvalidBatch);
         }
-        let mut expected_sequence = batch.rows[0].sequence_number;
-        if expected_sequence == 0 || expected_sequence > BACNET_MAX_SEQUENCE {
+        let mut expected_sequence = batch.first_sequence_number;
+        if expected_sequence == 0 || expected_sequence > BACNET_MAX_SEQUENCE
+            || batch.rows[0].sequence_number != batch.first_sequence_number {
             return Err(HistoryImportError::InvalidBatch);
         }
         for row in &batch.rows {
