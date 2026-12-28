@@ -179,9 +179,15 @@ impl StationModbusBridge {
     pub fn start_client_proxy(
         &mut self, proxy_id: u64, device: &mut crate::runtime::ClientDeviceRuntime,
     ) -> Result<(), BridgeError> {
-        let binding = self.client_proxies.get_mut(&proxy_id)
-            .ok_or(BridgeError::UnknownProxy(proxy_id))?;
-        binding.proxy.start(&mut device.writable_addresses);
+        let (point_id, config_fault) = {
+            let binding = self.client_proxies.get_mut(&proxy_id)
+                .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+            binding.proxy.start(&mut device.writable_addresses);
+            (binding.station_point_id, binding.proxy.config_fault || binding.proxy.writable_collision)
+        };
+        let image = self.point_images.get_mut(&point_id).ok_or(BridgeError::UnknownPoint(point_id))?;
+        image.quality = if config_fault { PointQuality::Fault } else { PointQuality::Stale };
+        image.error = config_fault.then(|| "Niagara writable address collision or invalid proxy configuration".to_owned());
         Ok(())
     }
 
@@ -201,9 +207,15 @@ impl StationModbusBridge {
     pub fn stop_client_proxy(
         &mut self, proxy_id: u64, device: &mut crate::runtime::ClientDeviceRuntime,
     ) -> Result<(), BridgeError> {
-        let binding = self.client_proxies.get_mut(&proxy_id)
-            .ok_or(BridgeError::UnknownProxy(proxy_id))?;
-        binding.proxy.stop(&mut device.writable_addresses);
+        let point_id = {
+            let binding = self.client_proxies.get_mut(&proxy_id)
+                .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+            binding.proxy.stop(&mut device.writable_addresses);
+            binding.station_point_id
+        };
+        let image = self.point_images.get_mut(&point_id).ok_or(BridgeError::UnknownPoint(point_id))?;
+        image.quality = PointQuality::Stale;
+        image.error = None;
         Ok(())
     }
 
