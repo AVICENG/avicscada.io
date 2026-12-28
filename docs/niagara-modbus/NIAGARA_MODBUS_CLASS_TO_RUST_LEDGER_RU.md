@@ -432,3 +432,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Таблица, массивы стабильных scheduler IDs и наборы rates проверяются до регистрации; если одна из строк не проходит проверку, уже добавленные строки этой операции откатываются. Действующие ProxyExt subscriptions не смешиваются с отдельными Device PollGroup registrations.
 - Восстановление ProxyExt-подписок сохраняет зарегистрированные Device PollGroup и их частоты, чтобы Station reload не оставлял строки Poll Config без расписания.
 - Тесты TCP и Serial покрывают scheduled Device PollGroup до Station Point, включая response decode, proxy fan-out и Good quality. Локальная проверка Rust невозможна в текущей среде: `cargo` и `rustc` не установлены; GitHub Actions для текущего HEAD проверяются отдельно.
+
+
+### Дополнение: Station Bridge для ReadAllUnsubscribedProxies fallback (28.12.2026)
+
+- Добавлена детерминированная выборка всех работающих и подписанных ProxyExt, принадлежащих конкретному Device Poll Config span.
+- Добавлен отдельный доступ к канонической ProxyExt-конфигурации для detached PollGroup fallback: он допускает DevicePoll ProxyExt только при совпадении last_poll_span, активной подписке, Running state, валидном адресе и ненулевой ширине.
+- Обычный client_proxy_poll_config() по-прежнему запрещает индивидуальный опрос точек, назначенных активной Device PollGroup; новый accessor не ослабляет этот контракт.
+- Это закрывает Station-side enumeration/validation для Niagara ReadAllUnsubscribedProxies. Исполнение очереди fallback-запросов в TCP/Async Serial и сквозные тесты остаются следующим транспортным шагом; завершённым перенос не объявляется.
