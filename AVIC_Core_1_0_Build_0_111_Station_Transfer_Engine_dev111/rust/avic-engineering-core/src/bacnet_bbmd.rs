@@ -560,7 +560,36 @@ impl BacnetForeignDeviceRegistrationRuntime {
         Ok(Some(action))
     }
 
-    /// Correlate a worker result with both request id and Station generation.
+    /// Complete a registration only after the BACnet/IP worker has decoded
+    /// a BVLC-Result from the configured BBMD. A successful local UDP send is
+    /// deliberately not sufficient evidence that the remote BBMD accepted us.
+    /// BVLC result code zero means success; every nonzero result is a rejection.
+    pub fn complete_bvll_result(
+        &mut self,
+        request_id: u64,
+        generation: u64,
+        source: BacnetIpEndpoint,
+        result_code: u16,
+        now_unix_seconds: u64,
+    ) -> Result<(), BacnetBbmdError> {
+        if source != self.config.bbmd {
+            return Err(BacnetBbmdError::UnexpectedBbmdResponse);
+        }
+        let pending = self.pending.as_ref().ok_or(BacnetBbmdError::NoPendingAction)?;
+        if pending.operation != BacnetForeignDeviceOperation::Register {
+            return Err(BacnetBbmdError::UnexpectedBbmdResponse);
+        }
+        self.complete(
+            request_id,
+            generation,
+            result_code == 0,
+            now_unix_seconds,
+        )
+    }
+
+    /// Correlate a decoded BVLC result with both request id and Station
+    /// generation. Call this only after the worker has matched the response
+    /// to its outstanding BBMD request; do not pass local UDP-send success.
     /// Failed registrations back off exponentially (capped at 60 seconds);
     /// successful registrations schedule renewal before the configured TTL.
     pub fn complete(
@@ -686,6 +715,42 @@ mod tests {
         fdt.register(endpoint(20), 30, 100).unwrap();
         let targets = plan_broadcast_forwarding(&bdt, &fdt, Some(endpoint(10)), 130).unwrap();
         assert!(targets.is_empty());
+    }
+
+    #[test]
+    fn foreign_device_requires_matching_bbmd_bvll_success_before_registered() {
+        let config = BacnetForeignDeviceRegistrationConfig {
+            enabled: true,
+            bbmd: endpoint(1),
+            lifetime_seconds: 300,
+        };
+        let mut runtime = BacnetForeignDeviceRegistrationRuntime::new(config, 7, 1_000).unwrap();
+        let action = runtime.begin_due_action(1_000).unwrap().unwrap();
+
+        assert_eq!(
+            runtime.complete_bvll_result(action.request_id, 7, endpoint(2), 0, 1_001),
+            Err(BacnetBbmdError::UnexpectedBbmdResponse)
+        );
+        assert_eq!(runtime.phase, BacnetForeignDevicePhase::InFlight);
+
+        runtime.complete_bvll_result(action.request_id, 7, endpoint(1), 0, 1_002).unwrap();
+        assert_eq!(runtime.phase, BacnetForeignDevicePhase::Registered);
+        assert_eq!(runtime.registered_at_unix_seconds, Some(1_002));
+    }
+
+    #[test]
+    fn foreign_device_bvll_rejection_enters_backoff_not_registered() {
+        let config = BacnetForeignDeviceRegistrationConfig {
+            enabled: true,
+            bbmd: endpoint(1),
+            lifetime_seconds: 300,
+        };
+        let mut runtime = BacnetForeignDeviceRegistrationRuntime::new(config, 7, 1_000).unwrap();
+        let action = runtime.begin_due_action(1_000).unwrap().unwrap();
+        runtime.complete_bvll_result(action.request_id, 7, endpoint(1), 0x0030, 1_001).unwrap();
+        assert_eq!(runtime.phase, BacnetForeignDevicePhase::Backoff);
+        assert_eq!(runtime.registered_at_unix_seconds, None);
+        assert_eq!(runtime.next_action_at_unix_seconds, Some(1_002));
     }
 
     #[test]
