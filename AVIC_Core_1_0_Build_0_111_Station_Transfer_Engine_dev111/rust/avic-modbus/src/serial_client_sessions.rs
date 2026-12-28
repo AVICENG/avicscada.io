@@ -319,7 +319,7 @@ impl AsyncSerialClientStationRuntime {
     ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
         let Some(result) = self.session.feed_byte(byte, now_ms) else { return Ok(None); };
         let response = match result {
-            Ok(response) => response.response,
+            Ok(response) => response,
             Err(error) => {
                 self.fail_pending("serial response decode failed");
                 return Err(SerialClientStationError::Session(error));
@@ -332,7 +332,7 @@ impl AsyncSerialClientStationRuntime {
             });
             return Ok(None);
         };
-        pending.responses.push(response);
+        pending.responses.push(response.response);
         let plan_count = pending.chunks.len();
         if pending.next_chunk < plan_count {
             let request = pending.chunks[pending.next_chunk];
