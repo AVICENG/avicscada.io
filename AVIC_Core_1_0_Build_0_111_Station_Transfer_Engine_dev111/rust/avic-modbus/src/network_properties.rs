@@ -34,6 +34,8 @@ pub enum NetworkPropertyDraft {
     },
     SerialSlave {
         inter_message_delay_ms: u32,
+        max_rx_inter_character_delay_ms: u32,
+        rx_priority: bool,
         serial_port_config: SerialPortConfig,
         data_mode: ModbusDataMode,
         sniffer_mode: bool,
@@ -81,6 +83,8 @@ impl NetworkPropertyDraft {
             },
             NetworkPropertyConfig::SerialSlave(c) => Self::SerialSlave {
                 inter_message_delay_ms: c.inter_message_delay_ms,
+                max_rx_inter_character_delay_ms: c.max_rx_inter_character_delay_ms,
+                rx_priority: c.rx_priority,
                 serial_port_config: c.serial_port_config.clone(),
                 data_mode: c.data_mode,
                 sniffer_mode: c.sniffer_mode,
@@ -127,10 +131,13 @@ impl NetworkPropertyDraft {
                 }))
             }
             (Self::SerialSlave {
-                inter_message_delay_ms, serial_port_config, data_mode, sniffer_mode, data_order,
+                inter_message_delay_ms, max_rx_inter_character_delay_ms, rx_priority,
+                serial_port_config, data_mode, sniffer_mode, data_order,
             }, NetworkPropertyConfig::SerialSlave(_)) => {
                 Ok(NetworkPropertyConfig::SerialSlave(SerialSlaveNetworkConfig {
                     inter_message_delay_ms: *inter_message_delay_ms,
+                    max_rx_inter_character_delay_ms: *max_rx_inter_character_delay_ms,
+                    rx_priority: *rx_priority,
                     serial_port_config: serial_port_config.clone(),
                     data_mode: *data_mode,
                     sniffer_mode: *sniffer_mode,
@@ -203,6 +210,28 @@ mod tests {
         assert_eq!(saved.min_rx_frame_end_ms, 12);
         assert!(saved.rx_priority && saved.sniffer_mode);
         assert_eq!(saved.rtu_sniffer_mode_buffer_size, 256);
+        assert_eq!(saved.serial_port_config, original.serial_port_config);
+    }
+
+    #[test]
+    fn serial_slave_editor_roundtrip_persists_rx_timing_and_priority() {
+        let original = SerialSlaveNetworkConfig::default();
+        let config = NetworkPropertyConfig::SerialSlave(original.clone());
+        let mut draft = NetworkPropertyDraft::load(&config);
+        if let NetworkPropertyDraft::SerialSlave {
+            inter_message_delay_ms, max_rx_inter_character_delay_ms, rx_priority, ..
+        } = &mut draft {
+            *inter_message_delay_ms = 9;
+            *max_rx_inter_character_delay_ms = 27;
+            *rx_priority = true;
+        } else { panic!("wrong network editor"); }
+        let NetworkPropertyConfig::SerialSlave(saved) = draft.save(&config).unwrap() else {
+            panic!("wrong saved config");
+        };
+        assert_eq!(saved.inter_message_delay_ms, 9);
+        assert_eq!(saved.max_rx_inter_character_delay_ms, 27);
+        assert!(saved.rx_priority);
+        assert_eq!(saved.data_mode, original.data_mode);
         assert_eq!(saved.serial_port_config, original.serial_port_config);
     }
 
