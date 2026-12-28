@@ -2699,6 +2699,24 @@ pub fn point_array_element_read_indices(child_array_indices: &[u32]) -> Option<V
 /// initializer. doDiscoverFacets separately adds `priPV` only for object
 /// types 2 (Analog Value), 5 (Binary Value) and 19 (Multi-state Value) after a Priority_Array index-zero read. That probe is
 /// not proof that writes are permitted or that the point is commandable.
+/// Exact BBacnetDiscoverJob.getDiscoveryPropIds() mapping extracted from
+/// bacnet-wb.jar. Every Learn object reads its name separately, then this
+/// type-specific property and Description (28); unknown types use Present_Value.
+pub const fn niagara_point_learn_property_ids(object_type: u32) -> [u32; 2] {
+    let first = match object_type {
+        8 => 112,
+        9 => 36,
+        10 => 42,
+        15 => 17,
+        16 => 92,
+        18 => 125,
+        20 | 25 | 27 => 141,
+        29 => 208,
+        _ => 85,
+    };
+    [first, 28]
+}
+
 pub fn point_facet_probe_property_ids(object_type: u32) -> &'static [u32] {
     const ANALOG: &[u32] = &[106, 69, 65, 117];
     const BINARY_AND_MULTI_STATE: &[u32] = &[4, 46];
