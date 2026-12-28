@@ -3417,6 +3417,28 @@ impl NiagaraPollScheduler {
         output.push((frequency, list));
     }
 
+    /// Retry a failed RPM poll using Niagara's adaptive split behavior.
+    /// The right half is pushed first because DIBS is LIFO; callers therefore
+    /// receive the left half first and preserve original point order.
+    /// Returns false when Niagara's split threshold is not reached or the
+    /// failed list contains only one entry; the caller must then apply the
+    /// device-level RPM downgrade/fallback policy.
+    pub fn retry_failed_poll_list(
+        &mut self,
+        list: &NiagaraPollList,
+        failed_count: u32,
+        split_count: u32,
+    ) -> bool {
+        let Some((left, right)) =
+            niagara_split_failed_poll_list(list, failed_count, split_count)
+        else {
+            return false;
+        };
+        self.dibs.push(right);
+        self.dibs.push(left);
+        true
+    }
+
     /// Record the measured duration of the most recently completed PollList.
     /// Niagara subtracts this processing time from the per-list bucket spacing.
     pub fn record_poll_duration(&mut self, frequency: NiagaraPollFrequency, duration_ms: u64) {
@@ -3559,6 +3581,49 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(scheduler.poll_due(894).is_empty());
         let third = scheduler.poll_due(895);
         assert_eq!(third[0].1.device_instance, 1);
+    }
+
+    #[test]
+    fn failed_poll_retry_splits_lifo_dibs_without_reordering_points() {
+        let mut scheduler = NiagaraPollScheduler::default();
+        let failed = NiagaraPollList {
+            device_instance: 22,
+            network_number: 3,
+            entries: vec![
+                entry("p1", 22, 3, 10),
+                entry("p2", 22, 3, 12),
+                entry("p3", 22, 3, 14),
+                entry("p4", 22, 3, 16),
+                entry("p5", 22, 3, 18),
+            ],
+            estimated_data_size: 70,
+        };
+        assert!(!scheduler.retry_failed_poll_list(&failed, 0, 0));
+        assert!(scheduler.retry_failed_poll_list(&failed, 1, 0));
+        assert_eq!(scheduler.dibs_len(), 2);
+
+        let first = scheduler.pop_dibs().unwrap();
+        let second = scheduler.pop_dibs().unwrap();
+        assert_eq!(
+            first.entries.iter().map(|e| e.point_id.as_str()).collect::<Vec<_>>(),
+            vec!["p1", "p2"]
+        );
+        assert_eq!(
+            second.entries.iter().map(|e| e.point_id.as_str()).collect::<Vec<_>>(),
+            vec!["p3", "p4", "p5"]
+        );
+        assert_eq!(first.estimated_data_size, 22);
+        assert_eq!(second.estimated_data_size, 48);
+        assert_eq!(first.device_instance, 22);
+        assert_eq!(second.network_number, 3);
+    }
+
+    #[test]
+    fn failed_single_entry_poll_does_not_create_empty_retry_lists() {
+        let mut scheduler = NiagaraPollScheduler::default();
+        let single = list(5, 2, "only");
+        assert!(!scheduler.retry_failed_poll_list(&single, 1, 0));
+        assert_eq!(scheduler.dibs_len(), 0);
     }
 
     #[test]
