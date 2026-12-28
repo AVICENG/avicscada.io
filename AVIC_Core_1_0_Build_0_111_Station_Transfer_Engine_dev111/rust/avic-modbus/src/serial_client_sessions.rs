@@ -2211,10 +2211,7 @@ mod niagara_exception_status_serial_station_tests {
         );
         station.set_exception_status_component(7102, component);
         station.queue_exception_status(7102, 1, 10).unwrap();
-        let mut manager = crate::client_string_record::ClientStringRecordManager::default();
-        assert_eq!(station.expire_timeout_with_managed_client_string_records(
-            &mut manager, 30, 20,
-        ).unwrap(), true);
+        assert_eq!(station.expire_timeout(30, 20).unwrap(), true);
         let component = station.exception_status_component(7102).unwrap();
         assert_eq!(component.status.error_code, 9);
         assert_eq!(component.last_failed_ms, Some(30));
