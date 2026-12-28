@@ -546,10 +546,18 @@ impl BacnetLearnProposalInput {
                 BacnetLearnPointType::StringWritable => "StringWritable",
             }.to_owned(),
             read_status: "unsubscribed".to_owned(),
-            write_status: if writable {
-                BacnetPointWriteStatus::WritablePriorityArrayManaged
-            } else {
+            write_status: if !writable {
                 BacnetPointWriteStatus::ReadOnly
+            } else {
+                match self.object_type {
+                    1 | 4 | 14 => BacnetPointWriteStatus::WritablePriorityArrayManaged,
+                    2 | 5 | 19 => match self.priority_array_state {
+                        BacnetPriorityArrayState::Present => BacnetPointWriteStatus::WritablePriorityArrayManaged,
+                        BacnetPriorityArrayState::Absent => BacnetPointWriteStatus::WritablePriorityArrayAbsent,
+                        BacnetPriorityArrayState::Unknown => BacnetPointWriteStatus::ReadOnly,
+                    },
+                    _ => BacnetPointWriteStatus::ReadOnly,
+                }
             },
             enabled,
             asn_type: self.asn_type,
