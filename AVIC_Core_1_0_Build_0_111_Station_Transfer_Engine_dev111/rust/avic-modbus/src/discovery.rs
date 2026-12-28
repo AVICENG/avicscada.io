@@ -178,6 +178,8 @@ pub fn commit_discovered_device_import(
             child: manager.device_kind(), parent: actual_parent.kind,
         });
     }
+    // An empty Learn result is not an instruction to erase the manager.
+    if devices.is_empty() { return Ok(Vec::new()); }
 
     let mut candidate = root.clone();
     if mode == DiscoveryImportMode::ReplaceExisting {
@@ -613,6 +615,21 @@ mod tests {
         assert_eq!(created, vec![107]);
         assert!(root.find(90).is_none());
         assert!(root.find(107).is_some());
+    }
+
+    #[test]
+    fn empty_replace_discovery_is_a_noop() {
+        let mut root = crate::tree::ModbusTreeNode::new(10, crate::tree::ModbusTreeKind::TcpClientNetwork);
+        root.add_child(crate::tree::ModbusTreeNode::new(90, crate::tree::ModbusTreeKind::TcpDevice)).unwrap();
+        let before = root.clone();
+        let created = commit_discovered_device_import(
+            &mut root, crate::device_manager::DeviceManagerKind::TcpClient,
+            crate::tree::ModbusTreeKind::TcpClientNetwork, 10, &[],
+            DiscoveryImportMode::ReplaceExisting, |unit| 100 + u64::from(unit),
+            |unit| format!("Learned {unit}"),
+        ).unwrap();
+        assert!(created.is_empty());
+        assert_eq!(root, before);
     }
 
     #[test]
