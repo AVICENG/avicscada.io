@@ -80,6 +80,72 @@ where
     niagara_schedule_value_type_from_application_tag(application_tag)
 }
 
+/// Decode the first BACnet DeviceObjectPropertyReference in CreateObject's
+/// List_Of_Object_Property_References property (context tags 0/1/2/3).
+pub fn decode_niagara_schedule_object_property_reference(
+    values: &[crate::bacnet_application_value::BacnetApplicationValue],
+) -> Option<ScheduleObjectPropertyReference> {
+    use crate::bacnet_application_value::BacnetApplicationValue as Value;
+    fn unsigned(bytes: &[u8]) -> Option<u32> {
+        if bytes.is_empty() || bytes.len() > 4 { return None; }
+        Some(bytes.iter().fold(0u32, |value, byte| (value << 8) | u32::from(*byte)))
+    }
+    let mut object = None;
+    let mut property = None;
+    let mut array_index = None;
+    for value in values {
+        if let Value::ContextPrimitive { tag_number, bytes } = value {
+            match *tag_number {
+                0 if bytes.len() == 4 => {
+                    let identifier = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    object = Some(((identifier >> 22) as u16, identifier & 0x003f_ffff));
+                }
+                1 => property = unsigned(bytes),
+                2 => array_index = unsigned(bytes),
+                3 if bytes.len() == 4 => { /* optional device identifier; Station-local lookup is object/property based */ }
+                _ => {}
+            }
+        }
+    }
+    let (object_type, object_instance) = object?;
+    Some(ScheduleObjectPropertyReference {
+        object_type,
+        object_instance,
+        property_id: property?,
+        array_index,
+    })
+}
+
+/// Full Niagara BScheduleCreator inference order, including property 54's
+/// local PropertyInfo lookup. The resolver returns PropertyInfo.getAsnType().
+pub fn infer_niagara_schedule_value_type_with_reference_lookup<Resolve>(
+    properties: &[(
+        u32,
+        Vec<crate::bacnet_application_value::BacnetApplicationValue>,
+    )],
+    mut resolve_property_asn_type: Resolve,
+) -> Option<ScheduleValueType>
+where
+    Resolve: FnMut(u16, u32) -> Option<u32>,
+{
+    let mut inferred = None;
+    for (property_id, values) in properties {
+        let candidate = if *property_id == 54 {
+            decode_niagara_schedule_object_property_reference(values)
+                .and_then(|reference| {
+                    let tag = resolve_property_asn_type(reference.object_type, reference.property_id)?;
+                    niagara_schedule_value_type_from_application_tag(tag)
+                })
+        } else {
+            infer_niagara_schedule_value_type(&[(*property_id, values.clone())])
+        };
+        if candidate.is_some() {
+            inferred = candidate;
+        }
+    }
+    inferred
+}
+
 /// Infer the schedule value type from the Creator properties in their original
 /// BACnet order. Property 85 (Present_Value) and 174 (Schedule_Default) infer
 /// directly from their first application tag. Property 123 (Weekly_Schedule)
@@ -1501,6 +1567,36 @@ mod tests {
         assert!(NIAGARA_SCHEDULE_CREATOR_INITIAL_PROPERTIES.contains(&38));
         assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES.contains(&123));
         assert!(!NIAGARA_SCHEDULE_DESCRIPTOR_REQUIRED_PROPERTIES.contains(&38));
+    }
+
+    #[test]
+    fn niagara_creator_decodes_list_of_object_property_references_for_type_inference() {
+        use crate::bacnet_application_value::BacnetApplicationValue as Value;
+        let values = vec![
+            Value::ContextPrimitive {
+                tag_number: 0,
+                bytes: ((0u32 << 22) | 17).to_be_bytes().to_vec(),
+            },
+            Value::ContextPrimitive { tag_number: 1, bytes: vec![85] },
+            Value::ContextPrimitive { tag_number: 2, bytes: vec![3] },
+        ];
+        let reference = decode_niagara_schedule_object_property_reference(&values).unwrap();
+        assert_eq!(reference.object_type, 0);
+        assert_eq!(reference.object_instance, 17);
+        assert_eq!(reference.property_id, 85);
+        assert_eq!(reference.array_index, Some(3));
+
+        let properties = vec![(54, values)];
+        assert_eq!(
+            infer_niagara_schedule_value_type_with_reference_lookup(
+                &properties,
+                |object_type, property_id| {
+                    assert_eq!((object_type, property_id), (0, 85));
+                    Some(4)
+                },
+            ),
+            Some(ScheduleValueType::Real)
+        );
     }
 
     #[test]
