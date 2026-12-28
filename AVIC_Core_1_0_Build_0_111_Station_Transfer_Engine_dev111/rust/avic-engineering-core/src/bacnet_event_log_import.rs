@@ -115,7 +115,16 @@ fn month_days(year: u16, month: u8) -> u8 {
 pub enum EventLogDatum {
     /// BACnet LogStatus: four status bits (in-alarm, fault, overridden, OOS).
     LogStatus { flags: u8 },
-    /// EventNotificationParameters preserved as structured event data.
+    Boolean { value: bool },
+    Real { value: f64 },
+    Enumerated { value: u32 },
+    Unsigned { value: u32 },
+    Signed { value: i32 },
+    BitString { bits: Vec<bool> },
+    Null,
+    Failure { error_class: u32, error_code: u32 },
+    /// EventNotificationParameters preserved as structured event data when a
+    /// device supplies a decoded notification choice.
     Notification {
         process_id: u32,
         initiating_device: Option<u32>,
@@ -141,6 +150,10 @@ impl EventLogDatum {
         match self {
             Self::LogStatus { flags } if flags & !0x0f != 0 =>
                 Err(EventLogImportError::InvalidStatusFlags),
+            Self::Real { value } if !value.is_finite() =>
+                Err(EventLogImportError::InvalidTimeChange),
+            Self::BitString { bits } if bits.len() > 2_048 =>
+                Err(EventLogImportError::ValueTooLarge),
             Self::Notification { priority, message_text, event_timestamp, .. } => {
                 if !(1..=16).contains(priority) {
                     return Err(EventLogImportError::InvalidPriority);
@@ -155,6 +168,83 @@ impl EventLogDatum {
                 Err(EventLogImportError::InvalidTimeChange),
             _ => Ok(()),
         }
+    }
+}
+
+impl EventLogRecord {
+    /// Decode the lossless JSON representation emitted by the BACnet C
+    /// ReadRange codec. Unsupported LogDatum ANY (tag 10) is rejected rather
+    /// than silently stored as a placeholder.
+    pub fn from_worker_json(value: &serde_json::Value) -> Result<Self, EventLogImportError> {
+        let timestamp_value = value.get("timestamp").ok_or(EventLogImportError::InvalidTimestamp)?;
+        let number = |object: &serde_json::Value, key: &str| {
+            object.get(key).and_then(serde_json::Value::as_u64)
+                .ok_or(EventLogImportError::InvalidTimestamp)
+        };
+        let timestamp = EventLogDateTime {
+            year: u16::try_from(number(timestamp_value, "year")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+            month: u8::try_from(number(timestamp_value, "month")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+            day: u8::try_from(number(timestamp_value, "day")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+            weekday: u8::try_from(number(timestamp_value, "weekday")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+            hour: u8::try_from(number(timestamp_value, "hour")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+            minute: u8::try_from(number(timestamp_value, "minute")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+            second: u8::try_from(number(timestamp_value, "second")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+            hundredth: u8::try_from(number(timestamp_value, "hundredths")?)
+                .map_err(|_| EventLogImportError::InvalidTimestamp)?,
+        };
+        let tag = value.get("datum_tag").and_then(serde_json::Value::as_u64)
+            .ok_or(EventLogImportError::InvalidMetadata)?;
+        let datum_value = value.get("value").ok_or(EventLogImportError::InvalidMetadata)?;
+        let datum = match tag {
+            0 => EventLogDatum::LogStatus {
+                flags: u8::try_from(datum_value.as_u64().ok_or(EventLogImportError::InvalidStatusFlags)?)
+                    .map_err(|_| EventLogImportError::InvalidStatusFlags)?,
+            },
+            1 => EventLogDatum::Boolean {
+                value: datum_value.as_bool().ok_or(EventLogImportError::InvalidMetadata)?,
+            },
+            2 => EventLogDatum::Real {
+                value: datum_value.as_f64().ok_or(EventLogImportError::InvalidTimeChange)?,
+            },
+            3 => EventLogDatum::Enumerated {
+                value: u32::try_from(datum_value.as_u64().ok_or(EventLogImportError::InvalidMetadata)?)
+                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+            },
+            4 => EventLogDatum::Unsigned {
+                value: u32::try_from(datum_value.as_u64().ok_or(EventLogImportError::InvalidMetadata)?)
+                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+            },
+            5 => EventLogDatum::Signed {
+                value: i32::try_from(datum_value.as_i64().ok_or(EventLogImportError::InvalidMetadata)?)
+                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+            },
+            6 => EventLogDatum::BitString {
+                bits: datum_value.as_array().ok_or(EventLogImportError::InvalidMetadata)?
+                    .iter().map(|bit| bit.as_bool().ok_or(EventLogImportError::InvalidMetadata))
+                    .collect::<Result<Vec<_>, _>>()?,
+            },
+            7 if datum_value.is_null() => EventLogDatum::Null,
+            8 => EventLogDatum::Failure {
+                error_class: u32::try_from(number(datum_value, "error_class")?)
+                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+                error_code: u32::try_from(number(datum_value, "error_code")?)
+                    .map_err(|_| EventLogImportError::InvalidMetadata)?,
+            },
+            9 => EventLogDatum::TimeChange {
+                seconds: datum_value.as_f64().ok_or(EventLogImportError::InvalidTimeChange)?,
+            },
+            _ => return Err(EventLogImportError::UnsupportedDatum),
+        };
+        let record = Self { timestamp, datum };
+        record.validate()?;
+        Ok(record)
     }
 }
 
@@ -294,6 +384,7 @@ pub enum EventLogImportError {
     InvalidStatusFlags,
     InvalidPriority,
     InvalidTimeChange,
+    UnsupportedDatum,
     ValueTooLarge,
     InvalidPageSize,
     InvalidTimeout,
