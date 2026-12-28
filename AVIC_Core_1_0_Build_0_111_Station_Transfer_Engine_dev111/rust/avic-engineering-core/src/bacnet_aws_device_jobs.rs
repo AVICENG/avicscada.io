@@ -428,8 +428,7 @@ impl BacnetAwsDeviceJob {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BacnetAwsDeviceJobError {
     InvalidJobIdentity,
     InvalidCommandIdentity,
