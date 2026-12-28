@@ -1423,6 +1423,26 @@ impl TcpClientStationRuntime {
         Ok(queued)
     }
 
+    /// Station File Manager FC20 read; completion is routed to the
+    /// existing command/read completion queue after request-bound validation.
+    pub fn queue_file_record_read(
+        &mut self, request: FileRecordReadRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        let queued = self.session.queue_file_record_read_at(request, now_ms)?;
+        self.device.record_request_count(1);
+        Ok(queued)
+    }
+
+    /// Station String Record FC21 write; only a validated full echo is
+    /// delivered to the Station command executor.
+    pub fn queue_file_record_write(
+        &mut self, request: FileRecordWriteRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        let queued = self.session.queue_file_record_write_at(request, now_ms)?;
+        self.device.record_request_count(1);
+        Ok(queued)
+    }
+
     pub fn queue_write(
         &mut self, request: WriteRequest, now_ms: u64,
     ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
