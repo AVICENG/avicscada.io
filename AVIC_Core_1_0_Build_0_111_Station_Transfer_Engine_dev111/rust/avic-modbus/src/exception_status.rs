@@ -116,10 +116,14 @@ impl ExceptionStatusRuntime {
     }
 
     /// Record a cancelled/disconnected Station transport without erasing the last good bit image.
-    pub fn fail_transport_at(&mut self, reason: &str, now_ms: u64) {
+    pub fn fail_transport(&mut self, reason: &str) {
         self.status = crate::comm_status::NiagaraCommStatus::from_error_code(-4);
-        self.last_failed_ms = Some(now_ms);
         self.fault_cause = Some(reason.to_owned());
+    }
+
+    pub fn fail_transport_at(&mut self, reason: &str, now_ms: u64) {
+        self.fail_transport(reason);
+        self.last_failed_ms = Some(now_ms);
     }
 
     pub fn out_value(&self) -> Option<f64> {
