@@ -238,6 +238,7 @@ pub struct AsyncSerialClientStationRuntime {
     completed_write_responses: Vec<SerialClientResponse>,
     pending_ping: bool,
     poll_chunk_waiting: bool,
+    network_diagnostics: crate::diagnostics::NetworkCommunicationCounters,
 }
 impl AsyncSerialClientStationRuntime {
     pub fn new(
@@ -256,6 +257,7 @@ impl AsyncSerialClientStationRuntime {
             completed_write_responses: Vec::new(),
             pending_ping: false,
             poll_chunk_waiting: false,
+            network_diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
         }
     }
 
@@ -354,6 +356,15 @@ impl AsyncSerialClientStationRuntime {
         let response = match result {
             Ok(response) => response,
             Err(error) => {
+                match error {
+                    SerialClientSessionError::Wire(crate::protocol::WireError::InvalidCrc) => {
+                        self.network_diagnostics.record_crc_error();
+                    }
+                    SerialClientSessionError::Wire(crate::protocol::WireError::InvalidLrc) => {
+                        self.network_diagnostics.record_lrc_error();
+                    }
+                    _ => {}
+                }
                 if self.pending_ping {
                     self.pending_ping = false;
                     self.device.record_ping_response(None);
@@ -401,7 +412,15 @@ impl AsyncSerialClientStationRuntime {
     /// Host calls on each idle tick to let the Niagara receiver discard an
     /// incomplete frame without confusing it with the request-level timeout.
     pub fn on_idle(&mut self, now_ms: u64) -> bool {
-        self.session.on_idle(now_ms)
+        let discarded = self.session.on_idle(now_ms);
+        if discarded {
+            self.network_diagnostics.record_partial_rx_message();
+        }
+        discarded
+    }
+
+    pub fn network_diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters {
+        self.network_diagnostics
     }
 
     /// Advance a split Niagara PollGroup only after the physical bus quiet
