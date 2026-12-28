@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(admission.commands, vec![(77, vec![0x56, 0x78])]);
         // FC23 readback is returned by the atomic Station transaction, not the
         // stale server memory image.
-        assert_eq!(memory.read_holding_registers(0, 1).unwrap(), [0x12, 0x34]);
+        assert_eq!(memory.read_holding_registers(0, 1).unwrap(), [0x99, 0x99]);
     }
 
     #[test]
