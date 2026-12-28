@@ -81,6 +81,14 @@ impl Default for PollFrequency {
     }
 }
 
+impl PollFrequency {
+    /// Convert Niagara's BPollFrequency enum tag into the Station scheduler
+    /// rate bucket. Intervals remain properties of the network Poll Scheduler.
+    pub fn rate(&self) -> Result<crate::poll_scheduler::PollRate, crate::poll_scheduler::PollSchedulerError> {
+        crate::poll_scheduler::PollRate::from_tag(&self.tag)
+    }
+}
+
 /// Defaults recovered from BModbusClientDevice's property initializer.
 pub fn effective_client_data_order(
     device: ModbusClientConfig,
