@@ -162,6 +162,50 @@ impl StationModbusBridge {
         Ok(())
     }
 
+    /// Niagara BModbusClientPoint.started(): register writable-address
+    /// ownership against the parent device before the proxy is polled.
+    pub fn start_client_proxy(
+        &mut self, proxy_id: u64, device: &mut crate::runtime::ClientDeviceRuntime,
+    ) -> Result<(), BridgeError> {
+        let binding = self.client_proxies.get_mut(&proxy_id)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+        binding.proxy.start(&mut device.writable_addresses);
+        Ok(())
+    }
+
+    /// Niagara subscription chooses device PollGroup or individual point poll
+    /// from the current device span table.
+    pub fn subscribe_client_proxy(
+        &mut self, proxy_id: u64, device: &crate::runtime::ClientDeviceRuntime,
+    ) -> Result<(), BridgeError> {
+        let binding = self.client_proxies.get_mut(&proxy_id)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+        binding.proxy.subscribe(&device.poll_spans);
+        Ok(())
+    }
+
+    /// Niagara stopped()/unsubscribed(): release writable ownership and clear
+    /// the cached poll-group assignment.
+    pub fn stop_client_proxy(
+        &mut self, proxy_id: u64, device: &mut crate::runtime::ClientDeviceRuntime,
+    ) -> Result<(), BridgeError> {
+        let binding = self.client_proxies.get_mut(&proxy_id)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+        binding.proxy.stop(&mut device.writable_addresses);
+        Ok(())
+    }
+
+    /// Re-evaluate the PollGroup key after an address, register width, or
+    /// device poll-span configuration change.
+    pub fn rebuild_client_proxy_subscription(
+        &mut self, proxy_id: u64, device: &crate::runtime::ClientDeviceRuntime,
+    ) -> Result<(), BridgeError> {
+        let binding = self.client_proxies.get_mut(&proxy_id)
+            .ok_or(BridgeError::UnknownProxy(proxy_id))?;
+        crate::runtime::rebuild_proxy_subscription(&mut binding.proxy, &device.poll_spans);
+        Ok(())
+    }
+
     pub fn client_proxy_mut(&mut self, proxy_id: u64) -> Result<&mut ProxyRuntime, BridgeError> {
         self.client_proxies.get_mut(&proxy_id).map(|entry| &mut entry.proxy)
             .ok_or(BridgeError::UnknownProxy(proxy_id))
