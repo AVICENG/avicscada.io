@@ -1019,6 +1019,16 @@ impl AsyncSerialClientStationRuntime {
         self.exception_statuses.get(&device_id)
     }
 
+    /// Read the coherent Niagara Out/Bit0..Bit15 child property image for UI bindings.
+    pub fn exception_status_children(
+        &self,
+        device_id: u64,
+    ) -> Option<crate::exception_status::ExceptionStatusChildrenSnapshot> {
+        self.exception_statuses.get(&device_id).map(
+            crate::exception_status::ExceptionStatusRuntime::children_snapshot,
+        )
+    }
+
     /// Queue FC07 through the same single-request RTU/ASCII bus lane as points.
     pub fn queue_exception_status(
         &mut self,
