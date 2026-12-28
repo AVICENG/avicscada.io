@@ -190,6 +190,7 @@ pub fn dispatch_tcp_server_chunk_for_units(
             &dispatch_pdu, device, admission,
         ) else { continue };
         responses.push(encode_tcp_server_response(request.transaction_id, request.unit_id, &result)?);
+        registry.record_request(request.unit_id);
     }
     Ok(responses)
 }
