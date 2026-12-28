@@ -291,6 +291,45 @@ impl BacnetLocalTrendLogBuffer {
         self.records.len()
     }
 
+    pub fn start_logging(&mut self) {
+        self.enabled = true;
+    }
+
+    pub fn stop_logging(&mut self) {
+        self.enabled = false;
+    }
+
+    pub fn set_out_of_service(&mut self, value: bool) {
+        self.out_of_service = value;
+    }
+
+    /// BACnet ReadRange by position uses a one-based record position.
+    pub fn read_range_by_position(&self, reference: u32, count: usize) -> Result<Vec<&BacnetTrendLogRecord>, TrendLogRecordError> {
+        if reference == 0 || count == 0 || count > self.buffer_size {
+            return Err(TrendLogRecordError::InvalidRecord);
+        }
+        let start = usize::try_from(reference - 1).map_err(|_| TrendLogRecordError::InvalidRecord)?;
+        if start >= self.records.len() { return Err(TrendLogRecordError::InvalidRecord); }
+        Ok(self.records.iter().skip(start).take(count).collect())
+    }
+
+    /// BACnet ReadRange by time. Mixing Time-only, DateTime and sequence
+    /// timestamps is rejected rather than silently ordering unlike choices.
+    pub fn read_range_by_time(&self, reference: &TrendLogTimestamp, count: usize) -> Result<Vec<&BacnetTrendLogRecord>, TrendLogRecordError> {
+        reference.validate()?;
+        if count == 0 || count > self.buffer_size { return Err(TrendLogRecordError::InvalidRecord); }
+        let mut started = false;
+        let mut result = Vec::new();
+        for record in &self.records {
+            if !started {
+                let ordering = compare_timestamp(&record.timestamp, reference)?;
+                if ordering >= 0 { started = true; }
+            }
+            if started && result.len() < count { result.push(record); }
+        }
+        Ok(result)
+    }
+
     pub fn read_range_by_sequence(&self, reference: u32, count: usize) -> Result<Vec<&BacnetTrendLogRecord>, TrendLogRecordError> {
         if reference == 0 || count == 0 || count > self.buffer_size {
             return Err(TrendLogRecordError::InvalidRecord);
@@ -726,3 +765,15 @@ fn decode_character_string(wire: &[u8]) -> Option<(u8, Vec<u8>)> {
         _ => None,
     }
 }
+
+fn compare_timestamp(left: &TrendLogTimestamp, right: &TrendLogTimestamp) -> Result<std::cmp::Ordering, TrendLogRecordError> {
+    use std::cmp::Ordering;
+    match (left, right) {
+        (TrendLogTimestamp::Time { time: a }, TrendLogTimestamp::Time { time: b }) => Ok(a.cmp(b)),
+        (TrendLogTimestamp::DateTime { date: ad, time: at }, TrendLogTimestamp::DateTime { date: bd, time: bt }) =>
+            Ok((ad, at).cmp(&(bd, bt))),
+        (TrendLogTimestamp::SequenceNumber(a), TrendLogTimestamp::SequenceNumber(b)) => Ok(a.cmp(b)),
+        _ => Err(TrendLogRecordError::InvalidTimestamp),
+    }.map(|value| if value == Ordering::Equal { Ordering::Equal } else { value })
+}
+
