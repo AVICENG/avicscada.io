@@ -1068,12 +1068,13 @@ impl TcpClientStationRuntime {
         let request = self.exception_statuses.entry(device_id).or_default()
             .request(unit_id).map_err(TcpClientStationError::ExceptionStatus)?;
         let (transaction_id, frame) = self.session.queue_exception_status(request, now_ms)?;
-        if self.exception_status_transactions.insert(transaction_id, device_id).is_some() {
+        if self.exception_status_transactions.contains_key(&transaction_id) {
             self.session.cancel_transaction(transaction_id);
             return Err(TcpClientStationError::Session(
                 TcpClientSessionError::TransactionIdCollision(transaction_id),
             ));
         }
+        self.exception_status_transactions.insert(transaction_id, device_id);
         Ok((transaction_id, frame))
     }
 
