@@ -145,6 +145,8 @@ impl NiagaraDynamicObjectWrite {
         }
         let kind = match self.object_type {
             6 => NiagaraCreatableObject::Calendar,
+            9 => NiagaraCreatableObject::EventEnrollment,
+            15 => NiagaraCreatableObject::NotificationClass,
             17 => NiagaraCreatableObject::Schedule,
             20 => NiagaraCreatableObject::TrendLog,
             _ => return Err(NiagaraObjectCreatorError::UnsupportedObjectType),
@@ -199,6 +201,23 @@ mod tests {
             initial_property_ids: vec![999], ..valid
         };
         assert_eq!(invalid.validate(), Err(NiagaraObjectCreatorError::UnsupportedInitialProperty));
+    }
+
+    #[test]
+    fn event_and_notification_creator_writes_use_their_niagara_property_tables() {
+        let event_write = NiagaraDynamicObjectWrite {
+            object_type: 9, object_instance: 4, device_generation: 1, property_id: 83,
+        };
+        assert_eq!(event_write.validate(), Ok(NiagaraCreatableObject::EventEnrollment));
+        let event_invalid = NiagaraDynamicObjectWrite { property_id: 86, ..event_write };
+        assert_eq!(event_invalid.validate(), Err(NiagaraObjectCreatorError::UnsupportedWriteProperty));
+
+        let notification_write = NiagaraDynamicObjectWrite {
+            object_type: 15, object_instance: 5, device_generation: 1, property_id: 102,
+        };
+        assert_eq!(notification_write.validate(), Ok(NiagaraCreatableObject::NotificationClass));
+        let notification_invalid = NiagaraDynamicObjectWrite { property_id: 83, ..notification_write };
+        assert_eq!(notification_invalid.validate(), Err(NiagaraObjectCreatorError::UnsupportedWriteProperty));
     }
 
     #[test]
