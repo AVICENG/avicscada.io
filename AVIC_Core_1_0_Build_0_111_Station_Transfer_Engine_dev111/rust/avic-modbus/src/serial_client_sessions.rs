@@ -2082,4 +2082,24 @@ mod managed_client_string_record_serial_dispatch_tests {
         assert_eq!(record.output, "ABC");
         assert_eq!(record.last_successful_read_ms, Some(32));
     }
+    #[test]
+    fn managed_string_record_operation_is_cancelled_on_serial_stop() {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 1, 3, bridge,
+        );
+        let mut manager = ClientStringRecordManager::default();
+        manager.insert(
+            9013,
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+        ).unwrap();
+        station.queue_managed_client_string_record_read(
+            &mut manager, 213, 9013, 0,
+        ).unwrap();
+        assert_eq!(manager.pending_operations(), 1);
+        station.stop_with_managed_client_string_records(&mut manager);
+        assert_eq!(manager.pending_operations(), 0);
+        assert_eq!(station.session().pending_unit_id(), None);
+    }
+
 }
