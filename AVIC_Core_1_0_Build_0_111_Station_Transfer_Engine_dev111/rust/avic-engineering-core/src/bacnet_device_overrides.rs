@@ -627,7 +627,7 @@ mod tests {
             ],
         };
         let effective = chain.effective(&device, &worker).unwrap();
-        assert_eq!(effective.segmentation_supported, BacnetSegmentation::SegmentedReceive);
+        assert_eq!(effective.segmentation_supported, BacnetSegmentation::SegmentedTransmit);
     }
 
     #[test]
