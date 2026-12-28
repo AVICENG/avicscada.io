@@ -246,6 +246,8 @@ pub struct BacnetHistoryExportDescriptor {
     pub enable: bool,
     pub folder_id: Option<String>,
     pub property_revision: u64,
+    #[serde(default)]
+    pub creator_initial_properties: BTreeMap<u32, Vec<u8>>,
 }
 
 impl BacnetHistoryExportDescriptor {
@@ -268,6 +270,11 @@ impl BacnetHistoryExportDescriptor {
         }
         if self.folder_id.as_deref().is_some_and(|id| !valid_id(id)) {
             return Err(BacnetResourceError::InvalidFolderId);
+        }
+        if self.creator_initial_properties.len() > 64
+            || self.creator_initial_properties.iter().any(|(id, bytes)| *id > 4_194_303 || bytes.is_empty() || bytes.len() > 65_536)
+        {
+            return Err(BacnetResourceError::InvalidHistoryBindings);
         }
         if self.histories.is_empty() || self.histories.len() > 256 {
             return Err(BacnetResourceError::InvalidHistoryBindings);
