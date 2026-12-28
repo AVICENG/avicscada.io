@@ -221,13 +221,11 @@ pub fn commit_device_removal_batch(
     let expected = manager.device_kind();
     let mut unique = std::collections::BTreeSet::new();
     let mut candidate = root.clone();
-    let parent = candidate.find(parent_id)
+    let parent_children = candidate.find(parent_id)
+        .map(|parent| parent.children.iter().map(|child| child.id).collect::<std::collections::BTreeSet<_>>())
         .ok_or(DeviceManagerError::UnknownParent(parent_id))?;
 
     for &device_id in device_ids {
-        if !parent.children.iter().any(|child| child.id == device_id) {
-            return Err(DeviceManagerError::WrongDeviceParent { device_id, parent_id });
-        }
         if !unique.insert(device_id) {
             return Err(DeviceManagerError::DuplicateDeviceRemoval(device_id));
         }
@@ -239,6 +237,9 @@ pub fn commit_device_removal_batch(
                 expected,
                 actual: node.kind,
             });
+        }
+        if !parent_children.contains(&device_id) {
+            return Err(DeviceManagerError::WrongDeviceParent { device_id, parent_id });
         }
         if !node.children.is_empty() {
             return Err(DeviceManagerError::DeviceHasChildren(device_id));
