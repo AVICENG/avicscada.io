@@ -276,7 +276,7 @@ mod tests {
                 data_type: NiagaraDataType::Integer,
                 register: RegisterKind::HoldingRegister,
             },
-            byte_order: DataByteOrder::Order0123,
+            byte_order: DataByteOrder::Order1032,
             enabled: true,
         }]).unwrap()
     }
