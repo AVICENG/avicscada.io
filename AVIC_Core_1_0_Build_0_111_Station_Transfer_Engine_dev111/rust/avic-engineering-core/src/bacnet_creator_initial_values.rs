@@ -676,7 +676,11 @@ pub fn decode_calendar_creator_initial_values(
         return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
     }
     let contract = creator_property_contract(6).ok_or(BacnetCreatorInitialValueError::UnsupportedCreator)?;
-    let properties = decode_creator_initial_properties(encoded, contract.supported_properties, &[])?;
+    let properties = if encoded.is_empty() {
+        BTreeMap::new()
+    } else {
+        decode_creator_initial_properties(encoded, contract.supported_properties, &[])?
+    };
     let mut date_list = Vec::new();
     if let Some(node) = properties.get(&23) {
         calendar_collect_entries(node, &mut date_list)?;
