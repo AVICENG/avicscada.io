@@ -429,18 +429,22 @@ impl BacnetScheduleDiscoveryJob {
             if object.instance > 4_194_302 {
                 return Err(ScheduleDiscoveryError::InvalidScheduleIdentity);
             }
-            let target = if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
-                &mut self.schedules
+            let already_present = if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+                self.schedules.contains(object)
             } else {
-                &mut self.calendars
+                self.calendars.contains(object)
             };
-            if !target.contains(object) {
+            if !already_present {
                 if self.schedules.len() + self.calendars.len()
                     >= BACNET_SCHEDULE_DISCOVERY_MAX_OBJECTS
                 {
                     return Err(ScheduleDiscoveryError::TooManyObjects);
                 }
-                target.push(*object);
+                if object.object_type == BACNET_SCHEDULE_OBJECT_TYPE {
+                    self.schedules.push(*object);
+                } else {
+                    self.calendars.push(*object);
+                }
             }
         }
         self.next_object_offset = self.next_object_offset
