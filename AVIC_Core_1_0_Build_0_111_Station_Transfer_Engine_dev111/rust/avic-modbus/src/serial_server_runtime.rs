@@ -290,20 +290,15 @@ impl SerialServerStationRuntime {
         // BModbusSlaveNetwork.snifferMode suppresses the unsolicited dispatch
         // path. It is a passive wire monitor, not a second server endpoint.
         if self.config.sniffer_mode {
-            let valid = match mode {
-                TransportMode::Rtu => {
-                    let valid = crate::protocol::verify_crc(frame);
-                    if !valid { self.diagnostics.record_crc_error(); }
-                    valid
+            match mode {
+                TransportMode::Rtu if !crate::protocol::verify_crc(frame) => {
+                    self.diagnostics.record_crc_error();
                 }
-                TransportMode::Ascii => {
-                    let valid = crate::protocol::decode_ascii_frame(frame).is_ok();
-                    if !valid { self.diagnostics.record_lrc_error(); }
-                    valid
+                TransportMode::Ascii if crate::protocol::decode_ascii_frame(frame).is_err() => {
+                    self.diagnostics.record_lrc_error();
                 }
-                TransportMode::Tcp => false,
-            };
-            let _ = valid;
+                TransportMode::Rtu | TransportMode::Ascii | TransportMode::Tcp => {}
+            }
             return Ok(None);
         }
 
@@ -341,6 +336,13 @@ impl From<crate::serial_server_stream::SerialStreamError> for SerialServerStatio
 #[cfg(test)]
 mod network_change_tests {
     use super::*;
+
+    struct AllowStationCommands;
+    impl StationCommandAdmission for AllowStationCommands {
+        fn admit_and_execute(&mut self, _station_point_id: u64, _value: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn niagara_serial_server_changed_resets_partial_frame_but_keeps_registry() {
@@ -427,7 +429,7 @@ mod network_change_tests {
             config,
             crate::server_units::ServerUnitRegistry::default(),
         ).unwrap();
-        let mut admission = crate::serial_host_adapter::tests::AllowStationCommands;
+        let mut admission = AllowStationCommands;
         let frame = crate::protocol::ReadRequest::new(1, 3, 0, 1).encode_rtu();
         for (index, byte) in frame.iter().copied().enumerate() {
             assert!(runtime.feed_byte(byte, 10 + index as u64, &mut admission).unwrap().is_none());
