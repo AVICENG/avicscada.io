@@ -667,3 +667,12 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `complete_tcp/complete_serial` маршрутизируют ответ к точному String Record; `fail_transport` закрывает timeout/transport failure; `cancel/cancel_all` удаляют transport mapping вместе с pending operation.
 - Добавлен тест точной доставки TCP и serial completion в один Station manager. Менеджер остаётся единственным владельцем component state; Host должен вызывать эти методы при drain соответствующих completion queues/timeout notifications. Автоматический drain callbacks в Host lifecycle пока не подтверждён.
 - Проверены исходники и наличие методов/экспортов через GitHub fetch. Cargo tests, Clippy, rustfmt и hardware acceptance не запускались; CI на новом HEAD проверяется отдельно.
+
+### Дополнение: Niagara Client String Record — автоматический TCP/Serial completion dispatch (28.12.2026)
+
+- ClientStringRecordManager.has_transport позволяет Host/Station dispatcher проверить точное владение callback-ключом, не забирая чужие Modbus write completions.
+- TcpClientStationRuntime получил receive/timeout entry points, которые после штатного decode и Station poll fan-out автоматически доставляют FC20/FC21 response в manager по MBAP Transaction ID. Истёкшие операции закрываются через fail_transport с Niagara timeout status; посторонние write completions остаются в прежней очереди для command executor.
+- AsyncSerialClientStationRuntime получил аналогичный per-byte receive/timeout dispatch по активному Unit ID. RTU/ASCII продолжает использовать одну half-duplex очередь; неподходящие callbacks сохраняются в существующих очередях.
+- Добавлены regression tests для TCP FC20 successful receive, TCP timeout/failure timestamp и Serial RTU FC20 successful receive. Эти тесты фиксируют автоматическое обновление правильной Station String Record без ручного вызова complete.
+- Коммиты: 8cc332ad (manager transport ownership), 272653eb и 028e0725 (TCP receive/timeout dispatch + tests), 371cf92f, 0827329c и 42b9422b (Serial dispatch + test timestamp correction).
+- Ограничения: Stop/reconnect-wide cleanup конкретных String Record transport mappings и многосессионная уникальность transport key остаются отдельным блокером; текущие ключи MBAP/Unit ID рассчитаны на manager, ограниченный соответствующей TCP/serial Station session. Cargo test, rustfmt, Clippy и физическая приёмка пока не запускались; локальный Rust toolchain недоступен.
