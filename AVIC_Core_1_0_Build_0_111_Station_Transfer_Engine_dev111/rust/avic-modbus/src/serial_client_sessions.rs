@@ -751,6 +751,9 @@ impl AsyncSerialClientStationRuntime {
             );
         }
         if let Some(pending) = self.pending_point_poll.take() {
+            if self.poll_scheduler.in_flight() == Some(pending.proxy_id) {
+                let _ = self.poll_scheduler.retry_poll(pending.proxy_id);
+            }
             let _ = self.bridge.complete_client_point_poll(
                 pending.proxy_id, Err(reason.to_owned()),
             );
