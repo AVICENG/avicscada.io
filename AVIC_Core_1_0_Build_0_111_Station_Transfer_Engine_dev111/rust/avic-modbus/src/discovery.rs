@@ -54,6 +54,10 @@ pub enum DiscoveryError {
     EmptyProbeId,
     ConflictingObservation { unit_id: u8, probe_id: String },
     EmptyFailureReason,
+    ProbeAlreadyInFlight(u8),
+    NoProbeInFlight,
+    ProbeResultUnitMismatch { expected: u8, actual: u8 },
+    IncompleteScan { next_unit_id: Option<u8>, in_flight: Option<u8> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +67,9 @@ pub struct DiscoveryJob {
     devices: BTreeMap<u8, Vec<DiscoveryObservation>>,
     failure: Option<String>,
     next_probe_unit_id: Option<u8>,
+    in_flight_unit_id: Option<u8>,
+    attempted_count: usize,
+    responsive_count: usize,
 }
 
 impl DiscoveryRequest {
@@ -92,12 +99,18 @@ impl DiscoveryJob {
             devices: BTreeMap::new(),
             failure: None,
             next_probe_unit_id,
+            in_flight_unit_id: None,
+            attempted_count: 0,
+            responsive_count: 0,
         })
     }
 
     pub fn phase(&self) -> DiscoveryPhase { self.phase }
     pub fn failure(&self) -> Option<&str> { self.failure.as_deref() }
     pub fn discovered_count(&self) -> usize { self.devices.len() }
+    pub fn attempted_count(&self) -> usize { self.attempted_count }
+    pub fn responsive_count(&self) -> usize { self.responsive_count }
+    pub fn in_flight_unit_id(&self) -> Option<u8> { self.in_flight_unit_id }
 
     /// Hand the next Unit ID to the transport Host. The Host performs the
     /// profile-specific probe and reports a response with record(); silence
@@ -106,12 +119,11 @@ impl DiscoveryJob {
         if self.phase != DiscoveryPhase::Running {
             return Err(DiscoveryError::InvalidPhase(self.phase));
         }
+        if let Some(unit_id) = self.in_flight_unit_id {
+            return Err(DiscoveryError::ProbeAlreadyInFlight(unit_id));
+        }
         let Some(unit_id) = self.next_probe_unit_id else { return Ok(None) };
-        self.next_probe_unit_id = if unit_id == self.request.last_unit_id {
-            None
-        } else {
-            unit_id.checked_add(1)
-        };
+        self.in_flight_unit_id = Some(unit_id);
         Ok(Some(unit_id))
     }
 
@@ -140,6 +152,7 @@ impl DiscoveryJob {
         if observation.probe_id.trim().is_empty() {
             return Err(DiscoveryError::EmptyProbeId);
         }
+        self.acknowledge_probe(unit_id)?;
 
         let observations = self.devices.entry(unit_id).or_default();
         if let Some(existing) = observations.iter().find(|item| item.probe_id == observation.probe_id) {
@@ -153,12 +166,45 @@ impl DiscoveryJob {
         }
         observations.push(observation);
         observations.sort_by(|a, b| a.probe_id.cmp(&b.probe_id));
+        self.responsive_count = self.devices.len();
         Ok(true)
+    }
+
+    fn acknowledge_probe(&mut self, unit_id: u8) -> Result<(), DiscoveryError> {
+        match self.in_flight_unit_id {
+            Some(expected) if expected == unit_id => {
+                self.in_flight_unit_id = None;
+                self.attempted_count = self.attempted_count.saturating_add(1);
+                self.next_probe_unit_id = if unit_id == self.request.last_unit_id {
+                    None
+                } else {
+                    unit_id.checked_add(1)
+                };
+                Ok(())
+            }
+            Some(expected) => Err(DiscoveryError::ProbeResultUnitMismatch { expected, actual: unit_id }),
+            None => Err(DiscoveryError::NoProbeInFlight),
+        }
+    }
+
+    /// A timeout/no-response is a completed probe attempt, not a discovered device.
+    /// This keeps silent Unit IDs from blocking the scan cursor.
+    pub fn record_no_response(&mut self, unit_id: u8) -> Result<(), DiscoveryError> {
+        if self.phase != DiscoveryPhase::Running {
+            return Err(DiscoveryError::InvalidPhase(self.phase));
+        }
+        self.acknowledge_probe(unit_id)
     }
 
     pub fn complete(&mut self) -> Result<(), DiscoveryError> {
         if self.phase != DiscoveryPhase::Running {
             return Err(DiscoveryError::InvalidPhase(self.phase));
+        }
+        if self.next_probe_unit_id.is_some() || self.in_flight_unit_id.is_some() {
+            return Err(DiscoveryError::IncompleteScan {
+                next_unit_id: self.next_probe_unit_id,
+                in_flight: self.in_flight_unit_id,
+            });
         }
         self.phase = DiscoveryPhase::Completed;
         Ok(())
@@ -316,6 +362,39 @@ mod tests {
         assert_eq!(complete.cancel(), Err(DiscoveryError::InvalidPhase(DiscoveryPhase::Completed)));
     }
     #[test]
+    fn discovery_requires_host_ack_before_advancing_and_counts_silent_units() {
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 1, last_unit_id: 3, page_size: 10,
+        }).unwrap();
+        job.start().unwrap();
+        assert_eq!(job.next_probe_unit_id().unwrap(), Some(1));
+        assert_eq!(job.next_probe_unit_id(), Err(DiscoveryError::ProbeAlreadyInFlight(1)));
+        assert_eq!(job.record_no_response(2), Err(DiscoveryError::ProbeResultUnitMismatch { expected: 1, actual: 2 }));
+        job.record_no_response(1).unwrap();
+        assert_eq!(job.attempted_count(), 1);
+        assert_eq!(job.next_probe_unit_id().unwrap(), Some(2));
+        job.record(DiscoveryObservation { unit_id: 2, probe_id: "probe".into(), response: vec![2] }).unwrap();
+        assert_eq!(job.responsive_count(), 1);
+        assert_eq!(job.next_probe_unit_id().unwrap(), Some(3));
+        job.record_no_response(3).unwrap();
+        assert_eq!(job.attempted_count(), 3);
+        assert_eq!(job.next_probe_unit_id().unwrap(), None);
+        job.complete().unwrap();
+        assert_eq!(job.phase(), DiscoveryPhase::Completed);
+    }
+
+    #[test]
+    fn discovery_cannot_complete_with_pending_or_unissued_probes() {
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 10, last_unit_id: 11, page_size: 10,
+        }).unwrap();
+        job.start().unwrap();
+        assert_eq!(job.complete(), Err(DiscoveryError::IncompleteScan { next_unit_id: Some(10), in_flight: None }));
+        job.next_probe_unit_id().unwrap();
+        assert_eq!(job.complete(), Err(DiscoveryError::IncompleteScan { next_unit_id: Some(10), in_flight: Some(10) }));
+    }
+
+    #[test]
     fn discovery_issues_each_requested_unit_id_once_in_order() {
         let mut job = DiscoveryJob::new(DiscoveryRequest {
             first_unit_id: 246,
@@ -324,9 +403,12 @@ mod tests {
         }).unwrap();
         job.start().unwrap();
         assert_eq!(job.next_probe_unit_id().unwrap(), Some(246));
+        job.record_no_response(246).unwrap();
         assert_eq!(job.next_probe_unit_id().unwrap(), Some(247));
+        job.record_no_response(247).unwrap();
         assert_eq!(job.next_probe_unit_id().unwrap(), None);
         assert_eq!(job.next_probe_unit_id().unwrap(), None);
+        job.complete().unwrap();
     }
 
 }
