@@ -683,6 +683,29 @@ fn schedule_collect_time_values(
     node: &BacnetCreatorNode,
     output: &mut Vec<BacnetScheduleWireTimeValue>,
 ) -> Result<(), BacnetCreatorInitialValueError> {
+    if let BacnetCreatorNode::Constructed { children, .. } = node {
+        let direct_times = children.iter().filter(|child| matches!(
+            child, BacnetCreatorNode::Value(Value::Time(_))
+        )).count();
+        if direct_times > 1 {
+            let mut index = 0usize;
+            while index < children.len() {
+                if matches!(children[index], BacnetCreatorNode::Value(Value::Time(_))) {
+                    let time = schedule_node_time(&children[index])?;
+                    index += 1;
+                    let value_node = children.get(index).ok_or(BacnetCreatorInitialValueError::InvalidPropertyValue)?;
+                    let value = schedule_node_value(value_node)?;
+                    output.push(BacnetScheduleWireTimeValue { time, value });
+                    index += 1;
+                } else {
+                    schedule_collect_time_values(&children[index], output)?;
+                    index += 1;
+                }
+                if output.len() > 48 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+            }
+            return Ok(());
+        }
+    }
     if let Some((time, value)) = schedule_find_time_value(node) {
         output.push(BacnetScheduleWireTimeValue { time, value });
         if output.len() > 48 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
