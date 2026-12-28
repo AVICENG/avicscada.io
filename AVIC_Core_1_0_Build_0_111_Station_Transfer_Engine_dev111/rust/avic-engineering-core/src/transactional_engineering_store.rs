@@ -1779,13 +1779,12 @@ impl TransactionalEngineeringStore {
         })?;
         let committed_document_revision = document.revision;
         let committed_station_revision = station.revision;
-        let trend_log_dependencies: Vec<(u32, u16, u32, Vec<String>)> = station
+        let trend_log_dependencies: Vec<(u32, u32, Vec<String>)> = station
             .bacnet_trend_logs
             .iter()
             .map(|trend_log| {
                 (
                     trend_log.device_instance,
-                    trend_log.log_kind.object_type_id(),
                     trend_log.object_instance,
                     trend_log
                         .histories
