@@ -267,6 +267,69 @@ pub fn prepare_file_export_descriptors(
     Ok(prepared)
 }
 
+/// Refresh the live BACnet File object projection from the authoritative Station
+/// file inventory. This mirrors Niagara's File Export Manager refresh semantics:
+/// Station metadata wins for description, MIME/File_Type, size, access policy
+/// and Modification_Date; BACnet object identity, Object_Name, Archive,
+/// Access_Method and folder placement remain engineering-owned.
+///
+/// The update is all-or-nothing. A missing resource, stale Station generation,
+/// duplicate Station binding or invalid timestamp rejects the complete refresh.
+pub fn reconcile_file_export_metadata(
+    device: &BacnetServerDevice,
+    metadata: &[BacnetFileExportMetadata],
+) -> Result<BacnetServerDevice, BacnetFileManagerError> {
+    let mut by_binding = std::collections::BTreeMap::new();
+    for item in metadata {
+        item.validate()?;
+        let key = (item.binding.station_id.as_str(), item.binding.file_id.as_str());
+        if by_binding.insert(key, item).is_some() {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+    }
+
+    let mut next = device.clone();
+    for descriptor in next.file_descriptors.objects.values_mut() {
+        descriptor
+            .validate()
+            .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+        let key = (
+            descriptor.file.station_id.as_str(),
+            descriptor.file.file_id.as_str(),
+        );
+        let item = by_binding
+            .get(&key)
+            .ok_or(BacnetFileManagerError::MissingMetadata)?;
+        if item.binding.generation != descriptor.file.generation {
+            return Err(BacnetFileManagerError::StaleMetadata);
+        }
+        let (date, time) = match item.last_modified_unix_ms {
+            Some(timestamp) => unix_ms_to_bacnet_date_time(timestamp)?,
+            None => (
+                crate::bacnet_server_calendar::BacnetCalendarDate {
+                    year: 255, month: 255, day: 255, weekday: 255,
+                },
+                crate::bacnet_server_calendar::BacnetTime {
+                    hour: 255, minute: 255, second: 255, hundredths: 255,
+                },
+            ),
+        };
+        descriptor.description = item.file_name.clone();
+        descriptor.file_type = item.file_type.clone();
+        descriptor.file_size = item.file_size;
+        descriptor.read_only = item.read_only;
+        descriptor.modification_date = date;
+        descriptor.modification_time = time;
+        descriptor
+            .validate()
+            .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+    }
+    next.file_descriptors
+        .validate()
+        .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+    Ok(next)
+}
+
 /// Niagara BBacnetExportTable.getNextInstance(type): first free non-negative
 /// instance of the requested object type across the entire exported Object_List.
 pub fn next_file_object_instance(
