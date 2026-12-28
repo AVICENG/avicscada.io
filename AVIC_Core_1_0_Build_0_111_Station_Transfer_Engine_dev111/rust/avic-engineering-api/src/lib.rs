@@ -752,18 +752,6 @@ impl BacnetEventLogReadRangeCommand {
         Ok(())
     }
 
-    fn worker_payload(&self) -> serde_json::Value {
-        serde_json::json!({
-            "device_instance": self.device_instance,
-            "object_type": 25,
-            "object_instance": self.object_instance,
-            "property_id": 131,
-            "first_sequence": self.first_sequence,
-            "count": self.count,
-            "range_mode": "sequence",
-            "timeout_ms": self.timeout_ms,
-        })
-    }
 }
 
 #[derive(Deserialize)]
