@@ -227,7 +227,11 @@ impl BacnetBdt {
         let mut candidate = self.clone();
         let mut changed = Vec::new();
         for entry in entries {
-            match candidate.entries.iter_mut().find(|row| row.endpoint == entry.endpoint) {
+            match candidate
+                .entries
+                .iter_mut()
+                .find(|row| row.endpoint == entry.endpoint)
+            {
                 Some(existing) if existing != entry => {
                     *existing = *entry;
                     changed.push(entry.endpoint);
@@ -1359,7 +1363,10 @@ mod tests {
             Err(BacnetBbmdError::DuplicateBdtPeer)
         );
         assert_eq!(bdt, BacnetBdt::default());
-        assert_eq!(bdt.upsert_many(1, &[first, second]).unwrap(), vec![endpoint(10), endpoint(11)]);
+        assert_eq!(
+            bdt.upsert_many(1, &[first, second]).unwrap(),
+            vec![endpoint(10), endpoint(11)]
+        );
         assert_eq!(bdt.revision, 2);
         assert_eq!(bdt.entries.len(), 2);
         assert!(bdt.validate().is_ok());
@@ -1381,7 +1388,8 @@ mod tests {
         );
         assert_eq!(fdt, BacnetFdt::default());
         assert_eq!(
-            fdt.register_many(1, &[(first, 120), (second, 240)], 1_000).unwrap(),
+            fdt.register_many(1, &[(first, 120), (second, 240)], 1_000)
+                .unwrap(),
             vec![first, second]
         );
         assert_eq!(fdt.revision, 2);
