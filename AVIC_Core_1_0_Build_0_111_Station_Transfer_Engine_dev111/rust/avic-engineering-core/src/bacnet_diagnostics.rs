@@ -101,6 +101,35 @@ impl BacnetTrafficMonitor {
         Ok(self.rates)
     }
 
+    /// Reject corrupted persisted monitor state before Station restores it.
+    /// Counters are monotonic within one monitor epoch; the last sample may
+    /// never be ahead of the live counters or carry a future rate value.
+    pub fn validate_snapshot(&self) -> Result<(), BacnetDiagnosticsError> {
+        let rates = [
+            self.rates.received_bytes_per_second,
+            self.rates.sent_bytes_per_second,
+            self.rates.received_messages_per_second,
+            self.rates.sent_messages_per_second,
+            self.rates.received_tokens_per_second,
+            self.rates.generated_tokens_per_second,
+        ];
+        if rates.iter().any(|rate| !rate.is_finite() || *rate < 0.0) {
+            return Err(BacnetDiagnosticsError::InvalidTrafficSnapshot);
+        }
+        match (self.sample_count, self.last_sample) {
+            (0, None) => Ok(()),
+            (0, Some(_)) | (_, None) => Err(BacnetDiagnosticsError::InvalidTrafficSnapshot),
+            (_, Some(sample)) if
+                sample.counters.received_bytes <= self.counters.received_bytes
+                && sample.counters.sent_bytes <= self.counters.sent_bytes
+                && sample.counters.received_messages <= self.counters.received_messages
+                && sample.counters.sent_messages <= self.counters.sent_messages
+                && sample.counters.received_tokens <= self.counters.received_tokens
+                && sample.counters.generated_tokens <= self.counters.generated_tokens => Ok(()),
+            _ => Err(BacnetDiagnosticsError::InvalidTrafficSnapshot),
+        }
+    }
+
     pub fn reset(&mut self) {
         self.counters.reset();
         self.last_sample = None;
@@ -268,6 +297,26 @@ impl BacnetWiretapBuffer {
         Ok(())
     }
 
+    /// Niagara ForwardedMessageSink behavior: apply the active wiretap
+    /// configuration before retaining a frame. A stale Station generation
+    /// must never leak frames into the current diagnostic stream.
+    pub fn push_configured(
+        &mut self,
+        config: &BacnetWiretapConfig,
+        station_generation: u64,
+        frame: BacnetWiretapFrame,
+    ) -> Result<bool, BacnetDiagnosticsError> {
+        config.validate()?;
+        if station_generation == 0 || config.generation != station_generation {
+            return Err(BacnetDiagnosticsError::StaleWiretapGeneration);
+        }
+        if !config.captures(frame.direction, frame.forwarded) {
+            return Ok(false);
+        }
+        self.push(frame)?;
+        Ok(true)
+    }
+
     pub fn drain(&mut self, maximum: usize) -> Vec<BacnetWiretapFrame> {
         let count = maximum.min(self.frames.len());
         self.frames.drain(..count).collect()
@@ -284,6 +333,8 @@ pub enum BacnetDiagnosticsError {
     InvalidWiretapFrame,
     InvalidBufferCapacity,
     InvalidLatencySnapshot,
+    InvalidTrafficSnapshot,
+    StaleWiretapGeneration,
 }
  
 #[cfg(test)]
@@ -318,6 +369,47 @@ mod tests {
         assert!(valid.validate_snapshot().is_ok());
         let invalid = BacnetAverageLatency { average_ms: 50.0, ..valid };
         assert_eq!(invalid.validate_snapshot(), Err(BacnetDiagnosticsError::InvalidLatencySnapshot));
+    }
+
+    #[test]
+    fn traffic_snapshot_rejects_counter_regression_and_non_finite_rates() {
+        let mut monitor = BacnetTrafficMonitor::default();
+        monitor.counters.receive(100);
+        monitor.sample(10).unwrap();
+        monitor.counters.receive(20);
+        assert!(monitor.validate_snapshot().is_ok());
+        monitor.counters.received_bytes = 99;
+        assert_eq!(monitor.validate_snapshot(), Err(BacnetDiagnosticsError::InvalidTrafficSnapshot));
+        monitor.counters.received_bytes = 120;
+        monitor.rates.received_bytes_per_second = f64::NAN;
+        assert_eq!(monitor.validate_snapshot(), Err(BacnetDiagnosticsError::InvalidTrafficSnapshot));
+    }
+
+    #[test]
+    fn configured_wiretap_filters_and_fences_frames_by_station_generation() {
+        let config = BacnetWiretapConfig {
+            enabled: true,
+            destination: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)),
+            port: 47809,
+            direction: BacnetWiretapDirection::Incoming,
+            include_forwarded_npdu: false,
+            generation: 7,
+        };
+        let frame = |sequence, forwarded| BacnetWiretapFrame {
+            sequence,
+            monotonic_time_ms: sequence,
+            port_id: "ip/eth0".to_owned(),
+            direction: BacnetWiretapDirection::Incoming,
+            source: None,
+            destination: None,
+            forwarded,
+            frame: vec![1, 2, 3],
+        };
+        let mut buffer = BacnetWiretapBuffer::new(4).unwrap();
+        assert_eq!(buffer.push_configured(&config, 6, frame(1, false)), Err(BacnetDiagnosticsError::StaleWiretapGeneration));
+        assert_eq!(buffer.push_configured(&config, 7, frame(1, true)), Ok(false));
+        assert_eq!(buffer.push_configured(&config, 7, frame(2, false)), Ok(true));
+        assert_eq!(buffer.frames.len(), 1);
     }
 
     #[test]
