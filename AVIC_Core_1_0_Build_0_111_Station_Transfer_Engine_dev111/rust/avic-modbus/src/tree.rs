@@ -20,7 +20,6 @@ pub enum ModbusTreeKind {
     TcpSlaveNetwork,
     TcpSlaveDeviceFolder,
     TcpSlaveDevice,
-    ClientDevice,
     ClientPointDeviceExt,
     ClientPointFolder,
     ClientProxy,
