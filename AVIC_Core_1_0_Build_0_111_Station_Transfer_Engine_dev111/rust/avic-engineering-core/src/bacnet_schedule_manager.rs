@@ -1163,6 +1163,43 @@ impl NiagaraScheduleManagerState {
         Ok((removed_imports, removed_exports, self.revision))
     }
 
+    /// Niagara Schedule Manager multi-row Add/Learn commit. New import and
+    /// export extensions are validated against both the existing catalog and
+    /// the complete incoming batch before a single manager revision is
+    /// published. Existing jobs and extension rows are retained.
+    pub fn insert_extensions(
+        &mut self,
+        expected_manager_revision: u64,
+        imports: Vec<NiagaraScheduleImportExtension>,
+        exports: Vec<NiagaraScheduleExportExtension>,
+    ) -> Result<u64, ScheduleManagerError> {
+        self.check_revision(expected_manager_revision)?;
+        if imports.is_empty() && exports.is_empty() {
+            return Err(ScheduleManagerError::EmptyBatch);
+        }
+        let mut next_imports = self.imports.clone();
+        let mut next_exports = self.exports.clone();
+        for extension in imports {
+            extension.validate()?;
+            let id = extension.station_schedule_id.clone();
+            if next_imports.insert(id, extension).is_some() {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+        }
+        for extension in exports {
+            extension.validate()?;
+            let id = extension.station_schedule_id.clone();
+            if next_exports.insert(id, extension).is_some() {
+                return Err(ScheduleManagerError::DuplicateExtension);
+            }
+        }
+        let next_revision = self.next_revision()?;
+        self.imports = next_imports;
+        self.exports = next_exports;
+        self.revision = next_revision;
+        Ok(self.revision)
+    }
+
     pub fn insert_import(
         &mut self,
         extension: NiagaraScheduleImportExtension,
@@ -1346,6 +1383,43 @@ mod tests {
                 .unwrap(),
             3
         );
+    }
+
+    #[test]
+    fn schedule_manager_multi_row_insert_preserves_catalog_and_is_atomic() {
+        let mut state = NiagaraScheduleManagerState::default();
+        let first = export();
+        state.insert_export(first.clone()).unwrap();
+        let mut imported = NiagaraScheduleImportExtension {
+            station_schedule_id: "import-new".into(),
+            supervisor_id: "station:|slot:/Schedules/New".into(),
+            object_type: 17,
+            object_instance: 21,
+            priority_for_writing: 8,
+            enabled: true,
+            revision: 1,
+        };
+        imported.validate().unwrap();
+        let before = state.clone();
+
+        assert_eq!(
+            state.insert_extensions(2, vec![imported.clone()], vec![first.clone()]),
+            Err(ScheduleManagerError::DuplicateExtension)
+        );
+        assert_eq!(state, before);
+
+        assert_eq!(
+            state.insert_extensions(1, vec![imported.clone()], vec![]),
+            Err(ScheduleManagerError::StaleManagerRevision)
+        );
+        assert_eq!(state, before);
+
+        assert_eq!(
+            state.insert_extensions(2, vec![imported.clone()], vec![]),
+            Ok(3)
+        );
+        assert_eq!(state.imports.get("import-new"), Some(&imported));
+        assert_eq!(state.exports.get("schedule-1"), Some(&first));
     }
 
     #[test]
