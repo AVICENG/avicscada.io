@@ -246,7 +246,7 @@ pub struct BacnetPointManagerActionState {
     pub action: BacnetPointManagerAction,
     pub available: bool,
     /// Stable machine-readable reason for disabled Workbench menu entries.
-    pub reason: Option<&'static str>,
+    pub reason: Option<String>,
 }
 
 impl BacnetPointManagerPoint {
@@ -318,7 +318,7 @@ impl BacnetPointManagerPoint {
             .map(|(action, available, reason)| BacnetPointManagerActionState {
                 action,
                 available,
-                reason,
+                reason: reason.map(str::to_owned),
             })
             .collect())
     }
