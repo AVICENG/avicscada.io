@@ -236,6 +236,7 @@ pub enum BacnetOwsError {
     DuplicateEventSummary,
     EventCapacityExceeded,
     InvalidContinuation,
+    InvalidWorkerResponse,
 }
 
 
@@ -410,6 +411,22 @@ impl BacnetOwsEventQuery {
         })
     }
 
+    pub fn accept_event_information_worker_response(
+        &mut self,
+        active_generation: u64,
+        payload: &serde_json::Value,
+    ) -> Result<bool, BacnetOwsError> {
+        let more_events = payload.get("more_events").and_then(serde_json::Value::as_bool)
+            .ok_or(BacnetOwsError::InvalidWorkerResponse)?;
+        let values = payload.get("events").and_then(serde_json::Value::as_array)
+            .ok_or(BacnetOwsError::InvalidWorkerResponse)?;
+        let summaries: Vec<BacnetOwsEventSummary> = values.iter().cloned()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()
+            .map_err(|_| BacnetOwsError::InvalidWorkerResponse)?;
+        self.accept_event_information_page(active_generation, &summaries, more_events)
+    }
+
     pub fn accept_event_information_page(
         &mut self,
         active_generation: u64,
@@ -501,6 +518,20 @@ impl BacnetOwsEventQuery {
         self.page_count = 1;
         self.phase = BacnetOwsEventQueryPhase::Complete;
         Ok(())
+    }
+
+    pub fn accept_alarm_summary_worker_response(
+        &mut self,
+        active_generation: u64,
+        payload: &serde_json::Value,
+    ) -> Result<(), BacnetOwsError> {
+        let values = payload.get("events").and_then(serde_json::Value::as_array)
+            .ok_or(BacnetOwsError::InvalidWorkerResponse)?;
+        let summaries: Vec<BacnetOwsEventSummary> = values.iter().cloned()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()
+            .map_err(|_| BacnetOwsError::InvalidWorkerResponse)?;
+        self.accept_alarm_summary(active_generation, &summaries)
     }
 
     pub fn filtered_summaries(
