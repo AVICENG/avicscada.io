@@ -1933,6 +1933,9 @@ async function loadDriverInterface(node,host,note) {
         strategy.append(functionLabel,addressLabel,countLabel);
         host.append(strategy);
         modbusProbe=()=>{
+          if(addressInput.value.trim()===""||countInput.value.trim()==="") {
+            throw new Error("Укажите начальный адрес и количество для Modbus Learn.");
+          }
           const functionCode=Number(functionSelect.value),address=Number(addressInput.value),count=Number(countInput.value);
           const maximum=(functionCode===1||functionCode===2)?2000:125;
           if(!Number.isInteger(address)||address<0||address>65535||!Number.isInteger(count)||count<1||count>maximum||address+count>65536) {
