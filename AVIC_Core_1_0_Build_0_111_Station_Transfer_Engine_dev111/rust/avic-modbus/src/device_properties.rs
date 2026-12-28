@@ -178,8 +178,7 @@ mod tests {
 
     #[test]
     fn tcp_client_property_roundtrip_preserves_runtime_status() {
-        let mut original = TcpClientDeviceConfig::default();
-        original.socket_status = TcpSocketStatus::Opened;
+        let original = TcpClientDeviceConfig { socket_status: TcpSocketStatus::Opened, ..TcpClientDeviceConfig::default() };
         let config = DevicePropertyConfig::TcpClient(original);
         let mut draft = DevicePropertyDraft::load(&config);
         if let DevicePropertyDraft::TcpClient { host, port, unit_id, .. } = &mut draft {
@@ -197,8 +196,7 @@ mod tests {
 
     #[test]
     fn gateway_editor_preserves_network_byte_order_and_status() {
-        let mut original = TcpGatewayConfig::default();
-        original.socket_status = TcpSocketStatus::OpenFailed;
+        let original = TcpGatewayConfig { socket_status: TcpSocketStatus::OpenFailed, ..TcpGatewayConfig::default() };
         let config = DevicePropertyConfig::TcpGateway(original.clone());
         let draft = DevicePropertyDraft::TcpGateway { host: "gateway.local".into(), port: 502 };
         let DevicePropertyConfig::TcpGateway(saved) = draft.save(&config).unwrap() else { panic!("wrong config kind"); };
