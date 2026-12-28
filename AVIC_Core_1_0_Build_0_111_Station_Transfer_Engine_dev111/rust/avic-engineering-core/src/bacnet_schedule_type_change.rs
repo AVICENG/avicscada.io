@@ -103,7 +103,7 @@ pub enum ScheduleTypeChangeError {
     UnexpectedResult,
     DuplicateResult,
     MissingResult,
-    DefaultPhaseNotAcknowledged,
+    DefaultPhaseNotAttempted,
 }
 
 fn add_write(
@@ -231,7 +231,10 @@ impl ScheduleTypeChangeExecution {
     }
 
     /// Mirror Niagara's ordering: local SupervisorOrd/DataType are updated
-    /// after the first two optional wire writes, before Weekly/Exception.
+    /// after the first two optional wire writes have each been attempted,
+    /// before Weekly/Exception. The bytecode catches/logs each write failure
+    /// independently; a rejected or timed-out first-phase write must not skip
+    /// the local metadata update or suppress later schedule writes.
     pub fn apply_local_metadata_after_default_phase(
         &mut self,
     ) -> Result<(), ScheduleTypeChangeError> {
@@ -244,15 +247,9 @@ impl ScheduleTypeChangeExecution {
                 .writes
                 .iter()
                 .any(|write| write.property == property)
+                && !self.outcomes.iter().any(|(candidate, _)| *candidate == property)
             {
-                let result = self
-                    .outcomes
-                    .iter()
-                    .find(|(candidate, _)| *candidate == property)
-                    .ok_or(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged)?;
-                if result.1 != ScheduleTypeChangeWriteResult::Acknowledged {
-                    return Err(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged);
-                }
+                return Err(ScheduleTypeChangeError::DefaultPhaseNotAttempted);
             }
         }
         self.local_supervisor_updated = self.plan.update_supervisor;
@@ -354,6 +351,45 @@ mod tests {
             Err(ScheduleTypeChangeError::StaleExportRevision)
         );
     }
+    #[test]
+    fn niagara_updates_local_metadata_after_failed_default_phase_attempts() {
+        let plan = params().build_plan(7, 9).unwrap();
+        let mut execution = ScheduleTypeChangeExecution::new(plan);
+        execution.record_result(
+            ScheduleTypeChangeProperty::ObjectPropertyReferences,
+            ScheduleTypeChangeWriteResult::Rejected { error_class: 2, error_code: 32 },
+            7, 9,
+        ).unwrap();
+        assert_eq!(
+            execution.apply_local_metadata_after_default_phase(),
+            Err(ScheduleTypeChangeError::DefaultPhaseNotAttempted)
+        );
+        execution.record_result(
+            ScheduleTypeChangeProperty::ScheduleDefault,
+            ScheduleTypeChangeWriteResult::TimedOut,
+            7, 9,
+        ).unwrap();
+        execution.apply_local_metadata_after_default_phase().unwrap();
+        assert!(execution.local_supervisor_updated);
+        assert!(execution.local_data_type_updated);
+        assert_eq!(execution.missing_results(), vec![
+            ScheduleTypeChangeProperty::WeeklySchedule,
+            ScheduleTypeChangeProperty::ExceptionSchedule,
+        ]);
+        execution.record_result(
+            ScheduleTypeChangeProperty::WeeklySchedule,
+            ScheduleTypeChangeWriteResult::Acknowledged,
+            7, 9,
+        ).unwrap();
+        execution.record_result(
+            ScheduleTypeChangeProperty::ExceptionSchedule,
+            ScheduleTypeChangeWriteResult::Acknowledged,
+            7, 9,
+        ).unwrap();
+        assert!(execution.ensure_all_attempted().is_ok());
+        assert!(!execution.all_wire_writes_acknowledged());
+    }
+
     #[test]
     fn per_property_failures_do_not_suppress_later_attempts() {
         let plan = params().build_plan(7, 9).unwrap();
