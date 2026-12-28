@@ -1228,7 +1228,9 @@ impl NiagaraScheduleManagerState {
             .map(|extension| (extension.object_type, extension.object_instance))
             .collect();
         for selection in selections {
-            selection.record.validate()
+            selection
+                .record
+                .validate()
                 .map_err(|_| ScheduleManagerError::InvalidImportRecord)?;
             let object_type = u16::try_from(selection.record.binding.object_type)
                 .map_err(|_| ScheduleManagerError::InvalidObject)?;
@@ -1364,9 +1366,9 @@ fn valid_id(value: &str) -> Result<(), ScheduleManagerError> {
 fn valid_supervisor_ordinal(value: &str) -> Result<(), ScheduleManagerError> {
     if value.is_empty()
         || value.len() > 1024
-        || !value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"._:-/|".contains(&byte)
-        })
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-/|".contains(&byte))
     {
         Err(ScheduleManagerError::InvalidIdentity)
     } else {
@@ -1483,8 +1485,11 @@ mod tests {
             effective_period: None,
             calendar_entries: vec![crate::bacnet_schedule_import::BacnetCalendarEntry::Date(
                 crate::bacnet_schedule_import::BacnetDate {
-                    year: 126, month: 12, day: 25, weekday: 5,
-                }
+                    year: 126,
+                    month: 12,
+                    day: 25,
+                    weekday: 5,
+                },
             )],
             weekly_schedule: None,
             exception_schedule_count: 0,
@@ -1513,7 +1518,8 @@ mod tests {
                     object_type: 6,
                     object_instance: 9,
                 },
-                component_kind: crate::bacnet_schedule_import::BacnetScheduleComponentKind::Calendar,
+                component_kind:
+                    crate::bacnet_schedule_import::BacnetScheduleComponentKind::Calendar,
                 name: id.into(),
                 description: None,
                 effective_period: None,
