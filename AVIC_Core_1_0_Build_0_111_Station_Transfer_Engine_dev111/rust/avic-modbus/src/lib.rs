@@ -98,7 +98,7 @@ pub use poll_scheduler::{effective_group_poll_frequency, PollRate, PollScheduler
 pub use poll_group::{plan_poll_failure, plan_poll_group, plan_poll_group_transport, plan_unsubscribed_proxy_read, plan_unsubscribed_proxy_reads, DevicePollWork, PollGroupAction, PollGroupError, PollGroupItem, PollGroupTransportError, PollGroupTransportPlan};
 
 pub use tcp_client_sessions::{TcpClientConfigChange, TcpClientSessionError, TcpClientSessionManager, TcpClientStationError, TcpClientStationRuntime};
-pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayError, TcpGatewayRuntime, TcpGatewayStationError, TcpGatewayStationRuntime};
+pub use tcp_gateway::{TcpGatewayDeviceHealth, TcpGatewayEndpointError, TcpGatewayError, TcpGatewayRuntime, TcpGatewayStationError, TcpGatewayStationRuntime};
 pub use preset::{build_coil_preset_requests, build_coil_preset_requests_for_device, build_float_preset_requests_for_device, build_register_preset_requests, build_register_preset_requests_for_device, PresetAddressState, PresetPlanError, PresetWriteMode};
 pub use exception_status::{ExceptionStatusChildFlags, ExceptionStatusChildrenSnapshot, ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
