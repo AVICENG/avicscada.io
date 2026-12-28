@@ -198,6 +198,7 @@ pub enum BacnetOwsEventQueryError {
     WrongDevice,
     WrongService,
     InvalidPage,
+    StaleGeneration,
 }
 
 impl BacnetOwsEventQueryResult {
@@ -244,6 +245,13 @@ impl BacnetOwsEventQueryResult {
             more_events,
             events,
         })
+    }
+
+    pub fn ensure_current_generation(&self, current_generation: u64) -> Result<(), BacnetOwsEventQueryError> {
+        if current_generation == 0 || current_generation != self.station_generation {
+            return Err(BacnetOwsEventQueryError::StaleGeneration);
+        }
+        Ok(())
     }
 
     pub fn next_page_plan(&self, timeout_ms: u32) -> Result<Option<BacnetOwsEventQueryPlan>, BacnetOwsEventQueryError> {
