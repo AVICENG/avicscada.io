@@ -487,3 +487,10 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 Добавлен тест unregister_serial_device_poll_group_drains_current_frame_without_station_update: проверяет снятие scheduler in-flight, сохранение текущего serial request до ответа, отсутствие позднего значения в Point и сохранение Fault quality.
 
 Проверки: исходники и тест добавлены в ветку; локальные cargo test/cargo check не запускались, так как в доступной среде отсутствует Rust toolchain. GitHub Actions для нового HEAD проверяются отдельно.
+
+
+## Дополнение: отписка отдельного ProxyExt во время активного опроса TCP/Serial (28.12.2026)
+
+Методы TcpClientStationRuntime::unregister_scheduled_proxy_poll и AsyncSerialClientStationRuntime::unregister_scheduled_proxy_poll теперь выводят из эксплуатации уже выполняющийся индивидуальный ProxyExt poll до снятия подписки. TCP удаляет весь логический MBAP batch, очищает transaction-to-poll корреляции и отменяет все sibling transaction IDs; Station получает Fault. Serial помечает текущий RTU/ASCII запрос retired, сохраняет его до полного приёма кадра для защиты полудуплексного framing, не запускает следующие chunks и не публикует поздние данные в Point.
+
+Добавлены тесты unregister_tcp_proxy_poll_cancels_all_mbap_correlations и unregister_serial_proxy_poll_drains_current_frame_without_late_point_update. Проверки исходников и наличие тестов подтверждаются чтением файлов из ветки. Компиляция и исполнение cargo test не подтверждены: Rust toolchain в рабочей среде отсутствует.
