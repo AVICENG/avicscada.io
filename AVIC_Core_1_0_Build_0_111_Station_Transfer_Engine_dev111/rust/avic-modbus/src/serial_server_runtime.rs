@@ -177,7 +177,8 @@ impl SerialServerStationRuntime {
         let port_config_changed = previous_port_config != next.serial_port_config;
         let framing_changed = previous_mode != next.data_mode
             || self.config.inter_message_delay_ms != next.inter_message_delay_ms
-            || self.config.max_rx_inter_character_delay_ms != next.max_rx_inter_character_delay_ms;
+            || self.config.max_rx_inter_character_delay_ms != next.max_rx_inter_character_delay_ms
+            || self.config.sniffer_mode != next.sniffer_mode;
         let dropped_partial_bytes = if framing_changed { self.stream.buffered_len() } else { 0 };
 
         if self.config.data_order != next.data_order {
@@ -284,6 +285,28 @@ impl SerialServerStationRuntime {
             crate::profiles::ModbusDataMode::Rtu => TransportMode::Rtu,
             crate::profiles::ModbusDataMode::Ascii => TransportMode::Ascii,
         };
+
+        // Niagara ModbusSlaveRxDriver always validates complete frames, but
+        // BModbusSlaveNetwork.snifferMode suppresses the unsolicited dispatch
+        // path. It is a passive wire monitor, not a second server endpoint.
+        if self.config.sniffer_mode {
+            let valid = match mode {
+                TransportMode::Rtu => {
+                    let valid = crate::protocol::verify_crc(frame);
+                    if !valid { self.diagnostics.record_crc_error(); }
+                    valid
+                }
+                TransportMode::Ascii => {
+                    let valid = crate::protocol::decode_ascii_frame(frame).is_ok();
+                    if !valid { self.diagnostics.record_lrc_error(); }
+                    valid
+                }
+                TransportMode::Tcp => false,
+            };
+            let _ = valid;
+            return Ok(None);
+        }
+
         match dispatch_serial_server_frame_for_units(mode, frame, &mut self.devices, admission) {
             Ok(response) => Ok(response),
             Err(error) => {
@@ -394,6 +417,52 @@ mod network_change_tests {
             new_mode: crate::profiles::ModbusDataMode::Rtu,
         });
         assert_eq!(runtime.buffered_bytes(), 1);
+    }
+
+    #[test]
+    fn niagara_serial_slave_sniffer_validates_frames_without_dispatching_requests() {
+        let mut config = crate::profiles::SerialSlaveNetworkConfig::default();
+        config.sniffer_mode = true;
+        let mut runtime = SerialServerStationRuntime::new(
+            config,
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap();
+        let mut admission = crate::serial_host_adapter::tests::AllowStationCommands;
+        let frame = crate::protocol::ReadRequest::new(1, 3, 0, 1).encode_rtu();
+        for (index, byte) in frame.iter().copied().enumerate() {
+            assert!(runtime.feed_byte(byte, 10 + index as u64, &mut admission).unwrap().is_none());
+        }
+        assert!(runtime.on_idle(100, &mut admission).unwrap().is_none());
+        assert_eq!(runtime.network_spy_snapshot().total_crc_errors, 0);
+
+        let mut damaged = frame;
+        let last = damaged.len() - 1;
+        damaged[last] ^= 0x01;
+        for (index, byte) in damaged.iter().copied().enumerate() {
+            assert!(runtime.feed_byte(byte, 200 + index as u64, &mut admission).unwrap().is_none());
+        }
+        assert!(runtime.on_idle(300, &mut admission).unwrap().is_none());
+        assert_eq!(runtime.network_spy_snapshot().total_crc_errors, 1);
+    }
+
+    #[test]
+    fn toggling_niagara_sniffer_mode_retires_partial_frame_before_mode_switch() {
+        let mut config = crate::profiles::SerialSlaveNetworkConfig::default();
+        let mut runtime = SerialServerStationRuntime::new(
+            config.clone(),
+            crate::server_units::ServerUnitRegistry::default(),
+        ).unwrap();
+        runtime.stream.feed_byte(1, 10).unwrap();
+        config.sniffer_mode = true;
+        assert_eq!(
+            runtime.apply_network_config(config).unwrap(),
+            SerialServerNetworkChange::ReceiverReset {
+                dropped_partial_bytes: 1,
+                previous_mode: crate::profiles::ModbusDataMode::Rtu,
+                new_mode: crate::profiles::ModbusDataMode::Rtu,
+            }
+        );
+        assert_eq!(runtime.buffered_bytes(), 0);
     }
 
     #[test]
