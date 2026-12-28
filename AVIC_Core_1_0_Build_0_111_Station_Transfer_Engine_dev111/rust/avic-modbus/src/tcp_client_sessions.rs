@@ -565,6 +565,8 @@ pub struct TcpClientStationRuntime {
     transaction_to_point_poll: BTreeMap<u16, u64>,
     next_poll_id: u64,
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
+    /// Per-socket correlation keeps identical MBAP IDs on different TCP devices isolated.
+    managed_client_string_record_operations: BTreeMap<u16, u64>,
     expired_write_transactions: Vec<(u16, u8)>,
     pending_discovery_transactions: BTreeMap<u16, (u8, crate::discovery::DiscoveryProbeStrategy)>,
     completed_discovery_responses: Vec<(u8, crate::discovery::DiscoveryProbeStrategy, DecodedResponse)>,
@@ -622,6 +624,7 @@ impl TcpClientStationRuntime {
             transaction_to_point_poll: BTreeMap::new(),
             next_poll_id: 1,
             completed_write_responses: Vec::new(),
+            managed_client_string_record_operations: BTreeMap::new(),
             expired_write_transactions: Vec::new(),
             pending_discovery_transactions: BTreeMap::new(),
             completed_discovery_responses: Vec::new(),
@@ -1437,14 +1440,14 @@ impl TcpClientStationRuntime {
             .map_err(TcpClientStationError::ClientStringRecord)?;
         match self.queue_file_record_read(request, now_ms) {
             Ok((transaction_id, frame)) => {
-                if let Err(error) = manager.bind_transport(
-                    crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id),
-                    operation_id,
-                ) {
+                if self.managed_client_string_record_operations.contains_key(&transaction_id) {
                     self.session.cancel_transaction(transaction_id);
                     manager.cancel(operation_id);
-                    return Err(TcpClientStationError::ClientStringRecord(error));
+                    return Err(TcpClientStationError::ClientStringRecord(
+                        crate::client_string_record::ClientStringRecordManagerError::DuplicateOperation(operation_id),
+                    ));
                 }
+                self.managed_client_string_record_operations.insert(transaction_id, operation_id);
                 Ok((operation_id, transaction_id, frame))
             }
             Err(error) => {
@@ -1468,14 +1471,14 @@ impl TcpClientStationRuntime {
             .map_err(TcpClientStationError::ClientStringRecord)?;
         match self.queue_file_record_write(request, now_ms) {
             Ok((transaction_id, frame)) => {
-                if let Err(error) = manager.bind_transport(
-                    crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id),
-                    operation_id,
-                ) {
+                if self.managed_client_string_record_operations.contains_key(&transaction_id) {
                     self.session.cancel_transaction(transaction_id);
                     manager.cancel(operation_id);
-                    return Err(TcpClientStationError::ClientStringRecord(error));
+                    return Err(TcpClientStationError::ClientStringRecord(
+                        crate::client_string_record::ClientStringRecordManagerError::DuplicateOperation(operation_id),
+                    ));
                 }
+                self.managed_client_string_record_operations.insert(transaction_id, operation_id);
                 Ok((operation_id, transaction_id, frame))
             }
             Err(error) => {
@@ -1546,24 +1549,22 @@ impl TcpClientStationRuntime {
     ) -> Result<usize, TcpClientStationError> {
         let mut handled = 0usize;
         let mut unhandled_completions = Vec::new();
-        for (transaction_id, _unit_id, response) in std::mem::take(&mut self.completed_write_responses) {
-            let key = crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id);
-            if manager.has_transport(key) {
-                manager.complete_tcp(transaction_id, &response, now_ms)
+        for (transaction_id, unit_id, response) in std::mem::take(&mut self.completed_write_responses) {
+            if let Some(operation_id) = self.managed_client_string_record_operations.remove(&transaction_id) {
+                manager.complete(operation_id, &response, now_ms)
                     .map_err(TcpClientStationError::ClientStringRecord)?;
                 handled = handled.saturating_add(1);
             } else {
-                unhandled_completions.push((transaction_id, _unit_id, response));
+                unhandled_completions.push((transaction_id, unit_id, response));
             }
         }
         self.completed_write_responses = unhandled_completions;
 
         let mut unhandled_expirations = Vec::new();
         for (transaction_id, unit_id) in std::mem::take(&mut self.expired_write_transactions) {
-            let key = crate::client_string_record::ClientStringRecordTransportKey::TcpMbap(transaction_id);
-            if manager.has_transport(key) {
-                manager.fail_transport(
-                    key,
+            if let Some(operation_id) = self.managed_client_string_record_operations.remove(&transaction_id) {
+                manager.fail(
+                    operation_id,
                     crate::comm_status::NiagaraCommStatus::from_error_code(9),
                     now_ms,
                 ).map_err(TcpClientStationError::ClientStringRecord)?;
@@ -1584,9 +1585,62 @@ impl TcpClientStationRuntime {
         manager: &mut crate::client_string_record::ClientStringRecordManager,
         now_ms: u64,
     ) -> Result<usize, TcpClientStationError> {
-        let delivered = self.receive(bytes)?;
+        let delivered = match self.receive(bytes) {
+            Ok(delivered) => delivered,
+            Err(error) => {
+                self.fail_managed_client_string_record_operations(manager, now_ms)?;
+                return Err(error);
+            }
+        };
         self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
         Ok(delivered)
+    }
+
+    /// Cancel only this TCP session's managed String Record operations.
+    /// Call from Host Stop/reconnect teardown before dropping the socket.
+    pub fn cancel_managed_client_string_record_operations(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) -> usize {
+        let operation_ids: Vec<u64> = std::mem::take(&mut self.managed_client_string_record_operations)
+            .into_values().collect();
+        operation_ids.into_iter().filter(|operation_id| manager.cancel(*operation_id)).count()
+    }
+
+    fn fail_managed_client_string_record_operations(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        now_ms: u64,
+    ) -> Result<usize, TcpClientStationError> {
+        let operation_ids: Vec<u64> = std::mem::take(&mut self.managed_client_string_record_operations)
+            .into_values().collect();
+        let mut failed = 0usize;
+        for operation_id in operation_ids {
+            manager.fail(
+                operation_id,
+                crate::comm_status::NiagaraCommStatus::from_error_code(9),
+                now_ms,
+            ).map_err(TcpClientStationError::ClientStringRecord)?;
+            failed = failed.saturating_add(1);
+        }
+        Ok(failed)
+    }
+
+    /// Host lifecycle wrappers preserve manager cleanup on disconnect and Stop.
+    pub fn disconnected_with_managed_client_string_records(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) {
+        self.cancel_managed_client_string_record_operations(manager);
+        self.disconnected();
+    }
+
+    pub fn stop_with_managed_client_string_records(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+    ) {
+        self.cancel_managed_client_string_record_operations(manager);
+        self.stop();
     }
 
     /// Host timeout-loop entry point. Expired FC20/FC21 transactions update
