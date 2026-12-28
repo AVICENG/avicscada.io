@@ -1547,7 +1547,7 @@ mod niagara_tcp_discovery_session_tests {
         assert_eq!(station.apply_discovery_completions(&mut job).unwrap(), 1);
         assert_eq!(job.attempted_count(), 1);
         assert_eq!(job.discovered_count(), 0);
-        assert_eq!(job.next_probe_unit_id(), None);
+        assert_eq!(job.in_flight_unit_id(), None);
         job.complete().unwrap();
     }
 
