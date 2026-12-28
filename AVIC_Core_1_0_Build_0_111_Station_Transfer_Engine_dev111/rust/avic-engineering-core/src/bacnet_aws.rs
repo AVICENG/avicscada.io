@@ -331,6 +331,262 @@ fn validate_relative_path(path: &str) -> Result<(), BacnetAwsError> {
     Ok(())
 }
 
+
+/// Niagara AWS object configuration family. Numeric enum values are kept
+/// losslessly where Niagara's enum catalogs are device/version dependent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsObjectReference {
+    pub object_type: u16,
+    pub instance: u32,
+}
+
+impl BacnetAwsObjectReference {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        if self.object_type > 1_023 || self.instance > 4_194_302 {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "choice", content = "value", rename_all = "snake_case")]
+pub enum BacnetAwsShedLevel {
+    Percent(u32),
+    Level(u32),
+    Amount(f64),
+}
+
+impl BacnetAwsShedLevel {
+    /// Niagara BBacnetShedLevel CHOICE order: percent=0, level=1, amount=2.
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        match self {
+            Self::Percent(value) if *value > 100 => Err(BacnetAwsError::InvalidSpecializedObject),
+            Self::Amount(value) if !value.is_finite() => Err(BacnetAwsError::InvalidSpecializedObject),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsAccumulatorConfig {
+    pub object: BacnetAwsObjectReference,
+    pub present_value: u32,
+    pub scale_choice: u8,
+    pub scale: f64,
+    pub units: u32,
+    pub max_present_value: Option<u32>,
+    pub out_of_service: bool,
+    pub logging_record: Option<BacnetAwsAccumulatorRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsAccumulatorRecord {
+    pub timestamp: String,
+    pub present_value: u32,
+    pub accumulated_value: u32,
+    pub accumulator_status: u32,
+}
+
+impl BacnetAwsAccumulatorConfig {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        if self.object.object_type != 23 || self.scale_choice > 1
+            || !self.scale.is_finite()
+            || self.max_present_value.is_some_and(|limit| self.present_value > limit)
+            || self.logging_record.as_ref().is_some_and(|record| record.timestamp.is_empty() || record.timestamp.len() > 64)
+        {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsPulseConverterConfig {
+    pub object: BacnetAwsObjectReference,
+    pub scale_factor: f32,
+    pub adjust_value: f32,
+    pub count: u32,
+    pub update_time: Option<String>,
+    pub count_change_time: Option<String>,
+    pub count_before_change: Option<u32>,
+}
+
+impl BacnetAwsPulseConverterConfig {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        if self.object.object_type != 24 || !self.scale_factor.is_finite()
+            || !self.adjust_value.is_finite()
+            || self.update_time.as_ref().is_some_and(|v| v.len() > 64)
+            || self.count_change_time.as_ref().is_some_and(|v| v.len() > 64)
+        {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsEventLogConfig {
+    pub object: BacnetAwsObjectReference,
+    pub enable: bool,
+    pub stop_when_full: bool,
+    pub buffer_size: u32,
+    pub record_count: u32,
+    pub total_record_count: u32,
+    pub log_buffer_property: u32,
+}
+
+impl BacnetAwsEventLogConfig {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        if self.object.object_type != 25 || self.buffer_size == 0
+            || self.record_count > self.buffer_size
+            || self.total_record_count > u32::MAX
+            || self.log_buffer_property != 131
+        {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsAccessDoorConfig {
+    pub object: BacnetAwsObjectReference,
+    pub present_value: u32,
+    pub status_flags: u8,
+    pub event_state: u32,
+    pub reliability: u32,
+    pub out_of_service: bool,
+    pub priority_array: Vec<Option<u32>>,
+    pub relinquish_default: u32,
+    pub door_pulse_time: u32,
+    pub door_extended_pulse_time: u32,
+    pub door_open_too_long_time: u32,
+}
+
+impl BacnetAwsAccessDoorConfig {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        if self.object.object_type != 30 || self.status_flags & !0x0f != 0
+            || self.priority_array.len() != 16
+        {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsLoadControlConfig {
+    pub object: BacnetAwsObjectReference,
+    pub present_value: u32,
+    pub status_flags: u8,
+    pub event_state: u32,
+    pub requested_shed_level: BacnetAwsShedLevel,
+    pub start_time: Option<String>,
+    pub shed_duration_minutes: u32,
+    pub duty_window_minutes: u32,
+    pub enable: bool,
+    pub expected_shed_level: BacnetAwsShedLevel,
+    pub actual_shed_level: BacnetAwsShedLevel,
+    pub shed_levels: Vec<u32>,
+    pub shed_level_descriptions: Vec<String>,
+}
+
+impl BacnetAwsLoadControlConfig {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        self.requested_shed_level.validate()?;
+        self.expected_shed_level.validate()?;
+        self.actual_shed_level.validate()?;
+        if self.object.object_type != 28 || self.status_flags & !0x0f != 0
+            || self.shed_levels.len() != self.shed_level_descriptions.len()
+            || self.shed_levels.len() > 256
+            || self.shed_level_descriptions.iter().any(|v| v.len() > 255)
+            || self.start_time.as_ref().is_some_and(|v| v.len() > 64)
+        {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsCommandAction {
+    pub device_identifier: Option<BacnetAwsObjectReference>,
+    pub object: BacnetAwsObjectReference,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub priority: Option<u8>,
+    pub post_delay_seconds: u32,
+    pub quit_on_failure: bool,
+    pub write_value: serde_json::Value,
+}
+
+impl BacnetAwsCommandAction {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        if let Some(device) = self.device_identifier { device.validate()?; }
+        if self.priority.is_some_and(|v| !(1..=16).contains(&v))
+            || self.array_index.is_some_and(|v| v > 4_194_303)
+        {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsCommandConfig {
+    pub object: BacnetAwsObjectReference,
+    pub present_value: u32,
+    pub in_process: bool,
+    pub all_writes_successful: bool,
+    pub action: Vec<BacnetAwsCommandAction>,
+}
+
+impl BacnetAwsCommandConfig {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        if self.object.object_type != 0 || self.action.is_empty() || self.action.len() > 256 {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        for action in &self.action { action.validate()?; }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetAwsStructuredViewConfig {
+    pub object: BacnetAwsObjectReference,
+    pub node_type: u32,
+    pub subordinate_list: Vec<BacnetAwsObjectReference>,
+}
+
+impl BacnetAwsStructuredViewConfig {
+    pub fn validate(&self) -> Result<(), BacnetAwsError> {
+        self.object.validate()?;
+        if self.object.object_type != 29 || self.subordinate_list.len() > 4096 {
+            return Err(BacnetAwsError::InvalidSpecializedObject);
+        }
+        for subordinate in &self.subordinate_list { subordinate.validate()?; }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BacnetAwsError {
     InvalidTarget,
@@ -344,4 +600,5 @@ pub enum BacnetAwsError {
     InvalidTransferPath,
     InvalidTransferTransition,
     InvalidTransferProgress,
+    InvalidSpecializedObject,
 }
