@@ -289,7 +289,7 @@ pub enum ClientStringRecordManagerError {
     DuplicateOperation(u64),
     RecordBusy(u64),
     UnknownOperation(u64),
-    OperationKindMismatch(u64),
+    Record(ClientStringRecordError),
     StaleWrite { expected_revision: u64, actual_revision: u64 },
 }
 
@@ -388,28 +388,16 @@ impl ClientStringRecordManager {
         response: &DecodedResponse,
         now_ms: u64,
     ) -> Result<(), ClientStringRecordManagerError> {
-        let operation = self.pending.get(&operation_id)
-            .cloned()
+        let operation = self.pending.remove(&operation_id)
             .ok_or(ClientStringRecordManagerError::UnknownOperation(operation_id))?;
-        let result = match operation {
+        match operation {
             PendingClientStringRecordOperation::Read { record_id } =>
                 self.get_mut(record_id)?.complete_read(response, now_ms)
-                    .map_err(|error| match error {
-                        ClientStringRecordError::StaleWrite { expected_revision, actual_revision } =>
-                            ClientStringRecordManagerError::StaleWrite { expected_revision, actual_revision },
-                        _ => ClientStringRecordManagerError::OperationKindMismatch(operation_id),
-                    }),
+                    .map_err(ClientStringRecordManagerError::Record),
             PendingClientStringRecordOperation::Write { record_id, intent } =>
                 self.get_mut(record_id)?.complete_write(&intent, response, now_ms)
-                    .map_err(|error| match error {
-                        ClientStringRecordError::StaleWrite { expected_revision, actual_revision } =>
-                            ClientStringRecordManagerError::StaleWrite { expected_revision, actual_revision },
-                        _ => ClientStringRecordManagerError::OperationKindMismatch(operation_id),
-                    }),
-        };
-        result?;
-        self.pending.remove(&operation_id);
-        Ok(())
+                    .map_err(ClientStringRecordManagerError::Record),
+        }
     }
 
     /// Retire a timed-out/failed operation. The caller supplies the mapped
@@ -420,21 +408,15 @@ impl ClientStringRecordManager {
         status: NiagaraCommStatus,
         now_ms: u64,
     ) -> Result<(), ClientStringRecordManagerError> {
-        let operation = self.pending.get(&operation_id)
-            .cloned()
+        let operation = self.pending.remove(&operation_id)
             .ok_or(ClientStringRecordManagerError::UnknownOperation(operation_id))?;
         match operation {
             PendingClientStringRecordOperation::Read { record_id } =>
                 self.get_mut(record_id)?.fail_read(status, now_ms),
             PendingClientStringRecordOperation::Write { record_id, intent } =>
                 self.get_mut(record_id)?.fail_write(&intent, status, now_ms)
-                    .map_err(|error| match error {
-                        ClientStringRecordError::StaleWrite { expected_revision, actual_revision } =>
-                            ClientStringRecordManagerError::StaleWrite { expected_revision, actual_revision },
-                        _ => ClientStringRecordManagerError::OperationKindMismatch(operation_id),
-                    })?,
+                    .map_err(ClientStringRecordManagerError::Record)?,
         }
-        self.pending.remove(&operation_id);
         Ok(())
     }
 
@@ -493,7 +475,7 @@ mod manager_tests {
         assert_eq!(manager.pending_operations(), 1);
         assert_eq!(
             manager.complete(100, &DecodedResponse::FileRecord {
-                function_code: 20, data: b"ABC\\0\\0\\0".to_vec(),
+                function_code: 20, data: b"ABC\0\0\0".to_vec(),
             }, 50),
             Ok(())
         );
@@ -515,10 +497,9 @@ mod manager_tests {
         };
         assert!(matches!(
             manager.complete(101, &response, 60),
-            Err(ClientStringRecordManagerError::StaleWrite { .. })
+            Err(ClientStringRecordManagerError::Record(ClientStringRecordError::StaleWrite { .. }))
         ));
-        assert_eq!(manager.pending_operations(), 1);
-        assert!(manager.cancel(101));
+        assert_eq!(manager.pending_operations(), 0);
     }
 
     #[test]
