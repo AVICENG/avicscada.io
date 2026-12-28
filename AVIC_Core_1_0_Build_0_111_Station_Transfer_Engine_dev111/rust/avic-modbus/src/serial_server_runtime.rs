@@ -435,7 +435,7 @@ mod network_change_tests {
             assert!(runtime.feed_byte(byte, 10 + index as u64, &mut admission).unwrap().is_none());
         }
         assert!(runtime.on_idle(100, &mut admission).unwrap().is_none());
-        assert_eq!(runtime.network_spy_snapshot().total_crc_errors, 0);
+        assert_eq!(runtime.spy_snapshot().total_crc_errors, 0);
 
         let mut damaged = frame;
         let last = damaged.len() - 1;
@@ -444,7 +444,7 @@ mod network_change_tests {
             assert!(runtime.feed_byte(byte, 200 + index as u64, &mut admission).unwrap().is_none());
         }
         assert!(runtime.on_idle(300, &mut admission).unwrap().is_none());
-        assert_eq!(runtime.network_spy_snapshot().total_crc_errors, 1);
+        assert_eq!(runtime.spy_snapshot().total_crc_errors, 1);
     }
 
     #[test]
