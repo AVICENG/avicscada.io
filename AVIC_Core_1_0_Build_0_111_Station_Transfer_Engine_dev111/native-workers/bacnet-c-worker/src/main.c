@@ -5911,7 +5911,12 @@ static json_t *do_foreign_device_register(
     }
     memset(&endpoint, 0, sizeof(endpoint));
     if (!parse_ipv4(bbmd_host, (unsigned)bbmd_port, &endpoint) ||
-        endpoint.mac_len != 6u) {
+        endpoint.mac_len != 6u ||
+        (endpoint.mac[0] >= 224u && endpoint.mac[0] <= 239u) ||
+        (endpoint.mac[0] == 0u && endpoint.mac[1] == 0u &&
+         endpoint.mac[2] == 0u && endpoint.mac[3] == 0u) ||
+        (endpoint.mac[0] == 255u && endpoint.mac[1] == 255u &&
+         endpoint.mac[2] == 255u && endpoint.mac[3] == 255u)) {
         return error_payload("INVALID_BBMD_ENDPOINT",
             "BBMD must be a valid unicast IPv4 address and UDP port");
     }
