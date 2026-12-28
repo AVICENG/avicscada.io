@@ -98,6 +98,13 @@ impl ExceptionStatusRuntime {
         }
     }
 
+    /// Record a Niagara read timeout without discarding the last valid bit image.
+    pub fn fail_timeout(&mut self, now_ms: u64) {
+        self.status = crate::comm_status::NiagaraCommStatus::from_error_code(9);
+        self.last_failed_ms = Some(now_ms);
+        self.fault_cause = Some("Modbus exception-status read timed out".to_owned());
+    }
+
     pub fn fail_wire_error(&mut self, error: &WireError) {
         self.status = crate::comm_status::NiagaraCommStatus::from_wire_error(error);
         self.fault_cause = Some(format!("{error:?}"));
