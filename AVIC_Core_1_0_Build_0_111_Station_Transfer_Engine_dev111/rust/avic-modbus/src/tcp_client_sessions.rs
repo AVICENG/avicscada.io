@@ -474,6 +474,9 @@ pub struct TcpClientStationRuntime {
     poll_scheduler: crate::poll_scheduler::StationPollScheduler,
     scheduled_proxy_unit_ids: BTreeMap<u64, u8>,
     scheduled_device_groups: BTreeMap<u64, ScheduledDevicePollGroup>,
+    /// Scheduler group ID -> the ProxyExt members being read individually
+    /// because Niagara's Device PollGroup is detached from its device.
+    scheduled_fallback_proxy_ids: BTreeMap<u64, BTreeSet<u64>>,
 }
 impl TcpClientStationRuntime {
     /// Station-level Niagara changed() bridge. Retires all pending point polls
@@ -527,6 +530,7 @@ impl TcpClientStationRuntime {
             ).expect("default Modbus poll scheduler config is valid"),
             scheduled_proxy_unit_ids: BTreeMap::new(),
             scheduled_device_groups: BTreeMap::new(),
+            scheduled_fallback_proxy_ids: BTreeMap::new(),
         }
     }
 
@@ -655,6 +659,45 @@ impl TcpClientStationRuntime {
         if !self.pending_point_polls.is_empty() || !self.pending_polls.is_empty() { return Ok(None); }
         let Some(pollable_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
         if let Some(group) = self.scheduled_device_groups.get(&pollable_id).cloned() {
+            if let crate::poll_group::PollGroupItem::Device(work) = &group.item {
+                if work.enabled && !work.device_attached {
+                    let proxy_ids = self.bridge.client_proxy_ids_for_poll_span(group.span_index);
+                    if proxy_ids.is_empty() {
+                        self.poll_scheduler.complete_poll(pollable_id, now_ms)
+                            .map_err(TcpClientStationError::Scheduler)?;
+                        return Ok(None);
+                    }
+                    let mut queued = Vec::new();
+                    let mut registered = BTreeSet::new();
+                    for proxy_id in proxy_ids {
+                        let config = match self.bridge.client_proxy_unsubscribed_poll_config(
+                            proxy_id, group.span_index,
+                        ) {
+                            Ok(config) => config,
+                            Err(error) => {
+                                self.rollback_detached_proxy_polls(&registered, "detached PollGroup validation failed");
+                                let _ = self.poll_scheduler.complete_poll(pollable_id, now_ms);
+                                return Err(TcpClientStationError::Bridge(error));
+                            }
+                        };
+                        match self.queue_proxy_poll_with_config(
+                            proxy_id, &config, group.wire_mode, group.unit_id, now_ms,
+                        ) {
+                            Ok(frames) => {
+                                queued.extend(frames);
+                                registered.insert(proxy_id);
+                            }
+                            Err(error) => {
+                                self.rollback_detached_proxy_polls(&registered, "detached PollGroup queue rollback");
+                                let _ = self.poll_scheduler.complete_poll(pollable_id, now_ms);
+                                return Err(error);
+                            }
+                        }
+                    }
+                    self.scheduled_fallback_proxy_ids.insert(pollable_id, registered);
+                    return Ok(Some(queued));
+                }
+            }
             match self.queue_poll_group(
                 group.span_index, &group.item, group.wire_mode, group.unit_id, now_ms,
             ) {
@@ -701,10 +744,15 @@ impl TcpClientStationRuntime {
     ) -> Result<usize, TcpClientStationError> {
         let result = self.receive(bytes);
         if let Some(pollable_id) = self.poll_scheduler.in_flight() {
-            let point_pending = self.pending_point_polls.values().any(|poll| poll.proxy_id == pollable_id);
+            let point_pending = if let Some(proxy_ids) = self.scheduled_fallback_proxy_ids.get(&pollable_id) {
+                self.pending_point_polls.values().any(|poll| proxy_ids.contains(&poll.proxy_id))
+            } else {
+                self.pending_point_polls.values().any(|poll| poll.proxy_id == pollable_id)
+            };
             let group_pending = self.scheduled_device_groups.get(&pollable_id)
                 .map(|group| self.span_to_poll.contains_key(&group.span_index)).unwrap_or(false);
             if !point_pending && !group_pending {
+                self.scheduled_fallback_proxy_ids.remove(&pollable_id);
                 self.poll_scheduler.complete_poll(pollable_id, now_ms)
                     .map_err(TcpClientStationError::Scheduler)?;
             }
@@ -831,8 +879,22 @@ impl TcpClientStationRuntime {
             return Err(TcpClientStationError::PointPollAlreadyPending(proxy_id));
         }
         let config = self.bridge.client_proxy_poll_config(proxy_id)?;
+        self.queue_proxy_poll_with_config(proxy_id, &config, wire_mode, unit_id, now_ms)
+    }
+
+    fn queue_proxy_poll_with_config(
+        &mut self,
+        proxy_id: u64,
+        config: &crate::runtime::ClientProxyConfig,
+        wire_mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        if self.pending_point_polls.values().any(|poll| poll.proxy_id == proxy_id) {
+            return Err(TcpClientStationError::PointPollAlreadyPending(proxy_id));
+        }
         let plan = crate::poll_group::plan_unsubscribed_proxy_read(
-            proxy_id, &config, wire_mode, unit_id,
+            proxy_id, config, wire_mode, unit_id,
         )?;
         let poll_id = self.next_poll_id;
         self.next_poll_id = self.next_poll_id.checked_add(1)
@@ -986,7 +1048,33 @@ impl TcpClientStationRuntime {
                 failed_spans.push(batch.span_index);
             }
         }
+        if let Some(scheduler_id) = self.poll_scheduler.in_flight() {
+            if let Some(proxy_ids) = self.scheduled_fallback_proxy_ids.get(&scheduler_id) {
+                let pending = self.pending_point_polls.values()
+                    .any(|poll| proxy_ids.contains(&poll.proxy_id));
+                if !pending {
+                    self.scheduled_fallback_proxy_ids.remove(&scheduler_id);
+                    self.poll_scheduler.complete_poll(scheduler_id, now_ms)
+                        .map_err(TcpClientStationError::Scheduler)?;
+                }
+            }
+        }
         Ok(failed_spans)
+    }
+
+    fn rollback_detached_proxy_polls(&mut self, proxy_ids: &BTreeSet<u64>, reason: &str) {
+        let poll_ids: Vec<u64> = self.pending_point_polls.iter()
+            .filter_map(|(poll_id, poll)| proxy_ids.contains(&poll.proxy_id).then_some(*poll_id))
+            .collect();
+        for poll_id in poll_ids {
+            if let Some(batch) = self.pending_point_polls.remove(&poll_id) {
+                for transaction_id in batch.transaction_ids {
+                    self.transaction_to_point_poll.remove(&transaction_id);
+                    self.session.cancel_transaction(transaction_id);
+                }
+                let _ = self.bridge.complete_client_point_poll(batch.proxy_id, Err(reason.to_owned()));
+            }
+        }
     }
 
     fn clear_pending(&mut self, reason: &str) {
@@ -999,6 +1087,12 @@ impl TcpClientStationRuntime {
         self.span_to_poll.clear();
         self.pending_ping_transactions.clear();
         self.transaction_to_point_poll.clear();
+        let detached_groups = std::mem::take(&mut self.scheduled_fallback_proxy_ids);
+        for scheduler_id in detached_groups.keys() {
+            if self.poll_scheduler.in_flight() == Some(*scheduler_id) {
+                let _ = self.poll_scheduler.retry_poll(*scheduler_id);
+            }
+        }
         let point_polls = std::mem::take(&mut self.pending_point_polls);
         for (_, batch) in point_polls {
             if self.poll_scheduler.in_flight() == Some(batch.proxy_id) {
@@ -1166,6 +1260,77 @@ mod tcp_client_config_change_tests {
     }
 }
 
+
+#[cfg(test)]
+mod niagara_detached_poll_group_fallback_tests {
+    use super::*;
+    use crate::runtime::{ClientDeviceRuntime, ClientProxyConfig, PollRegisterKind, PollSpan};
+    use crate::station_bridge::{PointQuality, StationModbusBridge};
+    use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+
+    #[test]
+    fn detached_device_poll_reads_each_subscribed_proxy_and_updates_station_point() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(501).unwrap();
+        bridge.register_client_proxy(51, 501, ClientProxyConfig {
+            point_id: "ai-501".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 2,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        }).unwrap();
+
+        let mut device = ClientDeviceRuntime::new(3);
+        device.poll_spans.push(PollSpan {
+            register_kind: PollRegisterKind::HoldingRegister,
+            start_address: 0,
+            consecutive_points: 4,
+            read_group_size: 1,
+            active: true,
+            response_bytes: Vec::new(),
+            last_error: None,
+        });
+        bridge.start_client_proxy(51, &mut device).unwrap();
+        bridge.subscribe_client_proxy(51, &device).unwrap();
+
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(&config, &network, 4096, 3, bridge);
+        station.begin_connect(true).unwrap();
+        station.connected();
+        station.register_scheduled_device_poll_group(
+            900, 0,
+            crate::poll_group::PollGroupItem::Device(crate::poll_group::DevicePollWork {
+                enabled: true,
+                device_attached: false,
+                register_kind: crate::enums::RegisterKind::HoldingRegister,
+                start_address: 0,
+                consecutive_points: 4,
+                read_group_size: 1,
+            }),
+            crate::runtime::ClientWireMode::TcpOrRtu,
+            config.device_address,
+            crate::poll_scheduler::PollRate::Fast,
+            0,
+        ).unwrap();
+
+        let queued = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(station.poll_scheduler.in_flight(), Some(900));
+        let transaction_id = u16::from_be_bytes([queued[0].1[0], queued[0].1[1]]);
+        let response = [
+            (transaction_id >> 8) as u8, transaction_id as u8,
+            0, 0, 0, 5, config.device_address, 3, 2, 0x12, 0x34,
+        ];
+        assert_eq!(station.receive_at(&response, 10).unwrap(), 1);
+        let image = station.bridge().point_image(501).unwrap();
+        assert_eq!(image.value, Some(vec![0x12, 0x34]));
+        assert_eq!(image.quality, PointQuality::Good);
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+    }
+}
 
 #[cfg(test)]
 mod niagara_individual_proxy_poll_station_tests {
