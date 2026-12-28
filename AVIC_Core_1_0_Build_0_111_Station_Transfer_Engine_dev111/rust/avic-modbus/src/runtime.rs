@@ -593,3 +593,32 @@ pub fn next_numeric_write_operation(
         WriteCompletion::Accepted => Ok(operations.get(completed_index + 1).cloned()),
     }
 }
+
+
+#[cfg(test)]
+mod ping_health_tests {
+    use super::*;
+    use crate::protocol::DecodedResponse;
+
+    #[test]
+    fn ping_health_uses_niagara_strict_greater_than_failure_threshold() {
+        let mut health = PingHealth::default();
+        for _ in 0..3 { assert!(!health.record_response(None, 3)); }
+        assert_eq!(health.consecutive_failures, 3);
+        assert!(!health.down);
+        assert!(health.record_response(None, 3));
+        assert_eq!(health.consecutive_failures, 4);
+        assert!(health.down);
+    }
+
+    #[test]
+    fn ordinary_modbus_exception_proves_reachability_but_gateway_exceptions_do_not() {
+        let mut health = PingHealth::default();
+        assert!(!health.record_response(Some(&DecodedResponse::Exception { function_code: 3, exception_code: 2 }), 2));
+        assert_eq!(health.consecutive_failures, 0);
+        assert!(!health.record_response(Some(&DecodedResponse::Exception { function_code: 3, exception_code: 10 }), 2));
+        assert_eq!(health.consecutive_failures, 1);
+        assert!(!health.record_response(Some(&DecodedResponse::ReadRegisters { function_code: 3, data: vec![0, 1] }), 2));
+        assert_eq!(health.consecutive_failures, 0);
+    }
+}
