@@ -4657,7 +4657,7 @@ static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
         (unsigned)timeout_value != w->timeout_ms) {
         *kind = "history_read_error";
         return error_payload("INVALID_HISTORY_RANGE",
-            "ReadRange requires TrendLog/TrendLogMultiple, a valid sequence fallback cursor, a valid optional reference-time range, 1..512 records and configured timeout");
+            "ReadRange requires TrendLog, EventLog or TrendLogMultiple, a valid sequence cursor, a valid optional reference-time range, 1..512 records and configured timeout");
     }
 
     json_t *target_payload = json_pack("{s:I,s:i,s:I,s:i}",
