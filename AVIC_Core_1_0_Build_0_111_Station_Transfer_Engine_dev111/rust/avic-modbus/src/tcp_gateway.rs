@@ -291,6 +291,7 @@ impl TcpGatewayRuntime {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcpGatewayStationError {
     Gateway(TcpGatewayError),
+    Session(TcpClientSessionError),
     Poll(crate::poll_group::PollGroupTransportError),
     Bridge(crate::station_bridge::BridgeError),
     UnknownStationDevice(u8),
@@ -302,6 +303,9 @@ pub enum TcpGatewayStationError {
 }
 impl From<TcpGatewayError> for TcpGatewayStationError {
     fn from(value: TcpGatewayError) -> Self { Self::Gateway(value) }
+}
+impl From<TcpClientSessionError> for TcpGatewayStationError {
+    fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
 }
 impl From<crate::poll_group::PollGroupTransportError> for TcpGatewayStationError {
     fn from(value: crate::poll_group::PollGroupTransportError) -> Self { Self::Poll(value) }
