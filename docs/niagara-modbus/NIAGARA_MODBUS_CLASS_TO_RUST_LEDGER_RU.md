@@ -630,6 +630,6 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - `prepare_read()` формирует FC20 request; `complete_read()` принимает только FC20 decoded response и проверяет точную длину fixed-width image.
 - Изменение Input увеличивает revision; при Write On Input Change создаётся FC21 intent. Явный `prepare_write()` доступен независимо от этого флага.
 - FC21 ACK принимается только при совпадении текущей revision и полном совпадении echo с отправленными bytes; устаревший ACK не меняет Output/статус.
-- Padding использует общий Niagara byte-pattern encoder; Output bytes сохраняются без потери, текстовое представление отдельно.
+- Padding использует общий Niagara byte-pattern encoder; Output bytes сохраняются без потери, текстовое представление отдельно (концевые NUL удаляются только в display string). Длина ограничена 1..122 регистрами, чтобы каждый сформированный FC21 write укладывался в wire limit.
 - Добавлены unit tests: read/output/timestamp, auto-write и repeating padding, точный FC21 echo, revision fencing, explicit write и независимые read/write failure status.
 - Это перенос Station lifecycle и request contracts; физический Host I/O, подключение UI и acceptance на реальном Modbus устройстве остаются отдельными этапами. Тесты в этой среде не запускались (локальный Rust toolchain недоступен; GitHub Actions для нового HEAD ещё не подтверждены).
