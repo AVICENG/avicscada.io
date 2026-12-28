@@ -847,7 +847,14 @@ impl BacnetLearnProposalInput {
         let facets = self.property_facets.as_ref().map(|value| {
             let mut projected = value.clone();
             if let Some(object) = projected.as_object_mut() {
-                object.remove("priPV");
+                if object.get("priPV").is_some_and(|value| {
+                    !value.is_null()
+                        && value != &Value::Bool(false)
+                        && value != &Value::Number(0.into())
+                        && value != &Value::String(String::new())
+                }) {
+                    object.remove("priPV");
+                }
             }
             projected
         });
