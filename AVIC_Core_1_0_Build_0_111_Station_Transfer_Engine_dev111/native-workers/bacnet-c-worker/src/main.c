@@ -3450,7 +3450,12 @@ static json_t *ows_event_information_json(
         "event_enable", json_integer(ows_bitstring_mask(&event->eventEnable)),
         "priority", priorities,
         "event_timestamps", timestamps);
-    if (record) return record;
+    if (record) {
+        json_decref(state);
+        json_decref(priorities);
+        json_decref(timestamps);
+        return record;
+    }
 cleanup:
     if (state) json_decref(state);
     if (priorities) json_decref(priorities);
@@ -3475,7 +3480,14 @@ static json_t *ows_alarm_summary_json(const BACNET_GET_ALARM_SUMMARY_DATA *alarm
         json_decref(state);
         return NULL;
     }
-    json_object_set_new(record, "event_timestamps", json_array());
+    json_t *timestamps = json_array();
+    if (!timestamps || json_object_set_new(record, "event_timestamps", timestamps) != 0) {
+        if (timestamps) json_decref(timestamps);
+        json_decref(record);
+        json_decref(state);
+        return NULL;
+    }
+    json_decref(state);
     return record;
 }
 
