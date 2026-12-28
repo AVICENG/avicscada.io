@@ -425,6 +425,94 @@ pub fn encode_legacy_schedule_property(
     Ok(Some(bytes))
 }
 
+/// One remote BACnet WriteProperty operation produced by Niagara's
+/// BBacnetScheduleDeviceExt.sendSchedule/sendCalendar implementation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleRemotePropertyWrite {
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub encoded_value: Vec<u8>,
+}
+
+/// Bulk writes are attempted first. Niagara falls back to per-day
+/// Weekly_Schedule writes and indexed Exception_Schedule writes on failure.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct BacnetScheduleRemoteWritePlan {
+    pub bulk_writes: Vec<BacnetScheduleRemotePropertyWrite>,
+    pub weekly_fallback: Vec<BacnetScheduleRemotePropertyWrite>,
+    pub exception_fallback: Vec<BacnetScheduleRemotePropertyWrite>,
+}
+
+/// Port of Niagara BBacnetScheduleDeviceExt.sendSchedule:
+/// Schedule_Default is sent only at protocol revision 4+, then Weekly_Schedule
+/// and Exception_Schedule. Skip-write flags are honored before planning.
+pub fn build_niagara_schedule_remote_write_plan(
+    program: &BacnetScheduleWireProgram,
+    protocol_revision: u8,
+    skip_write_properties: &[u32],
+) -> Result<BacnetScheduleRemoteWritePlan, ScheduleEncodeError> {
+    program.validate().map_err(|_| ScheduleEncodeError::InvalidProgram)?;
+    let skipped = |property_id: u32| skip_write_properties.contains(&property_id);
+    let mut plan = BacnetScheduleRemoteWritePlan::default();
+
+    if protocol_revision >= 4 && !skipped(174) {
+        plan.bulk_writes.push(BacnetScheduleRemotePropertyWrite {
+            property_id: 174,
+            array_index: None,
+            encoded_value: encode_schedule_scalar_property(program, 174)?,
+        });
+    }
+
+    if !skipped(123) {
+        plan.bulk_writes.push(BacnetScheduleRemotePropertyWrite {
+            property_id: 123,
+            array_index: None,
+            encoded_value: encode_weekly_schedule(program)?,
+        });
+        for index in 1..=7 {
+            plan.weekly_fallback.push(BacnetScheduleRemotePropertyWrite {
+                property_id: 123,
+                array_index: Some(index),
+                encoded_value: encode_weekly_schedule_day(program, index)?,
+            });
+        }
+    }
+
+    if !skipped(38) {
+        plan.bulk_writes.push(BacnetScheduleRemotePropertyWrite {
+            property_id: 38,
+            array_index: None,
+            encoded_value: encode_exception_schedule(program)?,
+        });
+        let mut count = Vec::new();
+        encode_unsigned_application(program.exception_schedule.len() as u32, 2, &mut count)?;
+        plan.exception_fallback.push(BacnetScheduleRemotePropertyWrite {
+            property_id: 38,
+            array_index: Some(0),
+            encoded_value: count,
+        });
+        for index in 1..=program.exception_schedule.len() as u32 {
+            plan.exception_fallback.push(BacnetScheduleRemotePropertyWrite {
+                property_id: 38,
+                array_index: Some(index),
+                encoded_value: encode_exception_schedule_entry(program, index)?,
+            });
+        }
+    }
+    Ok(plan)
+}
+
+/// Port of Niagara BBacnetScheduleDeviceExt.sendCalendar.
+pub fn build_niagara_calendar_remote_write(
+    entries: &[BacnetCalendarEntry],
+) -> Result<BacnetScheduleRemotePropertyWrite, ScheduleEncodeError> {
+    Ok(BacnetScheduleRemotePropertyWrite {
+        property_id: 23,
+        array_index: None,
+        encoded_value: encode_calendar_date_list(entries)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,6 +629,43 @@ mod tests {
                 0x31, 2,
             ]
         );
+    }
+
+    #[test]
+    fn niagara_remote_write_plan_has_revision_gate_and_indexed_fallbacks() {
+        let program = sample();
+        let plan = build_niagara_schedule_remote_write_plan(&program, 4, &[]).unwrap();
+        assert_eq!(
+            plan.bulk_writes.iter().map(|write| write.property_id).collect::<Vec<_>>(),
+            vec![174, 123, 38]
+        );
+        assert_eq!(plan.weekly_fallback.len(), 7);
+        assert_eq!(plan.exception_fallback.len(), 1);
+        assert_eq!(plan.exception_fallback[0].array_index, Some(0));
+
+        let old_revision = build_niagara_schedule_remote_write_plan(&program, 3, &[]).unwrap();
+        assert_eq!(
+            old_revision.bulk_writes.iter().map(|write| write.property_id).collect::<Vec<_>>(),
+            vec![123, 38]
+        );
+        let skipped = build_niagara_schedule_remote_write_plan(&program, 4, &[123, 38]).unwrap();
+        assert_eq!(
+            skipped.bulk_writes.iter().map(|write| write.property_id).collect::<Vec<_>>(),
+            vec![174]
+        );
+        assert!(skipped.weekly_fallback.is_empty());
+        assert!(skipped.exception_fallback.is_empty());
+    }
+
+    #[test]
+    fn niagara_calendar_remote_write_targets_date_list_property() {
+        let entry = BacnetCalendarEntry::Date {
+            date: BacnetCalendarDate { year: 126, month: 12, day: 24, weekday: 4 },
+        };
+        let write = build_niagara_calendar_remote_write(&[entry]).unwrap();
+        assert_eq!(write.property_id, 23);
+        assert_eq!(write.array_index, None);
+        assert_eq!(write.encoded_value, vec![0x04, 126, 12, 24, 4]);
     }
 
     #[test]
