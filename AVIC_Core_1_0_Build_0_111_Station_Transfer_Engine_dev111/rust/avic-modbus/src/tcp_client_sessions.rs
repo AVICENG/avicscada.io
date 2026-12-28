@@ -436,6 +436,14 @@ struct PendingStationPoll {
 /// One individual Niagara ProxyExt read, correlated independently from
 /// device PollGroup spans but sharing the same MBAP transaction/session lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct ScheduledDevicePollGroup {
+    span_index: usize,
+    item: crate::poll_group::PollGroupItem,
+    wire_mode: crate::runtime::ClientWireMode,
+    unit_id: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingStationPointPoll {
     proxy_id: u64,
     chunks: Vec<crate::runtime::ReadChunk>,
@@ -463,6 +471,7 @@ pub struct TcpClientStationRuntime {
     pending_ping_transactions: BTreeSet<u16>,
     poll_scheduler: crate::poll_scheduler::StationPollScheduler,
     scheduled_proxy_unit_ids: BTreeMap<u64, u8>,
+    scheduled_device_groups: BTreeMap<u64, ScheduledDevicePollGroup>,
 }
 impl TcpClientStationRuntime {
     /// Station-level Niagara changed() bridge. Retires all pending point polls
@@ -515,6 +524,7 @@ impl TcpClientStationRuntime {
                 crate::poll_scheduler::PollSchedulerConfig::default(),
             ).expect("default Modbus poll scheduler config is valid"),
             scheduled_proxy_unit_ids: BTreeMap::new(),
+            scheduled_device_groups: BTreeMap::new(),
         }
     }
 
@@ -526,6 +536,40 @@ impl TcpClientStationRuntime {
         self.poll_scheduler.subscribe(proxy_id, rate, now_ms)
             .map_err(TcpClientStationError::Scheduler)?;
         self.scheduled_proxy_unit_ids.insert(proxy_id, unit_id);
+        Ok(())
+    }
+
+    /// Register a Niagara Device Poll Config row as a scheduler pollable.
+    /// Its item is the canonical row snapshot built by PollConfigTable.
+    pub fn register_scheduled_device_poll_group(
+        &mut self, scheduler_id: u64, span_index: usize,
+        item: crate::poll_group::PollGroupItem,
+        wire_mode: crate::runtime::ClientWireMode, unit_id: u8,
+        rate: crate::poll_scheduler::PollRate, now_ms: u64,
+    ) -> Result<(), TcpClientStationError> {
+        if span_index >= self.device.poll_spans.len() {
+            return Err(TcpClientStationError::InvalidSpan(span_index));
+        }
+        if self.scheduled_proxy_unit_ids.contains_key(&scheduler_id)
+            || self.scheduled_device_groups.contains_key(&scheduler_id) {
+            return Err(TcpClientStationError::Scheduler(
+                crate::poll_scheduler::PollSchedulerError::DuplicatePollable(scheduler_id),
+            ));
+        }
+        self.poll_scheduler.subscribe(scheduler_id, rate, now_ms)
+            .map_err(TcpClientStationError::Scheduler)?;
+        self.scheduled_device_groups.insert(scheduler_id, ScheduledDevicePollGroup {
+            span_index, item, wire_mode, unit_id,
+        });
+        Ok(())
+    }
+
+    pub fn unregister_scheduled_device_poll_group(
+        &mut self, scheduler_id: u64,
+    ) -> Result<(), TcpClientStationError> {
+        self.poll_scheduler.unsubscribe(scheduler_id)
+            .map_err(TcpClientStationError::Scheduler)?;
+        self.scheduled_device_groups.remove(&scheduler_id);
         Ok(())
     }
 
@@ -569,8 +613,20 @@ impl TcpClientStationRuntime {
     pub fn schedule_due_proxy_poll(
         &mut self, now_ms: u64,
     ) -> Result<Option<Vec<(u16, Vec<u8>)>>, TcpClientStationError> {
-        if !self.pending_point_polls.is_empty() { return Ok(None); }
-        let Some(proxy_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
+        if !self.pending_point_polls.is_empty() || !self.pending_polls.is_empty() { return Ok(None); }
+        let Some(pollable_id) = self.poll_scheduler.next_due(now_ms) else { return Ok(None); };
+        if let Some(group) = self.scheduled_device_groups.get(&pollable_id).cloned() {
+            match self.queue_poll_group(
+                group.span_index, &group.item, group.wire_mode, group.unit_id, now_ms,
+            ) {
+                Ok(requests) => return Ok(Some(requests)),
+                Err(error) => {
+                    let _ = self.poll_scheduler.complete_poll(pollable_id, now_ms);
+                    return Err(error);
+                }
+            }
+        }
+        let proxy_id = pollable_id;
         let unit_id = match self.scheduled_proxy_unit_ids.get(&proxy_id).copied() {
             Some(unit_id) => unit_id,
             None => {
@@ -598,9 +654,12 @@ impl TcpClientStationRuntime {
         &mut self, bytes: &[u8], now_ms: u64,
     ) -> Result<usize, TcpClientStationError> {
         let result = self.receive(bytes);
-        if let Some(proxy_id) = self.poll_scheduler.in_flight() {
-            if !self.pending_point_polls.values().any(|poll| poll.proxy_id == proxy_id) {
-                self.poll_scheduler.complete_poll(proxy_id, now_ms)
+        if let Some(pollable_id) = self.poll_scheduler.in_flight() {
+            let point_pending = self.pending_point_polls.values().any(|poll| poll.proxy_id == pollable_id);
+            let group_pending = self.scheduled_device_groups.get(&pollable_id)
+                .map(|group| self.span_to_poll.contains_key(&group.span_index)).unwrap_or(false);
+            if !point_pending && !group_pending {
+                self.poll_scheduler.complete_poll(pollable_id, now_ms)
                     .map_err(TcpClientStationError::Scheduler)?;
             }
         }
@@ -813,6 +872,13 @@ impl TcpClientStationRuntime {
                 &mut self.device, batch.span_index, &batch.chunks,
                 &responses, batch.response_buffer_bytes,
             )?;
+            if let Some((scheduler_id, _)) = self.scheduled_device_groups.iter()
+                .find(|(_, group)| group.span_index == batch.span_index) {
+                let scheduler_id = *scheduler_id;
+                if self.poll_scheduler.in_flight() == Some(scheduler_id) {
+                    // The Host timestamped receive_at() owns completion time.
+                }
+            }
         }
         for poll_id in completed_point_ids {
             let Some(batch) = self.pending_point_polls.remove(&poll_id) else { continue };
@@ -871,6 +937,13 @@ impl TcpClientStationRuntime {
                 self.bridge.complete_client_device_poll(
                     &mut self.device, batch.span_index, Err("TCP poll request timeout".to_owned()),
                 )?;
+                if let Some(scheduler_id) = self.scheduled_device_groups.iter()
+                    .find(|(_, group)| group.span_index == batch.span_index)
+                    .map(|(id, _)| *id) {
+                    if self.poll_scheduler.in_flight() == Some(scheduler_id) {
+                        let _ = self.poll_scheduler.complete_poll(scheduler_id, now_ms);
+                    }
+                }
                 failed_spans.push(batch.span_index);
             }
         }
@@ -897,6 +970,13 @@ impl TcpClientStationRuntime {
             );
         }
         for (_, batch) in batches {
+            if let Some(scheduler_id) = self.scheduled_device_groups.iter()
+                .find(|(_, group)| group.span_index == batch.span_index)
+                .map(|(id, _)| *id) {
+                if self.poll_scheduler.in_flight() == Some(scheduler_id) {
+                    let _ = self.poll_scheduler.retry_poll(scheduler_id);
+                }
+            }
             let _ = self.bridge.complete_client_device_poll(
                 &mut self.device, batch.span_index, Err(reason.to_owned()),
             );
