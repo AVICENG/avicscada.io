@@ -1294,6 +1294,66 @@ mod niagara_detached_poll_group_fallback_tests {
     use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
 
     #[test]
+    fn unregister_detached_poll_group_retires_mbap_proxy_request() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(502).unwrap();
+        bridge.register_client_proxy(52, 502, ClientProxyConfig {
+            point_id: "ai-502".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 3,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        }).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        device.poll_spans.push(PollSpan {
+            register_kind: PollRegisterKind::HoldingRegister,
+            start_address: 0,
+            consecutive_points: 4,
+            read_group_size: 1,
+            active: true,
+            response_bytes: Vec::new(),
+            last_error: None,
+        });
+        bridge.start_client_proxy(52, &mut device).unwrap();
+        bridge.subscribe_client_proxy(52, &device).unwrap();
+
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(&config, &network, 4096, 3, bridge);
+        station.begin_connect(true).unwrap();
+        station.connected();
+        station.register_scheduled_device_poll_group(
+            901, 0,
+            crate::poll_group::PollGroupItem::Device(crate::poll_group::DevicePollWork {
+                enabled: true,
+                device_attached: false,
+                register_kind: crate::enums::RegisterKind::HoldingRegister,
+                start_address: 0,
+                consecutive_points: 4,
+                read_group_size: 1,
+            }),
+            crate::runtime::ClientWireMode::TcpOrRtu,
+            config.device_address,
+            crate::poll_scheduler::PollRate::Fast,
+            0,
+        ).unwrap();
+
+        let queued = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        let transaction_id = u16::from_be_bytes([queued[0].1[0], queued[0].1[1]]);
+        assert!(station.transaction_to_point_poll.contains_key(&transaction_id));
+        station.unregister_scheduled_device_poll_group(901).unwrap();
+
+        assert!(!station.transaction_to_point_poll.contains_key(&transaction_id));
+        assert!(station.pending_point_polls.is_empty());
+        assert!(!station.session.pending.contains_key(&transaction_id));
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        let image = station.bridge().point_image(502).unwrap();
+        assert_eq!(image.quality, PointQuality::Fault);
+    }
+
+    #[test]
     fn detached_device_poll_reads_each_subscribed_proxy_and_updates_station_point() {
         let mut bridge = StationModbusBridge::new(&[]).unwrap();
         bridge.register_station_client_point(501).unwrap();
