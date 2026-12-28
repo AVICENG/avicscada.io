@@ -249,17 +249,20 @@ impl TrendLogRemoteRuntime {
 
     /// A failed renewal falls back to polling rather than silently losing
     /// history. The old subscription is invalidated before polling is enabled.
-    pub fn renewal_result(&mut self, generation: u64, now_ms: u64, renewed: bool) -> Result<(), TrendLogError> {
+    pub fn renewal_result(&mut self, generation: u64, process_identifier: u32, now_ms: u64, renewed: bool) -> Result<(), TrendLogError> {
         self.check_generation(generation)?;
         if self.phase != TrendLogPhase::Running || self.acquisition != Some(TrendLogAcquisition::Cov) {
             return Err(TrendLogError::WrongPhase);
         }
         if renewed {
             let sub = self.subscription.as_mut().ok_or(TrendLogError::InvalidSubscription)?;
+            if sub.process_identifier != process_identifier { return Err(TrendLogError::InvalidSubscription); }
             let lifetime_ms = u64::from(sub.lifetime_seconds).checked_mul(1_000).ok_or(TrendLogError::CounterOverflow)?;
             sub.expires_at_ms = now_ms.checked_add(lifetime_ms).ok_or(TrendLogError::CounterOverflow)?;
             sub.renewal_due_at_ms = sub.expires_at_ms.saturating_sub(DEFAULT_COV_RENEWAL_MARGIN_MS.min(lifetime_ms / 2));
         } else {
+            let sub = self.subscription.as_ref().ok_or(TrendLogError::InvalidSubscription)?;
+            if sub.process_identifier != process_identifier { return Err(TrendLogError::InvalidSubscription); }
             self.subscription = None;
             self.acquisition = Some(TrendLogAcquisition::Polling);
             self.last_poll_due_at_ms = Some(now_ms);
@@ -293,6 +296,9 @@ impl TrendLogRemoteRuntime {
         if self.phase != TrendLogPhase::Running { return Err(TrendLogError::WrongPhase); }
         if self.accepted_record_digests.contains(&record.digest) || self.pending_record_digests.contains_key(&record.digest) {
             return Err(TrendLogError::DuplicateRecord);
+        }
+        if !self.pending_record_digests.is_empty() {
+            return Err(TrendLogError::InvalidRecord);
         }
         if self.pending_record_digests.len() >= MAX_TREND_LOG_RECORD_DIGESTS {
             return Err(TrendLogError::DigestCapacity);
@@ -337,6 +343,33 @@ impl TrendLogRemoteRuntime {
 
     /// Stop invalidates the generation before cancelling COV/poll tasks. Late
     /// worker replies from the previous generation are rejected by every API.
+    /// Rebind a stopped/failed remote extension to a newly authenticated
+    /// Station generation after Supervisor recovery. Running subscriptions
+    /// cannot be transferred across generations.
+    pub fn rebind_generation(
+        &mut self,
+        expected_revision: u64,
+        next_generation: u64,
+    ) -> Result<u64, TrendLogError> {
+        self.check_revision(expected_revision)?;
+        if !matches!(self.phase, TrendLogPhase::Stopped | TrendLogPhase::Failed)
+            || next_generation <= self.generation
+        {
+            return Err(TrendLogError::WrongPhase);
+        }
+        let next_revision = self.lifecycle_revision.checked_add(1).ok_or(TrendLogError::CounterOverflow)?;
+        self.generation = next_generation;
+        self.config.station_generation = next_generation;
+        self.phase = TrendLogPhase::Stopped;
+        self.acquisition = None;
+        self.subscription = None;
+        self.last_poll_due_at_ms = None;
+        self.pending_record_digests.clear();
+        self.failure = None;
+        self.lifecycle_revision = next_revision;
+        Ok(self.lifecycle_revision)
+    }
+
     pub fn stop(&mut self, expected_revision: u64) -> Result<u64, TrendLogError> {
         self.check_revision(expected_revision)?;
         if self.phase == TrendLogPhase::Stopped { return Ok(self.lifecycle_revision); }
