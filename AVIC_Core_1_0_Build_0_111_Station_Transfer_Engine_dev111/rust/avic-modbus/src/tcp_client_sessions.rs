@@ -834,6 +834,30 @@ impl TcpClientStationRuntime {
         }
     }
 
+    /// Roll back a Discover request when Host TX admission fails before bytes
+    /// leave the process. Removes both the MBAP transaction and Unit-ID lease.
+    pub fn cancel_discovery_probe(
+        &mut self,
+        transaction_id: u16,
+        unit_id: u8,
+        job: &mut crate::discovery::DiscoveryJob,
+    ) -> Result<bool, crate::discovery::DiscoveryError> {
+        match self.pending_discovery_transactions.remove(&transaction_id) {
+            Some((expected, _strategy)) if expected == unit_id => {
+                self.session.cancel_transaction(transaction_id);
+                job.release_probe_for_retry(unit_id)?;
+                Ok(true)
+            }
+            Some((expected, strategy)) => {
+                self.pending_discovery_transactions.insert(transaction_id, (expected, strategy));
+                Err(crate::discovery::DiscoveryError::ProbeResultUnitMismatch {
+                    expected, actual: unit_id,
+                })
+            }
+            None => Ok(false),
+        }
+    }
+
     /// Apply completed MBAP replies and timeouts directly to the active Station
     /// Discover job. A valid Modbus exception is retained as positive evidence.
     pub fn apply_discovery_completions(
