@@ -644,6 +644,144 @@ impl NiagaraScheduleTypeChangePlan {
     }
 }
 
+/// Durable lifecycle for Niagara BBacnetScheduleTypeChangeJob. The Station
+/// commits the new local data type only after all three remote writes are
+/// acknowledged and a separate ReadProperty pass matches their exact wire
+/// values. The caller must persist each transition in the Schedule Manager CAS
+/// snapshot before issuing the next Worker operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NiagaraScheduleTypeChangePhase {
+    Created,
+    WritingScheduleDefault,
+    WritingWeeklySchedule,
+    WritingExceptionSchedule,
+    VerifyingReadback,
+    Committed,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NiagaraScheduleTypeChangeJob {
+    pub job_id: String,
+    pub generation: u64,
+    pub plan: NiagaraScheduleTypeChangePlan,
+    pub expected_values: Vec<NiagaraScheduleEncodedProperty>,
+    pub phase: NiagaraScheduleTypeChangePhase,
+    pub write_results: Vec<SchedulePropertyResult>,
+    pub revision: u64,
+    pub failure: Option<String>,
+}
+
+impl NiagaraScheduleTypeChangeJob {
+    pub fn new(
+        job_id: String,
+        generation: u64,
+        plan: NiagaraScheduleTypeChangePlan,
+        expected_values: Vec<NiagaraScheduleEncodedProperty>,
+    ) -> Result<Self, ScheduleManagerError> {
+        valid_id(&job_id)?;
+        if generation == 0 || plan.revision == 0 || expected_values.len() != 3 {
+            return Err(ScheduleManagerError::InvalidGeneration);
+        }
+        let expected_ids = [174, BACNET_PROP_WEEKLY_SCHEDULE, BACNET_PROP_EXCEPTION_SCHEDULE];
+        if expected_values.iter().map(|value| value.property_id).collect::<Vec<_>>() != expected_ids
+            || expected_values.iter().any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
+            || plan.properties_to_write != expected_ids
+            || plan.properties_to_read_back != expected_ids
+        {
+            return Err(ScheduleManagerError::InvalidProperty);
+        }
+        Ok(Self {
+            job_id,
+            generation,
+            plan,
+            expected_values,
+            phase: NiagaraScheduleTypeChangePhase::Created,
+            write_results: Vec::new(),
+            revision: 1,
+            failure: None,
+        })
+    }
+
+    pub fn begin(&mut self, active_generation: u64) -> Result<(), ScheduleManagerError> {
+        self.fence_generation(active_generation)?;
+        if self.phase != NiagaraScheduleTypeChangePhase::Created {
+            return Err(ScheduleManagerError::InvalidTransition);
+        }
+        self.phase = NiagaraScheduleTypeChangePhase::WritingScheduleDefault;
+        self.bump_revision()
+    }
+
+    /// Settle only the currently outstanding property. A negative device ACK
+    /// fails the type change; no later property is submitted.
+    pub fn settle_write(
+        &mut self,
+        active_generation: u64,
+        property_id: u32,
+        acknowledged: bool,
+    ) -> Result<NiagaraScheduleTypeChangePhase, ScheduleManagerError> {
+        self.fence_generation(active_generation)?;
+        let (expected, next) = match self.phase {
+            NiagaraScheduleTypeChangePhase::WritingScheduleDefault =>
+                (174, NiagaraScheduleTypeChangePhase::WritingWeeklySchedule),
+            NiagaraScheduleTypeChangePhase::WritingWeeklySchedule =>
+                (BACNET_PROP_WEEKLY_SCHEDULE, NiagaraScheduleTypeChangePhase::WritingExceptionSchedule),
+            NiagaraScheduleTypeChangePhase::WritingExceptionSchedule =>
+                (BACNET_PROP_EXCEPTION_SCHEDULE, NiagaraScheduleTypeChangePhase::VerifyingReadback),
+            _ => return Err(ScheduleManagerError::InvalidTransition),
+        };
+        if property_id != expected {
+            return Err(ScheduleManagerError::InvalidProperty);
+        }
+        self.write_results.push(SchedulePropertyResult {
+            property_id,
+            acknowledged,
+            skipped: false,
+            error: if acknowledged { None } else { Some("BACnet schedule type-change write was not acknowledged".into()) },
+        });
+        if !acknowledged {
+            self.phase = NiagaraScheduleTypeChangePhase::Failed;
+            self.failure = Some(format!("BACnet schedule type-change write failed for property {property_id}"));
+        } else {
+            self.phase = next;
+        }
+        self.bump_revision()?;
+        Ok(self.phase)
+    }
+
+    /// Independent readback must contain the exact bytes returned by fresh
+    /// device reads. Only this method completes the type change.
+    pub fn confirm_readback(
+        &mut self,
+        active_generation: u64,
+        actual: &BTreeMap<u32, Vec<u8>>,
+    ) -> Result<(), ScheduleManagerError> {
+        self.fence_generation(active_generation)?;
+        if self.phase != NiagaraScheduleTypeChangePhase::VerifyingReadback {
+            return Err(ScheduleManagerError::InvalidTransition);
+        }
+        self.plan.confirm_remote_writes(&self.write_results)?;
+        self.plan.confirm_readback_values(&self.expected_values, actual)?;
+        self.phase = NiagaraScheduleTypeChangePhase::Committed;
+        self.bump_revision()
+    }
+
+    pub fn fence_generation(&self, active_generation: u64) -> Result<(), ScheduleManagerError> {
+        if self.generation == 0 || self.generation != active_generation {
+            Err(ScheduleManagerError::StaleGeneration)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn bump_revision(&mut self) -> Result<(), ScheduleManagerError> {
+        self.revision = self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)?;
+        Ok(())
+    }
+}
+
 /// Niagara sorts SpecialEvents by priority before presenting/writing them.
 /// Equal priorities retain source order, making export deterministic.
 pub fn sort_special_events_by_priority<T>(
