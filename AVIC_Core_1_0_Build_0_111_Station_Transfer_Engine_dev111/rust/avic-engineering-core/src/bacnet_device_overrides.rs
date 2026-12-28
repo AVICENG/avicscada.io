@@ -289,7 +289,10 @@ pub struct BacnetDeviceOverrideChain {
 
 impl Default for BacnetDeviceOverrideChain {
     fn default() -> Self {
-        Self { revision: 1, entries: Vec::new() }
+        Self {
+            revision: 1,
+            entries: Vec::new(),
+        }
     }
 }
 
@@ -318,9 +321,10 @@ impl BacnetDeviceOverrideChain {
         for entry in &self.entries {
             if entry.id.is_empty()
                 || entry.id.len() > 128
-                || !entry.id.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || b"._:-".contains(&byte)
-                })
+                || !entry
+                    .id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
                 || !ids.insert(entry.id.as_str())
             {
                 return Err(BacnetDeviceOverrideError::InvalidOverride);
@@ -348,7 +352,9 @@ impl BacnetDeviceOverrideChain {
         if self.revision != expected_revision {
             return Err(BacnetDeviceOverrideError::StaleRevision);
         }
-        let revision = self.revision.checked_add(1)
+        let revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetDeviceOverrideError::RevisionExhausted)?;
         let candidate = Self { revision, entries };
         candidate.validate()?;
@@ -395,7 +401,11 @@ impl BacnetDeviceOverrideChain {
         let services_supported = (0..max_bits)
             .map(|index| {
                 services.get(index).copied().unwrap_or(false)
-                    && worker.services_supported.get(index).copied().unwrap_or(false)
+                    && worker
+                        .services_supported
+                        .get(index)
+                        .copied()
+                        .unwrap_or(false)
             })
             .collect();
         Ok(BacnetEffectiveDeviceCapabilities {
@@ -572,39 +582,55 @@ mod tests {
         let device = capability(1, true, 1476);
         let worker = capability(1, true, 1024);
         let mut chain = BacnetDeviceOverrideChain::default();
-        chain.replace(1, vec![
-            BacnetDeviceOverrideEntry {
-                id: "apdu-a".into(),
-                kind: BacnetDeviceOverrideKind::ApduSize(1024),
-            },
-            BacnetDeviceOverrideEntry {
-                id: "apdu-b".into(),
-                kind: BacnetDeviceOverrideKind::ApduSize(480),
-            },
-            BacnetDeviceOverrideEntry {
-                id: "rpm-off".into(),
-                kind: BacnetDeviceOverrideKind::UseRpm(false),
-            },
-            BacnetDeviceOverrideEntry {
-                id: "services".into(),
-                kind: BacnetDeviceOverrideKind::ServicesSupported(vec![true; BACNET_SERVICE_BITS]),
-            },
-        ]).unwrap();
+        chain
+            .replace(
+                1,
+                vec![
+                    BacnetDeviceOverrideEntry {
+                        id: "apdu-a".into(),
+                        kind: BacnetDeviceOverrideKind::ApduSize(1024),
+                    },
+                    BacnetDeviceOverrideEntry {
+                        id: "apdu-b".into(),
+                        kind: BacnetDeviceOverrideKind::ApduSize(480),
+                    },
+                    BacnetDeviceOverrideEntry {
+                        id: "rpm-off".into(),
+                        kind: BacnetDeviceOverrideKind::UseRpm(false),
+                    },
+                    BacnetDeviceOverrideEntry {
+                        id: "services".into(),
+                        kind: BacnetDeviceOverrideKind::ServicesSupported(vec![
+                            true;
+                            BACNET_SERVICE_BITS
+                        ]),
+                    },
+                ],
+            )
+            .unwrap();
         let effective = chain.effective(&device, &worker).unwrap();
         assert_eq!(effective.max_apdu_length_accepted, 480);
         // Later BServicesSupportedOverride replaces the earlier RPM toggle.
         assert!(effective.supports_rpm());
 
-        chain.replace(2, vec![
-            BacnetDeviceOverrideEntry {
-                id: "services".into(),
-                kind: BacnetDeviceOverrideKind::ServicesSupported(vec![true; BACNET_SERVICE_BITS]),
-            },
-            BacnetDeviceOverrideEntry {
-                id: "rpm-off".into(),
-                kind: BacnetDeviceOverrideKind::UseRpm(false),
-            },
-        ]).unwrap();
+        chain
+            .replace(
+                2,
+                vec![
+                    BacnetDeviceOverrideEntry {
+                        id: "services".into(),
+                        kind: BacnetDeviceOverrideKind::ServicesSupported(vec![
+                            true;
+                            BACNET_SERVICE_BITS
+                        ]),
+                    },
+                    BacnetDeviceOverrideEntry {
+                        id: "rpm-off".into(),
+                        kind: BacnetDeviceOverrideKind::UseRpm(false),
+                    },
+                ],
+            )
+            .unwrap();
         assert!(!chain.effective(&device, &worker).unwrap().supports_rpm());
     }
 
@@ -622,12 +648,17 @@ mod tests {
                 },
                 BacnetDeviceOverrideEntry {
                     id: "second".into(),
-                    kind: BacnetDeviceOverrideKind::Segmentation(BacnetSegmentation::NoSegmentation),
+                    kind: BacnetDeviceOverrideKind::Segmentation(
+                        BacnetSegmentation::NoSegmentation,
+                    ),
                 },
             ],
         };
         let effective = chain.effective(&device, &worker).unwrap();
-        assert_eq!(effective.segmentation_supported, BacnetSegmentation::SegmentedTransmit);
+        assert_eq!(
+            effective.segmentation_supported,
+            BacnetSegmentation::SegmentedTransmit
+        );
     }
 
     #[test]
@@ -640,16 +671,19 @@ mod tests {
         );
         assert_eq!(chain, before);
         assert_eq!(
-            chain.replace(1, vec![
-                BacnetDeviceOverrideEntry {
-                    id: "same".into(),
-                    kind: BacnetDeviceOverrideKind::ApduSize(480),
-                },
-                BacnetDeviceOverrideEntry {
-                    id: "same".into(),
-                    kind: BacnetDeviceOverrideKind::ApduSize(206),
-                },
-            ]),
+            chain.replace(
+                1,
+                vec![
+                    BacnetDeviceOverrideEntry {
+                        id: "same".into(),
+                        kind: BacnetDeviceOverrideKind::ApduSize(480),
+                    },
+                    BacnetDeviceOverrideEntry {
+                        id: "same".into(),
+                        kind: BacnetDeviceOverrideKind::ApduSize(206),
+                    },
+                ]
+            ),
             Err(BacnetDeviceOverrideError::InvalidOverride)
         );
         assert_eq!(chain, before);
@@ -948,12 +982,8 @@ impl BacnetDeviceTuningRuntime {
         {
             return Err(BacnetDeviceOverrideError::StaleCapabilityRevision);
         }
-        let effective = self.recompute_effective(
-            &self.overrides,
-            &self.ordered_overrides,
-            &device,
-            &worker,
-        )?;
+        let effective =
+            self.recompute_effective(&self.overrides, &self.ordered_overrides, &device, &worker)?;
         self.device_capabilities = device;
         self.worker_capabilities = worker;
         self.effective = effective;
