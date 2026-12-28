@@ -1241,6 +1241,10 @@ impl AsyncSerialClientStationRuntime {
         } else if let Some(discovery_unit_id) = self.pending_discovery_unit_id.take() {
             self.pending_discovery_strategy = None;
             self.expired_discovery_unit_ids.push(discovery_unit_id);
+        } else if let Some(device_id) = self.pending_exception_status.take() {
+            if let Some(component) = self.exception_statuses.get_mut(&device_id) {
+                component.fail_timeout(now_ms);
+            }
         } else if self.pending_poll.is_some() || self.pending_point_poll.is_some() {
             if let Some(proxy_id) = self.pending_point_poll.as_ref().map(|pending| pending.proxy_id) {
                 if self.poll_scheduler.in_flight() == Some(proxy_id) {
