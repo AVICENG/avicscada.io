@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::runtime::{ClientProxyConfig, ProxyRuntime};
 use crate::server::{ServerDeviceMemory, ServerMemoryError};
-use crate::server_points::{index_server_points, ServerPointBinding, ServerPointError, ServerPointKind};
+use crate::server_points::{index_server_points, validate_writable_server_point_collisions, ServerPointBinding, ServerPointError, ServerPointKind, ServerPointValue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointQuality { Good, Stale, Fault }
