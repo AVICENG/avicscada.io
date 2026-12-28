@@ -214,6 +214,42 @@ pub fn commit_point_creation_batch(
     Ok(created)
 }
 
+/// Remove a batch of Niagara ProxyExt nodes as one Station-tree transaction.
+/// Only the selected manager's proxy kind can be removed; the Station point,
+/// device, network and folder identities are never deleted by this operation.
+pub fn commit_point_removal_batch(
+    root: &mut crate::tree::ModbusTreeNode,
+    manager: PointManagerKind,
+    proxy_ids: &[u64],
+) -> Result<Vec<u64>, PointManagerError> {
+    let expected = match manager {
+        PointManagerKind::Client => crate::tree::ModbusTreeKind::ClientProxy,
+        PointManagerKind::Server => crate::tree::ModbusTreeKind::ServerProxy,
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for id in proxy_ids {
+        if !seen.insert(*id) {
+            return Err(PointManagerError::DuplicateProxyRemoval(*id));
+        }
+        let node = root.find(*id).ok_or(PointManagerError::UnknownProxyForRemoval(*id))?;
+        if node.kind != expected {
+            return Err(PointManagerError::WrongProxyKind {
+                proxy_id: *id, expected, actual: node.kind,
+            });
+        }
+    }
+
+    // Validate all identities before touching the original tree.
+    let mut candidate = root.clone();
+    for id in proxy_ids {
+        if candidate.remove_descendant(*id).is_none() {
+            return Err(PointManagerError::UnknownProxyForRemoval(*id));
+        }
+    }
+    *root = candidate;
+    Ok(proxy_ids.to_vec())
+}
+
 /// Validate the complete Manager selection before the caller commits any tree
 /// mutation. Niagara's Manager creates rows as a batch; partial creation on a
 /// late validation error is deliberately prevented at the Station boundary.
