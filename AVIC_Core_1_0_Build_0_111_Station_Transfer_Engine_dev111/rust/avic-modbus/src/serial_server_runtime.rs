@@ -117,7 +117,7 @@ pub fn dispatch_serial_server_frame(
 /// implementation (SerialServerStream) for both standalone and Station use.
 /// Result of Niagara BModbusAsyncNetwork/BModbusSerialSlaveNetwork
 /// changed() handling for the Station-owned serial server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SerialServerNetworkChange {
     Unchanged,
     ReceiverReset {
