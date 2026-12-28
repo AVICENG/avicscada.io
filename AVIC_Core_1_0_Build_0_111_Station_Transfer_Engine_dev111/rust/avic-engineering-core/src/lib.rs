@@ -49,6 +49,8 @@ pub mod bacnet_trend_log_records;
 pub mod bacnet_ows;
 /// Separate Niagara BACnet AWS device commands, backup and restore contracts.
 pub mod bacnet_aws;
+/// Niagara BACnet AWS Backup/Restore servlet routes and secure Station transfer boundary.
+pub mod bacnet_aws_transfer_http;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 pub mod bacnet_management_jobs;
