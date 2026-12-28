@@ -989,7 +989,9 @@ impl TcpClientStationRuntime {
             };
             let group_pending = self.scheduled_device_groups.get(&pollable_id)
                 .map(|group| self.span_to_poll.contains_key(&group.span_index)).unwrap_or(false);
-            if !point_pending && !group_pending {
+            let exception_status_pending = self.exception_status_transactions.values()
+                .any(|device_id| *device_id == pollable_id);
+            if !point_pending && !group_pending && !exception_status_pending {
                 self.scheduled_fallback_proxy_ids.remove(&pollable_id);
                 self.poll_scheduler.complete_poll(pollable_id, now_ms)
                     .map_err(TcpClientStationError::Scheduler)?;
@@ -2653,6 +2655,24 @@ mod niagara_exception_status_station_tests {
         assert_eq!(station.session.pending_transactions(), 0);
         assert_eq!(station.poll_scheduler.pollable_count(), 0);
         assert_eq!(station.session.runtime.phase, TransportPhase::Connected);
+    }
+
+    #[test]
+    fn tcp_partial_fc07_frame_keeps_poll_scheduler_lease_until_full_response() {
+        let mut station = station();
+        station.register_scheduled_exception_status_poll(
+            7006, 1, crate::poll_scheduler::PollRate::Normal, 0,
+        ).unwrap();
+        let requests = station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        let transaction_id = requests[0].0;
+        let response = fc07_response(transaction_id, 1, 0x0033);
+        station.receive_at(&response[..5], 5).unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), Some(7006));
+        station.receive_at(&response[5..], 10).unwrap();
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.exception_status_component(7006).unwrap().value.unwrap().data, 0x0033);
+        assert_eq!(station.schedule_due_proxy_poll(5009).unwrap(), None);
+        assert!(station.schedule_due_proxy_poll(5010).unwrap().is_some());
     }
 
     #[test]
