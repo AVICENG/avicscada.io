@@ -3282,7 +3282,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
 
 
 
-static json_t *schedule_attach_wire_hex(json_t *value, const uint8_t *raw, size_t raw_length)
+static json_t *attach_wire_hex(json_t *value, const uint8_t *raw, size_t raw_length)
 {
     static const char digits[] = "0123456789abcdef";
     if (!value || !json_is_object(value) || (!raw && raw_length != 0u) ||
@@ -3377,7 +3377,7 @@ static json_t *do_read_property_wire(
         *kind = "property_wire_read_error";
         return error_payload("READ_PROPERTY_FAILED", "BACnet ReadProperty did not return a value");
     }
-    json_t *result = schedule_attach_wire_hex(json_object(), raw, raw_length);
+    json_t *result = attach_wire_hex(json_object(), raw, raw_length);
     if (!result) {
         *kind = "property_wire_read_error";
         return error_payload("OUT_OF_MEMORY", "Unable to preserve raw BACnet property octets");
@@ -3399,7 +3399,7 @@ static json_t *do_read_object_list_page(
 {
     json_int_t device_value, timeout_value, offset_value, limit_value;
     const discovery_entry_t *entry = NULL;
-    if (!valid_schedule_discovery_keys(payload) ||
+    if (!valid_object_list_page_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "timeout_ms", &timeout_value) ||
