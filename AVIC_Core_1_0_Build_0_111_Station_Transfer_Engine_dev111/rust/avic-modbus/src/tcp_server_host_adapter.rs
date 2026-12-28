@@ -179,9 +179,7 @@ impl TcpServerHostAdapter {
     pub fn flush_writable(&mut self, connection_id: u64) -> Result<usize, TcpServerHostIoError> {
         let peer = self.peers.get_mut(&connection_id)
             .ok_or(TcpServerHostIoError::UnknownConnection(connection_id))?;
-        let Some((first, second)) = peer.queued.as_slices().into() else {
-            return Ok(0);
-        };
+        let (first, second) = peer.queued.as_slices();
         if first.is_empty() && second.is_empty() { return Ok(0); }
         let written = match peer.stream.write(if first.is_empty() { second } else { first }) {
             Ok(count) => count,
