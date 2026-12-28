@@ -37,11 +37,18 @@ impl From<WireError> for ExceptionStatusError {
     fn from(value: WireError) -> Self { Self::Wire(value) }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExceptionStatusChildFlags {
+    pub down: bool,
+    pub fault: bool,
+    pub disabled: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionStatusRuntime {
     pub enabled: bool,
-    /// Parent BIStatus disabled flag, distinct from the Modbus readStatus property.
-    pub component_disabled: bool,
+    /// Parent BIStatus flags copied to the Out and Bit0..Bit15 BStatusValue children.
+    pub component_flags: ExceptionStatusChildFlags,
     pub bytes_returned: u8,
     pub value: Option<ExceptionStatusValue>,
     pub status: crate::comm_status::NiagaraCommStatus,
@@ -54,7 +61,7 @@ impl Default for ExceptionStatusRuntime {
     fn default() -> Self {
         Self {
             enabled: true,
-            component_disabled: false,
+            component_flags: ExceptionStatusChildFlags::default(),
             bytes_returned: 1,
             value: None,
             status: crate::comm_status::NiagaraCommStatus::from_error_code(-2),
@@ -75,7 +82,17 @@ impl ExceptionStatusRuntime {
     /// it does not overwrite the independent BCommStatus readStatus property.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
-        self.component_disabled = !enabled;
+        self.component_flags.disabled = !enabled;
+    }
+
+    /// Mirror Niagara changed(status): all sixteen bit values and Out inherit
+    /// the parent's Down/Fault/Disabled flags without changing their raw values.
+    pub fn set_component_status_flags(&mut self, down: bool, fault: bool, disabled: bool) {
+        self.component_flags = ExceptionStatusChildFlags { down, fault, disabled };
+    }
+
+    pub fn child_status_flags(&self) -> ExceptionStatusChildFlags {
+        self.component_flags
     }
 
     pub fn apply_response(&mut self, response: &DecodedResponse, now_ms: u64) {
@@ -229,6 +246,23 @@ mod niagara_component_status_tests {
     use super::*;
 
     #[test]
+    fn status_changed_propagates_down_fault_disabled_flags_to_all_child_values() {
+        let mut component = ExceptionStatusRuntime::default();
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0xA55A, bytes_returned: 2 }, 10,
+        );
+        component.set_component_status_flags(true, true, false);
+        assert_eq!(component.child_status_flags(), ExceptionStatusChildFlags {
+            down: true, fault: true, disabled: false,
+        });
+        assert_eq!(component.status_bits(), ExceptionStatusValue { data: 0xA55A, bytes_returned: 2 }.status_bits());
+        component.set_enabled(false);
+        assert_eq!(component.child_status_flags(), ExceptionStatusChildFlags {
+            down: true, fault: true, disabled: true,
+        });
+    }
+
+    #[test]
     fn enabled_changed_toggles_component_status_without_overwriting_read_status() {
         let mut component = ExceptionStatusRuntime::default();
         component.apply_response(
@@ -236,11 +270,11 @@ mod niagara_component_status_tests {
         );
         let read_status = component.status;
         component.set_enabled(false);
-        assert!(component.component_disabled);
+        assert!(component.child_status_flags().disabled);
         assert_eq!(component.status, read_status);
         assert_eq!(component.request(1), Err(ExceptionStatusError::Disabled));
         component.set_enabled(true);
-        assert!(!component.component_disabled);
+        assert!(!component.child_status_flags().disabled);
         assert_eq!(component.status, read_status);
         assert!(component.request(1).is_ok());
     }
