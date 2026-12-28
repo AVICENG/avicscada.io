@@ -944,3 +944,84 @@ mod tcp_client_config_change_tests {
         assert_eq!(session.runtime.socket_option_timeout_ms, network.socket_option_timeout_ms);
     }
 }
+
+
+#[cfg(test)]
+mod niagara_individual_proxy_poll_station_tests {
+    use super::*;
+    use crate::runtime::{ClientDeviceRuntime, ClientProxyConfig, PollRegisterKind};
+    use crate::station_bridge::{PointQuality, StationModbusBridge};
+    use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+
+    #[test]
+    fn individual_proxy_read_uses_mbap_session_and_publishes_station_point() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(100).unwrap();
+        let proxy = ClientProxyConfig {
+            point_id: "ai-100".to_owned(),
+            register_kind: PollRegisterKind::HoldingRegister,
+            absolute_address: 12,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(9, 100, proxy.clone()).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(9, &mut device).unwrap();
+        bridge.subscribe_client_proxy(9, &device).unwrap();
+
+        let config = TcpClientDeviceConfig::default();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, bridge,
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+        let queued = station.queue_proxy_poll(
+            9, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, config.device_address, 10,
+        ).unwrap();
+        assert_eq!(queued.len(), 1);
+        let transaction_id = u16::from_be_bytes([queued[0].1[0], queued[0].1[1]]);
+        let response = [
+            (transaction_id >> 8) as u8, transaction_id as u8,
+            0, 0, 0, 5, config.device_address, 3, 2, 0x12, 0x34,
+        ];
+        assert_eq!(station.receive(&response).unwrap(), 1);
+        let image = station.bridge().point_image(100).unwrap();
+        assert_eq!(image.value, Some(vec![0x12, 0x34]));
+        assert_eq!(image.quality, PointQuality::Good);
+        assert_eq!(image.error, None);
+    }
+
+    #[test]
+    fn individual_proxy_timeout_marks_station_point_fault() {
+        let mut bridge = StationModbusBridge::new(&[]).unwrap();
+        bridge.register_station_client_point(101).unwrap();
+        let proxy = ClientProxyConfig {
+            point_id: "ai-101".to_owned(),
+            register_kind: PollRegisterKind::InputRegister,
+            absolute_address: 3,
+            register_count: 1,
+            writable: false,
+            valid_address: true,
+        };
+        bridge.register_client_proxy(10, 101, proxy.clone()).unwrap();
+        let mut device = ClientDeviceRuntime::new(3);
+        bridge.start_client_proxy(10, &mut device).unwrap();
+        bridge.subscribe_client_proxy(10, &device).unwrap();
+        let config = TcpClientDeviceConfig::default();
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3, bridge,
+        );
+        station.begin_connect(true).unwrap();
+        station.connected();
+        station.queue_proxy_poll(
+            10, &proxy, crate::runtime::ClientWireMode::TcpOrRtu, config.device_address, 10,
+        ).unwrap();
+        assert!(station.expire_timeouts(111, 100).unwrap().is_empty());
+        let image = station.bridge().point_image(101).unwrap();
+        assert_eq!(image.quality, PointQuality::Fault);
+        assert!(image.error.as_deref().unwrap_or_default().contains("timeout"));
+    }
+}
