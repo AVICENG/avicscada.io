@@ -47,6 +47,7 @@ pub mod server_queue;
 pub mod tree;
 pub mod point_manager;
 pub mod device_manager;
+pub mod device_properties;
 
 pub use address::{AddressClass, AddressError, FlexAddress};
 pub use config::{build_ping_request, PingRequestError, effective_client_data_order, MODBUS_NO_ADDRESS_CHECK_CONTEXT, 
@@ -106,3 +107,5 @@ pub use tcp_server_sessions::{TcpServerSessionConfig, TcpServerSessionManager, T
 
 pub use point_manager::{commit_point_creation_batch, plan_point_creation_batch, ManagedPointKind, PointCreatePlan, PointCreateRequest, PointManagerError, PointManagerKind};
 pub use device_manager::{commit_device_creation_batch, plan_device_creation_batch, DeviceCreatePlan, DeviceCreateRequest, DeviceManagerColumn, DeviceManagerDefaultConfig, DeviceManagerError, DeviceManagerKind, DeviceManagerModel, DeviceTypeDescriptor};
+
+pub use device_properties::{DevicePropertyConfig, DevicePropertyDraft, DevicePropertyError};
