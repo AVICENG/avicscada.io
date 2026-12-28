@@ -93,4 +93,33 @@ impl ModbusTreeNode {
         if self.id == id { return Some(self); }
         self.children.iter_mut().find_map(|child| child.find_mut(id))
     }
+
+    /// Remove a descendant without ever allowing the Station root to be removed.
+    /// The caller must validate ownership and emptiness before invoking this mutation.
+    pub fn remove_descendant(&mut self, id: u64) -> Option<ModbusTreeNode> {
+        if let Some(index) = self.children.iter().position(|child| child.id == id) {
+            return Some(self.children.remove(index));
+        }
+        self.children.iter_mut().find_map(|child| child.remove_descendant(id))
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descendant_removal_preserves_root_and_unrelated_branches() {
+        let mut root = ModbusTreeNode::new(1, ModbusTreeKind::TcpClientNetwork);
+        let mut folder = ModbusTreeNode::new(2, ModbusTreeKind::TcpDeviceFolder);
+        folder.add_child(ModbusTreeNode::new(3, ModbusTreeKind::TcpDevice)).unwrap();
+        root.add_child(folder).unwrap();
+        root.add_child(ModbusTreeNode::new(4, ModbusTreeKind::TcpDevice)).unwrap();
+
+        assert_eq!(root.remove_descendant(3).unwrap().id, 3);
+        assert!(root.find(3).is_none());
+        assert!(root.find(4).is_some());
+        assert!(root.remove_descendant(1).is_none(), "root is never removable");
+    }
 }
