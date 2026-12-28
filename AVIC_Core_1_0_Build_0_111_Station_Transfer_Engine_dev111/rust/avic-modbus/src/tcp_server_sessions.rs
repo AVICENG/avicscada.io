@@ -144,3 +144,101 @@ impl TcpServerSessionManager {
         ids
     }
 }
+
+
+/// Station-owned Niagara TCP Slave aggregate. It joins the network lifecycle,
+/// accepted-socket table, per-socket MBAP decoders and the shared Unit ID
+/// registry. The Host still owns the OS listener and socket handles; it calls
+/// these methods as those resources are opened, accepted, read and closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpServerStationRuntime {
+    runtime: TcpServerRuntime,
+    sessions: TcpServerSessionManager,
+    devices: ServerUnitRegistry,
+}
+impl TcpServerStationRuntime {
+    pub fn from_config(config: &crate::profiles::TcpSlaveNetworkConfig) -> Self {
+        Self {
+            runtime: TcpServerRuntime::from_config(config),
+            sessions: TcpServerSessionManager::new(TcpServerSessionConfig::from_network_config(config)),
+            devices: ServerUnitRegistry::default(),
+        }
+    }
+
+    /// Begin Niagara network startup. The Host must bind the configured
+    /// address/port and call listener_opened only after bind succeeds.
+    pub fn begin_start(
+        &mut self, enabled: bool, base_down: bool, base_fault: bool,
+    ) -> Result<(), TcpServerRuntimeError> {
+        self.runtime.begin_start(enabled, base_down, base_fault)
+    }
+    pub fn listener_opened(&mut self) -> Result<(), TcpServerRuntimeError> {
+        self.runtime.listener_opened()
+    }
+    pub fn listener_failed(&mut self, error: impl Into<String>) {
+        self.runtime.listener_failed(error);
+        self.sessions.shutdown();
+    }
+
+    pub fn register_device(
+        &mut self, device: crate::server_units::ServerUnitDevice,
+    ) -> Result<(), crate::server_units::ServerUnitRegistryError> {
+        self.devices.register(device)
+    }
+    pub fn remove_device(
+        &mut self, unit_id: u8,
+    ) -> Option<crate::server_units::ServerUnitDevice> {
+        self.devices.remove(unit_id)
+    }
+    pub fn device_registry(&self) -> &ServerUnitRegistry { &self.devices }
+    pub fn device_registry_mut(&mut self) -> &mut ServerUnitRegistry { &mut self.devices }
+
+    /// Called only after the Host accepts a real TCP socket.
+    pub fn accept(
+        &mut self, connection_id: u64, peer: impl Into<String>, now_ms: u64,
+    ) -> Result<(), TcpSessionError> {
+        self.sessions.accept_with_runtime(
+            &mut self.runtime, connection_id, peer, now_ms,
+        )
+    }
+
+    /// Decode arbitrary chunks independently per socket, route every complete
+    /// MBAP ADU by Unit ID, and pass writes through Station admission.
+    pub fn receive(
+        &mut self, connection_id: u64, now_ms: u64, bytes: &[u8],
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<Vec<Vec<u8>>, TcpSessionError> {
+        self.sessions.receive_units(
+            connection_id, now_ms, bytes, &mut self.devices, admission,
+        )
+    }
+
+    /// Host must close the returned socket ID at the OS layer.
+    pub fn close(&mut self, connection_id: u64) -> Result<String, TcpSessionError> {
+        self.sessions.close_with_runtime(&mut self.runtime, connection_id)
+    }
+
+    /// A zero timeout disables idle expiry; otherwise return expired socket
+    /// IDs for the Host to close and keep currentConnections synchronized.
+    pub fn expire_idle(&mut self, now_ms: u64) -> Vec<u64> {
+        let timeout = u64::from(self.runtime.socket_timeout_ms);
+        if timeout == 0 { return Vec::new(); }
+        self.sessions.expire_idle_with_runtime(&mut self.runtime, now_ms, timeout)
+    }
+
+    /// Stop the Station network and return all socket IDs the Host must close.
+    pub fn stop(&mut self) -> Vec<u64> {
+        self.sessions.shutdown_with_runtime(&mut self.runtime)
+    }
+
+    pub fn phase(&self) -> crate::tcp_server_runtime::TcpServerPhase {
+        self.runtime.phase
+    }
+    pub fn current_connections(&self) -> u16 { self.runtime.current_connections }
+    pub fn active_sessions(&self) -> usize { self.sessions.active_count() }
+    pub fn is_comm_active(
+        &self, base_active: bool, disabled: bool, down: bool, faulted: bool,
+    ) -> bool {
+        self.runtime.is_comm_active(base_active, disabled, down, faulted)
+    }
+}
