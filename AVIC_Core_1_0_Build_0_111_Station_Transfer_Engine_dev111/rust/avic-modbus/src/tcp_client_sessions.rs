@@ -867,6 +867,9 @@ impl TcpClientStationRuntime {
         self.transaction_to_point_poll.clear();
         let point_polls = std::mem::take(&mut self.pending_point_polls);
         for (_, batch) in point_polls {
+            if self.poll_scheduler.in_flight() == Some(batch.proxy_id) {
+                let _ = self.poll_scheduler.retry_poll(batch.proxy_id);
+            }
             let _ = self.bridge.complete_client_point_poll(
                 batch.proxy_id, Err(reason.to_owned()),
             );
