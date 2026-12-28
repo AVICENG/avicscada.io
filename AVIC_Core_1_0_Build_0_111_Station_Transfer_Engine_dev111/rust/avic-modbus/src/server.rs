@@ -130,105 +130,6 @@ impl RegisterRangeTable {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn range_defaults_match_niagara() {
-        assert_eq!(
-            RegisterRangeEntry::default(),
-            RegisterRangeEntry {
-                enabled: true,
-                critical_data: false,
-                starting_address_offset: 1,
-                size: 64,
-            }
-        );
-    }
-
-    #[test]
-    fn contains_address_uses_inclusive_end_and_enabled_flag() {
-        let range = RegisterRangeEntry {
-            starting_address_offset: 100,
-            size: 4,
-            ..RegisterRangeEntry::default()
-        };
-        assert!(range.contains_address(100));
-        assert!(range.contains_address(103));
-        assert!(!range.contains_address(104));
-        let disabled = RegisterRangeEntry { enabled: false, ..range };
-        assert!(!disabled.contains_address(100));
-    }
-
-    #[test]
-    fn valid_addresses_are_zero_based_unique_and_sorted() {
-        let mut table = RegisterRangeTable::default();
-        table.add_range(RegisterRangeEntry {
-            starting_address_offset: 1,
-            size: 4,
-            ..RegisterRangeEntry::default()
-        });
-        table.add_range(RegisterRangeEntry {
-            starting_address_offset: 3,
-            size: 3,
-            ..RegisterRangeEntry::default()
-        });
-        assert_eq!(table.valid_address_array(), [0, 1, 2, 3, 4]);
-    }
-
-    #[test]
-    fn persistence_encodes_boolean_bytes_and_critical_word_bytes() {
-        let range = RegisterRangeEntry {
-            starting_address_offset: 2,
-            size: 3,
-            ..RegisterRangeEntry::default()
-        };
-        let mut bits = BTreeMap::new();
-        bits.insert(1, 1);
-        bits.insert(2, 0);
-        assert_eq!(range.encode_persisted_data(&bits, false).unwrap(), [0xff, 0, 0]);
-
-        let critical = RegisterRangeEntry {
-            starting_address_offset: 2,
-            size: 2,
-            ..RegisterRangeEntry::default()
-        };
-        let words = BTreeMap::from([(2, 0xaa), (3, 0x55), (4, 0x12), (5, 0x34)]);
-        assert_eq!(
-            critical.encode_persisted_data(&words, true).unwrap(),
-            [0xaa, 0x55, 0x12, 0x34]
-        );
-    }
-
-    #[test]
-    fn register_persistence_fails_on_missing_byte_like_niagara() {
-        let range = RegisterRangeEntry {
-            starting_address_offset: 1,
-            size: 1,
-            ..RegisterRangeEntry::default()
-        };
-        assert_eq!(
-            range.encode_persisted_data(&BTreeMap::new(), true),
-            Err(PersistedDataError::MissingRegisterByte(0))
-        );
-    }
-
-    #[test]
-    fn disabled_ranges_are_not_exported() {
-        let mut table = RegisterRangeTable::default();
-        table.add_range(RegisterRangeEntry {
-            enabled: false,
-            starting_address_offset: 10,
-            size: 2,
-            ..RegisterRangeEntry::default()
-        });
-        assert!(!table.contains_address(10));
-        assert!(table.valid_address_array().is_empty());
-    }
-}
-
-
 /// Niagara server-side device memory image. Register maps are byte-addressed
 /// (two entries per 16-bit register); coil/status maps are bit-addressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -727,5 +628,104 @@ impl ServerDeviceMemory {
             component.revision = component.revision.wrapping_add(1);
         }
         Ok(echoed)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_defaults_match_niagara() {
+        assert_eq!(
+            RegisterRangeEntry::default(),
+            RegisterRangeEntry {
+                enabled: true,
+                critical_data: false,
+                starting_address_offset: 1,
+                size: 64,
+            }
+        );
+    }
+
+    #[test]
+    fn contains_address_uses_inclusive_end_and_enabled_flag() {
+        let range = RegisterRangeEntry {
+            starting_address_offset: 100,
+            size: 4,
+            ..RegisterRangeEntry::default()
+        };
+        assert!(range.contains_address(100));
+        assert!(range.contains_address(103));
+        assert!(!range.contains_address(104));
+        let disabled = RegisterRangeEntry { enabled: false, ..range };
+        assert!(!disabled.contains_address(100));
+    }
+
+    #[test]
+    fn valid_addresses_are_zero_based_unique_and_sorted() {
+        let mut table = RegisterRangeTable::default();
+        table.add_range(RegisterRangeEntry {
+            starting_address_offset: 1,
+            size: 4,
+            ..RegisterRangeEntry::default()
+        });
+        table.add_range(RegisterRangeEntry {
+            starting_address_offset: 3,
+            size: 3,
+            ..RegisterRangeEntry::default()
+        });
+        assert_eq!(table.valid_address_array(), [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn persistence_encodes_boolean_bytes_and_critical_word_bytes() {
+        let range = RegisterRangeEntry {
+            starting_address_offset: 2,
+            size: 3,
+            ..RegisterRangeEntry::default()
+        };
+        let mut bits = BTreeMap::new();
+        bits.insert(1, 1);
+        bits.insert(2, 0);
+        assert_eq!(range.encode_persisted_data(&bits, false).unwrap(), [0xff, 0, 0]);
+
+        let critical = RegisterRangeEntry {
+            starting_address_offset: 2,
+            size: 2,
+            ..RegisterRangeEntry::default()
+        };
+        let words = BTreeMap::from([(2, 0xaa), (3, 0x55), (4, 0x12), (5, 0x34)]);
+        assert_eq!(
+            critical.encode_persisted_data(&words, true).unwrap(),
+            [0xaa, 0x55, 0x12, 0x34]
+        );
+    }
+
+    #[test]
+    fn register_persistence_fails_on_missing_byte_like_niagara() {
+        let range = RegisterRangeEntry {
+            starting_address_offset: 1,
+            size: 1,
+            ..RegisterRangeEntry::default()
+        };
+        assert_eq!(
+            range.encode_persisted_data(&BTreeMap::new(), true),
+            Err(PersistedDataError::MissingRegisterByte(0))
+        );
+    }
+
+    #[test]
+    fn disabled_ranges_are_not_exported() {
+        let mut table = RegisterRangeTable::default();
+        table.add_range(RegisterRangeEntry {
+            enabled: false,
+            starting_address_offset: 10,
+            size: 2,
+            ..RegisterRangeEntry::default()
+        });
+        assert!(!table.contains_address(10));
+        assert!(table.valid_address_array().is_empty());
     }
 }
