@@ -461,3 +461,11 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - При unregister detached-группы уже переданный в линию запрос дренируется для сохранения framing, но его поздний ответ fenced и не обновляет Station Point. При смене framing/физического порта fallback scheduler lease возвращается в retry.
 - Добавлен тест двух ProxyExt: первый RTU response обновляет первый Station Point, второй запрос не ставится параллельно, второй response обновляет второй Point, после чего общий scheduler lease освобождается.
 - Тесты и сборка ещё не запускались: локально отсутствуют cargo/rustc; CI для нового HEAD должен быть проверен отдельно. Физический RS-485 acceptance остаётся открытым.
+
+
+## Дополнение: unregister detached TCP PollGroup и retirement незавершённых ProxyExt (28.12.2026)
+
+- Niagara lifecycle semantics: удаление/изменение detached Device PollGroup должно сначала retire-ить все его незавершённые индивидуальные ProxyExt reads, а затем удалять scheduler registration.
+- TCP Station теперь находит fallback ProxyExt, отменяет их MBAP transaction IDs, удаляет transaction correlation и завершает соответствующие Station point polls ошибкой до удаления scheduler group. Поздний MBAP response больше не может пройти в Station Point update после unregister.
+- Это изменение ограничено detached fallback группами; обычные Device PollGroup и отдельные ProxyExt subscription semantics не ослаблены.
+- Проверка компиляции и тестов не заявляется: локальные cargo/rustc отсутствуют; требуется CI на новом commit SHA.
