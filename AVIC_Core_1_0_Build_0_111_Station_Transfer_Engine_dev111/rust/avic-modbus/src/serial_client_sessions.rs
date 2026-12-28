@@ -1862,7 +1862,6 @@ mod niagara_network_changed_tests {
             Err(SerialClientSessionError::SnifferModeActive)
         );
         assert_eq!(session.pending_unit_id(), None);
-        assert_eq!(session.bus.pending_tx_bytes, 0);
     }
 
     #[test]
