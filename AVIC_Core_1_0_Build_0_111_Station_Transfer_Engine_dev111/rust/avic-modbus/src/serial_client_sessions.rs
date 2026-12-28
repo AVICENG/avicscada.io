@@ -971,4 +971,21 @@ mod niagara_individual_proxy_serial_poll_tests {
         assert!(station.schedule_due_proxy_poll(2_000).unwrap().is_some());
     }
 
+    #[test]
+    fn restore_serial_poll_subscriptions_is_atomic_on_duplicate_proxy_ids() {
+        let (mut station, _) = station_with_proxy(23, 123);
+        station.register_scheduled_proxy_poll(
+            23, 1, crate::poll_scheduler::PollRate::Slow, 0,
+        ).unwrap();
+        let result = station.restore_scheduled_proxy_polls(
+            &[
+                (23, 1, crate::poll_scheduler::PollRate::Fast),
+                (23, 1, crate::poll_scheduler::PollRate::Normal),
+            ], 100,
+        );
+        assert!(result.is_err());
+        assert_eq!(station.poll_scheduler.pollable_count(), 1);
+        assert_eq!(station.poll_scheduler.dibs_count(), 1);
+    }
+
 }
