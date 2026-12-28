@@ -11,6 +11,8 @@ pub enum PresetPlanError {
     RegisterDataNotWordAligned(usize),
     AddressOverflow,
     Numeric(crate::point_data::PointDataError),
+    AddressNotWritable,
+    AddressOutOfRange(i32),
 }
 
 /// Niagara BModbusClientPresetComponent address/status subscriber state.
@@ -66,6 +68,15 @@ impl PresetAddressState {
 
     pub fn can_write(&self) -> bool {
         !self.status_fault && !self.status_down && !self.status_disabled
+    }
+
+    /// Resolve the Niagara subscriber's absolute address only when the
+    /// preset component is healthy, enabled and configured with a valid address.
+    pub fn checked_start_address(&self) -> Result<u16, PresetPlanError> {
+        if !self.can_write() { return Err(PresetPlanError::AddressNotWritable); }
+        let value = self.absolute_starting_address.data_address()
+            .map_err(|_| PresetPlanError::AddressNotWritable)?;
+        u16::try_from(value).map_err(|_| PresetPlanError::AddressOutOfRange(value))
     }
 }
 
