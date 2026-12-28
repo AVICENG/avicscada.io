@@ -84,12 +84,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/datalink/datalink.h"
 #include "bacnet/datalink/dlenv.h"
 
-typedef enum {
-    AVIC_BACNET_SCHEDULE_KIND_BOOLEAN = 1,
-    AVIC_BACNET_SCHEDULE_KIND_NUMERIC = 2,
-    AVIC_BACNET_SCHEDULE_KIND_ENUM = 3,
-    AVIC_BACNET_SCHEDULE_KIND_STRING = 4
-} avic_bacnet_schedule_kind_t;
+
 
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 4096u
@@ -847,7 +842,7 @@ static int valid_bacnet_point_write_value(
 /* Compare the independently decoded Priority_Array slot with the
  * requested application value. Present_Value is not authoritative here:
  * a higher-priority writer may legitimately determine the effective value. */
-static int valid_schedule_discovery_keys(json_t *payload) {
+static int valid_object_list_page_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "timeout_ms", "offset", "limit"
     };
@@ -3279,9 +3274,8 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
 }
 
 
-/* Niagara BacnetDiscoverSchedulesJob: enumerate the Device Object_List,
- * retain Schedule (17) and Calendar (6), and read the revision-specific
- * discovery properties. This remains separate from Point Learn. */
+/* Rust owns Niagara BacnetDiscoverSchedulesJob orchestration. The worker
+ * exposes only bounded Object_List paging and generic raw ReadProperty. */
 
 
 
@@ -3398,7 +3392,7 @@ static json_t *do_read_property_wire(
 }
 
 /* Generic BACnet Device.Object_List array page. Rust owns filtering and
- * Niagara Schedule/Calendar discovery; C only performs the indexed reads and
+ * Niagara Schedule/Calendar discovery; C only performs indexed reads and
  * decodes the BACnet ObjectIdentifier wire value. */
 static json_t *do_read_object_list_page(
     worker_t *w, json_t *payload, const char **kind)
@@ -6100,7 +6094,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","schedule.discover","schedule.details.read","schedule.calendar.read","diagnostics.read","cov.client.subscription"));}
+                "capabilities",json_pack("[s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","bacnet.object_list.read_page","bacnet.property.read_wire","diagnostics.read","cov.client.subscription"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
