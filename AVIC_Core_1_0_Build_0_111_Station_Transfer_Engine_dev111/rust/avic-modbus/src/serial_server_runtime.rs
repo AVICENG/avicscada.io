@@ -1,0 +1,230 @@
+//! Niagara Modbus serial server request/response path.
+//! Physical UART ownership stays in the Station serial-port adapter; this
+//! module owns RTU/ASCII framing, integrity checks and shared dispatch.
+use crate::protocol::{calc_lrc, decode_ascii_frame, niagara_crc_value, verify_crc, TransportMode};
+use crate::server::ServerDeviceMemory;
+use crate::server_dispatch::{dispatch_server_request, ServerDispatchResult};
+use crate::station_bridge::{StationCommandAdmission, StationModbusBridge};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialServerError {
+    UnsupportedMode,
+    InvalidFrame,
+    ResponseTooLarge(usize),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialServerResponse {
+    pub unit_id: u8,
+    pub function_code: u8,
+    pub result: ServerDispatchResult,
+    pub frame: Vec<u8>,
+}
+
+fn encode_ascii(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = payload.to_vec();
+    bytes.push(calc_lrc(&bytes));
+    let mut frame = Vec::with_capacity(1 + bytes.len() * 2 + 2);
+    frame.push(b':');
+    for byte in bytes {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        frame.push(HEX[(byte >> 4) as usize]);
+        frame.push(HEX[(byte & 0x0f) as usize]);
+    }
+    frame.extend_from_slice(b"\r\n");
+    frame
+}
+
+/// Multi-device serial slave path. Unit ID selects a single configured
+/// Niagara slave device; unknown or disabled addresses produce no response.
+pub fn dispatch_serial_server_frame_for_units(
+    mode: TransportMode,
+    frame: &[u8],
+    registry: &mut crate::server_units::ServerUnitRegistry,
+    admission: &mut impl StationCommandAdmission,
+) -> Result<Option<SerialServerResponse>, SerialServerError> {
+    let payload = match mode {
+        TransportMode::Rtu => {
+            if frame.len() < 4 || !verify_crc(frame) { return Err(SerialServerError::InvalidFrame); }
+            frame[..frame.len()-2].to_vec()
+        }
+        TransportMode::Ascii => decode_ascii_frame(frame).map_err(|_| SerialServerError::InvalidFrame)?,
+        TransportMode::Tcp => return Err(SerialServerError::UnsupportedMode),
+    };
+    if payload.len() < 2 { return Err(SerialServerError::InvalidFrame); }
+    let unit_id = payload[0];
+    let function_code = payload[1];
+    let Some(device) = registry.get_mut(unit_id) else { return Ok(None); };
+    let Some(result) = crate::server_dispatch::dispatch_server_request_for_unit(
+        &payload, device, admission,
+    ) else { return Ok(None); };
+    let response_payload = result.encode_payload(unit_id);
+    let response_frame = match mode {
+        TransportMode::Rtu => {
+            let crc = niagara_crc_value(&response_payload);
+            let mut out = response_payload;
+            out.push((crc >> 8) as u8);
+            out.push(crc as u8);
+            out
+        }
+        TransportMode::Ascii => encode_ascii(&response_payload),
+        TransportMode::Tcp => unreachable!(),
+    };
+    if response_frame.len() > 1024 { return Err(SerialServerError::ResponseTooLarge(response_frame.len())); }
+    registry.record_request(unit_id);
+    Ok(Some(SerialServerResponse { unit_id, function_code, result, frame: response_frame }))
+}
+
+/// Process exactly one complete RTU or ASCII frame. RTU CRC / ASCII LRC are
+/// validated before Station dispatch; replies preserve the request Unit ID.
+pub fn dispatch_serial_server_frame(
+    mode: TransportMode,
+    frame: &[u8],
+    memory: &mut ServerDeviceMemory,
+    bridge: &StationModbusBridge,
+    admission: &mut impl StationCommandAdmission,
+) -> Result<SerialServerResponse, SerialServerError> {
+    let payload = match mode {
+        TransportMode::Rtu => {
+            if frame.len() < 4 || !verify_crc(frame) { return Err(SerialServerError::InvalidFrame); }
+            frame[..frame.len()-2].to_vec()
+        }
+        TransportMode::Ascii => decode_ascii_frame(frame).map_err(|_| SerialServerError::InvalidFrame)?,
+        TransportMode::Tcp => return Err(SerialServerError::UnsupportedMode),
+    };
+    if payload.len() < 2 { return Err(SerialServerError::InvalidFrame); }
+    let unit_id = payload[0];
+    let function_code = payload[1];
+    let result = dispatch_server_request(&payload, memory, bridge, admission);
+    let response_payload = result.encode_payload(unit_id);
+    let response_frame = match mode {
+        TransportMode::Rtu => {
+            let crc = niagara_crc_value(&response_payload);
+            let mut out = response_payload;
+            out.push((crc >> 8) as u8);
+            out.push(crc as u8);
+            out
+        }
+        TransportMode::Ascii => encode_ascii(&response_payload),
+        TransportMode::Tcp => unreachable!(),
+    };
+    if response_frame.len() > 1024 { return Err(SerialServerError::ResponseTooLarge(response_frame.len())); }
+    Ok(SerialServerResponse { unit_id, function_code, result, frame: response_frame })
+}
+
+
+/// Station facade joining Niagara's existing serial stream/framer with
+/// the shared multi-Unit-ID server dispatcher. There is one receive/framing
+/// implementation (SerialServerStream) for both standalone and Station use.
+pub struct SerialServerStationRuntime {
+    config: crate::profiles::SerialSlaveNetworkConfig,
+    devices: crate::server_units::ServerUnitRegistry,
+    stream: crate::serial_server_stream::SerialServerStream,
+    diagnostics: crate::diagnostics::NetworkCommunicationCounters,
+}
+impl SerialServerStationRuntime {
+    pub fn new(
+        config: crate::profiles::SerialSlaveNetworkConfig,
+        devices: crate::server_units::ServerUnitRegistry,
+    ) -> Result<Self, crate::serial_server_stream::SerialStreamError> {
+        let mode = match config.data_mode {
+            crate::profiles::ModbusDataMode::Rtu => TransportMode::Rtu,
+            crate::profiles::ModbusDataMode::Ascii => TransportMode::Ascii,
+        };
+        let stream = crate::serial_server_stream::SerialServerStream::new(
+            crate::serial_server_stream::SerialServerStreamConfig {
+                mode,
+                max_inter_character_delay_ms: 50,
+                inter_message_delay_ms: u64::from(config.inter_message_delay_ms),
+                maximum_frame_bytes: 260,
+                rx_priority: false,
+            },
+        )?;
+        Ok(Self { config, devices, stream, diagnostics: crate::diagnostics::NetworkCommunicationCounters::default() })
+    }
+
+    /// Niagara BModbusDevice spy snapshot, keyed by configured Unit ID.
+    pub fn device_spy_snapshot(&self, unit_id: u8) -> Option<crate::diagnostics::DeviceSpySnapshot> {
+        self.devices.device_spy_snapshot(unit_id)
+    }
+
+    pub fn all_device_spy_snapshots(&self) -> Vec<(u8, crate::diagnostics::DeviceSpySnapshot)> {
+        self.devices.all_device_spy_snapshots()
+    }
+
+    pub fn device_registry(&self) -> &crate::server_units::ServerUnitRegistry {
+        &self.devices
+    }
+    pub fn device_registry_mut(&mut self) -> &mut crate::server_units::ServerUnitRegistry {
+        &mut self.devices
+    }
+    pub fn data_mode(&self) -> crate::profiles::ModbusDataMode { self.config.data_mode }
+    pub fn buffered_bytes(&self) -> usize { self.stream.buffered_len() }
+    pub fn can_transmit(&self, now_ms: u64) -> bool { self.stream.can_transmit(now_ms) }
+    pub fn receiver_thread_priority(&self) -> u8 { self.stream.receiver_thread_priority() }
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
+    pub fn spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.diagnostics.spy_snapshot() }
+
+    pub fn feed_byte(
+        &mut self,
+        byte: u8,
+        now_ms: u64,
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
+        let frame = self.stream.feed_byte(byte, now_ms)?.or_else(|| self.stream.pop_ready());
+        match frame {
+            Some(frame) => self.dispatch_frame(&frame, admission),
+            None => Ok(None),
+        }
+    }
+
+    pub fn on_idle(
+        &mut self,
+        now_ms: u64,
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
+        let frame = self.stream.on_idle(now_ms)?.or_else(|| self.stream.pop_ready());
+        match frame {
+            Some(frame) => self.dispatch_frame(&frame, admission),
+            None => Ok(None),
+        }
+    }
+
+    fn dispatch_frame(
+        &mut self,
+        frame: &[u8],
+        admission: &mut impl StationCommandAdmission,
+    ) -> Result<Option<SerialServerResponse>, SerialServerStationError> {
+        let mode = match self.config.data_mode {
+            crate::profiles::ModbusDataMode::Rtu => TransportMode::Rtu,
+            crate::profiles::ModbusDataMode::Ascii => TransportMode::Ascii,
+        };
+        match dispatch_serial_server_frame_for_units(mode, frame, &mut self.devices, admission) {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                if matches!(error, SerialServerError::InvalidFrame) {
+                    match mode {
+                        TransportMode::Rtu => self.diagnostics.record_crc_error(),
+                        TransportMode::Ascii => self.diagnostics.record_lrc_error(),
+                        TransportMode::Tcp => {}
+                    }
+                }
+                Err(SerialServerStationError::Server(error))
+            }
+        }
+    }
+
+    pub fn reset_receiver(&mut self) {
+        self.stream.reset();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialServerStationError {
+    Server(SerialServerError),
+    Stream(crate::serial_server_stream::SerialStreamError),
+}
+impl From<crate::serial_server_stream::SerialStreamError> for SerialServerStationError {
+    fn from(value: crate::serial_server_stream::SerialStreamError) -> Self {
+        Self::Stream(value)
+    }
+}

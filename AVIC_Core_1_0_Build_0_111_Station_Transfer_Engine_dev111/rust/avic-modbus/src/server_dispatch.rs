@@ -1,0 +1,327 @@
+//! Niagara Modbus server request dispatcher.
+//!
+//! Converts validated Modbus request PDUs into register-memory reads or
+//! Station-admitted writes. This is the single server dispatch path for TCP,
+//! RTU and ASCII after transport framing has been removed.
+
+use crate::protocol::constants;
+use crate::server::{ServerDeviceMemory, ServerMemoryError};
+use crate::station_bridge::{BridgeError, StationCommandAdmission, StationModbusBridge};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerDispatchError {
+    MalformedRequest,
+    UnsupportedFunction(u8),
+    Memory(ServerMemoryError),
+    Station(BridgeError),
+}
+
+impl From<ServerMemoryError> for ServerDispatchError {
+    fn from(value: ServerMemoryError) -> Self { Self::Memory(value) }
+}
+impl From<BridgeError> for ServerDispatchError {
+    fn from(value: BridgeError) -> Self { Self::Station(value) }
+}
+
+impl ServerDispatchError {
+    pub const fn exception_code(&self) -> u8 {
+        match self {
+            Self::MalformedRequest => 3,
+            Self::UnsupportedFunction(_) => 1,
+            Self::Memory(error) => error.modbus_exception_code(),
+            Self::Station(error) => error.modbus_exception_code(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerDispatchResult {
+    Read { function_code: u8, data: Vec<u8> },
+    WriteEcho { function_code: u8, address: u16, value_or_quantity: u16 },
+    Raw { function_code: u8, data: Vec<u8> },
+    Exception { function_code: u8, exception_code: u8 },
+}
+
+impl ServerDispatchResult {
+    /// Encode unit/function/data PDU payload for RTU/ASCII or MBAP transport.
+    pub fn encode_payload(&self, unit_id: u8) -> Vec<u8> {
+        match self {
+            Self::Read { function_code, data } => {
+                let mut out = vec![unit_id, *function_code, data.len() as u8];
+                out.extend_from_slice(data);
+                out
+            }
+            Self::WriteEcho { function_code, address, value_or_quantity } => {
+                let mut out = vec![unit_id, *function_code];
+                out.extend_from_slice(&address.to_be_bytes());
+                out.extend_from_slice(&value_or_quantity.to_be_bytes());
+                out
+            }
+            Self::Raw { function_code, data } => { let mut out = vec![unit_id, *function_code]; out.extend_from_slice(data); out },
+            Self::Exception { function_code, exception_code } =>
+                vec![unit_id, function_code | constants::ERROR_FUNCTION, *exception_code],
+        }
+    }
+}
+
+/// Dispatch one request body (unit, function, address, quantity/data) against
+/// the configured device memory. Remote writes must pass Station admission.
+pub fn dispatch_server_request(
+    request: &[u8],
+    memory: &mut ServerDeviceMemory,
+    bridge: &StationModbusBridge,
+    admission: &mut impl StationCommandAdmission,
+) -> ServerDispatchResult {
+    let _unit = request.first().copied().unwrap_or(0);
+    let function = request.get(1).copied().unwrap_or(0);
+    let result = dispatch_inner(request, memory, bridge, admission);
+    match result {
+        Ok(result) => result,
+        Err(error) => ServerDispatchResult::Exception {
+            function_code: function,
+            exception_code: error.exception_code(),
+        },
+    }
+}
+
+/// Route a request to the Niagara server device selected by Unit ID.
+/// Unknown or disabled devices are silent, matching BModbusTcpSlaveNetwork's
+/// findModbusDevice/disabled-device behavior.
+pub fn dispatch_server_request_for_unit(
+    request: &[u8],
+    device: &mut crate::server_units::ServerUnitDevice,
+    admission: &mut impl StationCommandAdmission,
+) -> Option<ServerDispatchResult> {
+    if request.len() < 2 || request[0] != device.unit_id || !device.enabled {
+        return None;
+    }
+    Some(dispatch_server_request(request, &mut device.memory, &device.bridge, admission))
+}
+
+fn dispatch_inner(
+    request: &[u8],
+    memory: &mut ServerDeviceMemory,
+    bridge: &StationModbusBridge,
+    admission: &mut impl StationCommandAdmission,
+) -> Result<ServerDispatchResult, ServerDispatchError> {
+    if request.len() < 6 { return Err(ServerDispatchError::MalformedRequest); }
+    let function = request[1];
+    let address = u16::from_be_bytes([request[2], request[3]]);
+    let quantity_or_value = u16::from_be_bytes([request[4], request[5]]);
+    let address32 = u32::from(address);
+    match function {
+        constants::READ_COIL_STATUS | constants::READ_INPUT_STATUS
+        | constants::READ_HOLDING_REGISTER | constants::READ_INPUT_REGISTER => {
+            if request.len() != 6 || quantity_or_value == 0 {
+                return Err(ServerDispatchError::MalformedRequest);
+            }
+            let data = match function {
+                constants::READ_COIL_STATUS => memory.read_coils(address32, quantity_or_value)?,
+                constants::READ_INPUT_STATUS => memory.read_discrete_inputs(address32, quantity_or_value)?,
+                constants::READ_HOLDING_REGISTER => memory.read_holding_registers(address32, quantity_or_value)?,
+                _ => memory.read_input_registers(address32, quantity_or_value)?,
+            };
+            Ok(ServerDispatchResult::Read { function_code: function, data })
+        }
+        constants::FORCE_SINGLE_COIL => {
+            if request.len() != 6 || !matches!(quantity_or_value, 0x0000 | 0xff00) {
+                return Err(ServerDispatchError::MalformedRequest);
+            }
+            bridge.admit_server_write(function, address32, 1, &quantity_or_value.to_be_bytes(), admission)?;
+            Ok(ServerDispatchResult::WriteEcho { function_code: function, address, value_or_quantity: quantity_or_value })
+        }
+        constants::PRESET_SINGLE_REGISTER => {
+            if request.len() != 6 { return Err(ServerDispatchError::MalformedRequest); }
+            bridge.admit_server_write(function, address32, 1, &quantity_or_value.to_be_bytes(), admission)?;
+            Ok(ServerDispatchResult::WriteEcho { function_code: function, address, value_or_quantity: quantity_or_value })
+        }
+        constants::FORCE_MULTIPLE_COILS | constants::PRESET_MULTIPLE_REGISTER => {
+            if request.len() < 7 { return Err(ServerDispatchError::MalformedRequest); }
+            let byte_count = usize::from(request[6]);
+            if request.len() != 7 + byte_count || quantity_or_value == 0 {
+                return Err(ServerDispatchError::MalformedRequest);
+            }
+            let data = &request[7..];
+            let expected = if function == constants::FORCE_MULTIPLE_COILS {
+                usize::from(quantity_or_value).div_ceil(8)
+            } else {
+                usize::from(quantity_or_value) * 2
+            };
+            if byte_count != expected { return Err(ServerDispatchError::MalformedRequest); }
+            bridge.admit_server_write(function, address32, quantity_or_value, data, admission)?;
+            Ok(ServerDispatchResult::WriteEcho { function_code: function, address, value_or_quantity: quantity_or_value })
+        }
+        // FC22 Mask Write Register. Read the current Station-backed image,
+        // apply the Modbus AND/OR mask formula, then submit one Station write.
+        // The response echoes the two masks, not the merged register value.
+        0x16 => {
+            if request.len() != 8 { return Err(ServerDispatchError::MalformedRequest); }
+            let and_mask = u16::from_be_bytes([request[4], request[5]]);
+            let or_mask = u16::from_be_bytes([request[6], request[7]]);
+            let current = memory.read_holding_registers(address32, 1)?;
+            if current.len() != 2 { return Err(ServerDispatchError::MalformedRequest); }
+            let current = u16::from_be_bytes([current[0], current[1]]);
+            let merged = (current & and_mask) | (or_mask & !and_mask);
+            bridge.admit_server_write(function, address32, 1, &merged.to_be_bytes(), admission)?;
+            Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..8].to_vec() })
+        }
+        constants::READ_FILE_RECORD => {
+            let byte_count = usize::from(request[2]);
+            if byte_count == 0 || byte_count > 245 || request.len() != 3 + byte_count || byte_count % 7 != 0 { return Err(ServerDispatchError::MalformedRequest); }
+            let mut cursor = 3usize;
+            let mut response_data = Vec::new();
+            while cursor < request.len() {
+                if request[cursor] != 6 || cursor + 7 > request.len() { return Err(ServerDispatchError::MalformedRequest); }
+                let file = u16::from_be_bytes([request[cursor + 1], request[cursor + 2]]);
+                let start = u16::from_be_bytes([request[cursor + 3], request[cursor + 4]]);
+                let count = u16::from_be_bytes([request[cursor + 5], request[cursor + 6]]);
+                if count == 0 || count > 125 { return Err(ServerDispatchError::MalformedRequest); }
+                let bytes = memory.read_file_records(file, start, count)?;
+                let sub_len = u8::try_from(bytes.len() + 1).map_err(|_| ServerDispatchError::MalformedRequest)?;
+                response_data.push(sub_len); response_data.push(6); response_data.extend_from_slice(&bytes);
+                cursor += 7;
+            }
+            // Modbus File Record response byte-count is limited to 250 bytes.
+            if response_data.len() > 250 { return Err(ServerDispatchError::MalformedRequest); }
+            Ok(ServerDispatchResult::Read { function_code: function, data: response_data })
+        }
+        constants::WRITE_FILE_RECORD => {
+            let byte_count = usize::from(request[2]);
+            if !(9..=245).contains(&byte_count) || request.len() != 3 + byte_count { return Err(ServerDispatchError::MalformedRequest); }
+            let mut cursor = 3usize;
+            let mut writes: Vec<(u16, u16, Vec<u8>)> = Vec::new();
+            while cursor < request.len() {
+                if request[cursor] != 6 || cursor + 7 > request.len() { return Err(ServerDispatchError::MalformedRequest); }
+                let file = u16::from_be_bytes([request[cursor + 1], request[cursor + 2]]);
+                let start = u16::from_be_bytes([request[cursor + 3], request[cursor + 4]]);
+                let count = u16::from_be_bytes([request[cursor + 5], request[cursor + 6]]);
+                if count == 0 || count > 122 { return Err(ServerDispatchError::MalformedRequest); }
+                let data_len = usize::from(count).checked_mul(2).ok_or(ServerDispatchError::MalformedRequest)?;
+                let data_start = cursor + 7;
+                let data_end = data_start.checked_add(data_len).ok_or(ServerDispatchError::MalformedRequest)?;
+                if count == 0 || data_end > request.len() { return Err(ServerDispatchError::MalformedRequest); }
+                writes.push((file, start, request[data_start..data_end].to_vec()));
+                cursor = data_end;
+            }
+            if cursor != request.len() || writes.is_empty() { return Err(ServerDispatchError::MalformedRequest); }
+            // Stage every subrequest against a private copy first. Niagara
+            // resolves each subrequest to one BModbusServerStringRecord and
+            // mutates its BBlob only when the complete requested range belongs
+            // to that record. No prefix is committed if a later record fails.
+            let mut staged_memory = memory.clone();
+            for (file, start, data) in &writes {
+                if data.len() % 2 != 0 { return Err(ServerDispatchError::MalformedRequest); }
+                let count = u16::try_from(data.len() / 2)
+                    .map_err(|_| ServerDispatchError::MalformedRequest)?;
+                staged_memory.write_file_records(*file, *start, count, data)?;
+            }
+            // Station admission is the commit gate: rights, LEASE -> ARB ->
+            // VALID and audit must succeed before the staged file image is
+            // made visible to subsequent FC20 reads.
+            admission.admit_file_record_writes(&writes)
+                .map_err(|error| ServerDispatchError::Station(BridgeError::StationAdmission(error)))?;
+            *memory = staged_memory;
+            Ok(ServerDispatchResult::Raw { function_code: function, data: request[2..].to_vec() })
+        }
+        other => Err(ServerDispatchError::UnsupportedFunction(other)),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enums::{DataByteOrder, RegisterKind};
+    use crate::point_data::NiagaraDataType;
+    use crate::server::{RegisterRangeEntry, RegisterRangeTable};
+    use crate::server_points::{ServerPointBinding, ServerPointKind};
+    use crate::station_bridge::StationModbusBridge;
+
+    #[derive(Default)]
+    struct RecordingAdmission {
+        commands: Vec<(u64, Vec<u8>)>,
+        fail: bool,
+    }
+
+    impl StationCommandAdmission for RecordingAdmission {
+        fn admit_and_execute(&mut self, point_id: u64, value: &[u8]) -> Result<(), String> {
+            if self.fail { return Err("rejected".into()); }
+            self.commands.push((point_id, value.to_vec()));
+            Ok(())
+        }
+
+        fn admit_and_execute_batch(&mut self, commands: &[(u64, Vec<u8>)]) -> Result<(), String> {
+            if self.fail { return Err("rejected".into()); }
+            self.commands.extend_from_slice(commands);
+            Ok(())
+        }
+    }
+
+    fn one_register_memory() -> ServerDeviceMemory {
+        let mut holding = RegisterRangeTable::default();
+        holding.add_range(RegisterRangeEntry { starting_address_offset: 1, size: 1, ..RegisterRangeEntry::default() });
+        ServerDeviceMemory::from_ranges(
+            holding,
+            RegisterRangeTable::default(),
+            RegisterRangeTable::default(),
+            RegisterRangeTable::default(),
+        )
+    }
+
+    fn one_register_bridge() -> StationModbusBridge {
+        StationModbusBridge::new(&[ServerPointBinding {
+            station_point_id: 77,
+            data_address: 0,
+            kind: ServerPointKind::Numeric {
+                data_type: NiagaraDataType::Integer,
+                register: RegisterKind::HoldingRegister,
+            },
+            byte_order: DataByteOrder::Order1032,
+            enabled: true,
+        }]).unwrap()
+    }
+
+    #[test]
+    fn fc22_applies_and_or_masks_and_admits_station_write() {
+        let mut memory = one_register_memory();
+        memory.write_holding_registers(0, &0x1234u16.to_be_bytes()).unwrap();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        // AND=0x00FF preserves the low byte; OR=0xAB00 replaces the high byte.
+        let request = [1, 0x16, 0, 0, 0, 0xff, 0xab, 0];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Raw {
+            function_code: 0x16,
+            data: request[2..].to_vec(),
+        });
+        assert_eq!(admission.commands, vec![(77, vec![0xab, 0x34])]);
+        // The Modbus server image is read-only to remote writes; only Station admission is invoked.
+        assert_eq!(memory.read_holding_registers(0, 1).unwrap(), [0x12, 0x34]);
+    }
+
+    #[test]
+    fn fc22_station_rejection_returns_exception_and_does_not_acknowledge() {
+        let mut memory = one_register_memory();
+        memory.write_holding_registers(0, &0x1234u16.to_be_bytes()).unwrap();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission { fail: true, ..RecordingAdmission::default() };
+        let request = [1, 0x16, 0, 0, 0xff, 0xff, 0, 0];
+        let result = dispatch_server_request(&request, &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception { function_code: 0x16, exception_code: 4 });
+        assert!(admission.commands.is_empty());
+        assert_eq!(memory.read_holding_registers(0, 1).unwrap(), [0x12, 0x34]);
+    }
+
+    #[test]
+    fn fc22_rejects_truncated_masks_before_station_admission() {
+        let mut memory = one_register_memory();
+        let bridge = one_register_bridge();
+        let mut admission = RecordingAdmission::default();
+        let result = dispatch_server_request(&[1, 0x16, 0, 0, 0xff, 0xff, 0], &mut memory, &bridge, &mut admission);
+
+        assert_eq!(result, ServerDispatchResult::Exception { function_code: 0x16, exception_code: 3 });
+        assert!(admission.commands.is_empty());
+    }
+}

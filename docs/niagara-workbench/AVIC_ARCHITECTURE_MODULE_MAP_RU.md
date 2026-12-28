@@ -99,7 +99,7 @@ flowchart TB
 |---|---|---|
 | `bacnet-rt`, `bacnetUtil-rt`, `bacnet-ux` | BACnet stack contracts, network/link layers, services, discovery и инструменты диагностики; AVIC protocol I/O — C worker | `work/niagara-drivers-network` |
 | `bacnetOws-rt/ux/wb`, `bacnetAws-rt`, `bacnetMigrator-wb`, `bacnetAlarmRouter-rt` | OWS/AWS workflows, migration, alarm routing; не объединять разные профили в один runtime | `work/niagara-drivers-network` + alarm views в operations |
-| `modbusCore-rt/wb`, `modbusAsync-rt`, `modbusTcp-rt/wb`, `modbusSlave-rt/wb`, `modbusTcpSlave-rt/wb`, `modbusTcpSlaveMigrator-wb` | Modbus client/server/gateway/TCP/slave families; раздельные роли и transport contracts | `work/niagara-drivers-network` |
+| `modbusCore-rt/wb`, `modbusAsync-rt`, `modbusTcp-rt/wb`, `modbusSlave-rt/wb`, `modbusTcpSlave-rt/wb`, `modbusTcpSlaveMigrator-wb` | Modbus client/server/gateway/TCP/slave families; раздельные роли и transport contracts, реализация протокола и Station runtime — только Rust, без Modbus C worker | `work/modbus-rust-niagara-single-line-2026-12-27` |
 | `snmp-rt/wb`, `snmpMigrator-wb` | SNMP polling/agent/traps/MIB/export/migration boundaries | `work/niagara-drivers-network` |
 | `ccn-rt` | CCN network/device/point integration boundary | `work/niagara-drivers-network` |
 | `serial` (Workbench service card) | Serial configuration UI; физическое владение портом/lease — Rust Supervisor, I/O — C worker | Drivers branch + shared shell |

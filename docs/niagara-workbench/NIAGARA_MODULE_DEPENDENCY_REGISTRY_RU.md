@@ -52,19 +52,19 @@
 | `bacnetMigrator-wb` | BACnet migration UI | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
 | `ccn-rt` | CCN protocol | C CCN worker + Rust adapter | UNKNOWN — normalize from descriptor | Partial reference |
 | `serial-rt` | Serial port service | Rust Supervisor port lease + C I/O | UNKNOWN — normalize from descriptor | Partial reference |
-| `modbusCore-rt` | Modbus client/server core | C Modbus worker + Rust Station Runtime | UNKNOWN — normalize from descriptor | Partial reference |
+| `modbusCore-rt` | Modbus client/server core | Rust-only Modbus Station Runtime (no C worker) | UNKNOWN — normalize from descriptor | Partial reference |
 | `snmp-rt` | SNMP runtime/agent | C SNMP worker + Rust adapter | UNKNOWN — normalize from descriptor | Partial reference |
 | `snmp-wb` | SNMP managers | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
 | `snmpMigrator-wb` | SNMP migration | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
 | `modbusTcp-wb` | Modbus TCP/gateway managers | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
 | `modbusTcpSlave-wb` | Modbus TCP slave manager | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
-| `modbusTcpSlave-rt` | Modbus TCP slave runtime | C Modbus worker + Rust adapter | UNKNOWN — normalize from descriptor | Partial reference |
+| `modbusTcpSlave-rt` | Modbus TCP slave runtime | Rust-only Modbus driver + Host adapter | UNKNOWN — normalize from descriptor | Partial reference |
 | `modbusTcpSlaveMigrator-wb` | Modbus TCP slave migration | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
-| `modbusTcp-rt` | Modbus TCP transport | C Modbus worker + Rust adapter | UNKNOWN — normalize from descriptor | Partial reference |
-| `modbusSlave-rt` | Modbus slave profile | C Modbus worker + Rust adapter | UNKNOWN — normalize from descriptor | Partial reference |
+| `modbusTcp-rt` | Modbus TCP transport | Rust-only Modbus driver + Host adapter | UNKNOWN — normalize from descriptor | Partial reference |
+| `modbusSlave-rt` | Modbus slave profile | Rust-only Modbus driver + Host adapter | UNKNOWN — normalize from descriptor | Partial reference |
 | `modbusSlave-wb` | Modbus slave UI | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
 | `modbusCore-wb` | Modbus core manager | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
-| `modbusAsync-rt` | Modbus async driver profile | C Modbus worker + Rust adapter | UNKNOWN — normalize from descriptor | Partial reference |
+| `modbusAsync-rt` | Modbus async driver profile | Rust-only Modbus driver + Host adapter | UNKNOWN — normalize from descriptor | Partial reference |
 | `batchJob-rt` | Batch job service | Rust Station Services | UNKNOWN — normalize from descriptor | Partial reference |
 | `batchJob-wb` | Batch jobs UI | HTML5 Workbench | UNKNOWN — normalize from descriptor | Partial reference |
 

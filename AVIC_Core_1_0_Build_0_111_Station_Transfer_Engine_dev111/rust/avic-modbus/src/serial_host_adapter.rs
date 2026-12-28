@@ -1,0 +1,326 @@
+//! Host-owned bounded UART adapter for Niagara Modbus RTU/ASCII.
+//!
+//! The adapter owns the opened serial handle and byte queues. Station remains
+//! authoritative for RTU/ASCII framing, half-duplex timing, PollGroup state,
+//! Unit-ID routing and command admission. A platform serial handle only needs
+//! to implement std::io::Read + std::io::Write (for example, a configured
+//! Windows COM or POSIX tty handle); this crate owns no parallel serial stack.
+use std::{
+    collections::VecDeque,
+    io::{self, Read, Write},
+};
+
+pub const DEFAULT_SERIAL_READ_CHUNK_BYTES: usize = 512;
+pub const DEFAULT_SERIAL_TX_QUEUE_BYTES: usize = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialHostAdapterError {
+    Io(String),
+    WriteQueueLimit { maximum: usize, attempted: usize },
+    Client(crate::serial_client_sessions::SerialClientStationError),
+    Server(crate::serial_server_runtime::SerialServerStationError),
+}
+impl From<crate::serial_client_sessions::SerialClientStationError> for SerialHostAdapterError {
+    fn from(value: crate::serial_client_sessions::SerialClientStationError) -> Self {
+        Self::Client(value)
+    }
+}
+impl From<crate::serial_server_runtime::SerialServerStationError> for SerialHostAdapterError {
+    fn from(value: crate::serial_server_runtime::SerialServerStationError) -> Self {
+        Self::Server(value)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SerialHostPumpReport {
+    pub received_bytes: usize,
+    pub queued_frames: usize,
+    pub queued_bytes: usize,
+    pub written_bytes: usize,
+    pub timed_out_requests: usize,
+    pub pending_transmit_bytes: usize,
+}
+
+/// One physical serial port, one bounded transmit queue, and one Station pump.
+/// Do not share an instance between protocols or between two physical ports.
+#[derive(Debug)]
+pub struct SerialHostAdapter<P> {
+    port: P,
+    transmit: VecDeque<u8>,
+    maximum_queued_bytes: usize,
+    read_chunk_bytes: usize,
+}
+
+impl<P: Read + Write> SerialHostAdapter<P> {
+    pub fn new(port: P) -> Self {
+        Self {
+            port,
+            transmit: VecDeque::new(),
+            maximum_queued_bytes: DEFAULT_SERIAL_TX_QUEUE_BYTES,
+            read_chunk_bytes: DEFAULT_SERIAL_READ_CHUNK_BYTES,
+        }
+    }
+
+    pub fn with_limits(
+        port: P,
+        read_chunk_bytes: usize,
+        maximum_queued_bytes: usize,
+    ) -> Self {
+        Self {
+            port,
+            transmit: VecDeque::new(),
+            maximum_queued_bytes,
+            read_chunk_bytes: read_chunk_bytes.max(1),
+        }
+    }
+
+    pub fn port(&self) -> &P { &self.port }
+    pub fn port_mut(&mut self) -> &mut P { &mut self.port }
+    pub fn into_inner(self) -> P { self.port }
+    pub fn pending_transmit_bytes(&self) -> usize { self.transmit.len() }
+
+    /// Queue a complete RTU/ASCII frame. Partial OS writes are retained in
+    /// order and retried by the next Host pump; queue growth is bounded.
+    pub fn enqueue_frame(&mut self, frame: &[u8]) -> Result<(), SerialHostAdapterError> {
+        let attempted = self.transmit.len().saturating_add(frame.len());
+        if attempted > self.maximum_queued_bytes {
+            return Err(SerialHostAdapterError::WriteQueueLimit {
+                maximum: self.maximum_queued_bytes,
+                attempted,
+            });
+        }
+        self.transmit.extend(frame.iter().copied());
+        Ok(())
+    }
+
+    fn read_ready(&mut self) -> Result<Vec<u8>, SerialHostAdapterError> {
+        let mut bytes = vec![0; self.read_chunk_bytes];
+        match self.port.read(&mut bytes) {
+            Ok(0) => Ok(Vec::new()),
+            Ok(count) => {
+                bytes.truncate(count);
+                Ok(bytes)
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                ) =>
+            {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(SerialHostAdapterError::Io(error.to_string())),
+        }
+    }
+
+    /// Attempt one bounded OS write. WouldBlock/timeout is normal; the
+    /// unwritten suffix remains at the head of the queue.
+    pub fn flush_writable(&mut self) -> Result<usize, SerialHostAdapterError> {
+        let (first, second) = self.transmit.as_slices();
+        let chunk = if first.is_empty() { second } else { first };
+        if chunk.is_empty() { return Ok(0); }
+        let written = match self.port.write(chunk) {
+            Ok(count) => count,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Ok(0);
+            }
+            Err(error) => return Err(SerialHostAdapterError::Io(error.to_string())),
+        };
+        self.transmit.drain(..written);
+        Ok(written)
+    }
+
+    /// Drive the Niagara async serial client. The first request is queued by
+    /// Station (queue_poll_group/queue_write/queue_ping) and passed to
+    /// enqueue_frame. Further split PollGroup chunks are released only after
+    /// Station's minRxFrameEnd/interMessageDelay gates allow another TX.
+    pub fn pump_client(
+        &mut self,
+        station: &mut crate::serial_client_sessions::AsyncSerialClientStationRuntime,
+        now_ms: u64,
+        request_timeout_ms: u64,
+    ) -> Result<SerialHostPumpReport, SerialHostAdapterError> {
+        let mut report = SerialHostPumpReport::default();
+        let incoming = self.read_ready()?;
+        report.received_bytes = incoming.len();
+        for byte in incoming {
+            if let Some(frame) = station.receive_byte(byte, now_ms)? {
+                self.enqueue_frame(&frame)?;
+                report.queued_frames = report.queued_frames.saturating_add(1);
+                report.queued_bytes = report.queued_bytes.saturating_add(frame.len());
+            }
+        }
+
+        station.on_idle(now_ms);
+        if let Some(frame) = station.schedule_next_poll_chunk(now_ms)? {
+            self.enqueue_frame(&frame)?;
+            report.queued_frames = report.queued_frames.saturating_add(1);
+            report.queued_bytes = report.queued_bytes.saturating_add(frame.len());
+        }
+        if station.expire_timeout(now_ms, request_timeout_ms)? {
+            report.timed_out_requests = 1;
+        }
+
+        if station.session().bus.transmit_allowed_at(now_ms) {
+            report.written_bytes = self.flush_writable()?;
+        }
+        report.pending_transmit_bytes = self.transmit.len();
+        Ok(report)
+    }
+
+    /// Drive the Niagara serial slave. Completed RTU/ASCII requests enter the
+    /// Station Unit-ID registry and write-admission path; replies wait for the
+    /// Station quiet-window gate and are flushed without losing partial writes.
+    pub fn pump_server(
+        &mut self,
+        station: &mut crate::serial_server_runtime::SerialServerStationRuntime,
+        admission: &mut impl crate::station_bridge::StationCommandAdmission,
+        now_ms: u64,
+    ) -> Result<SerialHostPumpReport, SerialHostAdapterError> {
+        let mut report = SerialHostPumpReport::default();
+        let incoming = self.read_ready()?;
+        report.received_bytes = incoming.len();
+        for byte in incoming {
+            if let Some(response) = station.feed_byte(byte, now_ms, admission)? {
+                self.enqueue_frame(&response.frame)?;
+                report.queued_frames = report.queued_frames.saturating_add(1);
+                report.queued_bytes = report.queued_bytes.saturating_add(response.frame.len());
+            }
+        }
+        if let Some(response) = station.on_idle(now_ms, admission)? {
+            self.enqueue_frame(&response.frame)?;
+            report.queued_frames = report.queued_frames.saturating_add(1);
+            report.queued_bytes = report.queued_bytes.saturating_add(response.frame.len());
+        }
+
+        if station.can_transmit(now_ms) {
+            report.written_bytes = self.flush_writable()?;
+        }
+        report.pending_transmit_bytes = self.transmit.len();
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    #[derive(Debug, Default)]
+    struct FakeSerialPort {
+        incoming: VecDeque<u8>,
+        outgoing: Vec<u8>,
+        maximum_write: usize,
+    }
+    impl Read for FakeSerialPort {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.incoming.is_empty() {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let count = buffer.len().min(self.incoming.len());
+            for slot in buffer.iter_mut().take(count) {
+                *slot = self.incoming.pop_front().expect("count was bounded");
+            }
+            Ok(count)
+        }
+    }
+    impl Write for FakeSerialPort {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let count = if self.maximum_write == 0 {
+                bytes.len()
+            } else {
+                bytes.len().min(self.maximum_write)
+            };
+            self.outgoing.extend_from_slice(&bytes[..count]);
+            Ok(count)
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn partial_uart_writes_preserve_frame_order() {
+        let port = FakeSerialPort { maximum_write: 2, ..FakeSerialPort::default() };
+        let mut host = SerialHostAdapter::new(port);
+        host.enqueue_frame(&[1, 2, 3, 4, 5]).unwrap();
+
+        assert_eq!(host.flush_writable().unwrap(), 2);
+        assert_eq!(host.pending_transmit_bytes(), 3);
+        assert_eq!(host.flush_writable().unwrap(), 2);
+        assert_eq!(host.flush_writable().unwrap(), 1);
+        assert_eq!(host.pending_transmit_bytes(), 0);
+        assert_eq!(host.port().outgoing, vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn transmit_queue_is_bounded_before_mutation() {
+        let port = FakeSerialPort::default();
+        let mut host = SerialHostAdapter::with_limits(port, 16, 4);
+        host.enqueue_frame(&[1, 2, 3]).unwrap();
+        assert_eq!(
+            host.enqueue_frame(&[4, 5]),
+            Err(SerialHostAdapterError::WriteQueueLimit { maximum: 4, attempted: 5 })
+        );
+        assert_eq!(host.pending_transmit_bytes(), 3);
+    }
+
+    #[test]
+    fn reads_are_bounded_by_host_chunk_size() {
+        let port = FakeSerialPort {
+            incoming: VecDeque::from(vec![1, 2, 3, 4, 5]),
+            ..FakeSerialPort::default()
+        };
+        let mut host = SerialHostAdapter::with_limits(port, 3, 16);
+        assert_eq!(host.read_ready().unwrap(), vec![1, 2, 3]);
+        assert_eq!(host.read_ready().unwrap(), vec![4, 5]);
+    }
+
+    struct AllowStationCommands;
+    impl crate::station_bridge::StationCommandAdmission for AllowStationCommands {
+        fn admit_and_execute(&mut self, _station_point_id: u64, _value: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn rtu_server_host_pump_dispatches_through_station_unit_registry() {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let device = crate::server_units::ServerUnitDevice::from_config(
+            crate::profiles::ServerDeviceConfig::default(),
+            bridge,
+            true,
+            None,
+        ).unwrap();
+        let mut registry = crate::server_units::ServerUnitRegistry::default();
+        registry.register(device).unwrap();
+        let mut station = crate::serial_server_runtime::SerialServerStationRuntime::new(
+            crate::profiles::SerialSlaveNetworkConfig::default(),
+            registry,
+        ).unwrap();
+
+        let request = crate::protocol::ReadRequest::new(1, 3, 0, 1).encode_rtu();
+        let port = FakeSerialPort {
+            incoming: VecDeque::from(request),
+            ..FakeSerialPort::default()
+        };
+        let mut host = SerialHostAdapter::new(port);
+        let mut admission = AllowStationCommands;
+
+        let receive = host.pump_server(&mut station, &mut admission, 100).unwrap();
+        assert_eq!(receive.received_bytes, 8);
+        assert_eq!(receive.queued_frames, 0);
+
+        let response = host.pump_server(&mut station, &mut admission, 151).unwrap();
+        assert_eq!(response.queued_frames, 1);
+        assert_eq!(response.written_bytes, 7);
+        assert_eq!(host.port().outgoing.len(), 7);
+        assert_eq!(host.port().outgoing[0], 1);
+        assert_eq!(host.port().outgoing[1], 3);
+        assert_eq!(host.port().outgoing[2], 2);
+        assert!(crate::protocol::verify_crc(&host.port().outgoing));
+    }
+}

@@ -1,0 +1,841 @@
+//! Niagara Modbus TCP client connection/session coordinator.
+//! The Station host owns the operating-system socket; this module owns the
+//! per-connection MBAP decoder, transaction table, request encoding and
+//! response correlation so partial/coalesced reads cannot leak across peers.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::profiles::TcpClientDeviceConfig;
+use crate::protocol::{DecodedResponse, ReadRequest, WriteRequest};
+use crate::exception_status::ExceptionStatusRequest;
+use crate::transport_runtime::{
+    TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime,
+    TransportError, TransportPhase,
+};
+
+/// Niagara BModbusTcpNetwork/BModbusTcpDevice property-change result.
+/// Endpoint or transaction identity changes require the Host to close and
+/// reopen the socket; socket-option-only changes can be applied in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientConfigChange {
+    Unchanged,
+    SocketOptionsChanged,
+    ReconnectRequired {
+        previous_endpoint: String,
+        next_endpoint: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientSessionError {
+    Request(TcpClientRequestError),
+    Response(TcpClientResponseError),
+    Transport(TransportError),
+    NotConnected,
+    TransactionIdCollision(u16),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PendingRequest {
+    Read { request: ReadRequest, sent_at_ms: u64 },
+    Write { request: WriteRequest, sent_at_ms: u64 },
+    ExceptionStatus { request: ExceptionStatusRequest, sent_at_ms: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TcpClientSessionManager {
+    pub runtime: TcpClientRuntime,
+    decoder: TcpClientFrameDecoder,
+    pending: BTreeMap<u16, PendingRequest>,
+    diagnostics: crate::diagnostics::NetworkCommunicationCounters,
+}
+
+impl TcpClientSessionManager {
+    pub fn from_config(config: &TcpClientDeviceConfig, maximum_buffer_bytes: usize) -> Self {
+        Self {
+            runtime: TcpClientRuntime::from_config(config),
+            decoder: TcpClientFrameDecoder::new(maximum_buffer_bytes),
+            pending: BTreeMap::new(),
+            diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
+        }
+    }
+
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.diagnostics }
+    pub fn spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.diagnostics.spy_snapshot() }
+
+    pub fn from_config_with_network(
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        maximum_buffer_bytes: usize,
+    ) -> Self {
+        let mut session = Self::from_config(config, maximum_buffer_bytes);
+        session.runtime.apply_network_config(network);
+        session
+    }
+
+    pub fn from_gateway_config_with_network(
+        config: &crate::profiles::TcpGatewayConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        max_transaction_id: u16,
+        maximum_buffer_bytes: usize,
+    ) -> Self {
+        let mut session = Self::from_gateway_config(config, max_transaction_id, maximum_buffer_bytes);
+        session.runtime.apply_network_config(network);
+        session
+    }
+
+    pub fn from_gateway_config(
+        config: &crate::profiles::TcpGatewayConfig,
+        max_transaction_id: u16,
+        maximum_buffer_bytes: usize,
+    ) -> Self {
+        Self {
+            runtime: TcpClientRuntime::from_gateway_config(config, max_transaction_id),
+            decoder: TcpClientFrameDecoder::new(maximum_buffer_bytes),
+            pending: BTreeMap::new(),
+            diagnostics: crate::diagnostics::NetworkCommunicationCounters::default(),
+        }
+    }
+
+    /// Port Niagara's changed() handling for the direct TCP Client profile.
+    /// Pending ADUs are retired before an endpoint/Unit-ID/transaction-policy
+    /// change is exposed to the Host. The Host owns closing the old socket and
+    /// starts a new connect only after observing ReconnectRequired.
+    pub fn apply_device_config_change(
+        &mut self,
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+    ) -> TcpClientConfigChange {
+        let previous_endpoint = format!("{}:{}", self.runtime.endpoint, self.runtime.port);
+        let endpoint_changed =
+            self.runtime.endpoint != config.ip_address || self.runtime.port != config.port;
+        let transaction_policy_changed =
+            self.runtime.default_unit_id != Some(config.device_address)
+            || self.runtime.disable_transaction_id_check != config.disable_transaction_id_check
+            || self.runtime.max_transaction_id != config.max_transaction_id;
+        let socket_options_changed =
+            self.runtime.socket_option_timeout_ms != network.socket_option_timeout_ms;
+
+        if endpoint_changed || transaction_policy_changed {
+            self.runtime.stop();
+            self.decoder.reset();
+            self.pending.clear();
+            self.runtime.endpoint = config.ip_address.clone();
+            self.runtime.port = config.port;
+            self.runtime.default_unit_id = Some(config.device_address);
+            self.runtime.disable_transaction_id_check = config.disable_transaction_id_check;
+            self.runtime.max_transaction_id = config.max_transaction_id;
+            self.runtime.socket_option_timeout_ms = network.socket_option_timeout_ms;
+            return TcpClientConfigChange::ReconnectRequired {
+                previous_endpoint,
+                next_endpoint: format!("{}:{}", config.ip_address, config.port),
+            };
+        }
+
+        self.runtime.socket_option_timeout_ms = network.socket_option_timeout_ms;
+        if socket_options_changed {
+            TcpClientConfigChange::SocketOptionsChanged
+        } else {
+            TcpClientConfigChange::Unchanged
+        }
+    }
+
+    pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TransportError> {
+        let result = self.runtime.begin_connect(enabled);
+        if result.is_err() {
+            self.decoder.reset();
+            self.pending.clear();
+        }
+        result
+    }
+
+    /// Called by the Station host only after the TCP connect succeeds.
+    pub fn connected(&mut self) {
+        self.runtime.connected();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
+    /// Queue a complete Niagara poll-group read batch as one logical unit.
+    /// If any request cannot be encoded or allocated, all transaction IDs
+    /// allocated by this call are retired and no partial batch is returned.
+    /// The Station host remains responsible for writing the returned frames.
+    pub fn queue_read_batch_at(
+        &mut self, requests: &[ReadRequest], now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let mut queued = Vec::with_capacity(requests.len());
+        for request in requests {
+            match self.queue_read_at(*request, now_ms) {
+                Ok(frame) => queued.push(frame),
+                Err(error) => {
+                    for (transaction_id, _) in &queued {
+                        self.pending.remove(transaction_id);
+                        self.runtime.cancel_transaction(*transaction_id);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(queued)
+    }
+
+    pub fn queue_read(&mut self, request: ReadRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        self.queue_read_at(request, 0)
+    }
+
+    pub fn queue_read_at(
+        &mut self, request: ReadRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let (transaction_id, frame) = self.runtime.encode_read_request(request)
+            .map_err(TcpClientSessionError::Transport)?;
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
+        self.pending.insert(transaction_id, PendingRequest::Read { request, sent_at_ms: now_ms });
+        Ok((transaction_id, frame))
+    }
+
+    pub fn queue_exception_status(
+        &mut self, request: ExceptionStatusRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let (transaction_id, frame) = self.runtime.encode_exception_status_request(request)
+            .map_err(TcpClientSessionError::Transport)?;
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
+        self.pending.insert(transaction_id, PendingRequest::ExceptionStatus { request, sent_at_ms: now_ms });
+        Ok((transaction_id, frame))
+    }
+
+    pub fn queue_write(&mut self, request: WriteRequest) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        self.queue_write_at(request, 0)
+    }
+
+    /// Atomically allocate a group of Niagara preset writes. If any frame
+    /// cannot be encoded or a transaction ID collides, all earlier allocations
+    /// in this logical command are retired before returning the error.
+    pub fn queue_write_batch_at(
+        &mut self, requests: &[WriteRequest], now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let mut queued = Vec::with_capacity(requests.len());
+        for request in requests {
+            match self.queue_write_at(request.clone(), now_ms) {
+                Ok(frame) => queued.push(frame),
+                Err(error) => {
+                    for (transaction_id, _) in &queued {
+                        self.pending.remove(transaction_id);
+                        self.runtime.cancel_transaction(*transaction_id);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(queued)
+    }
+
+    pub fn queue_write_at(
+        &mut self, request: WriteRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientSessionError> {
+        if self.runtime.phase != TransportPhase::Connected {
+            return Err(TcpClientSessionError::NotConnected);
+        }
+        let (transaction_id, frame) = self.runtime.encode_write_request(&request)
+            .map_err(TcpClientSessionError::Request)?;
+        if self.pending.contains_key(&transaction_id) {
+            self.fail_connection();
+            return Err(TcpClientSessionError::TransactionIdCollision(transaction_id));
+        }
+        self.pending.insert(transaction_id, PendingRequest::Write { request, sent_at_ms: now_ms });
+        Ok((transaction_id, frame))
+    }
+
+    /// Feed an arbitrary socket read. All complete ADUs are decoded in order;
+    /// incomplete headers and bodies remain buffered for the next read.
+    pub fn receive(&mut self, bytes: &[u8]) -> Result<Vec<(u16, DecodedResponse)>, TcpClientSessionError> {
+        self.receive_routed(bytes).map(|items| items.into_iter()
+            .map(|(transaction_id, _unit_id, response)| (transaction_id, response)).collect())
+    }
+
+    /// Gateway variant retains Unit ID so the Station can update the exact
+    /// BModbusTcpGatewayDevice that owns the completed request.
+    pub fn receive_routed(&mut self, bytes: &[u8]) -> Result<Vec<(u16, u8, DecodedResponse)>, TcpClientSessionError> {
+        let buffered_before = self.decoder.buffered_bytes();
+        let frames = match self.decoder.push(bytes) {
+            Ok(frames) => frames,
+            Err(error) => {
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(error));
+            }
+        };
+        let decoded_any_frames = !frames.is_empty();
+        let mut decoded = Vec::with_capacity(frames.len());
+        for frame in frames {
+            if frame.len() < 2 {
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(TcpClientResponseError::ShortFrame));
+            }
+            let received_id = u16::from_be_bytes([frame[0], frame[1]]);
+            let expected_id = if self.pending.contains_key(&received_id) {
+                received_id
+            } else if self.runtime.disable_transaction_id_check && self.pending.len() == 1 {
+                match self.pending.keys().next().copied() {
+                    Some(id) => id,
+                    None => {
+                        self.fail_connection();
+                        return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
+                            TransportError::UnknownTransaction(received_id),
+                        )));
+                    }
+                }
+            } else {
+                self.diagnostics.record_transaction_id_error();
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
+                    TransportError::UnknownTransaction(received_id),
+                )));
+            };
+            let Some(request) = self.pending.get(&expected_id).cloned() else {
+                self.fail_connection();
+                return Err(TcpClientSessionError::Response(TcpClientResponseError::Transport(
+                    TransportError::UnknownTransaction(expected_id),
+                )));
+            };
+            let unit_id = match &request {
+                PendingRequest::Read { request, .. } => request.unit_id,
+                PendingRequest::Write { request, .. } => request.unit_id,
+                PendingRequest::ExceptionStatus { request, .. } => request.unit_id,
+            };
+            let response = match request {
+                PendingRequest::Read { request, .. } => self.runtime.decode_read_response(expected_id, &request, &frame),
+                PendingRequest::Write { request, .. } => self.runtime.decode_write_response(expected_id, &request, &frame),
+                PendingRequest::ExceptionStatus { request, .. } => self.runtime.decode_exception_status_response(expected_id, request, &frame),
+            };
+            match response {
+                Ok(response) => {
+                    self.pending.remove(&expected_id);
+                    decoded.push((expected_id, unit_id, response));
+                }
+                Err(error) => {
+                    self.fail_connection();
+                    return Err(TcpClientSessionError::Response(error));
+                }
+            }
+        }
+        if self.decoder.buffered_bytes() > 0 && (buffered_before == 0 || decoded_any_frames) {
+            self.diagnostics.record_partial_rx_message();
+        }
+        Ok(decoded)
+    }
+
+    /// Expire requests whose Niagara sendSync/getResponse timeout elapsed.
+    /// A request timeout does not tear down a healthy TCP socket.
+    pub fn expire_timeouts(&mut self, now_ms: u64, timeout_ms: u64) -> Vec<(u16, u8)> {
+        let expired: Vec<(u16, u8)> = self.pending.iter().filter_map(|(transaction_id, pending)| {
+            let (unit_id, sent_at_ms) = match pending {
+                PendingRequest::Read { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+                PendingRequest::Write { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+                PendingRequest::ExceptionStatus { request, sent_at_ms } => (request.unit_id, *sent_at_ms),
+            };
+            (now_ms.saturating_sub(sent_at_ms) >= timeout_ms).then_some((*transaction_id, unit_id))
+        }).collect();
+        for (transaction_id, _) in &expired {
+            self.pending.remove(transaction_id);
+            self.runtime.cancel_transaction(*transaction_id);
+        }
+        expired
+    }
+
+    pub fn pending_transactions(&self) -> usize { self.pending.len() }
+
+    /// Retire one request from both the Niagara session table and transaction
+    /// allocator without disconnecting the healthy TCP socket.
+    pub fn cancel_transaction(&mut self, transaction_id: u16) -> bool {
+        let removed = self.pending.remove(&transaction_id).is_some();
+        self.runtime.cancel_transaction(transaction_id);
+        removed
+    }
+
+    pub fn connect_failed(&mut self, error: impl Into<String>) {
+        self.runtime.connect_failed(error);
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
+    pub fn disconnected(&mut self) {
+        self.runtime.disconnected();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
+    pub fn stop(&mut self) {
+        self.runtime.stop();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+
+    fn fail_connection(&mut self) {
+        self.runtime.disconnected();
+        self.decoder.reset();
+        self.pending.clear();
+    }
+}
+
+
+/// Errors crossing the Niagara TCP Client → PollGroup → Station point path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TcpClientStationError {
+    Session(TcpClientSessionError),
+    Poll(crate::poll_group::PollGroupTransportError),
+    Bridge(crate::station_bridge::BridgeError),
+    PollAlreadyPending(usize),
+    InvalidSpan(usize),
+    IncompleteResponseBatch, 
+    BatchIdExhausted,
+    Preset(crate::preset::PresetPlanError),
+    Ping(crate::config::PingRequestError),
+    PingAlreadyPending,
+}
+impl From<crate::preset::PresetPlanError> for TcpClientStationError {
+    fn from(value: crate::preset::PresetPlanError) -> Self { Self::Preset(value) }
+}
+impl From<TcpClientSessionError> for TcpClientStationError {
+    fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
+}
+impl From<crate::poll_group::PollGroupTransportError> for TcpClientStationError {
+    fn from(value: crate::poll_group::PollGroupTransportError) -> Self { Self::Poll(value) }
+}
+impl From<crate::station_bridge::BridgeError> for TcpClientStationError {
+    fn from(value: crate::station_bridge::BridgeError) -> Self { Self::Bridge(value) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingStationPoll {
+    span_index: usize,
+    chunks: Vec<crate::runtime::ReadChunk>,
+    response_buffer_bytes: usize,
+    transaction_ids: Vec<u16>,
+    responses: Vec<Option<DecodedResponse>>,
+}
+
+/// One Station-owned Niagara TCP client device. It coordinates the real
+/// socket adapter's connect/read/write callbacks with PollGroup planning,
+/// MBAP transaction correlation, original-buffer assembly and proxy fan-out.
+/// The OS socket and reconnect timer remain Host-owned.
+pub struct TcpClientStationRuntime {
+    session: TcpClientSessionManager,
+    device: crate::runtime::ClientDeviceRuntime,
+    bridge: crate::station_bridge::StationModbusBridge,
+    pending_polls: BTreeMap<u64, PendingStationPoll>,
+    transaction_to_poll: BTreeMap<u16, u64>,
+    span_to_poll: BTreeMap<usize, u64>,
+    next_poll_id: u64,
+    completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
+    expired_write_transactions: Vec<(u16, u8)>,
+    pending_ping_transactions: BTreeSet<u16>,
+}
+impl TcpClientStationRuntime {
+    /// Station-level Niagara changed() bridge. Retires all pending point polls
+    /// before asking the Host to replace a socket whose endpoint or Unit-ID
+    /// identity changed. Socket timeout changes preserve in-flight requests.
+    pub fn apply_device_config_change(
+        &mut self,
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+    ) -> TcpClientConfigChange {
+        let endpoint_or_identity_changed =
+            self.session.runtime.endpoint != config.ip_address
+            || self.session.runtime.port != config.port
+            || self.session.runtime.default_unit_id != Some(config.device_address)
+            || self.session.runtime.disable_transaction_id_check != config.disable_transaction_id_check
+            || self.session.runtime.max_transaction_id != config.max_transaction_id;
+        if endpoint_or_identity_changed {
+            self.clear_pending("TCP client configuration changed; pending poll retired");
+        }
+        self.session.apply_device_config_change(config, network)
+    }
+
+    pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
+    pub fn network_spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.session.spy_snapshot() }
+    pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
+    pub fn device_spy_snapshot(&self) -> crate::diagnostics::DeviceSpySnapshot { self.device.spy_snapshot() }
+    pub fn from_config(
+        config: &TcpClientDeviceConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        maximum_buffer_bytes: usize,
+        max_fails_until_down: u32,
+        bridge: crate::station_bridge::StationModbusBridge,
+    ) -> Self {
+        Self {
+            session: TcpClientSessionManager::from_config_with_network(
+                config, network, maximum_buffer_bytes,
+            ),
+            device: crate::runtime::ClientDeviceRuntime::new(max_fails_until_down),
+            bridge,
+            pending_polls: BTreeMap::new(),
+            transaction_to_poll: BTreeMap::new(),
+            span_to_poll: BTreeMap::new(),
+            next_poll_id: 1,
+            completed_write_responses: Vec::new(),
+            expired_write_transactions: Vec::new(),
+            pending_ping_transactions: BTreeSet::new(),
+        }
+    }
+
+    /// Host calls connected() only after the OS socket connect succeeds.
+    pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TcpClientStationError> {
+        self.session.begin_connect(enabled).map_err(|error| {
+            TcpClientStationError::Session(TcpClientSessionError::Transport(error))
+        })
+    }
+    pub fn connected(&mut self) {
+        self.clear_pending("TCP connection established; previous poll batch retired");
+        self.session.connected();
+    }
+    pub fn connect_failed(&mut self, error: impl Into<String>) {
+        self.clear_pending("TCP connect failed");
+        self.session.connect_failed(error);
+    }
+    pub fn disconnected(&mut self) {
+        self.clear_pending("TCP connection closed");
+        self.session.disconnected();
+    }
+    pub fn stop(&mut self) {
+        self.clear_pending("TCP client stopped");
+        self.session.stop();
+        self.device.stop_polling();
+    }
+
+    /// Queue Niagara BModbusClientDevice.doPing() through the same MBAP
+    /// transaction/session path as ordinary reads. The result is consumed by
+    /// ClientDeviceRuntime's dedicated strict-threshold ping health state.
+    pub fn queue_ping(
+        &mut self,
+        config: &crate::config::ClientDeviceConfig,
+        now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        if !self.pending_ping_transactions.is_empty() {
+            return Err(TcpClientStationError::PingAlreadyPending);
+        }
+        let request = crate::config::build_ping_request(config)
+            .map_err(TcpClientStationError::Ping)?;
+        let (transaction_id, frame) = self.session.queue_read_at(request, now_ms)?;
+        self.device.record_request_count(1);
+        self.pending_ping_transactions.insert(transaction_id);
+        Ok((transaction_id, frame))
+    }
+
+    /// Plan and atomically queue one Niagara device PollGroup. Returned frames
+    /// are written by the Host in order; responses may arrive in any order.
+    pub fn queue_poll_group(
+        &mut self,
+        span_index: usize,
+        item: &crate::poll_group::PollGroupItem,
+        wire_mode: crate::runtime::ClientWireMode,
+        unit_id: u8,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        if self.span_to_poll.contains_key(&span_index) {
+            return Err(TcpClientStationError::PollAlreadyPending(span_index));
+        }
+        if span_index >= self.device.poll_spans.len() {
+            return Err(TcpClientStationError::InvalidSpan(span_index));
+        }
+        let plan = crate::poll_group::plan_poll_group_transport(item, wire_mode, unit_id)?;
+        if plan.wire_requests.is_empty() {
+            if plan.actions.iter().any(|action| matches!(action, crate::poll_group::PollGroupAction::EmptyDevicePoll { .. })) {
+                let buffer_bytes = plan.register_response_buffer_bytes.unwrap_or(0);
+                self.bridge.complete_client_device_poll(
+                    &mut self.device, span_index, Ok(vec![0; buffer_bytes]),
+                )?;
+            }
+            return Ok(Vec::new());
+        }
+
+        let poll_id = self.next_poll_id;
+        self.next_poll_id = self.next_poll_id.checked_add(1)
+            .ok_or(TcpClientStationError::BatchIdExhausted)?;
+        let queued = self.session.queue_read_batch_at(&plan.wire_requests, now_ms)?;
+        if queued.len() != plan.requests.len() {
+            for (transaction_id, _) in &queued {
+                self.session.cancel_transaction(*transaction_id);
+            }
+            return Err(TcpClientStationError::Poll(
+                crate::poll_group::PollGroupTransportError::Scheduler(
+                    crate::poll_group::PollGroupError::InvalidQuantity,
+                ),
+            ));
+        }
+        self.device.record_request_count(queued.len());
+        let transaction_ids: Vec<u16> = queued.iter().map(|(id, _)| *id).collect();
+        let response_slots = vec![None; transaction_ids.len()];
+        for transaction_id in &transaction_ids {
+            self.transaction_to_poll.insert(*transaction_id, poll_id);
+        }
+        self.span_to_poll.insert(span_index, poll_id);
+        let response_buffer_bytes = plan.register_response_buffer_bytes.unwrap_or_else(|| {
+            plan.requests.iter().map(|chunk| {
+                chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
+            }).max().unwrap_or(0)
+        });
+        self.pending_polls.insert(poll_id, PendingStationPoll {
+            span_index,
+            chunks: plan.requests,
+            response_buffer_bytes,
+            transaction_ids,
+            responses: response_slots,
+        });
+        Ok(queued)
+    }
+
+    /// Route decoded responses to their originating PollGroup. A group is
+    /// published only after every chunk has arrived and the Niagara response
+    /// buffer has been rebuilt in request order.
+    pub fn receive(
+        &mut self, bytes: &[u8],
+    ) -> Result<usize, TcpClientStationError> {
+        let decoded = match self.session.receive_routed(bytes) {
+            Ok(items) => items,
+            Err(error) => {
+                self.clear_pending("TCP response framing/correlation failure");
+                return Err(TcpClientStationError::Session(error));
+            }
+        };
+        let mut completed_ids = Vec::new();
+        for (transaction_id, _unit_id, response) in decoded {
+            if self.pending_ping_transactions.remove(&transaction_id) {
+                self.device.record_ping_response(Some(&response));
+                continue;
+            }
+            let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
+                self.completed_write_responses.push((transaction_id, _unit_id, response));
+                continue;
+            };
+            let Some(batch) = self.pending_polls.get_mut(&poll_id) else { continue };
+            let Some(index) = batch.transaction_ids.iter().position(|id| *id == transaction_id) else { continue };
+            batch.responses[index] = Some(response);
+            if batch.responses.iter().all(Option::is_some) {
+                completed_ids.push(poll_id);
+            }
+        }
+
+        let mut delivered = 0usize;
+        for poll_id in completed_ids {
+            let Some(batch) = self.pending_polls.remove(&poll_id) else { continue };
+            self.span_to_poll.remove(&batch.span_index);
+            let responses = batch.responses.into_iter().collect::<Option<Vec<_>>>()
+                .ok_or(TcpClientStationError::IncompleteResponseBatch)?;
+            delivered += self.bridge.complete_client_device_poll_responses(
+                &mut self.device, batch.span_index, &batch.chunks,
+                &responses, batch.response_buffer_bytes,
+            )?;
+        }
+        Ok(delivered)
+    }
+
+    /// A timed-out chunk fails its entire logical poll batch, retires sibling
+    /// transaction IDs, and leaves the connected TCP socket alive.
+    pub fn expire_timeouts(&mut self, now_ms: u64, timeout_ms: u64) -> Result<Vec<usize>, TcpClientStationError> {
+        let expired = self.session.expire_timeouts(now_ms, timeout_ms);
+        let mut failed_poll_ids = Vec::new();
+        for (transaction_id, unit_id) in expired {
+            self.device.record_timeout();
+            if self.pending_ping_transactions.remove(&transaction_id) {
+                self.device.record_ping_response(None);
+                continue;
+            }
+            if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
+                if !failed_poll_ids.contains(&poll_id) { failed_poll_ids.push(poll_id); }
+            } else {
+                self.expired_write_transactions.push((transaction_id, unit_id));
+            }
+        }
+        let mut failed_spans = Vec::new();
+        for poll_id in failed_poll_ids {
+            if let Some(batch) = self.pending_polls.remove(&poll_id) {
+                self.span_to_poll.remove(&batch.span_index);
+                for transaction_id in batch.transaction_ids {
+                    self.transaction_to_poll.remove(&transaction_id);
+                    self.session.cancel_transaction(transaction_id);
+                }
+                self.bridge.complete_client_device_poll(
+                    &mut self.device, batch.span_index, Err("TCP poll request timeout".to_owned()),
+                )?;
+                failed_spans.push(batch.span_index);
+            }
+        }
+        Ok(failed_spans)
+    }
+
+    fn clear_pending(&mut self, reason: &str) {
+        if !self.pending_ping_transactions.is_empty() {
+            self.device.record_ping_response(None);
+        }
+        self.pending_ping_transactions.clear();
+        let batches = std::mem::take(&mut self.pending_polls);
+        self.transaction_to_poll.clear();
+        self.span_to_poll.clear();
+        self.pending_ping_transactions.clear();
+        for (_, batch) in batches {
+            let _ = self.bridge.complete_client_device_poll(
+                &mut self.device, batch.span_index, Err(reason.to_owned()),
+            );
+        }
+    }
+
+    /// Niagara BModbusClientPresetCoils command path. Request splitting and
+    /// FC05/FC15 selection follow the device/network flags; transaction IDs
+    /// are allocated atomically for the whole preset operation.
+    pub fn queue_preset_coils(
+        &mut self,
+        unit_id: u8,
+        address_state: &crate::preset::PresetAddressState,
+        values: &[bool],
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let start_address = address_state.checked_start_address()?;
+        let requests = crate::preset::build_coil_preset_requests_for_device(
+            unit_id, start_address, values, device, network,
+        )?;
+        let queued = self.session.queue_write_batch_at(&requests, now_ms)?;
+        self.device.record_request_count(queued.len());
+        Ok(queued)
+    }
+
+    /// Niagara ModbusWriteFloatRequest: serialize a typed numeric value
+    /// using the configured Niagara byte order, then queue FC06/FC16 chunks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn queue_preset_numeric(
+        &mut self,
+        unit_id: u8,
+        address_state: &crate::preset::PresetAddressState,
+        value: f64,
+        data_type: crate::point_data::NiagaraDataType,
+        float_3210_order: bool,
+        long_3210_order: bool,
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let start_address = address_state.checked_start_address()?;
+        let requests = crate::preset::build_float_preset_requests_for_device(
+            unit_id, start_address, value, data_type, float_3210_order,
+            long_3210_order, device, network,
+        )?;
+        let queued = self.session.queue_write_batch_at(&requests, now_ms)?;
+        self.device.record_request_count(queued.len());
+        Ok(queued)
+    }
+
+    /// Niagara BModbusClientPresetRegisters command path. Register payloads
+    /// must be word-aligned and are chunked according to presetMultipleRegisters.
+    pub fn queue_preset_registers(
+        &mut self,
+        unit_id: u8,
+        address_state: &crate::preset::PresetAddressState,
+        register_bytes: &[u8],
+        device: crate::config::ModbusClientConfig,
+        network: &crate::profiles::TcpClientNetworkConfig,
+        now_ms: u64,
+    ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
+        let start_address = address_state.checked_start_address()?;
+        let requests = crate::preset::build_register_preset_requests_for_device(
+            unit_id, start_address, register_bytes, device, network,
+        )?;
+        let queued = self.session.queue_write_batch_at(&requests, now_ms)?;
+        self.device.record_request_count(queued.len());
+        Ok(queued)
+    }
+
+    pub fn queue_write(
+        &mut self, request: WriteRequest, now_ms: u64,
+    ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
+        let queued = self.session.queue_write_at(request, now_ms)?;
+        self.device.record_request_count(1);
+        Ok(queued)
+    }
+    pub fn device(&self) -> &crate::runtime::ClientDeviceRuntime { &self.device }
+    pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
+    pub fn bridge(&self) -> &crate::station_bridge::StationModbusBridge { &self.bridge }
+    pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
+    /// Completed write echoes/exceptions are handed back to the Station
+    /// command executor for value/quality/audit completion.
+    pub fn take_write_completions(&mut self) -> Vec<(u16, u8, DecodedResponse)> {
+        std::mem::take(&mut self.completed_write_responses)
+    }
+    pub fn take_expired_write_transactions(&mut self) -> Vec<(u16, u8)> {
+        std::mem::take(&mut self.expired_write_transactions)
+    }
+}
+
+
+#[cfg(test)]
+mod tcp_client_config_change_tests {
+    use super::*;
+    use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+
+    #[test]
+    fn endpoint_change_retires_pending_transactions_and_requires_host_reconnect() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let network = TcpClientNetworkConfig::default();
+        let mut session = TcpClientSessionManager::from_config(&config, 4096);
+        session.begin_connect(true).unwrap();
+        session.connected();
+        session.queue_read(ReadRequest::new(1, 3, 0, 1)).unwrap();
+        assert_eq!(session.pending_transactions(), 1);
+
+        let mut changed = config.clone();
+        changed.ip_address = "192.0.2.10".to_owned();
+        assert_eq!(
+            session.apply_device_config_change(&changed, &network),
+            TcpClientConfigChange::ReconnectRequired {
+                previous_endpoint: "127.0.0.1:502".to_owned(),
+                next_endpoint: "192.0.2.10:502".to_owned(),
+            }
+        );
+        assert_eq!(session.pending_transactions(), 0);
+        assert_eq!(session.runtime.phase, TransportPhase::Stopped);
+        assert_eq!(session.runtime.endpoint, "192.0.2.10");
+        config = changed;
+        assert_eq!(
+            session.apply_device_config_change(&config, &network),
+            TcpClientConfigChange::Unchanged
+        );
+    }
+
+    #[test]
+    fn socket_timeout_change_does_not_drop_healthy_tcp_session() {
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        let mut network = TcpClientNetworkConfig::default();
+        let mut session = TcpClientSessionManager::from_config(&config, 4096);
+        session.begin_connect(true).unwrap();
+        session.connected();
+        session.queue_read(ReadRequest::new(1, 3, 0, 1)).unwrap();
+        network.socket_option_timeout_ms += 1000;
+
+        assert_eq!(
+            session.apply_device_config_change(&config, &network),
+            TcpClientConfigChange::SocketOptionsChanged
+        );
+        assert_eq!(session.pending_transactions(), 1);
+        assert_eq!(session.runtime.phase, TransportPhase::Connected);
+        assert_eq!(session.runtime.socket_option_timeout_ms, network.socket_option_timeout_ms);
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "avic-modbus"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Native Rust Modbus contracts aligned with Niagara 4.7 semantics"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

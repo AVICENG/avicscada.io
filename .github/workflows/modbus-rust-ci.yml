@@ -1,0 +1,43 @@
+name: Modbus Rust CI
+
+on:
+  pull_request:
+    paths:
+      - "AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-modbus/**"
+      - ".github/workflows/modbus-rust-ci.yml"
+
+concurrency:
+  group: modbus-rust-ci-${{ github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  modbus-rust:
+    name: Modbus Rust / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-modbus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Apply rustfmt
+        run: cargo fmt --all
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+      - name: Unit tests
+        run: cargo test --all-targets
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Upload formatted Rust sources
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modbus-rust-src-${{ matrix.os }}
+          path: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-modbus/src/
+          if-no-files-found: error

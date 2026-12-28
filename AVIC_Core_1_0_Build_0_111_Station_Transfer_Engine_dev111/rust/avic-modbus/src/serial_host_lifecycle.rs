@@ -1,0 +1,284 @@
+//! Generation-fenced lifecycle for a Host-opened Modbus serial port.
+//!
+//! The OS-specific opener remains in the Rust Host (where COM/tty permissions,
+//! exclusive handles and RS-485 control live). This supervisor owns the
+//! Station-facing adapter lifetime, retry schedule and generation fencing.
+//! It never creates a second protocol stack or shares a physical port.
+use std::io::{Read, Write};
+
+use crate::serial_host_adapter::SerialHostAdapter;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SerialPortLifecyclePhase {
+    Stopped,
+    Open,
+    Backoff,
+    Faulted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SerialPortLifecycleError<E> {
+    NotRunning,
+    RetryNotDue { retry_at_ms: u64 },
+    StaleGeneration { expected: u64, actual: u64 },
+    StaleConfigRevision { expected: u64, actual: u64 },
+    Open(E),
+}
+
+#[derive(Debug)]
+pub struct SerialPortLifecycle<P> {
+    adapter: Option<SerialHostAdapter<P>>,
+    phase: SerialPortLifecyclePhase,
+    generation: u64,
+    config_revision: u64,
+    open_attempts: u32,
+    retry_at_ms: Option<u64>,
+    last_error: Option<String>,
+}
+
+impl<P: Read + Write> Default for SerialPortLifecycle<P> {
+    fn default() -> Self {
+        Self {
+            adapter: None,
+            phase: SerialPortLifecyclePhase::Stopped,
+            generation: 0,
+            config_revision: 0,
+            open_attempts: 0,
+            retry_at_ms: None,
+            last_error: None,
+        }
+    }
+}
+
+impl<P: Read + Write> SerialPortLifecycle<P> {
+    pub fn phase(&self) -> SerialPortLifecyclePhase { self.phase }
+    pub fn generation(&self) -> u64 { self.generation }
+    pub fn config_revision(&self) -> u64 { self.config_revision }
+    pub fn open_attempts(&self) -> u32 { self.open_attempts }
+    pub fn retry_at_ms(&self) -> Option<u64> { self.retry_at_ms }
+    pub fn last_error(&self) -> Option<&str> { self.last_error.as_deref() }
+    pub fn adapter(&self) -> Option<&SerialHostAdapter<P>> { self.adapter.as_ref() }
+    pub fn adapter_mut(&mut self) -> Option<&mut SerialHostAdapter<P>> { self.adapter.as_mut() }
+
+    /// Open or replace the physical handle for a new Station generation or
+    /// serial configuration revision. The Host supplies the platform opener.
+    pub fn activate<E>(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        open: impl FnOnce() -> Result<P, E>,
+    ) -> Result<(), SerialPortLifecycleError<E>> {
+        self.adapter = None;
+        self.phase = SerialPortLifecyclePhase::Stopped;
+        self.generation = generation;
+        self.config_revision = config_revision;
+        self.retry_at_ms = None;
+        self.open_attempts = 0;
+        self.last_error = None;
+        self.try_open(open)
+    }
+
+    /// Retry only after the scheduled backoff and only for the active
+    /// Station generation/configuration. Stale workers cannot reopen a port.
+    pub fn retry<E>(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        open: impl FnOnce() -> Result<P, E>,
+    ) -> Result<(), SerialPortLifecycleError<E>> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != SerialPortLifecyclePhase::Backoff {
+            return Err(SerialPortLifecycleError::NotRunning);
+        }
+        let retry_at_ms = self.retry_at_ms.unwrap_or(u64::MAX);
+        if now_ms < retry_at_ms {
+            return Err(SerialPortLifecycleError::RetryNotDue { retry_at_ms });
+        }
+        match self.try_open(open) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let delay = Self::backoff_delay(self.open_attempts, base_delay_ms, maximum_delay_ms);
+                self.retry_at_ms = Some(now_ms.saturating_add(delay));
+                self.phase = SerialPortLifecyclePhase::Backoff;
+                self.last_error = Some("serial port reopen failed".to_owned());
+                Err(error)
+            }
+        }
+    }
+
+    /// Drop the OS handle immediately after a read/write failure and schedule
+    /// a bounded exponential retry. Caller passes the original I/O error text.
+    pub fn record_io_failure(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        now_ms: u64,
+        error: impl Into<String>,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+    ) -> Result<u64, SerialPortLifecycleError<std::convert::Infallible>> {
+        self.check_identity(generation, config_revision)?;
+        self.adapter = None;
+        self.open_attempts = self.open_attempts.saturating_add(1);
+        self.last_error = Some(error.into());
+        let delay = Self::backoff_delay(
+            self.open_attempts,
+            base_delay_ms,
+            maximum_delay_ms,
+        );
+        let retry_at_ms = now_ms.saturating_add(delay);
+        self.retry_at_ms = Some(retry_at_ms);
+        self.phase = SerialPortLifecyclePhase::Backoff;
+        Ok(retry_at_ms)
+    }
+
+    pub fn stop(&mut self, generation: u64) -> Result<(), SerialPortLifecycleError<std::convert::Infallible>> {
+        if generation != self.generation {
+            return Err(SerialPortLifecycleError::StaleGeneration {
+                expected: self.generation,
+                actual: generation,
+            });
+        }
+        self.adapter = None;
+        self.phase = SerialPortLifecyclePhase::Stopped;
+        self.retry_at_ms = None;
+        self.last_error = None;
+        Ok(())
+    }
+
+    fn try_open<E>(
+        &mut self,
+        open: impl FnOnce() -> Result<P, E>,
+    ) -> Result<(), SerialPortLifecycleError<E>> {
+        match open() {
+            Ok(port) => {
+                self.adapter = Some(SerialHostAdapter::new(port));
+                self.phase = SerialPortLifecyclePhase::Open;
+                self.open_attempts = 0;
+                self.retry_at_ms = None;
+                self.last_error = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.adapter = None;
+                self.phase = SerialPortLifecyclePhase::Faulted;
+                self.open_attempts = self.open_attempts.saturating_add(1);
+                Err(SerialPortLifecycleError::Open(error))
+            }
+        }
+    }
+
+    fn check_identity<E>(
+        &self,
+        generation: u64,
+        config_revision: u64,
+    ) -> Result<(), SerialPortLifecycleError<E>> {
+        if generation != self.generation {
+            return Err(SerialPortLifecycleError::StaleGeneration {
+                expected: self.generation,
+                actual: generation,
+            });
+        }
+        if config_revision != self.config_revision {
+            return Err(SerialPortLifecycleError::StaleConfigRevision {
+                expected: self.config_revision,
+                actual: config_revision,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn backoff_delay(attempt: u32, base_delay_ms: u64, maximum_delay_ms: u64) -> u64 {
+        if base_delay_ms == 0 || maximum_delay_ms == 0 { return 0; }
+        let shift = attempt.saturating_sub(1).min(63);
+        base_delay_ms.saturating_mul(1_u64 << shift).min(maximum_delay_ms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{self, Cursor, Read, Write};
+
+    #[derive(Debug, Default)]
+    struct FakePort(Cursor<Vec<u8>>);
+    impl Read for FakePort {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.0.read(bytes)
+        }
+    }
+    impl Write for FakePort {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn activate_owns_one_adapter_for_the_active_generation() {
+        let mut lifecycle = SerialPortLifecycle::default();
+        lifecycle.activate(7, 3, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Open);
+        assert_eq!(lifecycle.generation(), 7);
+        assert_eq!(lifecycle.config_revision(), 3);
+        assert!(lifecycle.adapter().is_some());
+    }
+
+    #[test]
+    fn io_failure_drops_handle_and_retry_is_generation_fenced() {
+        let mut lifecycle = SerialPortLifecycle::default();
+        lifecycle.activate(11, 4, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        let retry_at = lifecycle.record_io_failure(11, 4, 100, "device removed", 25, 200).unwrap();
+        assert_eq!(retry_at, 125);
+        assert!(lifecycle.adapter().is_none());
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Backoff);
+
+        assert_eq!(
+            lifecycle.retry(10, 4, 125, 25, 200, || Ok::<_, &'static str>(FakePort::default())),
+            Err(SerialPortLifecycleError::StaleGeneration { expected: 11, actual: 10 })
+        );
+        assert_eq!(
+            lifecycle.retry(11, 4, 124, 25, 200, || Ok::<_, &'static str>(FakePort::default())),
+            Err(SerialPortLifecycleError::RetryNotDue { retry_at_ms: 125 })
+        );
+        lifecycle.retry(11, 4, 125, 25, 200, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Open);
+        assert_eq!(lifecycle.open_attempts(), 0);
+    }
+
+    #[test]
+    fn backoff_saturates_and_stop_prevents_reopen() {
+        assert_eq!(SerialPortLifecycle::<FakePort>::backoff_delay(1, 100, 500), 100);
+        assert_eq!(SerialPortLifecycle::<FakePort>::backoff_delay(3, 100, 500), 400);
+        assert_eq!(SerialPortLifecycle::<FakePort>::backoff_delay(4, 100, 500), 500);
+
+        let mut lifecycle = SerialPortLifecycle::default();
+        lifecycle.activate(2, 1, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        lifecycle.stop(2).unwrap();
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Stopped);
+        assert!(lifecycle.adapter().is_none());
+    }
+
+    #[test]
+    fn failed_reopen_schedules_the_next_bounded_retry_and_checks_config_revision() {
+        let mut lifecycle = SerialPortLifecycle::default();
+        lifecycle.activate(5, 9, || Ok::<_, &'static str>(FakePort::default())).unwrap();
+        lifecycle.record_io_failure(5, 9, 10, "removed", 20, 100).unwrap();
+
+        assert_eq!(
+            lifecycle.retry(5, 8, 30, 20, 100, || Ok::<_, &'static str>(FakePort::default())),
+            Err(SerialPortLifecycleError::StaleConfigRevision { expected: 9, actual: 8 })
+        );
+        assert_eq!(
+            lifecycle.retry(5, 9, 30, 20, 100, || Err::<FakePort, _>("busy")),
+            Err(SerialPortLifecycleError::Open("busy"))
+        );
+        assert_eq!(lifecycle.phase(), SerialPortLifecyclePhase::Backoff);
+        assert_eq!(lifecycle.retry_at_ms(), Some(70));
+        assert_eq!(lifecycle.open_attempts(), 2);
+    }
+
+}

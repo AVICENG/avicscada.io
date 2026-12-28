@@ -1,0 +1,359 @@
+# Полный class → Rust ledger Niagara Modbus
+
+Источник: все class-файлы из 11 Modbus JAR в niagara.zip (Niagara 4.7.110.32).
+Всего class entries в каталоге: 157. Вложенные/анонимные классы включены.
+
+Это карта назначения каждого скомпилированного Java-класса. Классификация по package/class role — не утверждение, что методовая реализация уже закончена. Каждая строка остаётся незавершённой до проверки полей, методов, defaults, bytecode branches, persistence и Rust tests.
+
+| Niagara class | Target Rust/AVIC component | Completion |
+|---|---|---|
+| `com.tridium.modbusAsync.BModbusAsyncDevice` | profiles.rs + serial_client_sessions.rs + serial_host_adapter.rs / Async Serial profile | Rust profile/session and shared COM Host pump transferred; platform COM open/config and real-device acceptance pending |
+| `com.tridium.modbusAsync.BModbusAsyncDeviceFolder` | async_serial.rs / Async Serial profile | Rust tree.rs parent validation transferred; acceptance pending |
+| `com.tridium.modbusAsync.BModbusAsyncNetwork` | profiles.rs + serial_client_sessions.rs + serial_host_adapter.rs / Async Serial profile | Rust serial profile/session and shared COM Host pump transferred; platform COM opening/configuration and real-device acceptance pending |
+| `com.tridium.modbusAsync.comm.ModbusAsyncRxDriver` | serial_rx.rs + serial_client_sessions.rs + serial_host_adapter.rs / Async Serial RX | Rust byte pump feeds the single Station RX state machine; partial-frame idle and request timeout remain separate; real-device acceptance pending |
+| `com.tridium.modbusAsync.comm.ModbusAsyncSerialComm` | serial_client_sessions.rs + serial_host_adapter.rs / AsyncSerialClientStationRuntime + SerialHostAdapter | Rust Host pump now owns a generic physical COM/tty handle, bounded RX chunks and TX queue, preserves partial UART writes, feeds bytes into the single Station session, expires request timeouts, and defers split PollGroup chunks until the Niagara RX quiet window, and exposes network CRC/LRC plus partial-frame counters separately from per-device request/timeout totals; platform COM opening/configuration and real-device acceptance pending |
+| `com.tridium.modbusAsync.comm.ModbusAsyncTxDriver` | serial_client_sessions.rs + serial_host_adapter.rs / Async Serial TX | Rust request framing is queued through bounded Host TX with partial-write retention and Station quiet-window gating; real-device acceptance pending |
+| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager$ModbusAsyncModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.BModbusDevice` | diagnostics.rs + runtime.rs + serial_client_sessions.rs / ClientDeviceRuntime + DeviceSpySnapshot | Перенесены Java getter totals в неизменяемый Rust `DeviceSpySnapshot`: totalMessages, CRC/LRC/transaction-ID errors и timeouts; serial response CRC/LRC учитываются в счётчиках конкретного устройства, request/timeout counters остаются saturating. Rust Station runtime exposes `spy_snapshot()` / `device_spy_snapshot()` for TCP and serial; final HTML Station status endpoint serialization ещё pending |
+| `com.tridium.modbusCore.BModbusNetwork` | diagnostics.rs / NetworkCommunicationCounters + NetworkSpySnapshot | Перенесены Java Spy totals CRC/LRC/transaction-ID и partial RX в `NetworkSpySnapshot`; network counters не копируются в child devices, неизвестный TCP Transaction ID остаётся network-level событием. TCP client, serial client, TCP server и serial server Station runtimes expose `network_spy_snapshot()`; binding to the final Niagara HTML Station status endpoint ещё pending |
+| `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Log refresh callback only; Station logger integration pending |
+| `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Rust communication status/error mapping transferred; full Java error catalog pending |
+| `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Rust wire/exception response model transferred; acceptance pending |
+| `com.tridium.modbusCore.client.BModbusClientDevice` | config.rs + runtime.rs / TCP+serial client device runtime | Rust readRegisters bytecode exposes request chunks plus exact Java response-buffer capacity, preserves 125-(125%group) request cap, ASCII half-cap, final group remainder over-read and spare-group allocation; readStatusRegisters uses 2,000-bit cap (1,000 ASCII); doPing/getPingRequest build FC03/FC04 monitor reads with Long/Float two-register width and device Unit ID; PingHealth preserves Niagara strict pingsFailed > maxFailsUntilDeviceDown threshold and treats only gateway exception 10/11 as ping failures; TCP and async serial Station runtimes queue the monitor request on their existing transaction lanes and settle response/timeout into the same device health state; physical host I/O and Station acceptance pending |
+| `com.tridium.modbusCore.client.BModbusClientNetwork` | config.rs + client_runtime.rs | Rust network config, polling groups and batching flags transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BCommStatus` | config.rs / Poll Config | Rust BCommStatus code/enum mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigEntry` | config.rs / Poll Config | Rust poll-group entries/planning transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BDevicePollConfigTable` | config.rs / Poll Config | Rust poll config grouping/contiguous planning transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientConfig` | config.rs / Poll Config | Rust client config/address/data contracts transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientExceptionStatus` | config.rs / Poll Config | Rust FC07 runtime, status bits and timestamps transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoil` | config.rs / Poll Config | Rust FC05/FC15 preset planning transferred; Station command wiring pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetCoils` | preset.rs + tcp_client_sessions.rs / TcpClientStationRuntime | FC05/FC15 planning is now wired to the Station TCP client; the complete preset operation now checks Niagara PresetAddressState fault/down/disabled gates and resolves the absolute FlexAddress before atomically allocating MBAP transaction IDs; partial queue allocation is rolled back; command-executor authorization/audit and device acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent` | config.rs / Poll Config | Rust base-address/write planning transferred; Niagara property wiring pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$BaseAddressSubscriber` | preset.rs / PresetAddressState | Rust base-address recalculation and device status gating transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetComponent$ModbusClientWriteRequest` | config.rs / Poll Config | Rust WriteRequest lifecycle/echo validation transferred; acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegister` | config.rs / Poll Config | Rust FC06/FC16 preset planning transferred; Station command wiring pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters` | preset.rs + tcp_client_sessions.rs / TcpClientStationRuntime | FC06/FC16 planning is now wired to the Station TCP client; word-alignment, full address range and presetMultipleRegisters chunking are applied before atomic MBAP queueing; command-executor authorization/audit and device acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientPresetRegisters$ModbusWriteFloatRequest` | preset.rs + tcp_client_sessions.rs / TcpClientStationRuntime | Typed Integer/Long/Float/SignedInteger/UnsignedLong serialization now follows Niagara rounding, saturation, NaN canonicalization and byte-order rules, checks PresetAddressState health/address, then queues FC06/FC16 transaction batches atomically; Station command-executor authorization/audit and device acceptance pending |
+| `com.tridium.modbusCore.client.datatypes.BModbusClientStringRecord` | config.rs / Poll Config | Rust string record encoding/padding transferred; acceptance pending |
+| `com.tridium.modbusCore.client.enums.BCommStatusEnum` | config.rs + client_runtime.rs | Rust enum ordinals and status mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.client.enums.BReplaceExistingEnum` | enums.rs / ReplaceExistingMode | Rust ordinal mapping transferred; Discover/Learn UI workflow pending |
+| `com.tridium.modbusCore.client.point.BModbusClientBooleanProxyExt` | client_proxy.rs / Station Point Runtime | Rust boolean point codec/runtime/Station bridge transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientEnumBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust enum-bits codec/runtime transferred; Station tree integration pending |
+| `com.tridium.modbusCore.client.point.BModbusClientNumericBitsProxyExt` | client_proxy.rs / Station Point Runtime | Rust numeric-bits codec/runtime transferred; Station tree integration pending |
+| `com.tridium.modbusCore.client.point.BModbusClientNumericProxyExt` | client_proxy.rs / Station Point Runtime | Rust numeric codec/runtime and byte-order conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientPointDeviceExt` | client_proxy.rs / Station Point Runtime | Rust tree.rs enforces parent BModbusClientDevice semantics; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientPointFolder` | client_proxy.rs / Station Point Runtime | Rust tree.rs point-folder parent rules transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientPollGroup` | poll_group.rs / Station poll scheduler | Java poll() dispatch preserved; plan_poll_group_transport now joins scheduler actions to exact readRegisters/readStatusRegisters planners and emits ordered ReadChunk metadata plus ready-to-queue ReadRequest PDUs (Unit ID supplied by Station) and Java-sized register buffer; Zero-point device polls now preserve Niagara's empty response-buffer behavior (including the register spare group); zero readGroupSize is routed to the poll-timeout action as Java's divide-by-zero path is caught at the poll-group boundary. Read-property Modbus exceptions now decode as DecodedResponse::Exception instead of transport-fatal WireError, so TCP/serial sessions remain alive and the poll group can mark that poll failed; assemble_poll_read_responses now rebuilds Java-sized poll buffers from ordered decoded chunks, validates response type/length/count and preserves zero-filled spare-group bytes; TCP session now queues a whole poll request batch atomically (rolls back allocated transaction IDs on failure); serial session exposes one-at-a-time batch cursor to respect half-duplex single-pending bus; StationModbusBridge now requires a canonical Station point image before client proxy registration (no auto-created point IDs), and ports proxy start/stop, writable-address ownership, subscription selection and subscription rebuild; start collision faults and stop stale quality are propagated into the Station point image. complete_client_device_poll_responses accepts ordered decoded TCP or RTU/ASCII responses, rebuilds the Niagara poll buffer and fans it out to all subscribed proxies in the span; TcpClientStationRuntime now joins PollGroup planning, atomic TCP request batching, out-of-order MBAP response correlation, timeout batch retirement without socket teardown, Station point fan-out and write echo/timeout handoff; device communication health and Station point quality/revision are updated together; decode/count/type/length failures are routed through the same device-failure transition, and point fan-out refuses unknown Station IDs instead of auto-creating images. Physical socket/COM host pumping and real-device acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientProxyExt` | client_proxy.rs / Station Point Runtime | Rust proxy lifecycle/subscriptions/quality bridge transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientRegisterBitProxyExt` | client_proxy.rs / Station Point Runtime | Rust register-bit codec/runtime transferred; acceptance pending |
+| `com.tridium.modbusCore.client.point.BModbusClientStringProxyExt` | client_proxy.rs / Station Point Runtime | Rust string encode/decode/padding transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BFlexAddress` | address.rs / FlexAddress | Rust FlexAddress parser/formatter transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BModbusConfig` | config.rs / shared data contracts | Rust client/server config contracts transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BModbusFileRecord` | config.rs / shared data contracts | Rust file-record range/data model transferred; acceptance pending |
+| `com.tridium.modbusCore.datatypes.BModbusStringRecord` | config.rs / shared data contracts | Rust fixed-length string record padding transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BAddressFormatEnum` | enums.rs / enum contracts | Rust enum ordinal/tag mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDataByteOrderEnum` | enums.rs / enum contracts | Rust enum ordinal and Niagara network defaults transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDataSourceEnum` | enums.rs / enum contracts | Rust enum mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDataTypeEnum` | enums.rs / enum contracts | Rust enum mapping and numeric codecs transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BDeviceDataModeEnum` | enums.rs / enum contracts | Rust RTU/ASCII/TCP mode mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BModbusDataModeEnum` | enums.rs / enum contracts | Rust RTU/ASCII mode mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BRegisterTypeEnum` | enums.rs / enum contracts | Rust register family mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BRegisterTypesEnum` | enums.rs / enum contracts | Rust register family mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.enums.BStatusTypeEnum` | enums.rs / enum contracts | Rust status type mapping transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusFC23Request` | protocol.rs / WriteReadRequest | Full FC23 request model and RTU/ASCII/TCP encoders ported; independent read/write ranges, Niagara wire layout, 125/121 quantity limits, exact write-data length, response sizing and strict read byte-count validation implemented with unit tests |
+| `com.tridium.modbusCore.messages.ModbusInputStream` | protocol.rs / message codecs | Rust frame/response decoders transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusMessage` | protocol.rs / message codecs | Rust message codec, response sizing and transaction checks transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusMessageConst` | protocol.rs / message codecs | Rust function-code constants transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusOutputStream` | protocol.rs / message codecs | Rust RTU/ASCII/TCP request encoders transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusRequest` | protocol.rs / message codecs | Rust FC07 RTU/ASCII/TCP request transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadExceptionStatusResponse` | protocol.rs / message codecs | Rust FC07 response/status-bit decoder transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadFileRequest` | protocol.rs / message codecs | Rust FC20 file-record request parser/dispatcher transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReadRequest` | protocol.rs / message codecs | Rust FC01–04/23 request and response codecs transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusReceivedMessage` | protocol.rs / message codecs | Rust decoded response/exception model transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusResponse` | protocol.rs / message codecs | Rust response decoder and exception model transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusWriteFileRequest` | protocol.rs / message codecs | Rust FC21 parser/Station-gated write path transferred; acceptance pending |
+| `com.tridium.modbusCore.messages.ModbusWriteRequest` | protocol.rs / message codecs | Rust FC05/06/15/16 encoders and echo decoders transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BEnumBitsPoint` | core.rs / shared runtime service | Rust enum-bits data conversion transferred; Station tree integration pending |
+| `com.tridium.modbusCore.point.BEnumBitsWritable` | core.rs / shared runtime service | Rust enum-bits write conversion transferred; Station command integration pending |
+| `com.tridium.modbusCore.point.BIModbusBooleanProxyExt` | core.rs / shared runtime service | Rust boolean proxy value/quality bridge transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusEnumBitsProxyExt` | core.rs / shared runtime service | Rust enum-bits proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusNumericBitsProxyExt` | core.rs / shared runtime service | Rust numeric-bits proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusNumericProxyExt` | core.rs / shared runtime service | Rust numeric proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusReadProxyExt` | core.rs / shared runtime service | Rust read proxy lifecycle/quality transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusRegisterBitProxyExt` | core.rs / shared runtime service | Rust register-bit proxy value conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BIModbusStringProxyExt` | core.rs / shared runtime service | Rust string proxy encode/decode transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BModbusProxyExt` | core.rs / shared runtime service | Rust proxy lifecycle/subscription model transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BModbusProxyExt$1` | config.rs / MODBUS_NO_ADDRESS_CHECK_CONTEXT | Rust BasicContext marker transferred; context-aware call-site integration pending |
+| `com.tridium.modbusCore.point.BNumericBitsPoint` | core.rs / shared runtime service | Rust numeric-bits point conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BNumericBitsWritable` | core.rs / shared runtime service | Rust numeric-bits write conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BRegisterBitPoint` | core.rs / shared runtime service | Rust register-bit read conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.point.BRegisterBitWritable` | core.rs / shared runtime service | Rust register-bit write conversion transferred; acceptance pending |
+| `com.tridium.modbusCore.server.BModbusServerDevice` | server.rs / server runtime | Rust server memory/range/persistence/Unit ID runtime transferred; host I/O pending |
+| `com.tridium.modbusCore.server.BModbusServerNetwork` | server.rs / server runtime | Rust server network lifecycle/address registry transferred; host listener integration pending |
+| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeEntry` | server.rs / register ranges and persistence | Rust range validation/persistence transferred; acceptance pending |
+| `com.tridium.modbusCore.server.datatypes.BModbusRegisterRangeTable` | server.rs / register ranges and persistence | Rust range table/default/offset validation transferred; acceptance pending |
+| `com.tridium.modbusCore.server.datatypes.BModbusServerStringRecord` | server.rs / server_dispatch.rs | FC20 first-match lookup by file number and complete record range; ServerPersistedImage now snapshots/restores each Station-owned BModbusServerStringRecord BBlob separately from the four register-map persistedData arrays; FC21 stages all subrequests on cloned ServerDeviceMemory, validates each against file/start/recordLength, runs Station admission + audit, then commits the entire image atomically; ServerStringRecordState теперь переносит фиксированную длину и повторяемый padding pattern, input/output, writeOnInputChange action payload, асинхронный completion/writeSuccessful event, revision и remote byte image; ServerStringRecordState теперь зарегистрирован в ServerDeviceMemory рядом с File Record blob: FC20 читает общий byte image, FC21 после Station admission синхронно обновляет компонентный output/revision; StationDeviceMemory получил set_string_record_input и complete_string_record_write: writeOnInputChange выдаёт action payload, а успешное завершение обновляет компонент и FC20 byte image атомарно на уровне памяти; ServerUnitDevice exposes both input/action and successful-write completion APIs plus persisted_snapshot; durable host commit and physical transport ACK path still require integration/acceptance |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadFileRequest` | server.rs / server runtime | Rust FC20 parser/response builder transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadFileResponse` | server.rs / server runtime | Rust FC20 response builder transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerReadRequest` | server.rs / server runtime | Rust FC01–04 server read dispatch transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileRequest` | server.rs / server runtime | Rust FC21 Station-gated write dispatch transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteFileResponse` | server.rs / server runtime | Rust FC21 echo response builder transferred; acceptance pending |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteReadRequest` | server.rs / server runtime | FC23 is not dispatched by Niagara server table; Rust server rejects it as Illegal Function |
+| `com.tridium.modbusCore.server.messages.ModbusServerWriteRequest` | server.rs / server runtime | Rust FC05/06/15/16 Station-gated write dispatch transferred; acceptance pending |
+| Modbus FC22 Mask Write Register | `server_dispatch.rs` + `station_bridge.rs` | FC22 request validation, read-modify-mask formula, Station point binding resolution, LEASE/ARB/VALID admission boundary and echoed mask response transferred; positive, malformed-request and Station-rejection unit cases added; CI pending || `com.tridium.modbusCore.server.point.BModbusServerBooleanProxyExt` | server_points.rs / Station Point Runtime | Rust boolean server point binding/publication transferred; acceptance pending |
+| `com.tridium.modbusCore.server.point.BModbusServerNumericProxyExt` | server_points.rs / Station Point Runtime | Rust typed numeric server point and byte-order publication transferred; acceptance pending |
+| `com.tridium.modbusCore.server.point.BModbusServerPointDeviceExt` | server_points.rs / Station Point Runtime | Rust tree parent rules and writable address collision validation transferred; Niagara invalid-address UI behavior pending |
+| `com.tridium.modbusCore.server.point.BModbusServerPointFolder` | server_points.rs / Station Point Runtime | Rust tree parent rules and writable address collision validation transferred; acceptance pending |
+| `com.tridium.modbusCore.server.point.BModbusServerProxyExt` | server_points.rs / Station Point Runtime | Rust server point binding/config validation and Station-gated write lifecycle transferred; acceptance pending |
+| `com.tridium.modbusCore.server.point.BModbusServerRegisterBitProxyExt` | server_points.rs / Station Point Runtime | Rust register-bit server binding/publication transferred; acceptance pending |
+| `com.tridium.modbusCore.server.util.TLinkedListElement` | server_queue.rs / owned queue values | Rust ownership replaces intrusive link/manager pointer; acceptance pending |
+| `com.tridium.modbusCore.server.util.TLinkedListManager` | server_queue.rs / NiagaraLinkedQueue | Head/tail insert, synchronized size/empty, signal and blocking/timed head removal transferred; acceptance pending |
+| `com.tridium.modbusCore.server.util.TLinkedListManager$Enumerator` | server_queue.rs / snapshot | Rust queue snapshot enumeration transferred; acceptance pending |
+| `com.tridium.modbusCore.client.ui.BModbusClientPointManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.server.ui.BModbusServerPointManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BFlexAddressFE` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusController` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusDeviceManager$ModbusModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusAbsAddress` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBeginningBit` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusBitNumber` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataSource` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusDataType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumRegisters` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusNumberOfBits` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointController` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusPointModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusRegType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusStatusType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusCore.ui.BModbusPointManager$ModbusType` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusSlave.BModbusSlaveDevice` | server_units.rs + serial_server_runtime.rs / Serial Slave profile | Rust Unit ID/device memory and Station bridge remain owned by the server registry; shared COM Host pump now drives the physical stream; real-device acceptance pending |
+| `com.tridium.modbusSlave.BModbusSlaveDeviceFolder` | serial_slave.rs / Serial Slave profile | Rust tree.rs parent validation transferred; COM host adapter pending |
+| `com.tridium.modbusSlave.BModbusSlaveNetwork` | profiles.rs + serial_server_runtime.rs + serial_host_adapter.rs / Serial Slave profile | Rust serial server lifecycle/inter-message delay and shared COM Host pump transferred; platform COM opening/configuration and real-device acceptance pending |
+| `com.tridium.modbusSlave.comm.ModbusSlaveRxDriver` | serial_server_stream.rs + serial_host_adapter.rs / Serial Slave RX | Bounded UART reads feed the single RTU/ASCII stream framer; RTU silence and ASCII LF framing remain distinct; real-device acceptance pending |
+| `com.tridium.modbusSlave.comm.ModbusSlaveSerialComm` | serial_server_runtime.rs + serial_server_stream.rs + serial_host_adapter.rs / SerialServerStationRuntime + SerialHostAdapter | The same Host pump owns the physical COM/tty handle, feeds bounded RX chunks into the shared RTU/ASCII framer, routes Unit IDs through Station write admission, queues responses until the Station quiet-window gate permits TX, and preserves partial UART writes; platform COM opening/configuration and real-device acceptance pending |
+| `com.tridium.modbusSlave.comm.ModbusUnsolicitedReceive` | serial_server_runtime.rs + serial_host_adapter.rs / Serial Slave dispatch | Host pump feeds completed frames into Station Unit-ID routing and the fail-closed Station write-admission path; real-device acceptance pending |
+| `com.tridium.modbusSlave.comm.UnsolicitedMessageElement` | serial_server_stream.rs + serial_host_adapter.rs / Serial Slave queue | Rust receive ordering and bounded transmit response queue are connected to the shared UART pump; real-device acceptance pending |
+| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusSlave.ui.BModbusSlaveDeviceManager$ModbusSlaveModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcp.BModbusTcpDevice` | tcp_client_sessions.rs / TCP Client Station runtime | TCP client connect/session lifecycle, PollGroup request batch scheduling, MBAP transaction correlation, timeout handling and Station proxy fan-out are joined in one Station runtime; partial receive and unknown transaction-ID network diagnostics are exposed from Station; OS socket/reconnect Host adapter pending |
+| `com.tridium.modbusTcp.BModbusTcpDeviceFolder` | tcp.rs / TCP client or gateway profile | Rust tree.rs TCP network/gateway folder parent rules transferred; acceptance pending |
+| `com.tridium.modbusTcp.BModbusTcpGateway` | tcp_gateway.rs / TcpGatewayStationRuntime | One shared TCP socket coordinates child Unit ID runtimes, independent PollGroups, MBAP transaction routing, per-child Station point fan-out, communication health, timeout retirement, write ACK/timeout handoff and lifecycle cleanup; shared network partial RX/transaction-ID diagnostics are exposed without charging them to child devices; socket Host adapter and device acceptance pending |
+| `com.tridium.modbusTcp.BModbusTcpGatewayDevice` | tcp_gateway.rs / child Station runtime | Each Unit ID owns its own poll spans, proxy bridge, values, quality and health while sharing only the parent TCP socket and MBAP transaction allocator; acceptance pending |
+| `com.tridium.modbusTcp.BModbusTcpGatewayDeviceFolder` | tcp.rs / TCP client or gateway profile | Rust tree.rs gateway child-folder parent rules transferred; acceptance pending |
+| `com.tridium.modbusTcp.BModbusTcpNetwork` | tcp.rs / TCP client or gateway profile | Rust TCP client network config/socket timeout/byte order transferred; acceptance pending |
+| `com.tridium.modbusTcp.BSocketStatusEnum` | tcp.rs / TCP client or gateway profile | Rust TCP socket status enum transferred; acceptance pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpComm` | tcp.rs / TCP client or gateway profile | Rust TCP session and MBAP stream framing transferred; socket host adapter pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpRxDriver` | tcp.rs / TCP client or gateway profile | Rust TCP response decoder/timeout transaction handling transferred; acceptance pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpSendRequest` | tcp.rs / TCP client or gateway profile | Rust pending request/response lifecycle transferred; acceptance pending |
+| `com.tridium.modbusTcp.comm.ModbusTcpTxDriver` | tcp.rs / TCP client or gateway profile | Rust TCP request encoders/transaction ID allocator transferred; acceptance pending |
+| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcp.ui.BModbusTcpDeviceManager$ModbusTcpModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcp.ui.BModbusTcpGatewayDeviceManager$ModbusTcpGatewayModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDevice` | tcp_server.rs / TCP Slave Station profile | Rust server Unit ID device/memory model transferred; acceptance pending |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveDeviceFolder` | tcp_server.rs / TCP Slave Station profile | Rust tree.rs TCP slave folder parent rules transferred; acceptance pending |
+| `com.tridium.modbusTcpSlave.BModbusTcpSlaveNetwork` | tcp_server_sessions.rs + tcp_server_host_adapter.rs / TCP Slave Station + Host | Station aggregate owns Niagara network/session/Unit ID/idle-expiry semantics; Rust Host adapter now owns nonblocking OS listener and peer sockets, enforces connection cap, reads bounded chunks and preserves partial writes in bounded queues; Host still orchestrates socket events into Station sessions |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpServer` | tcp_server_host_adapter.rs + tcp_server_sessions.rs / TCP Slave Host adapter | Rust nonblocking listener bind/accept, bounded per-peer reads, partial-write queue, peer snapshots and deterministic close/shutdown transferred; Station MBAP/session dispatch remains in tcp_server_sessions.rs |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession` | tcp_server.rs / TCP Slave Station profile | Rust per-socket TCP session manager is now driven by TcpServerHostAdapter::pump_station: real accept/read/MBAP Unit-ID dispatch/Station admission/response queue/partial socket flush and idle-expiry reconciliation share one bounded Host pump; controller acceptance pending |
+| `com.tridium.modbusTcpSlave.comm.ModbusTcpSlaveSession$ReceiveDriver` | tcp_server.rs / TCP Slave Station profile | Rust per-session incremental MBAP decoder transferred; acceptance pending |
+| `com.tridium.modbusTcpSlave.comm.ModbusUnsolicitedReceive` | tcp_server.rs / TCP Slave Station profile | Rust TCP server dispatcher/Unit ID routing is wired through the live Host pump into Station-owned server devices and admission; controller acceptance pending |
+| `com.tridium.modbusTcpSlave.comm.UnsolicitedMessageElement` | tcp_server.rs / TCP Slave Station profile | Rust TCP server decoded-request dispatch queue/order transferred; acceptance pending |
+| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcpSlave.ui.BModbusTcpSlaveDeviceManager$ModbusTcpSlaveModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
+| `com.tridium.modbusTcpSlaveMigrator.BModbusTcpSlaveConverter` | modbusTcpSlaveMigrator-wb.jar | Workbench-only migration helper; intentionally excluded from Rust runtime transfer, HTML5 import migration remains separate |
+
+## Правило приёмки
+
+Для каждого класса:
+1. Зафиксировать все public/protected methods и свойства.
+2. Извлечь default values, enum ordinals, facets/ranges и lifecycle callbacks.
+3. Разобрать ветвления bytecode и ошибки, включая unusual/legacy behavior.
+4. Назначить Rust domain/service/transport/UI target; Baja base class заменять Station contract, а не JVM shim.
+5. Добавить тесты по happy path, границам, ошибкам, restart/persistence и concurrency.
+6. Снять отметку complete только после diff review и green CI.
+
+Пока в этом PR завершены только перечисленные в NIAGARA_MODBUS_PORT_PLAN_RU.md первые domain/wire slices. Остальные классы остаются открытыми.
+
+
+## Перенос крупного серверного/Station слоя (2026-12-27)
+
+Добавлены в Rust crate `avic-modbus`:
+
+- `station_bridge.rs` — единый мост client proxy → canonical Station point image (value/quality/revision), Station point → Modbus server memory и входящая server write → Station command admission. Целевой физический выход не выбирается по входящему Modbus адресу: адрес разрешается через Station-owned `ServerPointBinding`, после чего передаётся только `station_point_id` в `StationCommandAdmission`.
+- `server_dispatch.rs` — единый разбор server request PDU для FC01/02/03/04, FC05/06, FC15/16 и FC20/21; ошибки переводятся в Modbus exception response. FC20/21 используют серверный File Record store.
+- `lib.rs` — публичный экспорт Station bridge и server dispatcher.
+
+**Статус переноса:** это существенный функциональный перенос, но не закрытие всего Niagara Modbus. Новый мост пока требует подключения к реальному Station command gate и transport accept loops. Не объявлять end-to-end готовность до стендового прохождения TCP + RTU/ASCII, client polling, Station write admission и server File Record.
+
+**Проверки отложены по указанию:** сборка, тесты, fmt и clippy не запускались до завершения крупного переноса. После переноса обязательны полная проверка crate и end-to-end acceptance.
+
+
+### Дополнение: server dispatcher FC23 (2026-12-27)
+
+- `server_dispatch.rs`: добавлен FC23 (Write Multiple Registers / Read Holding Registers). Парсер проверяет длину PDU, ненулевые read/write quantities и соответствие byte-count количеству записываемых регистров. Запись проходит через `StationModbusBridge::admit_server_write(FC16,...)`, чтение выполняется из holding-register image, ответ возвращает только считанные регистры с byte-count.
+- Уточнение: FC20/FC21 обработаны на уровне server dispatcher и `ServerDeviceMemory`; FC21 теперь действительно обновляет File Record store после успешной Station admission и возвращает echo request data. Bytecode `BModbusServerDevice.getFileRecordData/setFileRecordData` и `BModbusServerStringRecord.containsRecords/getBytes/setBytes` сверены: читается/пишется только целый диапазон одной записи; поиск идёт по вложенным server components в порядке обхода.
+- Проверки по-прежнему отложены до окончания крупного Java→Rust переноса, как потребовано. Новые участки пока не объявляются проверенными.
+
+
+## Перенос TCP server framing (2026-12-27)
+
+Добавлен `avic-modbus::tcp_server_runtime`:
+- инкрементальный MBAP decoder на каждое TCP-соединение;
+- корректная обработка частично пришедших заголовков/тел и нескольких ADU в одном TCP read;
+- проверка Protocol ID и диапазона MBAP Length до выделения PDU;
+- ограничение входного буфера и сброс повреждённого потока;
+- восстановление ответа с исходными Transaction ID и Unit ID через общий `ServerDispatchResult`.
+
+Добавлен `dispatch_tcp_server_chunk`: полные ADU из конкретной TCP-сессии передаются в единый `dispatch_server_request`, а записи проходят через `StationCommandAdmission`; ответы кодируются с исходными Transaction ID и Unit ID. Это связывает framing с диспетчером, но не заменяет системный listener/socket loop: accept/read/write/reconnect и привязка сессии к `TcpServerConnections` ещё требуют интеграции с Station host. Сборки и тесты отложены до окончания крупного переноса по запросу.
+
+
+## Перенос Serial Server RTU/ASCII (2026-12-27)
+
+Добавлен `serial_server_runtime`:
+- принимает одну полную RTU или ASCII рамку;
+- проверяет CRC16 RTU или ASCII LRC до обработки;
+- передаёт payload в единый `dispatch_server_request`, не создавая отдельную серверную логику;
+- все записи проходят через тот же Station command admission;
+- формирует RTU CRC или ASCII LRC/hex ответ, сохраняя Unit ID;
+- TCP mode отклоняется этим адаптером, поскольку для него отдельный MBAP decoder.
+
+Это framing/dispatch adapter, не физический serial-port driver: открытие COM, управление baud/parity/stop bits, очередь передачи, тайминги half-duplex и восстановление порта остаются интеграцией Station host. Сборка и тесты пока не запускались.
+
+
+## Перенос асинхронного Serial Server stream (2026-12-27)
+
+Добавлен `serial_server_stream`:
+- RTU кадрирование по межсимвольной тишине, без предположения о границах UART read;
+- ASCII кадрирование от ':' до LF с перезапуском неполного кадра при новом ':';
+- ограничение размера входного кадра, защита от немонотонных временных меток;
+- очередь завершённых RTU кадров, чтобы следующий байт после межкадровой паузы не терял предыдущий запрос;
+- межсообщенческая задержка и rx-priority как политика допуска передачи;
+- `dispatch_next_serial_frame` передаёт очередь в единый Station-gated `dispatch_serial_server_frame`.
+
+Ограничение: модуль задаёт поведение stream/scheduler, но не открывает COM-порт и не выполняет физическую запись UART. Эти операции принадлежат Station host serial adapter. Проверки отложены до завершения переноса.
+
+
+## Перенос TCP socket session и client MBAP lifecycle (2026-12-27)
+
+Добавлен `tcp_server_sessions`:
+- отдельный incremental MBAP decoder на каждое принятое соединение;
+- лимит одновременных соединений;
+- peer/session registry, закрытие и очистка частичных кадров;
+- idle timeout с выдачей ID соединений для закрытия OS socket на стороне Station host;
+- обработка каждого read chunk через общий Station-gated dispatcher и возврат ordered response ADU.
+
+Расширен `TcpClientRuntime`:
+- выделение transaction ID и формирование MBAP ADU для ReadRequest;
+- выделение transaction ID и формирование MBAP ADU для WriteRequest;
+- корреляция ответа с outstanding transaction ID.
+
+Ограничение: это транспортная session-модель и формирование/корреляция ADU. Фактический bind/listen/accept/read/write/connect/reconnect сокетов остаётся обязанностью Station host adapter; в `avic-modbus` нет сетевых runtime dependencies. Проверки намеренно отложены до окончания переноса.
+
+
+## Уточнение Station bridge и Modbus exception mapping (2026-12-27)
+
+- `station_bridge.rs`: добавлена отдельная ошибка `UnknownServerDevice` вместо маскировки отсутствующего server device как `IllegalDataAddress` памяти.
+- `BridgeError::modbus_exception_code`: ошибки разбиты по классам Modbus — unsupported function (1), illegal data address (2), illegal data value (3), server device failure (4).
+- `server_dispatch.rs`: исключение Station admission теперь сохраняет этот код, а не сводит все ошибки Station к коду 2. Отказ LEASE/ARB/VALID или ошибка выполнения не подтверждается как ошибка адреса.
+- Проверки сборки/тестов намеренно отложены до завершения крупного переноса, согласно требованию вести их после переноса.
+
+
+## Дополнительный перенос по bytecode Niagara ZIP — 2026-12-27
+
+Новые участки перенесены в той же Modbus-ветке. Поведение сверялось с `modbusCore-rt.jar`, `modbusTcp-rt.jar`, `modbusSlave-rt.jar`, `modbusTcpSlave-rt.jar` и `modbusAsync-rt.jar` из `niagara.zip`.
+
+| Niagara Java behavior | Rust target | Подтверждённые commits | Состояние |
+|---|---|---|---|
+| `BModbusServerBooleanProxyExt` | `server_points.rs`, `station_bridge.rs` | `e9c2f912`, `323e797a` | Boolean привязан к одному coil/discrete input; у Boolean нет RegisterBit offset. |
+| `BModbusServerRegisterBitProxyExt` | `server_points.rs`, `station_bridge.rs` | `94a03a80` | Bit 0..15 извлекается из 16-bit register без proxy byte-order преобразования; при публикации изменяется только заданный бит, остальные сохраняются. Поддержаны Holding/Input Register. |
+| `BModbusRegisterRangeEntry`, `BModbusServerDevice.init*Map` | `server.rs` | `00e8ccc7` | Реализованы restore/snapshot persistedData для coil и register ranges. Discrete Input остаётся нулевым после старта. `criticalData` — persistence flag, не формат данных. |
+| `BModbusTcpSlaveNetwork.findModbusDevice`, `ModbusUnsolicitedReceive` | `server_units.rs`, `server_dispatch.rs`, TCP/serial runtime | `4ed16b71`, `1617028d`, `fb6d250f`, `a2195216`, `1d50cfb2`, `2ea9d084`, `440bc18d` | TCP и serial выбирают отдельную память/Station bindings по Unit ID. Неизвестный или disabled Unit ID не получает ответа. Реестр связан с duplicate-address set: `84153b30`, `24be42e5`. |
+| `ModbusTcpServer`, `ModbusTcpSlaveSession` | `tcp_server_runtime.rs`, `tcp_server_sessions.rs` | `1fdc7d54`, `9756adcd`, `0d26229b`, `a5cec6d9`, `e8c614ce` | Listener lifecycle, порт, socket timeout, max/current connections, per-socket MBAP decoder, idle expiry и shutdown accounting. |
+| `ModbusMessage.getResponseMsgSize`, `ModbusAsyncTxDriver`, `ModbusAsyncRxDriver` | `protocol.rs`, `serial_rx.rs`, `transport_runtime.rs` | `9f3a6fef`, `2889e136`, `9d2a9a0c`, `6ac24ed3`, `35e18218`, `d8aeb950` | Перенесены точные RTU response sizes, frameStart, exception-size override, minRxFrameEnd, max inter-character timeout, quiet window и RX thread priority 7/5. |
+| `ModbusSlaveSerialComm.performInterMessageDelay` | `transport_runtime.rs`, `serial_server_stream.rs` | `caa0776d`, `cd02712d`, `41780d0e`, `54cdd2f8` | Межсообщенческая задержка считается от последнего принятого сообщения. RX priority не подменяет протокольный таймер и не управляет допуском TX. |
+| TCP client transaction/response path | `transport_runtime.rs`, `tcp_client_sessions.rs`, `protocol.rs` | `1ae37d55`, `87dfd24a` | Сформированы read/write request lifecycle и response correlation; дополнительно добавлены per-session decoder, partial/coalesced ADU handling и write echo validation в текущей ветке. |
+
+**Граница текущего переноса:** проверку сборки и тесты ещё не запускал — они остаются после крупного переноса. Физический TCP bind/accept/read/write и COM handle открывает Rust Station host adapter; Modbus crate владеет протокольной обработкой, Unit ID routing, сессиями и Station-gated dispatch.
+
+
+### Дополнение: TCP Gateway, Preset и Exception Status
+
+| Niagara Java classes | Rust target | Перенесённая семантика |
+|---|---|---|
+| `BModbusTcpGateway`, `BModbusTcpGatewayDevice` | `tcp_gateway.rs`, `tcp_client_sessions.rs` | Один общий TCP endpoint обслуживает несколько child Unit ID; ответы маршрутизируются обратно к правильному child device. Учтены endpoint-change reconnect, socket status, max-fails-until-device-down, ping success/failure и per-child request/timeout counters. |
+| `BModbusClientPresetCoils`, `BModbusClientPresetRegisters`, `BModbusClientNetwork` | `preset.rs`, `profiles.rs` | `useForceMultipleCoil` и `usePresetMultipleRegister` выбирают FC05/FC06 либо FC15/FC16; длинные массивы разбиваются на Modbus-лимиты, проверяется полный адресный диапазон. |
+| `ModbusReadExceptionStatusRequest/Response`, `BModbusClientExceptionStatus` | `exception_status.rs`, `comm_status.rs` | FC07 RTU/ASCII/TCP, 1 или 2 байта статуса, response-size, bits 0..15, last-success/last-failed timestamps, fault cause и Niagara initial OK_NOT_ACTIVE status. |
+| `BCommStatus`, `BCommStatusEnum` | `comm_status.rs` | Перенесены enum ordinals и отдельное соответствие errorCode для Modbus exception, CRC/LRC, timeout, down/fault/disabled. |
+| `ModbusTcpRxDriver` | `tcp_client_sessions.rs`, `transport_runtime.rs` | Pending transaction получает время отправки; timeout снимает только конкретную транзакцию, не закрывая исправный TCP socket. |
+
+Дополнительная сверка серверной таблицы функций показала, что Niagara `ModbusUnsolicitedReceive` обслуживает FC01–06, FC15–16 и FC20–21; FC23 сервером не обрабатывается. Rust server dispatcher приведён к этому поведению: FC23 возвращает Illegal Function, хотя клиентский FC23 codec остаётся отдельной возможностью протокольного слоя (`040f6bde`).
+
+
+### Дополнение: network byte order и typed server point values
+
+- `BModbusNetwork` long/float byte-order свойства перенесены в `ModbusDataOrderConfig`; Java default для обоих — `order3210`. Профили TCP client, TCP gateway, TCP slave, serial slave и async serial теперь несут эти настройки (`c6b0c3fb`, экспорт `5426bf31`, resolver `dc81c44c`).
+- `BModbusServerNumericProxyExt`: typed Station values кодируются через Niagara data type и правильный network long/float order. `ServerUnitDevice.from_config_with_network` применяет эти параметры к server bindings (`eb5b3c93`, `896a2901`, `ba9a17ec`).
+- Добавлен единый путь Station publication в ту же `ServerDeviceMemory`, которую использует входящий Unit ID dispatcher; typed и raw публикации не расходятся по двум копиям памяти (`f016e795`, `99a3c9e1`, `ed66f2bd`).
+- Устранён дублирующийся `AsyncSerialNetworkConfig`: теперь единый Niagara profile формирует `SerialRxConfig`, вместо двух параллельных структур (`fa7d24b1`, `5d2d072c`).
+
+
+### Дополнение: полный async serial client transaction
+
+- `ModbusAsyncSerialComm` / `ModbusAsyncTxDriver` теперь имеют session manager `AsyncSerialClientSession`: очередь одного outstanding request, RTU/ASCII TX, expected response length, ожидание `minRxFrameEnd` и `interMessageDelay`, RX byte pump, частичный frame timeout и transaction timeout без закрытия serial bus (`05bb4e44`, `a2e9d4aa`, `1b39f86e`).
+- Добавлены единые RTU/ASCII/TCP write-echo decoders: проверяются Unit ID, function, address и echoed value/quantity; исключительные ответы считаются завершённой транзакцией, а не разрывом транспорта (`23fe8658`, экспорт `98a008b1`).
+
+
+### Дополнение: Niagara tree semantics и server writable-point collisions
+
+- `BModbusAsyncDeviceFolder`, `BModbusSlaveDeviceFolder`, TCP client/gateway/slave folders, client/server PointDeviceExt и PointFolder получили Rust tree model с проверкой допустимого родителя (`tree.rs`). Это модель Station tree, не HTML5 manager UI.
+- `BModbusServerPointDeviceExt.childParented` / `BModbusServerPointFolder.childParented`: перенесена проверка коллизий writable server points. Совпадающие Coil/Holding spans и одинаковый RegisterBit теперь fail-closed при построении Station bridge; разные RegisterBit в одном слове остаются допустимыми.
+- `BModbusServerPointDeviceExt` typed read/write теперь идёт через тот же Unit ID-owned memory: Station readback, numeric encode/decode и network byte order используют общий binding; входящие writes проходят Station admission.
+- UI manager классы Workbench намеренно остаются отдельной задачей HTML5 Device/Point/Network Manager; они не переносятся в Rust runtime.
+
+
+### Дополнение: per-device override (BModbusClientDevice)
+
+Java `isPresetMultiple()` и `isForceMultiple()` сначала проверяют `BModbusConfig.overrideNetwork`: при включённом override берут write flags из `BModbusClientConfig`, иначе — из `BModbusClientNetwork`. Тот же override применяется к long/float byte order. Это перенесено в `ModbusClientConfig.effective_write_flags/effective_data_order` и `PresetWriteMode.resolve`; добавлены preset builders с учётом device + network config.
+
+
+### Дополнение: BModbusClientDevice status monitor ping
+
+Bytecode BModbusClientDevice.doPing/getPingRequest сверено непосредственно с modbusCore-rt.jar:
+- pingAddressRegType selects FC03 for Holding and FC04 for Input.
+- Long and Float monitor values read two registers; Integer, SignedInteger and UnsignedLong read one.
+- The configured device address is the request Unit ID; the configured FlexAddress is converted to the zero-based wire address and rejected if it cannot fit u16.
+- A non-null response is considered reachable except Modbus gateway exceptions 10 and 11. No response and these two gateway exceptions increment pingsFailed; Niagara declares the device down only when the count is strictly greater than maxFailsUntilDeviceDown, then resets the count on a reachable response.
+
+Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression cases were added but intentionally not run before completion of the bulk port.
+
+
+### Дополнение: Host serial handle lifecycle и восстановление
+
+- Добавлен `serial_host_lifecycle.rs`: единый Rust Host supervisor владеет жизненным циклом уже сконфигурированного физического COM/tty handle через `SerialHostAdapter`.
+- Открытие выполняется Host-supplied opener; после I/O failure handle немедленно закрывается, восстановление идёт с bounded exponential backoff.
+- Повторное открытие защищено одновременно Station Generation и revision конфигурации порта: устаревший runtime не может поднять старый порт после redeploy/reconfigure.
+- `stop` освобождает handle и отменяет запланированный retry. Состояния Stopped/Open/Backoff/Faulted доступны Station Host.
+- Граница остаётся явной: OS-specific COM/tty open, baud/parity/data bits/stop bits и RS-485 DE/RTS должны быть реализованы Host opener из проверенной Host-конфигурации. Этот модуль не подменяет эти платформенные операции и не объявляет физический порт открытым без успешного opener.
+- Добавлены unit tests для open/stop, I/O failure, backoff, retry deadline и Generation fencing. CI запускается после этого переноса.
+
+## TCP Client Host socket pump (2026-12-28)
+
+Добавлен `tcp_client_host_adapter.rs` как Host-side транспортная половина Niagara `ModbusTcpComm` / `ModbusTcpRxDriver` / `ModbusTcpTxDriver`:
+- оборачивает уже подключённый nonblocking `TcpStream`, открытый Host;
+- ограничивает размер одного чтения и суммарную очередь TX;
+- сохраняет остаток частичной записи и повторяет её на следующих Host pump;
+- передаёт принятые MBAP bytes в `TcpClientStationRuntime::receive`, где остаются decoder, transaction correlation, poll response assembly и Station point fan-out;
+- вызывает Station timeout processing, а EOF/I/O failure закрывает логическую сессию и очищает старые queued ADU;
+- connect/reconnect, DNS, endpoint retry и OS socket creation остаются Host lifecycle responsibility; модуль не изображает подключение успешным до фактического connected stream.
+
+Добавлены тесты на порядок partial writes, bounded TX queue, bounded RX chunk и EOF detection. Экспортировано из `avic-modbus::lib`. Полный CI запускается после завершения этого переноса.
+
+### Дополнение: TCP Client Host socket и reconnect lifecycle (2026-12-28)
+
+- `tcp_client_host_adapter.rs`: Host-side bounded adapter для уже подключённого nonblocking TCP stream. MBAP ADU TX queue ограничена; partial writes сохраняются; bounded RX передаётся в `TcpClientStationRuntime`; timeout/EOF обрабатываются в том же Station session.
+- `tcp_client_host_lifecycle.rs`: Host-supplied DNS/connect opener, владение socket adapter, bounded exponential reconnect backoff, немедленное освобождение старого stream при I/O failure, Generation + endpoint config revision fencing и stop.
+- Host обязан передать stream только после успешного реального connect; Rust Modbus не объявляет socket connected по факту запуска retry.
+- Тесты добавлены для bounded queue/RX, partial writes, EOF, connect ownership, reconnect, stale Generation/revision и stop. Проверки выполняются после завершения переноса.
