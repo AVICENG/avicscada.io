@@ -2415,4 +2415,16 @@ mod managed_client_string_record_tcp_dispatch_tests {
             crate::comm_status::CommStatusKind::DeviceTimeout,
         );
     }
+    #[test]
+    fn managed_string_record_operation_is_cancelled_on_tcp_stop() {
+        let (mut station, mut manager) = station_and_manager();
+        station.queue_managed_client_string_record_read(
+            &mut manager, 401, 9001, 0,
+        ).unwrap();
+        assert_eq!(manager.pending_operations(), 1);
+        station.stop_with_managed_client_string_records(&mut manager);
+        assert_eq!(manager.pending_operations(), 0);
+        assert!(station.managed_client_string_record_operations.is_empty());
+    }
+
 }
