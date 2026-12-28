@@ -484,6 +484,73 @@ fn collect_bitstrings(
     Ok(())
 }
 
+fn calendar_collect_entries(
+    node: &BacnetCreatorNode,
+    output: &mut Vec<BacnetCalendarEntry>,
+) -> Result<(), BacnetCreatorInitialValueError> {
+    let entry = match node {
+        BacnetCreatorNode::Value(Value::Date(_))
+        | BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 0, .. })
+        | BacnetCreatorNode::Value(Value::ContextPrimitive { tag_number: 2, .. })
+        | BacnetCreatorNode::Constructed { tag_number: 0, .. }
+        | BacnetCreatorNode::Constructed { tag_number: 1, .. }
+        | BacnetCreatorNode::Constructed { tag_number: 2, .. } =>
+            Some(schedule_decode_calendar_entry(node)?),
+        BacnetCreatorNode::Constructed { .. } => None,
+        _ => None,
+    };
+    if let Some(entry) = entry {
+        output.push(entry);
+        if output.len() > 4_096 { return Err(BacnetCreatorInitialValueError::InvalidPropertyValue); }
+        return Ok(());
+    }
+    if let BacnetCreatorNode::Constructed { children, .. } = node {
+        for child in children { calendar_collect_entries(child, output)?; }
+    }
+    Ok(())
+}
+
+pub fn decode_calendar_creator_initial_values(
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+    component: BacnetServerComponentBinding,
+    folder_id: Option<String>,
+) -> Result<BacnetCalendarCreateSpec, BacnetCreatorInitialValueError> {
+    if object_id.object_type != 6 || object_id.instance > 4_194_302 {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectIdentifier);
+    }
+    let contract = creator_property_contract(6).ok_or(BacnetCreatorInitialValueError::UnsupportedCreator)?;
+    let properties = decode_creator_initial_properties(encoded, contract.supported_properties, &[])?;
+    let mut date_list = Vec::new();
+    if let Some(node) = properties.get(&23) {
+        calendar_collect_entries(node, &mut date_list)?;
+    }
+    let object_name = property_string(encoded, 77)?
+        .unwrap_or_else(|| format!("calendar_{}", object_id.instance));
+    let description = property_string(encoded, 28)?.unwrap_or_default();
+    Ok(BacnetCalendarCreateSpec {
+        object_name,
+        description,
+        component,
+        date_list,
+        folder_id,
+    })
+}
+
+pub fn create_calendar_from_initial_values(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    object_id: BacnetObjectId,
+    encoded: &[(u32, Vec<u8>)],
+    component: BacnetServerComponentBinding,
+    folder_id: Option<String>,
+) -> Result<BacnetObjectId, BacnetCreatorInitialValueError> {
+    let spec = decode_calendar_creator_initial_values(object_id, encoded, component, folder_id)?;
+    crate::bacnet_server_object_lifecycle::create_calendar_object_at_instance(
+        device, policy, spec, Some(object_id.instance),
+    ).map_err(BacnetCreatorInitialValueError::Lifecycle)
+}
+
 fn decode_event_type(value: u32) -> Result<BacnetEventType, BacnetCreatorInitialValueError> {
     Ok(match value {
         0 => BacnetEventType::ChangeOfBitstring,
