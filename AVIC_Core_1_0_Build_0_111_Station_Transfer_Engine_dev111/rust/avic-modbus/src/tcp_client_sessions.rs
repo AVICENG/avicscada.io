@@ -308,6 +308,9 @@ pub enum TcpClientStationError {
     Session(TcpClientSessionError),
     Poll(crate::poll_group::PollGroupTransportError),
     Bridge(crate::station_bridge::BridgeError),
+    PollAlreadyPending(usize),
+    InvalidSpan(usize),
+    IncompleteResponseBatch, 
     BatchIdExhausted,
 }
 impl From<TcpClientSessionError> for TcpClientStationError {
@@ -398,15 +401,15 @@ impl TcpClientStationRuntime {
         now_ms: u64,
     ) -> Result<Vec<(u16, Vec<u8>)>, TcpClientStationError> {
         if self.span_to_poll.contains_key(&span_index) {
-            return Err(TcpClientStationError::Poll(
-                crate::poll_group::PollGroupTransportError::Scheduler(
-                    crate::poll_group::PollGroupError::InvalidQuantity,
-                ),
-            ));
+            return Err(TcpClientStationError::PollAlreadyPending(span_index));
+        }
+        if span_index >= self.device.poll_spans.len() {
+            return Err(TcpClientStationError::InvalidSpan(span_index));
         }
         let plan = crate::poll_group::plan_poll_group_transport(item, wire_mode, unit_id)?;
         if plan.wire_requests.is_empty() {
-            if let Some(buffer_bytes) = plan.register_response_buffer_bytes {
+            if plan.actions.iter().any(|action| matches!(action, crate::poll_group::PollGroupAction::EmptyDevicePoll { .. })) {
+                let buffer_bytes = plan.register_response_buffer_bytes.unwrap_or(0);
                 self.bridge.complete_client_device_poll(
                     &mut self.device, span_index, Ok(vec![0; buffer_bytes]),
                 )?;
@@ -437,7 +440,11 @@ impl TcpClientStationRuntime {
         self.pending_polls.insert(poll_id, PendingStationPoll {
             span_index,
             chunks: plan.requests,
-            response_buffer_bytes: plan.register_response_buffer_bytes.unwrap_or(0),
+            response_buffer_bytes: plan.register_response_buffer_bytes.unwrap_or_else(|| {
+                plan.requests.iter().map(|chunk| {
+                    chunk.destination_byte_offset.saturating_add(chunk.expected_data_bytes)
+                }).max().unwrap_or(0)
+            }),
             transaction_ids,
             responses: response_slots,
         });
@@ -475,7 +482,7 @@ impl TcpClientStationRuntime {
             let Some(batch) = self.pending_polls.remove(&poll_id) else { continue };
             self.span_to_poll.remove(&batch.span_index);
             let responses = batch.responses.into_iter().collect::<Option<Vec<_>>>()
-                .ok_or(TcpClientStationError::BatchIdExhausted)?;
+                .ok_or(TcpClientStationError::IncompleteResponseBatch)?;
             delivered += self.bridge.complete_client_device_poll_responses(
                 &mut self.device, batch.span_index, &batch.chunks,
                 &responses, batch.response_buffer_bytes,
