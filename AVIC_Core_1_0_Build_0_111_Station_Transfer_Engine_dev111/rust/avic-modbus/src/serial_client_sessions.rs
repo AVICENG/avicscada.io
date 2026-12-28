@@ -1308,6 +1308,73 @@ impl AsyncSerialClientStationRuntime {
     pub fn bridge_mut(&mut self) -> &mut crate::station_bridge::StationModbusBridge { &mut self.bridge }
     pub fn session(&self) -> &AsyncSerialClientSession { &self.session }
     pub fn session_mut(&mut self) -> &mut AsyncSerialClientSession { &mut self.session }
+    /// Dispatch managed FC20/FC21 responses and timeout notifications to
+    /// their exact Station Client String Record. Unmanaged write callbacks
+    /// remain available to the existing command executor.
+    pub fn drain_managed_client_string_record_callbacks(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        now_ms: u64,
+    ) -> Result<usize, SerialClientStationError> {
+        let mut handled = 0usize;
+        let mut unhandled = Vec::new();
+        for completion in std::mem::take(&mut self.completed_write_responses) {
+            let key = crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(completion.unit_id);
+            if manager.has_transport(key) {
+                manager.complete_serial(completion.unit_id, &completion.response, now_ms)
+                    .map_err(SerialClientStationError::ClientStringRecord)?;
+                handled = handled.saturating_add(1);
+            } else {
+                unhandled.push(completion);
+            }
+        }
+        self.completed_write_responses = unhandled;
+
+        let mut unhandled_expirations = Vec::new();
+        for unit_id in std::mem::take(&mut self.expired_write_units) {
+            let key = crate::client_string_record::ClientStringRecordTransportKey::SerialUnit(unit_id);
+            if manager.has_transport(key) {
+                manager.fail_transport(
+                    key,
+                    crate::comm_status::NiagaraCommStatus::from_error_code(9),
+                    now_ms,
+                ).map_err(SerialClientStationError::ClientStringRecord)?;
+                handled = handled.saturating_add(1);
+            } else {
+                unhandled_expirations.push(unit_id);
+            }
+        }
+        self.expired_write_units = unhandled_expirations;
+        Ok(handled)
+    }
+
+    /// Host RX-loop entry point for one byte. Normal poll/discovery processing
+    /// runs first; any FC20/FC21 completion is then delivered to Station state.
+    pub fn receive_byte_with_managed_client_string_records(
+        &mut self,
+        byte: u8,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, SerialClientStationError> {
+        let next_frame = self.receive_byte(byte, now_ms)?;
+        self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
+        Ok(next_frame)
+    }
+
+    /// Host timer entry point that also settles a managed FC20/FC21 timeout.
+    pub fn expire_timeout_with_managed_client_string_records(
+        &mut self,
+        manager: &mut crate::client_string_record::ClientStringRecordManager,
+        now_ms: u64,
+        timeout_ms: u64,
+    ) -> Result<bool, SerialClientStationError> {
+        let expired = self.expire_timeout(now_ms, timeout_ms)?;
+        if expired {
+            self.drain_managed_client_string_record_callbacks(manager, now_ms)?;
+        }
+        Ok(expired)
+    }
+
     pub fn take_expired_write_units(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.expired_write_units)
     }
