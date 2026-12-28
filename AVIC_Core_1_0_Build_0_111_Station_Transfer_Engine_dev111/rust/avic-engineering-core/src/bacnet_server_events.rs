@@ -968,6 +968,10 @@ pub struct BacnetEventNotificationDelivery {
     /// Fences completion calls from a Worker holding an expired lease.
     pub lease_generation: u64,
     pub lease_until_monotonic_ms: Option<u64>,
+    /// Station scheduling gate after an explicit transport failure.
+    /// Monotonic values are cleared during restart recovery.
+    #[serde(default)]
+    pub retry_after_monotonic_ms: Option<u64>,
     pub completed: bool,
 }
 
@@ -1078,6 +1082,7 @@ impl BacnetEventNotificationOutbox {
                     attempt: 0,
                     lease_generation: 0,
                     lease_until_monotonic_ms: None,
+                    retry_after_monotonic_ms: None,
                     completed: false,
                 },
             );
@@ -1100,6 +1105,9 @@ impl BacnetEventNotificationOutbox {
             (!item.completed
                 && item
                     .lease_until_monotonic_ms
+                    .is_none_or(|deadline| deadline <= now_monotonic_ms)
+                && item
+                    .retry_after_monotonic_ms
                     .is_none_or(|deadline| deadline <= now_monotonic_ms))
             .then_some(*id)
         }) else {
@@ -1126,6 +1134,7 @@ impl BacnetEventNotificationOutbox {
         item.attempt = next_attempt;
         item.lease_generation = next_lease_generation;
         item.lease_until_monotonic_ms = Some(lease_until);
+        item.retry_after_monotonic_ms = None;
         Ok(Some(item.clone()))
     }
 
@@ -1153,6 +1162,7 @@ impl BacnetEventNotificationOutbox {
         }
         item.completed = true;
         item.lease_until_monotonic_ms = None;
+        item.retry_after_monotonic_ms = None;
         Ok(())
     }
 
@@ -1182,6 +1192,44 @@ impl BacnetEventNotificationOutbox {
         Ok(())
     }
 
+    /// Record a transport failure and defer the next claim with bounded
+    /// exponential backoff (1, 2, 4 ... 60 seconds). The caller must pass the
+    /// current lease generation; stale Workers cannot schedule retries.
+    pub fn fail_with_backoff(
+        &mut self,
+        delivery_id: u64,
+        lease_generation: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<u64, BacnetEventError> {
+        let item = self
+            .deliveries
+            .get_mut(&delivery_id)
+            .ok_or(BacnetEventError::UnknownDelivery)?;
+        if item.lease_generation != lease_generation {
+            return Err(BacnetEventError::StaleDeliveryLease);
+        }
+        if item.completed {
+            return Err(BacnetEventError::DeliveryAlreadyCompleted);
+        }
+        if item
+            .lease_until_monotonic_ms
+            .is_none_or(|deadline| deadline <= now_monotonic_ms)
+        {
+            return Err(BacnetEventError::DeliveryLeaseExpired);
+        }
+        let exponent = item.attempt.saturating_sub(1).min(6);
+        let delay_ms = 1_000u64
+            .checked_shl(exponent)
+            .unwrap_or(60_000)
+            .min(60_000);
+        let retry_at = now_monotonic_ms
+            .checked_add(delay_ms)
+            .ok_or(BacnetEventError::DeliveryLeaseExhausted)?;
+        item.lease_until_monotonic_ms = None;
+        item.retry_after_monotonic_ms = Some(retry_at);
+        Ok(retry_at)
+    }
+
     /// Clear process-local monotonic leases during Station recovery. The
     /// durable delivery records remain pending and are eligible for a new
     /// authenticated Worker claim after restart.
@@ -1189,6 +1237,7 @@ impl BacnetEventNotificationOutbox {
         for item in self.deliveries.values_mut() {
             if !item.completed {
                 item.lease_until_monotonic_ms = None;
+                item.retry_after_monotonic_ms = None;
             }
         }
     }
@@ -1217,7 +1266,8 @@ impl BacnetEventNotificationOutbox {
                         | (BacnetEventState::Normal, BacnetEventTransition::ToNormal)
                 )
                 // A completed delivery must never retain an active lease.
-                || item.completed && item.lease_until_monotonic_ms.is_some()
+                || item.completed && (item.lease_until_monotonic_ms.is_some() || item.retry_after_monotonic_ms.is_some())
+                || item.lease_until_monotonic_ms.is_some() && item.retry_after_monotonic_ms.is_some()
         }) {
             return Err(BacnetEventError::InvalidDescriptor);
         }
@@ -2361,6 +2411,45 @@ mod tests {
         assert!(restarted.claim_next(12, 50).unwrap().is_none());
         restarted.validate().unwrap();
     }
+    #[test]
+    fn event_notification_outbox_supports_bounded_failure_backoff() {
+        let mut class = notification_class(5);
+        class.priorities = [4, 9, 15];
+        let mut enrollment = enrollment(1, 5);
+        enrollment.event_type = BacnetEventType::OutOfRange;
+        enrollment.event_parameters = BacnetEventParameters::OutOfRange {
+            time_delay_seconds: 0,
+            low_limit: 0.0,
+            high_limit: 100.0,
+            deadband: 1.0,
+        };
+        let mut classes = BacnetNotificationClassTable::default();
+        classes.insert(class.clone()).unwrap();
+        let mut runtime = BacnetEventRuntimeState::default();
+        let intent = runtime
+            .observe(&enrollment, &classes, BacnetEventState::Offnormal, 100)
+            .unwrap()
+            .unwrap();
+        let mut outbox = BacnetEventNotificationOutbox::default();
+        let id = outbox.enqueue_transition(intent, &class, 0, 720).unwrap()[0];
+        let first = outbox.claim_next(10_000, 500).unwrap().unwrap();
+        let retry_at = outbox
+            .fail_with_backoff(id, first.lease_generation, 10_100)
+            .unwrap();
+        assert_eq!(retry_at, 11_100);
+        assert!(outbox.claim_next(11_099, 500).unwrap().is_none());
+        let second = outbox.claim_next(11_100, 500).unwrap().unwrap();
+        assert_eq!(second.attempt, 2);
+        let retry_at = outbox
+            .fail_with_backoff(id, second.lease_generation, 11_200)
+            .unwrap();
+        assert_eq!(retry_at, 13_200);
+        outbox.recover_after_restart();
+        let after_restart = outbox.claim_next(1, 500).unwrap().unwrap();
+        assert_eq!(after_restart.attempt, 3);
+        outbox.validate().unwrap();
+    }
+
     #[test]
     fn event_notification_outbox_rejects_inconsistent_transition_intents() {
         let class = notification_class(5);
