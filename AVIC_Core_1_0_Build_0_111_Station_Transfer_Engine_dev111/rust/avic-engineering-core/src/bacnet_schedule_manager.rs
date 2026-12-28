@@ -271,8 +271,11 @@ impl NiagaraScheduleJob {
         if self.phase == ScheduleJobPhase::Committed { return Err(ScheduleManagerError::TerminalJob); }
         let reason = reason.into();
         if reason.is_empty() || reason.len() > 1024 { return Err(ScheduleManagerError::InvalidFailure); }
+        let next_revision = self.next_revision()?;
         self.failure = Some(reason);
-        self.set_phase(ScheduleJobPhase::Failed)
+        self.phase = ScheduleJobPhase::Failed;
+        self.revision = next_revision;
+        Ok(())
     }
 
     pub fn fence_generation(&self, active_generation: u64) -> Result<(), ScheduleManagerError> {
@@ -626,8 +629,9 @@ impl NiagaraScheduleManagerState {
         self.check_revision(expected_manager_revision)?;
         extension.validate()?;
         let id = extension.station_schedule_id.clone();
-        if !self.imports.contains_key(&id) {
-            return Err(ScheduleManagerError::UnknownExtension);
+        let current = self.imports.get(&id).ok_or(ScheduleManagerError::UnknownExtension)?;
+        if extension.revision != current.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)? {
+            return Err(ScheduleManagerError::StaleManagerRevision);
         }
         let next = self.next_revision()?;
         self.imports.insert(id, extension);
@@ -643,8 +647,9 @@ impl NiagaraScheduleManagerState {
         self.check_revision(expected_manager_revision)?;
         extension.validate()?;
         let id = extension.station_schedule_id.clone();
-        if !self.exports.contains_key(&id) {
-            return Err(ScheduleManagerError::UnknownExtension);
+        let current = self.exports.get(&id).ok_or(ScheduleManagerError::UnknownExtension)?;
+        if extension.revision != current.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)? {
+            return Err(ScheduleManagerError::StaleManagerRevision);
         }
         let next = self.next_revision()?;
         self.exports.insert(id, extension);
