@@ -671,7 +671,7 @@ impl BacnetLearnPointProposal {
             value_type: PointValueType {
                 scalar,
                 dimension: UnitDimension::Dimensionless,
-                unit_code: String::new(),
+                unit_code: "none".to_owned(),
             },
             direction: if writable {
                 PointDirection::Bidirectional
