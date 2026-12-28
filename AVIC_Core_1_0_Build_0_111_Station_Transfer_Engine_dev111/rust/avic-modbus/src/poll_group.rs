@@ -61,6 +61,8 @@ fn plan_device_reads(work: &DevicePollWork) -> Result<Vec<PollGroupAction>, Poll
     let mut actions = Vec::new();
     let mut offset = 0u32;
     let total = u32::from(work.consecutive_points);
+    let end = work.start_address.checked_add(total).ok_or(PollGroupError::AddressOverflow)?;
+    if end > u32::from(u16::MAX) + 1 { return Err(PollGroupError::AddressOverflow); }
     while offset < total {
         let address = work.start_address.checked_add(offset).ok_or(PollGroupError::AddressOverflow)?;
         let remaining = (total - offset) as u16;
