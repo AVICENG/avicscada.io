@@ -749,7 +749,7 @@ impl BacnetAwsTransferLedger {
         let transfer_id = transfer_id.into();
         let expected_sha256 = expected_sha256.into();
         if transfer_id.is_empty() || transfer_id.len() > 128 || generation == 0
-            || expected_total_bytes == 0 || expected_total_bytes > 1_099_511_627_776
+            || expected_total_bytes == 0 || expected_total_bytes > 1_073_741_824
             || !valid_sha256(&expected_sha256)
         {
             return Err(BacnetAwsError::InvalidTransferPlan);
@@ -866,7 +866,8 @@ impl BacnetAwsTransferLedger {
     pub fn validate(&self) -> Result<(), BacnetAwsError> {
         if self.transfer_id.is_empty() || self.transfer_id.len() > 128
             || self.generation == 0 || !valid_sha256(&self.expected_sha256)
-            || self.expected_total_bytes == 0 || self.next_offset > self.expected_total_bytes
+            || self.expected_total_bytes == 0 || self.expected_total_bytes > 1_073_741_824
+            || self.next_offset > self.expected_total_bytes
             || self.chunks.len() > 16_384
         {
             return Err(BacnetAwsError::InvalidTransferProgress);
@@ -882,7 +883,7 @@ impl BacnetAwsTransferLedger {
                 .ok_or(BacnetAwsError::InvalidTransferProgress)?;
         }
         if offset != self.next_offset
-            || (self.phase == BacnetAwsDurableTransferPhase::Committed && offset != self.expected_total_bytes)
+            || (matches!(self.phase, BacnetAwsDurableTransferPhase::Verifying | BacnetAwsDurableTransferPhase::ReadyToCommit | BacnetAwsDurableTransferPhase::Committed) && offset != self.expected_total_bytes)
         {
             return Err(BacnetAwsError::InvalidTransferProgress);
         }
