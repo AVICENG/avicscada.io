@@ -1,3 +1,4 @@
+pub mod bacnet_object_type_catalog;
 //! AVIC canonical FBD type-system foundation.
 //!
 //! This crate is part of the Engineering Core, not the Station Runtime or
