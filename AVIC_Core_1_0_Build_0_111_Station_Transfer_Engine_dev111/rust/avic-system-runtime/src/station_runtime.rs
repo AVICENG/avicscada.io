@@ -5269,6 +5269,7 @@ mod tests {
             BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable,
             BacnetHistoryRecordMode, BacnetTrendLogKind,
         };
+        use avic_engineering_core::station_history_manager::StationHistoryDescriptor;
 
         let mut exports = BacnetHistoryExportTable::default();
         exports
@@ -5288,11 +5289,19 @@ mod tests {
                 enable: true,
                 folder_id: None,
                 property_revision: 1,
+                creator_initial_properties: BTreeMap::new(),
             })
             .unwrap();
 
         let mut station = StationRuntime::new("station-a", 1).unwrap();
-        station.configure_bacnet_history_exports(&exports).unwrap();
+        station.register_station_history(StationHistoryDescriptor {
+            history_id: "space.temp".into(),
+            point_id: "point.space.temp".into(),
+            generation: 1,
+            revision: 1,
+            enabled: true,
+        }).unwrap();
+        station.configure_bacnet_history_exports(0, &exports).unwrap();
         station.start().unwrap();
 
         let timestamp = BacnetLogTimestamp {
