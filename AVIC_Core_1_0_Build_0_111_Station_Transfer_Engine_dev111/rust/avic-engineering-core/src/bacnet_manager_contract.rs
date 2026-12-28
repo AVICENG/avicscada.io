@@ -509,7 +509,8 @@ pub enum BacnetPropertyValueType {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetPropertyInfo {
     pub property_id: u32,
     pub name: String,
@@ -524,7 +525,8 @@ pub struct BacnetPropertyInfo {
     pub priority: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetPropertyInfoFields {
     pub property_id: u32,
     pub name: String,
