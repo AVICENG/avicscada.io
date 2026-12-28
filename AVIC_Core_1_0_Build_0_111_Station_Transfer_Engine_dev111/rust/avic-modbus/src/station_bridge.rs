@@ -244,8 +244,6 @@ impl StationModbusBridge {
                 binding.proxy.stop(&mut device.writable_addresses);
             }
             binding.proxy.config = config;
-            binding.proxy.last_value = None;
-            binding.proxy.read_error = None;
             binding.proxy.stale = true;
             binding.proxy.config_fault = !binding.proxy.config.valid_address;
             binding.proxy.writable_collision = false;
@@ -255,14 +253,20 @@ impl StationModbusBridge {
                     binding.proxy.subscribe(&device.poll_spans);
                 }
             }
-            (
-                binding.station_point_id,
-                binding.proxy.config_fault || binding.proxy.writable_collision,
-            )
+            let faulted = binding.proxy.config_fault || binding.proxy.writable_collision;
+            // Niagara readReset() runs only for a valid new address. A faulted
+            // address edit keeps the last value but marks its quality Fault.
+            if !faulted {
+                binding.proxy.last_value = None;
+                binding.proxy.read_error = None;
+            }
+            (binding.station_point_id, faulted)
         };
         let image = self.point_images.get_mut(&point_id)
             .ok_or(BridgeError::UnknownPoint(point_id))?;
-        image.value = None;
+        if !faulted {
+            image.value = None;
+        }
         image.quality = if faulted { PointQuality::Fault } else { PointQuality::Stale };
         image.error = faulted.then(|| {
             "Niagara Modbus ProxyExt address invalid or writable collision".to_owned()
