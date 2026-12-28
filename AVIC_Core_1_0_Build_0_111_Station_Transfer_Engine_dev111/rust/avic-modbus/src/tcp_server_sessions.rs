@@ -159,7 +159,6 @@ impl TcpServerSessionManager {
 /// accepted-socket table, per-socket MBAP decoders and the shared Unit ID
 /// registry. The Host still owns the OS listener and socket handles; it calls
 /// these methods as those resources are opened, accepted, read and closed.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TcpServerStationRuntime {
     runtime: TcpServerRuntime,
     sessions: TcpServerSessionManager,
