@@ -970,7 +970,8 @@ mod niagara_individual_proxy_poll_station_tests {
         bridge.start_client_proxy(9, &mut device).unwrap();
         bridge.subscribe_client_proxy(9, &device).unwrap();
 
-        let config = TcpClientDeviceConfig::default();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
         let network = TcpClientNetworkConfig::default();
         let mut station = TcpClientStationRuntime::from_config(
             &config, &network, 4096, 3, bridge,
@@ -1009,7 +1010,8 @@ mod niagara_individual_proxy_poll_station_tests {
         let mut device = ClientDeviceRuntime::new(3);
         bridge.start_client_proxy(10, &mut device).unwrap();
         bridge.subscribe_client_proxy(10, &device).unwrap();
-        let config = TcpClientDeviceConfig::default();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
         let network = TcpClientNetworkConfig::default();
         let mut station = TcpClientStationRuntime::from_config(
             &config, &network, 4096, 3, bridge,
