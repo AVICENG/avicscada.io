@@ -300,6 +300,12 @@ enum PendingClientStringRecordOperation {
     Write { record_id: u64, intent: ClientStringRecordWriteIntent },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClientStringRecordTransportKey {
+    TcpMbap(u16),
+    SerialUnit(u8),
+}
+
 /// Canonical Station registry for Client String Records and their in-flight
 /// FC20/FC21 actions. Transport-specific transaction IDs are represented by
 /// a Station operation token, so TCP MBAP and serial half-duplex use one
@@ -308,6 +314,7 @@ enum PendingClientStringRecordOperation {
 pub struct ClientStringRecordManager {
     records: std::collections::BTreeMap<u64, ClientStringRecordRuntime>,
     pending: std::collections::BTreeMap<u64, PendingClientStringRecordOperation>,
+    transport_operations: std::collections::BTreeMap<ClientStringRecordTransportKey, u64>,
 }
 
 impl ClientStringRecordManager {
@@ -398,6 +405,7 @@ impl ClientStringRecordManager {
     ) -> Result<(), ClientStringRecordManagerError> {
         let operation = self.pending.remove(&operation_id)
             .ok_or(ClientStringRecordManagerError::UnknownOperation(operation_id))?;
+        self.transport_operations.retain(|_, pending_id| *pending_id != operation_id);
         match operation {
             PendingClientStringRecordOperation::Read { record_id } =>
                 self.get_mut(record_id)?.complete_read(response, now_ms)
@@ -406,6 +414,65 @@ impl ClientStringRecordManager {
                 self.get_mut(record_id)?.complete_write(&intent, response, now_ms)
                     .map_err(ClientStringRecordManagerError::Record),
         }
+    }
+
+    /// Bind a transport correlation key to a Station operation after the
+    /// Host queue has accepted the request. Duplicate transport keys fail closed.
+    pub fn bind_transport(
+        &mut self,
+        key: ClientStringRecordTransportKey,
+        operation_id: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        if !self.pending.contains_key(&operation_id) {
+            return Err(ClientStringRecordManagerError::UnknownOperation(operation_id));
+        }
+        if self.transport_operations.contains_key(&key) {
+            return Err(ClientStringRecordManagerError::DuplicateOperation(operation_id));
+        }
+        self.transport_operations.insert(key, operation_id);
+        Ok(())
+    }
+
+    /// Resolve a TCP MBAP completion to its exact Station record operation.
+    pub fn complete_tcp(
+        &mut self,
+        transaction_id: u16,
+        response: &DecodedResponse,
+        now_ms: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        self.complete_transport(ClientStringRecordTransportKey::TcpMbap(transaction_id), response, now_ms)
+    }
+
+    /// Resolve the single outstanding serial response by Unit ID.
+    pub fn complete_serial(
+        &mut self,
+        unit_id: u8,
+        response: &DecodedResponse,
+        now_ms: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        self.complete_transport(ClientStringRecordTransportKey::SerialUnit(unit_id), response, now_ms)
+    }
+
+    pub fn fail_transport(
+        &mut self,
+        key: ClientStringRecordTransportKey,
+        status: NiagaraCommStatus,
+        now_ms: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        let operation_id = self.transport_operations.remove(&key)
+            .ok_or(ClientStringRecordManagerError::UnknownOperation(0))?;
+        self.fail(operation_id, status, now_ms)
+    }
+
+    fn complete_transport(
+        &mut self,
+        key: ClientStringRecordTransportKey,
+        response: &DecodedResponse,
+        now_ms: u64,
+    ) -> Result<(), ClientStringRecordManagerError> {
+        let operation_id = self.transport_operations.remove(&key)
+            .ok_or(ClientStringRecordManagerError::UnknownOperation(0))?;
+        self.complete(operation_id, response, now_ms)
     }
 
     /// Retire a timed-out/failed operation. The caller supplies the mapped
@@ -431,12 +498,14 @@ impl ClientStringRecordManager {
     /// Cancellation is used on Stop, device removal, or transport generation
     /// change. It retires tokens without pretending that an I/O operation ACKed.
     pub fn cancel(&mut self, operation_id: u64) -> bool {
+        self.transport_operations.retain(|_, pending_id| *pending_id != operation_id);
         self.pending.remove(&operation_id).is_some()
     }
 
     pub fn cancel_all(&mut self) -> usize {
         let count = self.pending.len();
         self.pending.clear();
+        self.transport_operations.clear();
         count
     }
 
@@ -522,6 +591,33 @@ mod manager_tests {
         assert_eq!(manager.cancel_all(), 1);
         assert_eq!(manager.pending_operations(), 0);
         assert_eq!(manager.get(42).unwrap().last_successful_read_ms, None);
+    }
+
+
+    #[test]
+    fn station_manager_routes_tcp_and_serial_transport_completions_by_exact_key() {
+        let mut manager = manager();
+        manager.begin_read(401, 42).unwrap();
+        manager.bind_transport(ClientStringRecordTransportKey::TcpMbap(77), 401).unwrap();
+        assert_eq!(
+            manager.complete_tcp(77, &DecodedResponse::FileRecord {
+                function_code: 20, data: b"TCP\0\0\0".to_vec(),
+            }, 80),
+            Ok(())
+        );
+        assert_eq!(manager.get(42).unwrap().output, "TCP");
+
+        let intent = manager.set_input(42, "SER").unwrap().unwrap();
+        manager.begin_write(402, 42, intent.clone()).unwrap();
+        manager.bind_transport(ClientStringRecordTransportKey::SerialUnit(7), 402).unwrap();
+        assert_eq!(
+            manager.complete_serial(7, &DecodedResponse::FileRecord {
+                function_code: 21, data: intent.request.data,
+            }, 90),
+            Ok(())
+        );
+        assert_eq!(manager.get(42).unwrap().input, "SER");
+        assert_eq!(manager.pending_operations(), 0);
     }
 
     #[test]
