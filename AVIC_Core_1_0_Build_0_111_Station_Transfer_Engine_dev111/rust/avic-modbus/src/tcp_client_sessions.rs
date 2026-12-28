@@ -409,11 +409,15 @@ pub enum TcpClientStationError {
     Preset(crate::preset::PresetPlanError),
     Ping(crate::config::PingRequestError),
     PingAlreadyPending,
+    Discovery(crate::discovery::DiscoveryError),
     Scheduler(crate::poll_scheduler::PollSchedulerError),
     Config(crate::config::PollConfigError),
 }
 impl From<crate::preset::PresetPlanError> for TcpClientStationError {
     fn from(value: crate::preset::PresetPlanError) -> Self { Self::Preset(value) }
+}
+impl From<crate::discovery::DiscoveryError> for TcpClientStationError {
+    fn from(value: crate::discovery::DiscoveryError) -> Self { Self::Discovery(value) }
 }
 impl From<TcpClientSessionError> for TcpClientStationError {
     fn from(value: TcpClientSessionError) -> Self { Self::Session(value) }
@@ -470,6 +474,9 @@ pub struct TcpClientStationRuntime {
     next_poll_id: u64,
     completed_write_responses: Vec<(u16, u8, DecodedResponse)>,
     expired_write_transactions: Vec<(u16, u8)>,
+    pending_discovery_transactions: BTreeMap<u16, u8>,
+    completed_discovery_responses: Vec<(u8, DecodedResponse)>,
+    expired_discovery_unit_ids: Vec<u8>,
     pending_ping_transactions: BTreeSet<u16>,
     poll_scheduler: crate::poll_scheduler::StationPollScheduler,
     scheduled_proxy_unit_ids: BTreeMap<u64, u8>,
@@ -524,6 +531,9 @@ impl TcpClientStationRuntime {
             next_poll_id: 1,
             completed_write_responses: Vec::new(),
             expired_write_transactions: Vec::new(),
+            pending_discovery_transactions: BTreeMap::new(),
+            completed_discovery_responses: Vec::new(),
+            expired_discovery_unit_ids: Vec::new(),
             pending_ping_transactions: BTreeSet::new(),
             poll_scheduler: crate::poll_scheduler::StationPollScheduler::new(
                 crate::poll_scheduler::PollSchedulerConfig::default(),
@@ -801,6 +811,37 @@ impl TcpClientStationRuntime {
         result
     }
 
+    /// Queue one explicitly configured Discover probe through the same MBAP
+    /// transaction allocator and response decoder as normal Station reads.
+    pub fn queue_discovery_probe(
+        &mut self,
+        job: &mut crate::discovery::DiscoveryJob,
+        strategy: &crate::discovery::DiscoveryProbeStrategy,
+        now_ms: u64,
+    ) -> Result<Option<(u16, Vec<u8>)>, TcpClientStationError> {
+        let Some(request) = job.next_probe_request(strategy)? else { return Ok(None) };
+        let unit_id = request.unit_id;
+        match self.session.queue_read_at(request, now_ms) {
+            Ok((transaction_id, frame)) => {
+                self.pending_discovery_transactions.insert(transaction_id, unit_id);
+                self.device.record_request_count(1);
+                Ok(Some((transaction_id, frame)))
+            }
+            Err(error) => {
+                job.release_probe_for_retry(unit_id)?;
+                Err(TcpClientStationError::Session(error))
+            }
+        }
+    }
+
+    pub fn take_discovery_responses(&mut self) -> Vec<(u8, DecodedResponse)> {
+        std::mem::take(&mut self.completed_discovery_responses)
+    }
+
+    pub fn take_expired_discovery_unit_ids(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.expired_discovery_unit_ids)
+    }
+
     /// Host calls connected() only after the OS socket connect succeeds.
     pub fn begin_connect(&mut self, enabled: bool) -> Result<(), TcpClientStationError> {
         self.session.begin_connect(enabled).map_err(|error| {
@@ -988,6 +1029,10 @@ impl TcpClientStationRuntime {
                 self.device.record_ping_response(Some(&response));
                 continue;
             }
+            if let Some(unit_id) = self.pending_discovery_transactions.remove(&transaction_id) {
+                self.completed_discovery_responses.push((unit_id, response));
+                continue;
+            }
             let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) else {
                 if let Some(point_poll_id) = self.transaction_to_point_poll.remove(&transaction_id) {
                     if let Some(batch) = self.pending_point_polls.get_mut(&point_poll_id) {
@@ -1047,6 +1092,10 @@ impl TcpClientStationRuntime {
             self.device.record_timeout();
             if self.pending_ping_transactions.remove(&transaction_id) {
                 self.device.record_ping_response(None);
+                continue;
+            }
+            if let Some(discovery_unit_id) = self.pending_discovery_transactions.remove(&transaction_id) {
+                self.expired_discovery_unit_ids.push(discovery_unit_id);
                 continue;
             }
             if let Some(poll_id) = self.transaction_to_poll.remove(&transaction_id) {
