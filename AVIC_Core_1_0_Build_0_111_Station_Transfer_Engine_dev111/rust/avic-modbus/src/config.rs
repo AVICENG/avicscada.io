@@ -553,11 +553,11 @@ mod tests {
 
     #[test]
     fn register_base_address_uses_the_matching_niagara_device_property() {
-        let mut config = ClientDeviceConfig::default();
-        config.holding_register_base_address =
-            FlexAddress::new(AddressFormat::Modbus, "40011");
-        config.input_register_base_address =
-            FlexAddress::new(AddressFormat::Modbus, "30021");
+        let config = ClientDeviceConfig {
+            holding_register_base_address: FlexAddress::new(AddressFormat::Modbus, "40011"),
+            input_register_base_address: FlexAddress::new(AddressFormat::Modbus, "30021"),
+            ..ClientDeviceConfig::default()
+        };
         assert_eq!(
             config.register_base_address(RegisterKind::HoldingRegister).unwrap(),
             10
@@ -588,8 +588,10 @@ mod tests {
             ("10001", RegisterKind::DiscreteInput),
         ];
         for (address, expected) in cases {
-            let mut entry = PollConfigEntry::default();
-            entry.start_address = FlexAddress::new(AddressFormat::Modbus, address);
+            let mut entry = PollConfigEntry {
+                start_address: FlexAddress::new(AddressFormat::Modbus, address),
+                ..PollConfigEntry::default()
+            };
             entry.validate_address();
             assert_eq!(entry.register_kind, expected);
         }
@@ -597,8 +599,10 @@ mod tests {
 
     #[test]
     fn address_validation_leaves_unclassified_2x_band_unchanged() {
-        let mut entry = PollConfigEntry::default();
-        entry.start_address = FlexAddress::new(AddressFormat::Modbus, "25000");
+        let mut entry = PollConfigEntry {
+            start_address: FlexAddress::new(AddressFormat::Modbus, "25000"),
+            ..PollConfigEntry::default()
+        };
         entry.validate_address();
         assert_eq!(entry.register_kind, RegisterKind::HoldingRegister);
     }
@@ -613,7 +617,7 @@ mod tests {
             1,
         )
         .unwrap();
-        assert!(PollConfigTable::find_covering_entry(&[entry.clone()], 2, 6).is_some());
+        assert!(PollConfigTable::find_covering_entry(std::slice::from_ref(&entry), 2, 6).is_some());
         assert!(PollConfigTable::find_covering_entry(&[entry], 2, 7).is_none());
     }
 
@@ -707,9 +711,11 @@ mod ping_request_tests {
 
     #[test]
     fn ping_request_uses_device_address_register_family_and_numeric_width() {
-        let mut config = ClientDeviceConfig::default();
-        config.device_address = 17;
-        config.ping_address = FlexAddress::new(AddressFormat::Decimal, "123");
+        let mut config = ClientDeviceConfig {
+            device_address: 17,
+            ping_address: FlexAddress::new(AddressFormat::Decimal, "123"),
+            ..ClientDeviceConfig::default()
+        };
         let request = build_ping_request(&config).unwrap();
         assert_eq!(request.unit_id, 17);
         assert_eq!(request.function_code, 3);
@@ -725,8 +731,10 @@ mod ping_request_tests {
 
     #[test]
     fn ping_request_rejects_addresses_outside_modbus_wire_range() {
-        let mut config = ClientDeviceConfig::default();
-        config.ping_address = FlexAddress::new(AddressFormat::Decimal, "65536");
+        let config = ClientDeviceConfig {
+            ping_address: FlexAddress::new(AddressFormat::Decimal, "65536"),
+            ..ClientDeviceConfig::default()
+        };
         assert_eq!(build_ping_request(&config), Err(PingRequestError::AddressOutOfRange(65536)));
     }
 }
