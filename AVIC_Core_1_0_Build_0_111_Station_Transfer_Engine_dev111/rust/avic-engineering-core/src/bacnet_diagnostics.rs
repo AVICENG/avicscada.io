@@ -287,8 +287,41 @@ impl BacnetWiretapBuffer {
         Ok(Self { capacity, dropped_frames: 0, frames: VecDeque::with_capacity(capacity) })
     }
 
+    /// Validate a persisted sink before restoring it. Retained frames must
+    /// be valid, ordered by sequence and monotonic time, and fit the configured
+    /// bounded ring. This prevents a corrupt snapshot from replaying stale
+    /// captures or bypassing the configured memory ceiling.
+    pub fn validate_snapshot(&self) -> Result<(), BacnetDiagnosticsError> {
+        if self.capacity == 0
+            || self.capacity > BACNET_DIAGNOSTIC_SAMPLE_CAPACITY
+            || self.frames.len() > self.capacity
+        {
+            return Err(BacnetDiagnosticsError::InvalidWiretapSnapshot);
+        }
+        let mut previous: Option<&BacnetWiretapFrame> = None;
+        for frame in &self.frames {
+            frame.validate()?;
+            if let Some(prior) = previous {
+                if frame.sequence <= prior.sequence
+                    || frame.monotonic_time_ms < prior.monotonic_time_ms
+                {
+                    return Err(BacnetDiagnosticsError::InvalidWiretapSnapshot);
+                }
+            }
+            previous = Some(frame);
+        }
+        Ok(())
+    }
+
     pub fn push(&mut self, frame: BacnetWiretapFrame) -> Result<(), BacnetDiagnosticsError> {
         frame.validate()?;
+        if let Some(previous) = self.frames.back() {
+            if frame.sequence <= previous.sequence
+                || frame.monotonic_time_ms < previous.monotonic_time_ms
+            {
+                return Err(BacnetDiagnosticsError::NonMonotonicWiretapFrame);
+            }
+        }
         if self.frames.len() == self.capacity {
             self.frames.pop_front();
             self.dropped_frames = self.dropped_frames.saturating_add(1);
@@ -335,6 +368,8 @@ pub enum BacnetDiagnosticsError {
     InvalidLatencySnapshot,
     InvalidTrafficSnapshot,
     StaleWiretapGeneration,
+    NonMonotonicWiretapFrame,
+    InvalidWiretapSnapshot,
 }
  
 #[cfg(test)]
@@ -428,6 +463,36 @@ mod tests {
         buffer.push(frame(1)).unwrap();
         buffer.push(frame(2)).unwrap();
         assert_eq!(buffer.dropped_frames, 1);
+        assert_eq!(buffer.validate_snapshot(), Ok(()));
         assert_eq!(buffer.drain(1)[0].sequence, 2);
+    }
+
+    #[test]
+    fn wiretap_rejects_replayed_or_time_regressing_frames() {
+        let mut buffer = BacnetWiretapBuffer::new(4).unwrap();
+        let frame = |sequence, monotonic_time_ms| BacnetWiretapFrame {
+            sequence,
+            monotonic_time_ms,
+            port_id: "mstp/rs485-0".to_string(),
+            direction: BacnetWiretapDirection::Incoming,
+            source: None,
+            destination: None,
+            forwarded: false,
+            frame: vec![1, 2, 3],
+        };
+        buffer.push(frame(10, 100)).unwrap();
+        assert_eq!(
+            buffer.push(frame(10, 101)),
+            Err(BacnetDiagnosticsError::NonMonotonicWiretapFrame)
+        );
+        assert_eq!(
+            buffer.push(frame(11, 99)),
+            Err(BacnetDiagnosticsError::NonMonotonicWiretapFrame)
+        );
+        buffer.frames.push_back(frame(9, 102));
+        assert_eq!(
+            buffer.validate_snapshot(),
+            Err(BacnetDiagnosticsError::InvalidWiretapSnapshot)
+        );
     }
 }
