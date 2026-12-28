@@ -688,8 +688,8 @@ impl NiagaraScheduleTypeChangeJob {
         let expected_ids = [174, BACNET_PROP_WEEKLY_SCHEDULE, BACNET_PROP_EXCEPTION_SCHEDULE];
         if expected_values.iter().map(|value| value.property_id).collect::<Vec<_>>() != expected_ids
             || expected_values.iter().any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
-            || plan.properties_to_write != expected_ids
-            || plan.properties_to_read_back != expected_ids
+            || plan.properties_to_write.as_slice() != expected_ids.as_slice()
+            || plan.properties_to_read_back.as_slice() != expected_ids.as_slice()
         {
             return Err(ScheduleManagerError::InvalidProperty);
         }
@@ -712,6 +712,18 @@ impl NiagaraScheduleTypeChangeJob {
         }
         self.phase = NiagaraScheduleTypeChangePhase::WritingScheduleDefault;
         self.bump_revision()
+    }
+
+    /// Return the sole property eligible for dispatch in the current phase.
+    /// None means the job is not currently waiting for a write.
+    pub fn next_write_property(&self, active_generation: u64) -> Result<Option<u32>, ScheduleManagerError> {
+        self.fence_generation(active_generation)?;
+        Ok(match self.phase {
+            NiagaraScheduleTypeChangePhase::WritingScheduleDefault => Some(174),
+            NiagaraScheduleTypeChangePhase::WritingWeeklySchedule => Some(BACNET_PROP_WEEKLY_SCHEDULE),
+            NiagaraScheduleTypeChangePhase::WritingExceptionSchedule => Some(BACNET_PROP_EXCEPTION_SCHEDULE),
+            _ => None,
+        })
     }
 
     /// Settle only the currently outstanding property. A negative device ACK
@@ -790,8 +802,8 @@ impl NiagaraScheduleTypeChangeJob {
             return Err(ScheduleManagerError::InvalidManagerState);
         }
         let expected_ids = [174, BACNET_PROP_WEEKLY_SCHEDULE, BACNET_PROP_EXCEPTION_SCHEDULE];
-        if self.plan.properties_to_write != expected_ids
-            || self.plan.properties_to_read_back != expected_ids
+        if self.plan.properties_to_write.as_slice() != expected_ids.as_slice()
+            || self.plan.properties_to_read_back.as_slice() != expected_ids.as_slice()
             || self.expected_values.iter().map(|value| value.property_id).collect::<Vec<_>>() != expected_ids
             || self.expected_values.iter().any(|value| value.array_index.is_some() || value.encoded_value.is_empty())
             || self.write_results.iter().enumerate().any(|(index, result)| {
