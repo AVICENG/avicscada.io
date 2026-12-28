@@ -5889,21 +5889,31 @@ static json_t *do_foreign_device_register(
     worker_t *worker, json_t *payload, const char **kind)
 {
     const char *bbmd_host = strval(payload, "bbmd_address");
+    const char *operation = strval(payload, "operation");
+    int unregister = operation != NULL &&
+        strcmp(operation, "unregister") == 0;
     json_int_t bbmd_port = 0, lifetime = 0, generation = 0, request_id = 0;
     BACNET_ADDRESS endpoint;
     BACNET_IP_ADDRESS bbmd;
 
-    *kind = "foreign_device_register_result";
-    if (json_object_size(payload) != 5u || bbmd_host == NULL ||
+    *kind = unregister ? "foreign_device_unregister_result" :
+        "foreign_device_register_result";
+    if ((json_object_size(payload) != 5u &&
+         json_object_size(payload) != 6u) ||
+        (json_object_size(payload) == 6u && operation == NULL) ||
+        (operation != NULL && strcmp(operation, "register") != 0 &&
+         strcmp(operation, "unregister") != 0) ||
+        bbmd_host == NULL ||
         !intval(payload, "bbmd_port", &bbmd_port) ||
         bbmd_port < 1 || bbmd_port > UINT16_MAX ||
         !intval(payload, "lifetime_seconds", &lifetime) ||
-        lifetime < 1 || lifetime > UINT16_MAX ||
+        (unregister ? lifetime != 0 :
+            (lifetime < 1 || lifetime > UINT16_MAX)) ||
         !intval(payload, "generation", &generation) ||
         generation <= 0 || (uint64_t)generation != worker->generation ||
         !intval(payload, "request_id", &request_id) || request_id <= 0) {
         return error_payload("INVALID_FOREIGN_DEVICE_REGISTER",
-            "Expected bbmd_address, bbmd_port, lifetime_seconds, current generation and positive request_id");
+            "Expected BBMD endpoint, lifetime (zero only for unregister), current generation and positive request_id");
     }
     if (!worker->started || !worker->ip_datalink_started) {
         return error_payload("BACNET_IP_NOT_RUNNING",
@@ -5929,12 +5939,13 @@ static json_t *do_foreign_device_register(
         return error_payload("FOREIGN_DEVICE_REGISTER_SEND_FAILED",
             "BACnet/IP datalink did not submit Register-Foreign-Device");
     }
-    return json_pack("{s:b,s:I,s:I,s:I,s:s}",
+    return json_pack("{s:b,s:I,s:I,s:I,s:s,s:s}",
         "sent", 1,
         "request_id", request_id,
         "generation", generation,
         "lifetime_seconds", lifetime,
-        "bbmd_address", bbmd_host);
+        "bbmd_address", bbmd_host,
+        "operation", unregister ? "unregister" : "register");
 }
 
 static int process(worker_t *w,json_t *r) {
