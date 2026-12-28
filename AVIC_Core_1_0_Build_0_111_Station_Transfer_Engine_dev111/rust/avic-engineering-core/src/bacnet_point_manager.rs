@@ -223,3 +223,103 @@ fn bacnet_asn_type_name(asn_type: i16) -> String {
         -6 => "Unknown Proprietary".into(), other => format!("ASN {}", other),
     }
 }
+
+
+/// Row-level actions exposed by Niagara's BBacnetPointManager. This is a
+/// capability projection only: the API/Host still performs RBAC, signed
+/// binding checks, command admission and durable audit before any mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetPointManagerAction {
+    Read,
+    Poll,
+    DiscoverFacets,
+    DiscoverArrayElements,
+    CheckPriorityArray,
+    Write,
+    Relinquish,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetPointManagerActionState {
+    pub action: BacnetPointManagerAction,
+    pub available: bool,
+    /// Stable machine-readable reason for disabled Workbench menu entries.
+    pub reason: Option<&'static str>,
+}
+
+impl BacnetPointManagerPoint {
+    /// Niagara row-action availability, derived from the canonical point
+    /// identity and current runtime eligibility. A visible action is not an
+    /// authorization grant and never bypasses the Station command pipeline.
+    pub fn row_actions(&self) -> Result<Vec<BacnetPointManagerActionState>, BacnetPointManagerError> {
+        self.identity.validate()?;
+        let enabled = self.enabled != Some(false);
+        let is_present_value = self.identity.property_id == 85 && self.identity.array_index.is_none();
+        let commandable_object = [1, 2, 4, 5, 14, 19].contains(&self.identity.object_type);
+        let write_status = self.write_status();
+        let writable = matches!(
+            write_status,
+            BacnetPointWriteStatus::WritablePriorityArrayManaged
+                | BacnetPointWriteStatus::WritablePriorityArrayAbsent
+        );
+        let states = [
+            (BacnetPointManagerAction::Read, true, None),
+            (
+                BacnetPointManagerAction::Poll,
+                enabled,
+                if enabled { None } else { Some("point_disabled") },
+            ),
+            (
+                BacnetPointManagerAction::DiscoverFacets,
+                true,
+                None,
+            ),
+            (
+                BacnetPointManagerAction::DiscoverArrayElements,
+                true,
+                None,
+            ),
+            (
+                BacnetPointManagerAction::CheckPriorityArray,
+                commandable_object && is_present_value,
+                if commandable_object && is_present_value {
+                    None
+                } else {
+                    Some("not_commandable_present_value")
+                },
+            ),
+            (
+                BacnetPointManagerAction::Write,
+                writable && enabled,
+                if !enabled {
+                    Some("point_disabled")
+                } else if writable {
+                    None
+                } else {
+                    Some("write_not_verified")
+                },
+            ),
+            (
+                BacnetPointManagerAction::Relinquish,
+                write_status == BacnetPointWriteStatus::WritablePriorityArrayManaged && enabled,
+                if !enabled {
+                    Some("point_disabled")
+                } else if write_status == BacnetPointWriteStatus::WritablePriorityArrayManaged {
+                    None
+                } else {
+                    Some("priority_array_ownership_not_verified")
+                },
+            ),
+        ];
+        Ok(states
+            .into_iter()
+            .map(|(action, available, reason)| BacnetPointManagerActionState {
+                action,
+                available,
+                reason,
+            })
+            .collect())
+    }
+}
