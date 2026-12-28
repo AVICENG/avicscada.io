@@ -1927,3 +1927,39 @@ mod niagara_serial_file_record_session_tests {
     }
 }
 
+
+#[cfg(test)]
+mod managed_client_string_record_serial_dispatch_tests {
+    use super::*;
+    use crate::client_string_record::{ClientStringRecordManager, ClientStringRecordRuntime};
+
+    #[test]
+    fn managed_fc20_serial_receive_updates_exact_station_record_automatically() {
+        let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut station = AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 1, 3, bridge,
+        );
+        let mut manager = ClientStringRecordManager::default();
+        manager.insert(
+            9002,
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+        ).unwrap();
+        station.queue_managed_client_string_record_read(
+            &mut manager, 201, 9002, 0,
+        ).unwrap();
+
+        let mut response = vec![1, 20, 8, 8, 4, b'A', b'B', b'C', 0, 0, 0];
+        let crc = crate::protocol::niagara_crc_value(&response);
+        response.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+        for (index, byte) in response.into_iter().enumerate() {
+            station.receive_byte_with_managed_client_string_records(
+                byte, &mut manager, 20 + index as u64,
+            ).unwrap();
+        }
+
+        assert_eq!(manager.pending_operations(), 0);
+        let record = manager.get(9002).unwrap();
+        assert_eq!(record.output, "ABC");
+        assert_eq!(record.last_successful_read_ms, Some(31));
+    }
+}
