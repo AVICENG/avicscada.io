@@ -254,6 +254,20 @@ impl StationModbusBridge {
         Ok(())
     }
 
+    /// Niagara BModbusClientDevice.updateProxyPointSubscriptions():
+    /// re-evaluate every child Modbus ProxyExt after device base-address or
+    /// Device Poll Config changes. Returns the number of visited child proxies.
+    pub fn rebuild_all_client_proxy_subscriptions(
+        &mut self,
+        device: &crate::runtime::ClientDeviceRuntime,
+    ) -> Result<usize, BridgeError> {
+        let proxy_ids: Vec<u64> = self.client_proxies.keys().copied().collect();
+        for proxy_id in &proxy_ids {
+            self.rebuild_client_proxy_subscription(*proxy_id, device)?;
+        }
+        Ok(proxy_ids.len())
+    }
+
     /// Read-only canonical ProxyExt configuration for individual point polling.
     /// The transport cannot substitute a caller-provided address or poll a proxy
     /// that belongs to a configured device PollGroup.
