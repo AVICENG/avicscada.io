@@ -439,6 +439,59 @@ mod tests {
         assert_eq!(lifecycle.check_identity(8, 2), Err(TcpClientLifecycleError::StaleConfigRevision { expected: 3, actual: 2 }));
     }
     #[test]
+    fn host_service_discovery_drives_tcp_learn_to_completion() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
+        use crate::discovery::{DiscoveryJob, DiscoveryProbeStrategy, DiscoveryRequest};
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut config = TcpClientDeviceConfig::default();
+        config.ip_address = "127.0.0.1".to_owned();
+        config.port = port;
+        let network = TcpClientNetworkConfig::default();
+        let mut station = TcpClientStationRuntime::from_config(
+            &config, &network, 4096, 3,
+            crate::station_bridge::StationModbusBridge::new(&[]).unwrap(),
+        );
+        let mut host = TcpClientHostLifecycle::default();
+        host.activate(71, 2, &config, &network, &mut station).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_nonblocking(false).unwrap();
+
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 7, last_unit_id: 7, page_size: 1,
+        }).unwrap();
+        let strategy = DiscoveryProbeStrategy {
+            probe_id: "host-fc03-register-zero".into(),
+            function_code: 3, start_address: 0, quantity: 1,
+        };
+        let queued = host.service_discovery(
+            71, 2, 10, 1000, 100, 1000, &mut station, &mut job, &strategy,
+        ).unwrap();
+        assert!(queued.queued_probe);
+        assert!(!queued.completed);
+
+        let mut request = [0u8; 12];
+        peer.read_exact(&mut request).unwrap();
+        assert_eq!(request[6], 7);
+        assert_eq!(request[7], 3);
+        let response = [request[0], request[1], 0, 0, 0, 5, 7, 3, 2, 0x12, 0x34];
+        peer.write_all(&response).unwrap();
+
+        let completed = host.service_discovery(
+            71, 2, 20, 1000, 100, 1000, &mut station, &mut job, &strategy,
+        ).unwrap();
+        assert!(completed.completed);
+        assert_eq!(completed.applied_probes, 1);
+        assert_eq!(job.phase(), DiscoveryPhase::Completed);
+        assert_eq!(job.discovered_count(), 1);
+        assert_eq!(job.attempted_count(), 1);
+        host.stop(71, &mut station).unwrap();
+    }
+
+    #[test]
     fn integrated_station_pump_runs_read_timeout_and_flush_cycle() {
         use std::net::TcpListener;
         use crate::profiles::{TcpClientDeviceConfig, TcpClientNetworkConfig};
