@@ -103,7 +103,7 @@ pub use preset::{build_coil_preset_requests, build_coil_preset_requests_for_devi
 pub use exception_status::{ExceptionStatusChildFlags, ExceptionStatusError, ExceptionStatusRequest, ExceptionStatusRuntime, ExceptionStatusValue};
 pub use comm_status::{CommStatusKind, NiagaraCommStatus};
 pub use diagnostics::{DeviceCommunicationCounters, DeviceSpySnapshot, ModbusCommunicationDiagnostics, NetworkCommunicationCounters, NetworkSpySnapshot};
-pub use serial_client_sessions::{AsyncSerialClientSession, AsyncSerialClientStationRuntime, AsyncSerialNetworkChange, SerialClientResponse, SerialClientSessionError, SerialClientStationError};
+pub use serial_client_sessions::{AsyncSerialClientSession, AsyncSerialClientStationRuntime, AsyncSerialNetworkChange, SerialClientResponse, SerialClientSessionError, SerialClientStationError, SerialPresetBatch, SerialPresetBatchError};
 pub use server_queue::{LinkedQueueError, NiagaraLinkedQueue};
 pub use tree::{is_legal_parent, ModbusTreeError, ModbusTreeKind, ModbusTreeNode};
 pub use transport_runtime::{resolve_serial_data_mode, SerialBusRuntime, TcpClientFrameDecoder, TcpClientRequestError, TcpClientResponseError, TcpClientRuntime, TcpServerConnections, TransportError, TransportPhase};
