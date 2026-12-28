@@ -645,6 +645,65 @@ mod tests {
     }
 
     #[test]
+    fn prepares_selected_learn_rows_as_atomic_file_descriptors() {
+        let device = device();
+        let candidates = discover_file_export_candidates(
+            &device,
+            &[metadata("new-file", "new-file.bin")],
+        )
+        .unwrap();
+        let candidate = &candidates[0];
+        let selection = BacnetFileExportSelection {
+            binding: candidate.binding.clone(),
+            object: candidate.suggested_object,
+            object_name: candidate.default_object_name.clone(),
+            archive: false,
+            folder_id: None,
+        };
+        let descriptors = prepare_file_export_descriptors(
+            &device,
+            &candidates,
+            &[selection.clone()],
+        )
+        .unwrap();
+        assert_eq!(descriptors.len(), 1);
+        assert_eq!(descriptors[0].id, candidate.suggested_object);
+        assert_eq!(descriptors[0].object_name, "file,0");
+        assert_eq!(descriptors[0].file.file_id, "new-file");
+        assert_eq!(descriptors[0].file_size, candidate.file_size);
+        assert_eq!(descriptors[0].modification_date.year, 127);
+
+        assert_eq!(
+            prepare_file_export_descriptors(&device, &candidates, &[selection.clone(), selection]),
+            Err(BacnetFileManagerError::DuplicateMetadata)
+        );
+    }
+
+    #[test]
+    fn rejects_stale_or_already_exported_file_learn_selection() {
+        let device = device();
+        let candidates = discover_file_export_candidates(
+            &device,
+            &[
+                metadata("backup-a", "backup-2025.bin"),
+                metadata("backup-b", "backup-2026.bin"),
+            ],
+        )
+        .unwrap();
+        let selection = BacnetFileExportSelection {
+            binding: candidates[0].binding.clone(),
+            object: candidates[0].suggested_object,
+            object_name: "re-export".into(),
+            archive: false,
+            folder_id: None,
+        };
+        assert_eq!(
+            prepare_file_export_descriptors(&device, &candidates, &[selection]),
+            Err(BacnetFileManagerError::StaleMetadata)
+        );
+    }
+
+    #[test]
     fn allocates_first_free_instance_across_file_exports() {
         let mut device = device();
         assert_eq!(next_file_object_instance(&device, 10), Ok(0));
