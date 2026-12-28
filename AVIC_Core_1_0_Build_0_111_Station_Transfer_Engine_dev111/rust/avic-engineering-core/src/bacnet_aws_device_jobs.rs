@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub const BACNET_AWS_DEVICE_JOB_MAX_ITEMS: usize = 512;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetAwsDeviceJobOperation {
     CommunicationControl(BacnetAwsCommunicationControlPlan),
@@ -149,7 +149,7 @@ pub struct BacnetAwsDeviceJobCommand {
     pub operation: BacnetAwsDeviceJobCommandKind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetAwsDeviceJob {
     pub job_id: String,
