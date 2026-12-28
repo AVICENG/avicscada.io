@@ -148,7 +148,6 @@ impl ProxyRuntime {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 /// Niagara BModbusClientDevice.doPing() reachability state.
 /// Unlike the ordinary poll failure threshold, Niagara marks a device down
 /// only when pingsFailed is strictly greater than maxFailsUntilDeviceDown.
@@ -189,6 +188,7 @@ impl PingHealth {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientDeviceRuntime {
     pub max_fails_until_down: u32,
     pub consecutive_failures: u32,
