@@ -366,6 +366,87 @@ pub struct NiagaraScheduleEncodedProperty {
 /// malformed Weekly/Exception schedule cannot leave a partially written
 /// remote object. The caller still must fence the job generation and persist
 /// each per-property ACK before advancing the job.
+fn encode_enum_value_as(
+    value: &mut crate::bacnet_server_schedule::ScheduleValue,
+    mode: NiagaraScheduleEnumWriteMode,
+) -> Result<(), ScheduleManagerError> {
+    use crate::bacnet_server_schedule::ScheduleValue;
+    let converted = match (value, mode) {
+        (ScheduleValue::Null, _) => return Ok(()),
+        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Enumerated) => {
+            ScheduleValue::Enumerated(*value)
+        }
+        (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Enumerated) => {
+            ScheduleValue::Enumerated(*value)
+        }
+        (ScheduleValue::Signed(value), NiagaraScheduleEnumWriteMode::Enumerated) if *value >= 0 => {
+            ScheduleValue::Enumerated(*value as u32)
+        }
+        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Unsigned)
+        | (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Unsigned) => {
+            ScheduleValue::Unsigned(*value)
+        }
+        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::Signed) => {
+            ScheduleValue::Signed(i32::try_from(*value).map_err(|_| ScheduleManagerError::InvalidProperty)?)
+        }
+        (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::Signed) => {
+            ScheduleValue::Signed(i32::try_from(*value).map_err(|_| ScheduleManagerError::InvalidProperty)?)
+        }
+        (ScheduleValue::Signed(value), NiagaraScheduleEnumWriteMode::Signed) => {
+            ScheduleValue::Signed(*value)
+        }
+        (ScheduleValue::Enumerated(value), NiagaraScheduleEnumWriteMode::CharacterString)
+        | (ScheduleValue::Unsigned(value), NiagaraScheduleEnumWriteMode::CharacterString) => {
+            ScheduleValue::String(value.to_string())
+        }
+        (ScheduleValue::Signed(value), NiagaraScheduleEnumWriteMode::CharacterString) => {
+            ScheduleValue::String(value.to_string())
+        }
+        _ => return Err(ScheduleManagerError::InvalidProperty),
+    };
+    *value = converted;
+    Ok(())
+}
+
+/// Apply Niagara's WriteEnumAs facet consistently to every schedule value,
+/// including Present_Value, Schedule_Default, all seven weekly days and every
+/// exception event. Conversion is fail-closed (notably for unsigned values
+/// that cannot be represented by a BACnet signed integer).
+fn apply_enum_write_mode(
+    program: &mut crate::bacnet_server_schedule::BacnetScheduleWireProgram,
+    mode: NiagaraScheduleEnumWriteMode,
+) -> Result<(), ScheduleManagerError> {
+    use crate::bacnet_server_schedule::ScheduleValueType;
+    if program.value_type != ScheduleValueType::Enumerated {
+        return Ok(());
+    }
+    let target_type = match mode {
+        NiagaraScheduleEnumWriteMode::Enumerated => ScheduleValueType::Enumerated,
+        NiagaraScheduleEnumWriteMode::Unsigned => ScheduleValueType::Unsigned,
+        NiagaraScheduleEnumWriteMode::Signed => ScheduleValueType::Signed,
+        NiagaraScheduleEnumWriteMode::CharacterString => ScheduleValueType::String,
+    };
+    encode_enum_value_as(&mut program.present_value, mode)?;
+    encode_enum_value_as(&mut program.schedule_default, mode)?;
+    for day in &mut program.weekly_schedule.days {
+        for entry in &mut day.entries {
+            encode_enum_value_as(&mut entry.value, mode)?;
+        }
+    }
+    for exception in &mut program.exception_schedule {
+        for entry in &mut exception.daily_program.entries {
+            encode_enum_value_as(&mut entry.value, mode)?;
+        }
+    }
+    program.value_type = target_type;
+    program.validate().map_err(|_| ScheduleManagerError::InvalidProperty)
+}
+
+/// Build the complete typed write batch for BBacnetScheduleExport. Validation
+/// and all encoding happen before a job can submit any physical write, so a
+/// malformed Weekly/Exception schedule cannot leave a partially written
+/// remote object. The caller still must fence the job generation and persist
+/// each per-property ACK before advancing the job.
 pub fn encode_schedule_export_batch(
     extension: &NiagaraScheduleExportExtension,
     program: &crate::bacnet_server_schedule::BacnetScheduleWireProgram,
@@ -375,17 +456,19 @@ pub fn encode_schedule_export_batch(
     if extension.data_type != program.value_type {
         return Err(ScheduleManagerError::InvalidProperty);
     }
+    let mut export_program = program.clone();
+    apply_enum_write_mode(&mut export_program, extension.write_enum_as)?;
     let mut encoded = Vec::with_capacity(3);
     for property_id in export_property_plan(extension)? {
         let encoded_value = match property_id {
             174 => crate::bacnet_schedule_wire_encode::encode_schedule_scalar_property(
-                program, property_id,
+                &export_program, property_id,
             ),
             BACNET_PROP_WEEKLY_SCHEDULE => {
-                crate::bacnet_schedule_wire_encode::encode_weekly_schedule(program)
+                crate::bacnet_schedule_wire_encode::encode_weekly_schedule(&export_program)
             }
             BACNET_PROP_EXCEPTION_SCHEDULE => {
-                crate::bacnet_schedule_wire_encode::encode_exception_schedule(program)
+                crate::bacnet_schedule_wire_encode::encode_exception_schedule(&export_program)
             }
             _ => return Err(ScheduleManagerError::InvalidProperty),
         }
