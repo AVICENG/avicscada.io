@@ -20,7 +20,7 @@
 | `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Log refresh callback only; Station logger integration pending |
 | `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Rust communication status/error mapping transferred; full Java error catalog pending |
 | `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Rust wire/exception response model transferred; acceptance pending |
-| `com.tridium.modbusCore.client.BModbusClientDevice` | runtime.rs / TCP+serial client read planner | Rust readRegisters bytecode now preserves 125-(125%group) request cap, ASCII half-cap, final group remainder over-read and Java response-buffer allocation; readStatusRegisters uses 2,000-bit cap (1,000 ASCII); host I/O and Station delivery acceptance pending |
+| `com.tridium.modbusCore.client.BModbusClientDevice` | runtime.rs / TCP+serial client read planner | Rust readRegisters bytecode now exposes request chunks plus exact Java response-buffer capacity, preserves 125-(125%group) request cap, ASCII half-cap, final group remainder over-read and spare-group allocation; readStatusRegisters uses 2,000-bit cap (1,000 ASCII); host I/O and Station delivery acceptance pending |
 | `com.tridium.modbusCore.client.BModbusClientNetwork` | config.rs + client_runtime.rs | Rust network config, polling groups and batching flags transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BCommStatus` | config.rs / Poll Config | Rust BCommStatus code/enum mapping transferred; acceptance pending |
 | `com.tridium.modbusCore.client.datatypes.BDevicePollConfigEntry` | config.rs / Poll Config | Rust poll-group entries/planning transferred; acceptance pending |
