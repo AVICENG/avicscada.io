@@ -26,6 +26,15 @@ impl From<TcpClientHostIoError> for TcpGatewayHostError {
     fn from(value: TcpClientHostIoError) -> Self { Self::Socket(value) }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TcpGatewayHostPumpReport {
+    pub received_bytes: usize,
+    pub delivered_station_updates: usize,
+    pub expired_child_spans: Vec<(u8, usize)>,
+    pub written_bytes: usize,
+    pub pending_transmit_bytes: usize,
+}
+
 #[derive(Debug)]
 pub struct TcpGatewayHostLifecycle {
     adapter: Option<TcpClientHostAdapter>,
@@ -188,6 +197,81 @@ impl TcpGatewayHostLifecycle {
                 Ok(None)
             }
         }
+    }
+
+    /// One complete Niagara TCP Gateway service cycle over its single shared
+    /// socket: bounded read, MBAP/Unit-ID dispatch into Station child devices,
+    /// poll timeout retirement, and one bounded partial-write flush.
+    pub fn pump_station(
+        &mut self,
+        generation: u64,
+        config_revision: u64,
+        now_ms: u64,
+        request_timeout_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        station: &mut TcpGatewayStationRuntime,
+    ) -> Result<TcpGatewayHostPumpReport, TcpGatewayHostError> {
+        self.check_identity(generation, config_revision)?;
+        if self.phase != TcpGatewayHostPhase::Connected {
+            return Err(TcpGatewayHostError::NotRunning);
+        }
+
+        let read = self.adapter.as_mut()
+            .ok_or(TcpGatewayHostError::NotRunning)?.read_ready();
+        let mut report = TcpGatewayHostPumpReport::default();
+        match read {
+            Err(error) => {
+                self.enter_backoff(
+                    now_ms, base_delay_ms, maximum_delay_ms, format!("{error:?}"), station,
+                );
+                return Err(error.into());
+            }
+            Ok(TcpClientSocketRead::Closed) => {
+                self.enter_backoff(
+                    now_ms, base_delay_ms, maximum_delay_ms,
+                    "remote TCP gateway closed the connection".to_owned(), station,
+                );
+                return Ok(report);
+            }
+            Ok(TcpClientSocketRead::WouldBlock) => {}
+            Ok(TcpClientSocketRead::Data(bytes)) => {
+                report.received_bytes = bytes.len();
+                report.delivered_station_updates = station.receive(&bytes)
+                    .map_err(|error| TcpGatewayHostError::Station(format!("{error:?}")))?;
+            }
+        }
+
+        report.expired_child_spans = station.expire_timeouts(now_ms, request_timeout_ms)
+            .map_err(|error| TcpGatewayHostError::Station(format!("{error:?}")))?;
+
+        let flush = self.adapter.as_mut()
+            .ok_or(TcpGatewayHostError::NotRunning)?.flush_writable();
+        match flush {
+            Ok(written) => report.written_bytes = written,
+            Err(error) => {
+                self.enter_backoff(
+                    now_ms, base_delay_ms, maximum_delay_ms, format!("{error:?}"), station,
+                );
+                return Err(error.into());
+            }
+        }
+        report.pending_transmit_bytes = self.adapter.as_ref()
+            .map(|adapter| adapter.queued_write_bytes()).unwrap_or(0);
+        Ok(report)
+    }
+
+    fn enter_backoff(
+        &mut self,
+        now_ms: u64,
+        base_delay_ms: u64,
+        maximum_delay_ms: u64,
+        error: String,
+        station: &mut TcpGatewayStationRuntime,
+    ) {
+        self.adapter = None;
+        station.disconnected();
+        self.schedule_retry(now_ms, base_delay_ms, maximum_delay_ms, error);
     }
 
     pub fn queue_frame(
