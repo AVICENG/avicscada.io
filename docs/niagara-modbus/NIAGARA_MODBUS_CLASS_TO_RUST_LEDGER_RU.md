@@ -15,8 +15,8 @@
 | `com.tridium.modbusAsync.comm.ModbusAsyncTxDriver` | async_serial.rs / Async Serial profile | Rust TX framing/response sizing transferred; acceptance pending |
 | `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
 | `com.tridium.modbusAsync.ui.BModbusAsyncDeviceManager$ModbusAsyncModel` | HTML5 Device/Point/Network Manager | Workbench UI only; Rust runtime intentionally excludes it, HTML5 manager port pending |
-| `com.tridium.modbusCore.BModbusDevice` | core.rs / shared runtime service | Rust device configuration/runtime transferred; full tree lifecycle pending |
-| `com.tridium.modbusCore.BModbusNetwork` | core.rs / shared runtime service | Rust shared network profile, byte-order defaults and runtime transferred; name subscriber pending |
+| `com.tridium.modbusCore.BModbusDevice` | diagnostics.rs / ModbusCommunicationDiagnostics | Niagara per-device totalMessages/request and totalTimeouts counters transferred with saturating arithmetic; integration into device Spy/status serialization pending |
+| `com.tridium.modbusCore.BModbusNetwork` | diagnostics.rs / NetworkCommunicationCounters | Niagara network-scoped CRC, LRC, transaction-ID and partial-RX counters transferred separately from child-device totals; Station Spy/log subscriber integration pending |
 | `com.tridium.modbusCore.BModbusNetwork$NameSubscriber` | core.rs / shared runtime service | Log refresh callback only; Station logger integration pending |
 | `com.tridium.modbusCore.ModbusErrorCodes` | core.rs / shared runtime service | Rust communication status/error mapping transferred; full Java error catalog pending |
 | `com.tridium.modbusCore.ModbusException` | core.rs / shared runtime service | Rust wire/exception response model transferred; acceptance pending |
