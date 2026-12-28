@@ -565,3 +565,91 @@ fn valid_discovered_component_name(value: &str) -> bool {
         && value == value.trim()
         && value.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.'))
 }
+
+
+/// Niagara BBacnetDeviceManager Learn table projection. The row is derived
+/// from the discovery job and never becomes a Station Device until the
+/// separate acceptance transaction succeeds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetDeviceManagerColumn {
+    DeviceInstance, DeviceName, Network, LinkLayer, Address, Vendor, Model,
+    ObjectCount, MaxApdu, Segmentation, Services, CharacterSet, Duplicate, Status,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetDeviceManagerRow {
+    pub device_instance: u32,
+    pub device_name: Option<String>,
+    pub network_number: u16,
+    pub link_layer: BacnetDiscoveryLinkLayer,
+    pub address: String,
+    pub vendor_id: u16,
+    pub vendor_name: Option<String>,
+    pub model_name: Option<String>,
+    pub object_count: Option<u32>,
+    pub max_apdu_length_accepted: u16,
+    pub segmentation_supported: BacnetSegmentationSupport,
+    pub supported_service_count: usize,
+    pub character_set_encoding: Option<u8>,
+    pub duplicate: bool,
+    pub accepted: bool,
+    pub can_accept: bool,
+    pub status: String,
+}
+
+impl BacnetDiscoveredDevice {
+    /// Build the read-only Learn table row. Global Station identity/address
+    /// conflicts are checked again by acceptance() at commit time.
+    pub fn manager_row(&self) -> Result<BacnetDeviceManagerRow, BacnetDeviceDiscoveryError> {
+        self.validate()?;
+        let address = self.address.mac_address.iter()
+            .map(|octet| format!("{octet:02X}"))
+            .collect::<Vec<_>>()
+            .join(":");
+        let status = if self.accepted {
+            "accepted"
+        } else if self.duplicate {
+            "duplicate_device_instance"
+        } else {
+            "discovered"
+        };
+        Ok(BacnetDeviceManagerRow {
+            device_instance: self.device_instance,
+            device_name: self.device_name.clone(),
+            network_number: self.address.network_number,
+            link_layer: self.address.link_layer,
+            address,
+            vendor_id: self.vendor_id,
+            vendor_name: self.vendor_name.clone(),
+            model_name: self.model_name.clone(),
+            object_count: self.object_list_size,
+            max_apdu_length_accepted: self.max_apdu_length_accepted,
+            segmentation_supported: self.segmentation_supported,
+            supported_service_count: self.services_supported.iter()
+                .map(|byte| byte.count_ones() as usize)
+                .sum(),
+            character_set_encoding: self.character_set_encoding,
+            duplicate: self.duplicate,
+            accepted: self.accepted,
+            can_accept: !self.duplicate && !self.accepted,
+            status: status.to_owned(),
+        })
+    }
+}
+
+impl BacnetDeviceDiscoveryJob {
+    /// Stable, sorted Learn-table projection. Duplicate announcements remain
+    /// separate rows for operator inspection.
+    pub fn manager_rows(&self) -> Result<Vec<BacnetDeviceManagerRow>, BacnetDeviceDiscoveryError> {
+        let mut rows = self.rows.iter()
+            .map(BacnetDiscoveredDevice::manager_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.sort_by(|left, right| {
+            (left.device_instance, left.network_number, &left.address)
+                .cmp(&(right.device_instance, right.network_number, &right.address))
+        });
+        Ok(rows)
+    }
+}
