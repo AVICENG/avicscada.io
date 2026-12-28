@@ -359,9 +359,11 @@ impl AsyncSerialClientStationRuntime {
                 match &error {
                     SerialClientSessionError::Wire(crate::protocol::WireError::InvalidCrc) => {
                         self.network_diagnostics.record_crc_error();
+                        self.device.record_crc_error();
                     }
                     SerialClientSessionError::Wire(crate::protocol::WireError::InvalidLrc) => {
                         self.network_diagnostics.record_lrc_error();
+                        self.device.record_lrc_error();
                     }
                     _ => {}
                 }
