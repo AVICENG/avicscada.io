@@ -80,7 +80,37 @@ impl DeviceCommunicationCounters {
     }
 }
 
-/// Stable read-only field names matching BModbusDevice.spy()/getTotal*().\n#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]\npub struct DeviceSpySnapshot {\n    pub total_messages: u64,\n    pub total_crc_errors: u64,\n    pub total_lrc_errors: u64,\n    pub total_transaction_id_errors: u64,\n    pub total_timeouts: u64,\n}\n\n/// Stable read-only field names matching BModbusNetwork.spy()/getTotal*().\n#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]\npub struct NetworkSpySnapshot {\n    pub total_crc_errors: u64,\n    pub total_lrc_errors: u64,\n    pub total_transaction_id_errors: u64,\n    pub partial_rx_messages: u64,\n}\n\nimpl NetworkCommunicationCounters {\n    pub const fn spy_snapshot(self) -> NetworkSpySnapshot {\n        NetworkSpySnapshot {\n            total_crc_errors: self.crc_errors,\n            total_lrc_errors: self.lrc_errors,\n            total_transaction_id_errors: self.transaction_id_errors,\n            partial_rx_messages: self.partial_rx_messages,\n        }\n    }\n}\n\n/// Combined read-only diagnostics snapshot suitable for Station spy/status
+/// Stable read-only field names matching BModbusDevice.spy()/getTotal*().
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DeviceSpySnapshot {
+    pub total_messages: u64,
+    pub total_crc_errors: u64,
+    pub total_lrc_errors: u64,
+    pub total_transaction_id_errors: u64,
+    pub total_timeouts: u64,
+}
+
+/// Stable read-only field names matching BModbusNetwork.spy()/getTotal*().
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetworkSpySnapshot {
+    pub total_crc_errors: u64,
+    pub total_lrc_errors: u64,
+    pub total_transaction_id_errors: u64,
+    pub partial_rx_messages: u64,
+}
+
+impl NetworkCommunicationCounters {
+    pub const fn spy_snapshot(self) -> NetworkSpySnapshot {
+        NetworkSpySnapshot {
+            total_crc_errors: self.crc_errors,
+            total_lrc_errors: self.lrc_errors,
+            total_transaction_id_errors: self.transaction_id_errors,
+            partial_rx_messages: self.partial_rx_messages,
+        }
+    }
+}
+
+/// Combined read-only diagnostics snapshot suitable for Station spy/status
 /// serialization. Network counters are not copied into each device.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModbusCommunicationDiagnostics {
@@ -123,7 +153,9 @@ mod tests {
         assert_eq!(stats.total_device_messages(), 1);
         assert_eq!(stats.total_device_timeouts(), 1);
         assert_eq!(stats.network.total_errors(), 3);
-        assert_eq!(stats.network.partial_rx_messages, 1);\n        assert_eq!(stats.network.spy_snapshot().partial_rx_messages, 1);\n        assert_eq!(stats.device.spy_snapshot().total_messages, 1);
+        assert_eq!(stats.network.partial_rx_messages, 1);
+        assert_eq!(stats.network.spy_snapshot().partial_rx_messages, 1);
+        assert_eq!(stats.device.spy_snapshot().total_messages, 1);
     }
 
     #[test]
