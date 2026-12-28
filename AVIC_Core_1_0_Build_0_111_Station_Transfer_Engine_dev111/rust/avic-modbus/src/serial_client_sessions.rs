@@ -754,6 +754,26 @@ impl AsyncSerialClientStationRuntime {
         Ok(frame)
     }
 
+    /// Niagara BModbusClientStringRecord read action on the single
+    /// half-duplex RTU/ASCII transaction lane.
+    pub fn queue_client_string_record_read(
+        &mut self,
+        record: &crate::client_string_record::ClientStringRecordRuntime,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientStationError> {
+        self.queue_file_record_read(record.prepare_read(), now_ms)
+    }
+
+    /// Queue the exact revision-fenced FC21 intent produced by the Station
+    /// String Record model; completion remains explicit and ACK-validated.
+    pub fn queue_client_string_record_write(
+        &mut self,
+        intent: &crate::client_string_record::ClientStringRecordWriteIntent,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, SerialClientStationError> {
+        self.queue_file_record_write(intent.request.clone(), now_ms)
+    }
+
     /// Station entry point for Niagara File Manager FC20 reads. The result
     /// returns through the same serial response completion queue as writes.
     pub fn queue_file_record_read(
