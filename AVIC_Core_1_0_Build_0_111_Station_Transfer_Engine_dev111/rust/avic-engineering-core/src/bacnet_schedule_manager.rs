@@ -277,6 +277,50 @@ impl NiagaraScheduleJob {
         Ok(false)
     }
 
+    /// Settle exactly the property currently being exported, fence it against
+    /// the active Station generation, persist its ACK/error outcome in the job,
+    /// and advance the Niagara property sequence. A failed write terminates
+    /// immediately unless the caller explicitly enables skipWriteOnError.
+    pub fn settle_export_property(
+        &mut self,
+        active_generation: u64,
+        result: SchedulePropertyResult,
+        skip_write_on_error: bool,
+    ) -> Result<bool, ScheduleManagerError> {
+        self.fence_generation(active_generation)?;
+        let (expected_property, next_phase) = match self.phase {
+            ScheduleJobPhase::WritingScheduleDefault => (
+                174,
+                ScheduleJobPhase::WritingWeeklySchedule,
+            ),
+            ScheduleJobPhase::WritingWeeklySchedule => (
+                BACNET_PROP_WEEKLY_SCHEDULE,
+                ScheduleJobPhase::WritingExceptionSchedule,
+            ),
+            ScheduleJobPhase::WritingExceptionSchedule => (
+                BACNET_PROP_EXCEPTION_SCHEDULE,
+                ScheduleJobPhase::VerifyingReadback,
+            ),
+            _ => return Err(ScheduleManagerError::InvalidTransition),
+        };
+        if result.property_id != expected_property {
+            return Err(ScheduleManagerError::InvalidProperty);
+        }
+        if result.skipped && (result.acknowledged || result.error_class.is_some() || result.error_code.is_some()) {
+            return Err(ScheduleManagerError::InvalidManagerState);
+        }
+        if !result.acknowledged && !result.skipped
+            && (result.error_class.is_none() || result.error_code.is_none())
+        {
+            return Err(ScheduleManagerError::InvalidManagerState);
+        }
+        let may_continue = self.settle_property_write(result, skip_write_on_error)?;
+        if may_continue {
+            self.advance_export(next_phase)?;
+        }
+        Ok(may_continue)
+    }
+
     pub fn fail(&mut self, reason: impl Into<String>) -> Result<(), ScheduleManagerError> {
         if matches!(self.phase, ScheduleJobPhase::Committed | ScheduleJobPhase::Failed) {
             return Err(ScheduleManagerError::TerminalJob);
