@@ -1971,6 +1971,50 @@ mod managed_client_string_record_serial_dispatch_tests {
     use crate::client_string_record::{ClientStringRecordManager, ClientStringRecordRuntime};
 
     #[test]
+    fn identical_unit_ids_on_two_serial_buses_route_to_distinct_records() {
+        let bridge_a = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let bridge_b = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
+        let mut first_station = AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 11, 3, bridge_a,
+        );
+        let mut second_station = AsyncSerialClientStationRuntime::new(
+            AsyncSerialNetworkConfig::default(), 1, 12, 3, bridge_b,
+        );
+        let mut manager = ClientStringRecordManager::default();
+        manager.insert(
+            9011,
+            ClientStringRecordRuntime::new(1, 4, 12, 3, None, false).unwrap(),
+        ).unwrap();
+        manager.insert(
+            9012,
+            ClientStringRecordRuntime::new(1, 5, 20, 3, None, false).unwrap(),
+        ).unwrap();
+        first_station.queue_managed_client_string_record_read(
+            &mut manager, 211, 9011, 0,
+        ).unwrap();
+        second_station.queue_managed_client_string_record_read(
+            &mut manager, 212, 9012, 0,
+        ).unwrap();
+
+        for (station, text, completion_ms) in [
+            (&mut first_station, *b"ONE", 30u64),
+            (&mut second_station, *b"TWO", 31u64),
+        ] {
+            let mut response = vec![1, 20, 8, 8, 4, text[0], text[1], text[2], 0, 0, 0];
+            let crc = crate::protocol::niagara_crc_value(&response);
+            response.extend_from_slice(&[(crc >> 8) as u8, crc as u8]);
+            for (index, byte) in response.into_iter().enumerate() {
+                station.receive_byte_with_managed_client_string_records(
+                    byte, &mut manager, completion_ms + index as u64,
+                ).unwrap();
+            }
+        }
+        assert_eq!(manager.get(9011).unwrap().output, "ONE");
+        assert_eq!(manager.get(9012).unwrap().output, "TWO");
+        assert_eq!(manager.pending_operations(), 0);
+    }
+
+    #[test]
     fn managed_fc21_serial_echo_updates_exact_station_record_automatically() {
         let bridge = crate::station_bridge::StationModbusBridge::new(&[]).unwrap();
         let mut station = AsyncSerialClientStationRuntime::new(
