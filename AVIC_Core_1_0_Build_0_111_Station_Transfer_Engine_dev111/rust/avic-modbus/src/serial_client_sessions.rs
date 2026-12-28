@@ -220,6 +220,7 @@ impl From<crate::station_bridge::BridgeError> for SerialClientStationError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingSerialStationPoll {
     span_index: usize,
+    unit_id: u8,
     chunks: Vec<crate::runtime::ReadChunk>,
     response_buffer_bytes: usize,
     responses: Vec<DecodedResponse>,
@@ -235,6 +236,7 @@ pub struct AsyncSerialClientStationRuntime {
     bridge: crate::station_bridge::StationModbusBridge,
     pending_poll: Option<PendingSerialStationPoll>,
     expired_write_units: Vec<u8>,
+    completed_write_responses: Vec<SerialClientResponse>,
 }
 impl AsyncSerialClientStationRuntime {
     pub fn new(
@@ -250,6 +252,7 @@ impl AsyncSerialClientStationRuntime {
             bridge,
             pending_poll: None,
             expired_write_units: Vec::new(),
+            completed_write_responses: Vec::new(),
         }
     }
 
@@ -298,6 +301,7 @@ impl AsyncSerialClientStationRuntime {
         let first = self.session.queue_read(plan.wire_requests[0], now_ms)?;
         self.pending_poll = Some(PendingSerialStationPoll {
             span_index,
+            unit_id,
             chunks: plan.requests,
             response_buffer_bytes,
             responses: Vec::with_capacity(plan.wire_requests.len()),
@@ -322,6 +326,10 @@ impl AsyncSerialClientStationRuntime {
             }
         };
         let Some(pending) = self.pending_poll.as_mut() else {
+            self.completed_write_responses.push(SerialClientResponse {
+                unit_id: response.unit_id,
+                response: response.response,
+            });
             return Ok(None);
         };
         pending.responses.push(response);
@@ -329,7 +337,7 @@ impl AsyncSerialClientStationRuntime {
         if pending.next_chunk < plan_count {
             let request = pending.chunks[pending.next_chunk];
             let wire = crate::protocol::ReadRequest::new(
-                self.session.pending_unit_id().unwrap_or(0),
+                pending.unit_id,
                 request.function_code,
                 u16::try_from(request.start_address).map_err(|_| {
                     SerialClientStationError::Poll(
@@ -374,15 +382,13 @@ impl AsyncSerialClientStationRuntime {
         now_ms: u64,
         timeout_ms: u64,
     ) -> Result<bool, SerialClientStationError> {
-        if self.session.expire_timeout(now_ms, timeout_ms).is_none() {
+        let Some(unit_id) = self.session.expire_timeout(now_ms, timeout_ms) else {
             return Ok(false);
-        }
+        };
         if self.pending_poll.is_some() {
             self.fail_pending("serial poll request timeout");
         } else {
-            if let Some(unit_id) = self.session.pending_unit_id() {
-                self.expired_write_units.push(unit_id);
-            }
+            self.expired_write_units.push(unit_id);
         }
         Ok(true)
     }
@@ -411,5 +417,8 @@ impl AsyncSerialClientStationRuntime {
     pub fn session_mut(&mut self) -> &mut AsyncSerialClientSession { &mut self.session }
     pub fn take_expired_write_units(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.expired_write_units)
+    }
+    pub fn take_write_completions(&mut self) -> Vec<SerialClientResponse> {
+        std::mem::take(&mut self.completed_write_responses)
     }
 }
