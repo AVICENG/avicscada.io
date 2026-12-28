@@ -2312,6 +2312,9 @@ mod niagara_exception_status_serial_station_tests {
         }
         assert_eq!(station.poll_scheduler.in_flight(), None);
         assert_eq!(station.exception_status_component(7103).unwrap().value.unwrap().data, 0x0022);
+        assert_eq!(station.schedule_due_proxy_poll(24).unwrap(), None);
+        assert_eq!(station.schedule_due_proxy_poll(5023).unwrap(), None);
+        assert!(station.schedule_due_proxy_poll(5024).unwrap().is_some());
     }
 
     #[test]
