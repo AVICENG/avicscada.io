@@ -103,6 +103,7 @@ pub enum ScheduleTypeChangeError {
     UnexpectedResult,
     DuplicateResult,
     MissingResult,
+    DefaultPhaseNotAcknowledged,
 }
 
 fn add_write(
@@ -185,9 +186,19 @@ impl ScheduleTypeChangeExecution {
 
     /// Mirror Niagara's ordering: local SupervisorOrd/DataType are updated
     /// after the first two optional wire writes, before Weekly/Exception.
-    pub fn apply_local_metadata_after_default_phase(&mut self) {
+    pub fn apply_local_metadata_after_default_phase(&mut self) -> Result<(), ScheduleTypeChangeError> {
+        for property in [ScheduleTypeChangeProperty::ObjectPropertyReferences, ScheduleTypeChangeProperty::ScheduleDefault] {
+            if self.plan.writes.iter().any(|write| write.property == property) {
+                let result = self.outcomes.iter().find(|(candidate, _)| *candidate == property)
+                    .ok_or(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged)?;
+                if result.1 != ScheduleTypeChangeWriteResult::Acknowledged {
+                    return Err(ScheduleTypeChangeError::DefaultPhaseNotAcknowledged);
+                }
+            }
+        }
         self.local_supervisor_updated = self.plan.update_supervisor;
         self.local_data_type_updated = true;
+        Ok(())
     }
 
     pub fn record_result(
