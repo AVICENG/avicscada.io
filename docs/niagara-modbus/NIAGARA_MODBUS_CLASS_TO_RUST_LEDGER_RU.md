@@ -653,3 +653,10 @@ Rust targets: config.rs::build_ping_request, runtime.rs::PingHealth. Regression 
 - Полученный ответ или timeout/failure удаляет pending token даже при ошибке проверки/устаревшей revision: consumed response не оставляет ложную in-flight операцию. `cancel/cancel_all` дают безопасное снятие pending при Stop, удалении устройства или смене generation без ложного ACK.
 - Добавлены 4 manager tests: адресная доставка FC20, revision fence FC21, timeout + Stop cancellation, блокировка параллельной операции/удаления занятой записи.
 - Модуль экспортирован из crate `lib.rs`. Это транспортно-независимый Station lifecycle contract; автоматическая подписка manager на callbacks конкретного TCP/serial Host и реальный timeout scheduler ещё требуют интеграции. Тесты пока не запускались: локальный Rust toolchain недоступен, CI нового HEAD не подтверждён.
+### Дополнение: Client String Record — привязка Station manager к TCP и Async Serial queue (28.12.2026)
+
+- `TcpClientStationRuntime` получил `queue_managed_client_string_record_read/write`: manager создаёт pending operation, запрос проходит через общий MBAP session allocator, наружу возвращаются Station operation token + MBAP transaction ID + frame.
+- `AsyncSerialClientStationRuntime` получил такие же managed entry points поверх единственной RTU/ASCII очереди; наружу возвращаются operation token + frame, без параллельного serial транспорта.
+- Если queue не принимает запрос (не подключён TCP, serial занят, ошибка кодирования), Station manager token немедленно отменяется — зависшая in-flight запись не остаётся.
+- Ошибки manager проброшены в `TcpClientStationError` и `SerialClientStationError`. После ответа Host вызывает `ClientStringRecordManager::complete(operation_token, decoded_response, now_ms)`; timeout/Stop закрываются `fail/cancel/cancel_all` с тем же token.
+- Это уже связанный Station queue → transport request → Station operation token → component completion contract для обоих транспортов. Автоматический callback dispatch из Host receive loop и реальная приёмка на контроллере ещё не подтверждены; тесты не запускались.
