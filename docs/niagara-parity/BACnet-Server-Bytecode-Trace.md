@@ -264,3 +264,64 @@ registration.
 
 Until those wire, authority, durability and simulator steps pass, AVIC must
 not advertise CreateObject/DeleteObject server support as complete.
+
+
+## 8. Additional Creator bytecode tables ported
+
+The Creator tables now include the two remaining Niagara server object types:
+
+| Object type | Creator initial properties | Creator writable properties |
+|---:|---|---|
+| 9 — Event Enrollment | 77, 28, 78, 17, 72, 83, 35, 37, 353 | 77, 28, 75, 79, 85, 371, 78, 17, 72, 37, 83, 35 |
+| 15 — Notification Class | 77, 28, 86, 1, 102, 17 | 77, 28, 17, 75, 79, 86, 1, 102, 371 |
+
+BEventEnrollmentCreator.isObjectTypeSupported accepts only object type 9,
+creates a typed EventEnrollment descriptor named EventEnrollment_<instance>,
+and forwards the exact initial property bytes to that descriptor. Its
+postProcess is a no-op.
+
+BNotificationClassCreator.isObjectTypeSupported accepts only object type 15.
+It creates a typed NotificationClass descriptor and a dynamic AlarmClass under
+the AlarmService, then binds the descriptor to that AlarmClass. Initial writes
+for properties 1 and 86 translate a descriptor exception to BACnet Error
+class 2/code 41; an unsupported initial property returns class 2/code 40.
+Other admitted initial properties are forwarded to the descriptor.
+
+Rust now records these per-object property allowlists and the
+NotificationClass-specific error disposition in
+rust/avic-engineering-core/src/bacnet_object_creator_contract.rs. This is the
+typed admission/translation slice; it does not by itself prove the complete
+CreateObject APDU → durable Station component transaction → ACK path.
+
+## 9. Schedule Import/Export extension bytecode port
+
+The following Niagara extension behavior is represented in
+rust/avic-engineering-core/src/bacnet_schedule_manager.rs:
+
+- BBacnetScheduleImportExt: Station schedule identity, remote Supervisor
+  identity, BACnet Schedule Object Identifier, and validated priorityForWriting
+  (1..16).
+- BBacnetScheduleExport: Supervisor ORD, object identity, inferred Schedule
+  data type, priority, SkipWrites facets, writeEnumAs, outOfService,
+  read-from-device and change-type job state.
+- BBacnetScheduleDeviceExt: ScheduleSupport0/4 selection by protocol
+  revision, skipWriteOnError, and generation-scoped manager state.
+- Import is represented as an ordered Station job: object name, Present_Value,
+  Schedule_Default, Weekly_Schedule, Exception_Schedule, Calendar references,
+  validation, then candidate commit.
+- Export is represented as a property-level job. Individual ACK/error results
+  are retained; skipWriteOnError controls whether a failed property
+  terminates the remaining write plan. outOfService and SkipWrites prevent
+  those writes from being scheduled.
+- Type change requires acknowledgements for Schedule_Default (174),
+  Weekly_Schedule (123) and Exception_Schedule (38), followed by independent
+  property readback before local type/Supervisor binding may be promoted.
+- Niagara assigns SpecialEvent priorities in source order, saturating at 16.
+  Its comparator sorts events by ascending priority before rebuilding the
+  component order; equal priorities preserve the source order.
+
+This port adds the Station-side policy/job contracts. The existing
+ScheduleSupport0/4 Rust wire-value codecs remain responsible for the
+Date/DateRange/WeekNDay, DailySchedule, SpecialEvent, ScheduleDefault and
+typed TimeValue choices. Actual Worker dispatch, durable job persistence,
+controller ACK/readback and real-device acceptance remain integration gates.
