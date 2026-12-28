@@ -62,6 +62,7 @@ pub struct DiscoveryJob {
     phase: DiscoveryPhase,
     devices: BTreeMap<u8, Vec<DiscoveryObservation>>,
     failure: Option<String>,
+    next_probe_unit_id: Option<u8>,
 }
 
 impl DiscoveryRequest {
@@ -89,12 +90,29 @@ impl DiscoveryJob {
             phase: DiscoveryPhase::Queued,
             devices: BTreeMap::new(),
             failure: None,
+            next_probe_unit_id: Some(request.first_unit_id),
         })
     }
 
     pub fn phase(&self) -> DiscoveryPhase { self.phase }
     pub fn failure(&self) -> Option<&str> { self.failure.as_deref() }
     pub fn discovered_count(&self) -> usize { self.devices.len() }
+
+    /// Hand the next Unit ID to the transport Host. The Host performs the
+    /// profile-specific probe and reports a response with record(); silence
+    /// is handled by the Host as a completed no-response attempt.
+    pub fn next_probe_unit_id(&mut self) -> Result<Option<u8>, DiscoveryError> {
+        if self.phase != DiscoveryPhase::Running {
+            return Err(DiscoveryError::InvalidPhase(self.phase));
+        }
+        let Some(unit_id) = self.next_probe_unit_id else { return Ok(None) };
+        self.next_probe_unit_id = if unit_id == self.request.last_unit_id {
+            None
+        } else {
+            unit_id.checked_add(1)
+        };
+        Ok(Some(unit_id))
+    }
 
     pub fn start(&mut self) -> Result<(), DiscoveryError> {
         if self.phase != DiscoveryPhase::Queued {
@@ -296,4 +314,18 @@ mod tests {
         complete.complete().unwrap();
         assert_eq!(complete.cancel(), Err(DiscoveryError::InvalidPhase(DiscoveryPhase::Completed)));
     }
+    #[test]
+    fn discovery_issues_each_requested_unit_id_once_in_order() {
+        let mut job = DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 246,
+            last_unit_id: 247,
+            page_size: 10,
+        }).unwrap();
+        job.start().unwrap();
+        assert_eq!(job.next_probe_unit_id().unwrap(), Some(246));
+        assert_eq!(job.next_probe_unit_id().unwrap(), Some(247));
+        assert_eq!(job.next_probe_unit_id().unwrap(), None);
+        assert_eq!(job.next_probe_unit_id().unwrap(), None);
+    }
+
 }
