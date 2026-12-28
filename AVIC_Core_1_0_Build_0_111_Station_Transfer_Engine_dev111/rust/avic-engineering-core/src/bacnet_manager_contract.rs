@@ -6289,7 +6289,6 @@ mod niagara_device_manager_job_contract_tests {
     }
 }
 
-
 #[cfg(test)]
 mod niagara_manager_permission_parity_tests {
     use super::*;
