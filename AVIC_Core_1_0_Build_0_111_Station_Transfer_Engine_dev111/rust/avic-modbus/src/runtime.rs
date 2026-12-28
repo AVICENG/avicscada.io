@@ -193,6 +193,7 @@ pub struct ClientDeviceRuntime {
     pub max_fails_until_down: u32,
     pub consecutive_failures: u32,
     pub ping_failures: u32,
+    pub ping_health: PingHealth,
     pub online: bool,
     pub read_communication_error: bool,
     pub poll_registered: bool,
@@ -203,7 +204,7 @@ pub struct ClientDeviceRuntime {
 impl ClientDeviceRuntime {
     pub fn new(max_fails_until_down: u32) -> Self {
         Self { max_fails_until_down: max_fails_until_down.max(1), consecutive_failures: 0,
-            ping_failures: 0, online: false, read_communication_error: false,
+            ping_failures: 0, ping_health: PingHealth::default(), online: false, read_communication_error: false,
             poll_registered: false, writable_addresses: BTreeMap::new(), poll_spans: Vec::new() }
     }
 
@@ -229,7 +230,33 @@ impl ClientDeviceRuntime {
         self.record_failure()
     }
 
-    pub fn reset_ping_failures(&mut self) { self.ping_failures = 0; }
+    /// Apply the dedicated Niagara status-monitor result to this device.
+    /// A failed ping below the strict threshold does not mark the device down;
+    /// a reachable response clears both ping and ordinary read-failure state.
+    pub fn record_ping_response(
+        &mut self,
+        response: Option<&crate::protocol::DecodedResponse>,
+    ) -> bool {
+        let reachable = match response {
+            Some(crate::protocol::DecodedResponse::Exception { exception_code, .. }) =>
+                !matches!(*exception_code, 10 | 11),
+            Some(_) => true,
+            None => false,
+        };
+        let down = self.ping_health.record_response(response, self.max_fails_until_down);
+        self.ping_failures = self.ping_health.consecutive_failures;
+        if reachable {
+            self.online = true;
+            self.read_communication_error = false;
+            self.consecutive_failures = 0;
+        } else if down {
+            self.online = false;
+            self.read_communication_error = true;
+        }
+        down
+    }
+
+    pub fn reset_ping_failures(&mut self) { self.ping_failures = 0; self.ping_health.reset(); }
 
     pub fn start_polling(&mut self) { self.poll_registered = true; }
     pub fn stop_polling(&mut self) { self.poll_registered = false; }
@@ -620,5 +647,29 @@ mod ping_health_tests {
         assert_eq!(health.consecutive_failures, 1);
         assert!(!health.record_response(Some(&DecodedResponse::ReadRegisters { function_code: 3, data: vec![0, 1] }), 2));
         assert_eq!(health.consecutive_failures, 0);
+    }
+}
+
+
+#[cfg(test)]
+mod client_device_ping_integration_tests {
+    use super::*;
+    use crate::protocol::DecodedResponse;
+
+    #[test]
+    fn ping_state_changes_online_only_after_niagara_threshold_and_recovers_on_response() {
+        let mut device = ClientDeviceRuntime::new(2);
+        device.online = true;
+        assert!(!device.record_ping_response(None));
+        assert!(device.online);
+        assert!(!device.record_ping_response(None));
+        assert!(device.online);
+        assert!(device.record_ping_response(None));
+        assert!(!device.online);
+        assert!(device.read_communication_error);
+        assert!(!device.record_ping_response(Some(&DecodedResponse::ReadRegisters { function_code: 3, data: vec![0, 7] })));
+        assert!(device.online);
+        assert!(!device.read_communication_error);
+        assert_eq!(device.ping_failures, 0);
     }
 }
