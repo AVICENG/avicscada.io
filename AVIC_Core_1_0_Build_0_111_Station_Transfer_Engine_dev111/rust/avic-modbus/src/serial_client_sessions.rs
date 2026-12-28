@@ -2318,6 +2318,26 @@ mod niagara_exception_status_serial_station_tests {
     }
 
     #[test]
+    fn serial_stop_marks_pending_exception_status_failed_and_releases_poll_lease() {
+        let mut station = station();
+        let mut component = crate::exception_status::ExceptionStatusRuntime::default();
+        component.apply_response(
+            &DecodedResponse::ExceptionStatus { data: 0x0041, bytes_returned: 1 }, 5,
+        );
+        station.set_exception_status_component(7106, component);
+        station.register_scheduled_exception_status_poll(
+            7106, 1, crate::poll_scheduler::PollRate::Fast, 0,
+        ).unwrap();
+        station.schedule_due_proxy_poll(0).unwrap().unwrap();
+        station.stop();
+        let component = station.exception_status_component(7106).unwrap();
+        assert_eq!(component.status.error_code, -4);
+        assert_eq!(component.value.unwrap().data, 0x0041);
+        assert_eq!(station.poll_scheduler.in_flight(), None);
+        assert_eq!(station.poll_scheduler.dibs_count(), 1);
+    }
+
+    #[test]
     fn serial_exception_status_unsubscribe_keeps_physical_bus_online() {
         let mut station = station();
         station.register_scheduled_exception_status_poll(
