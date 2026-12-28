@@ -485,6 +485,7 @@ pub struct BacnetForeignDeviceRegistrationRuntime {
     pub next_action_at_unix_seconds: Option<u64>,
     pub retry_attempt: u8,
     /// Deadline for the outstanding BVLC-Result; absent outside InFlight.
+    #[serde(default)]
     pub pending_deadline_unix_seconds: Option<u64>,
     next_request_id: u64,
     pending: Option<BacnetForeignDeviceAction>,
@@ -954,6 +955,30 @@ mod tests {
         runtime.complete_bvll_result(action.request_id, 7, endpoint(1), 0, 1_002).unwrap();
         assert_eq!(runtime.phase, BacnetForeignDevicePhase::Registered);
         assert_eq!(runtime.registered_at_unix_seconds, Some(1_002));
+    }
+
+    #[test]
+    fn foreign_device_missing_bvll_result_times_out_and_retries() {
+        let config = BacnetForeignDeviceRegistrationConfig {
+            enabled: true,
+            bbmd: endpoint(1),
+            lifetime_seconds: 300,
+        };
+        let mut runtime = BacnetForeignDeviceRegistrationRuntime::new(config, 7, 1_000).unwrap();
+        let action = runtime.begin_due_action(1_000).unwrap().unwrap();
+        assert_eq!(runtime.pending_deadline_unix_seconds, Some(1_000 + BACNET_BVLL_RESULT_TIMEOUT_SECONDS));
+        assert!(!runtime.expire_pending_result(1_004).unwrap());
+        assert_eq!(runtime.phase, BacnetForeignDevicePhase::InFlight);
+        assert!(runtime.expire_pending_result(1_005).unwrap());
+        assert_eq!(runtime.phase, BacnetForeignDevicePhase::Backoff);
+        assert_eq!(runtime.pending_deadline_unix_seconds, None);
+        assert_eq!(runtime.next_action_at_unix_seconds, Some(1_006));
+        assert_eq!(runtime.retry_attempt, 1);
+        assert_eq!(
+            runtime.complete_bvll_result(action.request_id, 7, endpoint(1), 0, 1_006),
+            Err(BacnetBbmdError::NoPendingAction)
+        );
+        assert!(runtime.validate_snapshot().is_ok());
     }
 
     #[test]
