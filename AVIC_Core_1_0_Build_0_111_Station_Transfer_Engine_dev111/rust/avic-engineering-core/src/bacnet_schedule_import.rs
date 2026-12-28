@@ -762,6 +762,52 @@ impl BacnetScheduleDetailsAccumulator {
         })
     }
 
+    /// Build a typed import page directly from generic raw BACnet ReadProperty
+    /// octets. No C-side Schedule/Calendar JSON decoder is involved.
+    pub fn push_raw_wire_page(
+        &mut self,
+        weekly_wire_hex: &str,
+        effective_period_wire_hex: Option<&str>,
+        exception_count: u32,
+        exception_offset: u32,
+        exception_wire_hexes: &[String],
+    ) -> Result<bool, CalendarEntryError> {
+        if exception_wire_hexes.len() > 16 {
+            return Err(CalendarEntryError::TooManyEntries);
+        }
+        let next = exception_offset
+            .checked_add(exception_wire_hexes.len() as u32)
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        if next > exception_count || exception_count as usize > MAX_SCHEDULE_EXCEPTION_EVENTS {
+            return Err(CalendarEntryError::TooManyEntries);
+        }
+        let rows = exception_wire_hexes.iter().enumerate().map(|(index, wire_hex)| {
+            serde_json::json!({
+                "array_index": exception_offset + index as u32 + 1,
+                "status": "success",
+                "typed_value": { "wire_hex": wire_hex }
+            })
+        }).collect::<Vec<_>>();
+        let mut payload = serde_json::json!({
+            "device_instance": self.binding.device_instance,
+            "object_instance": self.binding.object_instance,
+            "weekly_schedule": {
+                "property_id": 123,
+                "status": "success",
+                "typed_value": { "wire_hex": weekly_wire_hex }
+            },
+            "exception_count": exception_count,
+            "exception_offset": exception_offset,
+            "exception_next_offset": next,
+            "exception_complete": next >= exception_count,
+            "exception_events": rows
+        });
+        if let Some(wire_hex) = effective_period_wire_hex {
+            payload["effective_period"] = serde_json::json!({ "wire_hex": wire_hex });
+        }
+        self.push_worker_page(&payload)
+    }
+
     /// Consume a Rust-assembled Schedule import page built from generic raw
     /// ReadProperty results. Weekly_Schedule is repeated on each page and must match.
     pub fn push_worker_page(&mut self, payload: &Value) -> Result<bool, CalendarEntryError> {
@@ -1083,6 +1129,42 @@ impl BacnetCalendarImportAccumulator {
             next_offset: 0,
             entries: Vec::new(),
         })
+    }
+
+    /// Build a Calendar Date_List import page from generic raw ReadProperty
+    /// octets. Rust decodes each BACnet CalendarEntry choice.
+    pub fn push_raw_wire_page(
+        &mut self,
+        entry_count: u32,
+        entry_offset: u32,
+        wire_hexes: &[String],
+    ) -> Result<bool, CalendarEntryError> {
+        if wire_hexes.len() > 32 {
+            return Err(CalendarEntryError::TooManyEntries);
+        }
+        let next = entry_offset
+            .checked_add(wire_hexes.len() as u32)
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        if next > entry_count || entry_count as usize > MAX_CALENDAR_ENTRIES {
+            return Err(CalendarEntryError::TooManyEntries);
+        }
+        let rows = wire_hexes.iter().enumerate().map(|(index, wire_hex)| {
+            serde_json::json!({
+                "array_index": entry_offset + index as u32 + 1,
+                "status": "success",
+                "typed_value": { "wire_hex": wire_hex }
+            })
+        }).collect::<Vec<_>>();
+        let payload = serde_json::json!({
+            "device_instance": self.binding.device_instance,
+            "object_instance": self.binding.object_instance,
+            "entry_count": entry_count,
+            "entry_offset": entry_offset,
+            "entry_next_offset": next,
+            "entry_complete": next >= entry_count,
+            "entries": rows
+        });
+        self.push_worker_page(&payload)
     }
 
     /// Append one Host-validated Calendar Date_List page. Pages must be
