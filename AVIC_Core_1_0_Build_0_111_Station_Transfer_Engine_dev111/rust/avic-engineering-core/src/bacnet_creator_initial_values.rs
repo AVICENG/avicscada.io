@@ -32,11 +32,11 @@ use crate::bacnet_server_schedule::{
     BacnetScheduleWireException, BacnetScheduleWireProgram, BacnetScheduleWireTimeValue,
     BacnetScheduleWireWeeklyProgram, ScheduleDailyProgram, ScheduleDate, ScheduleDateRange,
     ScheduleException, ScheduleExceptionDate, ScheduleObjectPropertyReference,
-    ScheduleTimeValue, ScheduleValue, ScheduleValueType,
+    ScheduleValue, ScheduleValueType,
     infer_niagara_schedule_value_type_with_reference_lookup,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetCreatorInitialValueError {
@@ -224,23 +224,32 @@ fn decode_object_property_reference(
     let mut property = None;
     let mut array_index = None;
     let mut device_instance = None;
+    let mut object_count = 0usize;
+    let mut property_count = 0usize;
+    let mut array_count = 0usize;
+    let mut device_count = 0usize;
     for (tag, bytes) in fields {
         match tag {
             0 if bytes.len() == 4 => {
+                object_count += 1;
                 let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 object = Some(BacnetObjectId {
                     object_type: (id >> 22) as u16,
                     instance: id & 0x003f_ffff,
                 });
             }
-            1 => property = decode_unsigned(&bytes),
-            2 => array_index = decode_unsigned(&bytes),
+            1 => { property_count += 1; property = decode_unsigned(&bytes); }
+            2 => { array_count += 1; array_index = decode_unsigned(&bytes); }
             3 if bytes.len() == 4 => {
+                device_count += 1;
                 let id = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 device_instance = Some(id & 0x003f_ffff);
             }
             _ => {}
         }
+    }
+    if object_count != 1 || property_count != 1 || array_count > 1 || device_count > 1 {
+        return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference);
     }
     let reference = BacnetEventDeviceObjectPropertyReference {
         object: object.ok_or(BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?,
@@ -1075,8 +1084,16 @@ impl BacnetTrendLogCreatorInitialValues {
         {
             return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
         }
+        let mut references = BTreeSet::new();
         for reference in &self.log_device_object_properties {
             reference.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidObjectPropertyReference)?;
+            if !references.insert(*reference) { return Err(BacnetCreatorInitialValueError::InvalidObjectPropertyReference); }
+        }
+        if let (Some(crate::bacnet_trend_log_records::TrendLogTimestamp::DateTime { date: start_date, time: start_time }),
+                Some(crate::bacnet_trend_log_records::TrendLogTimestamp::DateTime { date: stop_date, time: stop_time })) = (&self.start_time, &self.stop_time) {
+            if (start_date, start_time) > (stop_date, stop_time) {
+                return Err(BacnetCreatorInitialValueError::InvalidPropertyValue);
+            }
         }
         if let Some(timestamp) = &self.start_time { timestamp.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?; }
         if let Some(timestamp) = &self.stop_time { timestamp.validate().map_err(|_| BacnetCreatorInitialValueError::InvalidPropertyValue)?; }
