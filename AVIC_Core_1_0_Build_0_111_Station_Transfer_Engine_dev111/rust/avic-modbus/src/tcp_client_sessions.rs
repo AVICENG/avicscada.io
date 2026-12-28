@@ -621,6 +621,25 @@ impl TcpClientStationRuntime {
         change
     }
 
+    /// Station equivalent of BModbusClientDevice.changed(baseAddress/devicePollConfig):
+    /// update poll spans and rebuild every subscribed ProxyExt assignment atomically
+    /// with respect to in-flight read batches.
+    pub fn set_device_poll_spans_and_rebuild_proxy_subscriptions(
+        &mut self,
+        spans: Vec<crate::runtime::PollSpan>,
+    ) -> Result<usize, TcpClientStationError> {
+        if let Some(batch) = self.pending_polls.values().next() {
+            return Err(TcpClientStationError::PollAlreadyPending(batch.span_index));
+        }
+        if let Some(batch) = self.pending_point_polls.values().next() {
+            return Err(TcpClientStationError::PointPollAlreadyPending(batch.proxy_id));
+        }
+        self.device.set_poll_spans(spans);
+        let snapshot = self.device.clone();
+        self.bridge.rebuild_all_client_proxy_subscriptions(&snapshot)
+            .map_err(TcpClientStationError::Bridge)
+    }
+
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
     pub fn network_spy_snapshot(&self) -> crate::diagnostics::NetworkSpySnapshot { self.session.spy_snapshot() }
     pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
