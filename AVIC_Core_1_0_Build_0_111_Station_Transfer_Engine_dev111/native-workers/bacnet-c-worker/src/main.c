@@ -1325,7 +1325,7 @@ static void aws_create_object_ack(
         meta->invoke_id != aws_action_invoke_id || aws_action_state != 0 ||
         aws_action_service != SERVICE_CONFIRMED_CREATE_OBJECT) return;
     if (meta->segmented_message || meta->more_follows ||
-        create_object_ack_service_decode(bytes, length, &decoded) <= 0 ||
+        create_object_ack_service_decode(bytes, length, &decoded) != (int)length ||
         (uint32_t)decoded.object_type != aws_action_expected_object_type ||
         decoded.object_instance != aws_action_expected_object_instance) {
         aws_action_state = -6;
@@ -5522,11 +5522,11 @@ static json_t *do_aws_device_action(
 
     *kind = "aws_device_action_result";
     if (strcmp(action, "create_object") == 0 || strcmp(action, "delete_object") == 0)
-        return json_pack("{s:s,s:s,s:i,s:i,s:b,s:s}",
+        return json_pack("{s:s,s:s,s:i,s:i,s:i,s:b}",
             "action", action, "command_id", command_id,
             "device_instance", (int)device_value,
-            "object_type", (int)type_value, "acknowledged", 1,
-            "object_instance", (int)instance_value);
+            "object_type", (int)type_value,
+            "object_instance", (int)instance_value, "acknowledged", 1);
     return json_pack("{s:s,s:s,s:i,s:b}",
         "action", action, "command_id", command_id,
         "device_instance", (int)device_value, "acknowledged", 1);
