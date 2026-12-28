@@ -288,8 +288,12 @@ impl NiagaraScheduleJob {
         self.bump()
     }
 
+    fn next_revision(&self) -> Result<u64, ScheduleManagerError> {
+        self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)
+    }
+
     fn bump(&mut self) -> Result<(), ScheduleManagerError> {
-        self.revision = self.revision.checked_add(1).ok_or(ScheduleManagerError::CounterOverflow)?;
+        self.revision = self.next_revision()?;
         Ok(())
     }
 }
@@ -423,8 +427,10 @@ impl NiagaraScheduleManagerState {
         if self.imports.contains_key(&extension.station_schedule_id) {
             return Err(ScheduleManagerError::DuplicateExtension);
         }
+        let next = self.next_revision()?;
         self.imports.insert(extension.station_schedule_id.clone(), extension);
-        self.bump()
+        self.revision = next;
+        Ok(())
     }
 
     pub fn insert_export(&mut self, extension: NiagaraScheduleExportExtension) -> Result<(), ScheduleManagerError> {
@@ -432,19 +438,25 @@ impl NiagaraScheduleManagerState {
         if self.exports.contains_key(&extension.station_schedule_id) {
             return Err(ScheduleManagerError::DuplicateExtension);
         }
+        let next = self.next_revision()?;
         self.exports.insert(extension.station_schedule_id.clone(), extension);
-        self.bump()
+        self.revision = next;
+        Ok(())
     }
 
     pub fn insert_job(&mut self, job: NiagaraScheduleJob) -> Result<(), ScheduleManagerError> {
         if self.jobs.contains_key(&job.job_id) { return Err(ScheduleManagerError::DuplicateJob); }
+        let next = self.next_revision()?;
         self.jobs.insert(job.job_id.clone(), job);
-        self.bump()
+        self.revision = next;
+        Ok(())
     }
 
     pub fn set_support_version(&mut self, version: NiagaraScheduleSupportVersion) -> Result<(), ScheduleManagerError> {
+        let next = self.next_revision()?;
         self.support_version = version;
-        self.bump()
+        self.revision = next;
+        Ok(())
     }
 
     fn bump(&mut self) -> Result<(), ScheduleManagerError> {
@@ -615,8 +627,10 @@ impl NiagaraScheduleManagerState {
         if !self.imports.contains_key(&id) {
             return Err(ScheduleManagerError::UnknownExtension);
         }
+        let next = self.next_revision()?;
         self.imports.insert(id, extension);
-        self.bump()
+        self.revision = next;
+        Ok(self.revision)
     }
 
     pub fn update_export(
@@ -630,8 +644,10 @@ impl NiagaraScheduleManagerState {
         if !self.exports.contains_key(&id) {
             return Err(ScheduleManagerError::UnknownExtension);
         }
+        let next = self.next_revision()?;
         self.exports.insert(id, extension);
-        self.bump()
+        self.revision = next;
+        Ok(self.revision)
     }
 
     pub fn remove_import(
@@ -640,9 +656,13 @@ impl NiagaraScheduleManagerState {
         station_schedule_id: &str,
     ) -> Result<NiagaraScheduleImportExtension, ScheduleManagerError> {
         self.check_revision(expected_manager_revision)?;
+        if !self.imports.contains_key(station_schedule_id) {
+            return Err(ScheduleManagerError::UnknownExtension);
+        }
+        let next = self.next_revision()?;
         let removed = self.imports.remove(station_schedule_id)
             .ok_or(ScheduleManagerError::UnknownExtension)?;
-        self.bump()?;
+        self.revision = next;
         Ok(removed)
     }
 
@@ -652,9 +672,13 @@ impl NiagaraScheduleManagerState {
         station_schedule_id: &str,
     ) -> Result<NiagaraScheduleExportExtension, ScheduleManagerError> {
         self.check_revision(expected_manager_revision)?;
+        if !self.exports.contains_key(station_schedule_id) {
+            return Err(ScheduleManagerError::UnknownExtension);
+        }
+        let next = self.next_revision()?;
         let removed = self.exports.remove(station_schedule_id)
             .ok_or(ScheduleManagerError::UnknownExtension)?;
-        self.bump()?;
+        self.revision = next;
         Ok(removed)
     }
 
@@ -670,8 +694,9 @@ impl NiagaraScheduleManagerState {
         if !matches!(job.phase, ScheduleJobPhase::Committed | ScheduleJobPhase::Failed) {
             return Err(ScheduleManagerError::JobNotTerminal);
         }
+        let next = self.next_revision()?;
         let removed = self.jobs.remove(job_id).ok_or(ScheduleManagerError::UnknownExtension)?;
-        self.bump()?;
+        self.revision = next;
         Ok(removed)
     }
 
@@ -681,8 +706,10 @@ impl NiagaraScheduleManagerState {
         enabled: bool,
     ) -> Result<u64, ScheduleManagerError> {
         self.check_revision(expected_manager_revision)?;
+        let next = self.next_revision()?;
         self.skip_write_on_error = enabled;
-        self.bump()
+        self.revision = next;
+        Ok(self.revision)
     }
 
     fn check_revision(&self, expected: u64) -> Result<(), ScheduleManagerError> {
