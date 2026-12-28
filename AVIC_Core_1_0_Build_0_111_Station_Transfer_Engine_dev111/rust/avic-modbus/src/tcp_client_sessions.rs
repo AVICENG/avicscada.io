@@ -392,6 +392,7 @@ pub struct TcpClientStationRuntime {
 }
 impl TcpClientStationRuntime {
     pub fn diagnostics(&self) -> crate::diagnostics::NetworkCommunicationCounters { self.session.diagnostics() }
+    pub fn device_diagnostics(&self) -> crate::diagnostics::DeviceCommunicationCounters { self.device.diagnostics() }
     pub fn from_config(
         config: &TcpClientDeviceConfig,
         network: &crate::profiles::TcpClientNetworkConfig,
@@ -453,6 +454,7 @@ impl TcpClientStationRuntime {
         let request = crate::config::build_ping_request(config)
             .map_err(TcpClientStationError::Ping)?;
         let (transaction_id, frame) = self.session.queue_read_at(request, now_ms)?;
+        self.device.record_request_count(1);
         self.pending_ping_transactions.insert(transaction_id);
         Ok((transaction_id, frame))
     }
@@ -498,6 +500,7 @@ impl TcpClientStationRuntime {
                 ),
             ));
         }
+        self.device.record_request_count(queued.len());
         let transaction_ids: Vec<u16> = queued.iter().map(|(id, _)| *id).collect();
         let response_slots = vec![None; transaction_ids.len()];
         for transaction_id in &transaction_ids {
@@ -570,6 +573,7 @@ impl TcpClientStationRuntime {
         let expired = self.session.expire_timeouts(now_ms, timeout_ms);
         let mut failed_poll_ids = Vec::new();
         for (transaction_id, unit_id) in expired {
+            self.device.record_timeout();
             if self.pending_ping_transactions.remove(&transaction_id) {
                 self.device.record_ping_response(None);
                 continue;
@@ -629,7 +633,9 @@ impl TcpClientStationRuntime {
         let requests = crate::preset::build_coil_preset_requests_for_device(
             unit_id, start_address, values, device, network,
         )?;
-        self.session.queue_write_batch_at(&requests, now_ms).map_err(Into::into)
+        let queued = self.session.queue_write_batch_at(&requests, now_ms)?;
+        self.device.record_request_count(queued.len());
+        Ok(queued)
     }
 
     /// Niagara ModbusWriteFloatRequest: serialize a typed numeric value
@@ -676,7 +682,9 @@ impl TcpClientStationRuntime {
     pub fn queue_write(
         &mut self, request: WriteRequest, now_ms: u64,
     ) -> Result<(u16, Vec<u8>), TcpClientStationError> {
-        self.session.queue_write_at(request, now_ms).map_err(Into::into)
+        let queued = self.session.queue_write_at(request, now_ms)?;
+        self.device.record_request_count(1);
+        Ok(queued)
     }
     pub fn device(&self) -> &crate::runtime::ClientDeviceRuntime { &self.device }
     pub fn device_mut(&mut self) -> &mut crate::runtime::ClientDeviceRuntime { &mut self.device }
