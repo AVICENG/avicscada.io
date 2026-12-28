@@ -47,4 +47,6 @@ jobs:
           fi
           git commit -m "Apply rustfmt to BACnet Niagara port"
           branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          git fetch origin "$branch"
+          git rebase "origin/$branch"
           git push origin "HEAD:$branch"
