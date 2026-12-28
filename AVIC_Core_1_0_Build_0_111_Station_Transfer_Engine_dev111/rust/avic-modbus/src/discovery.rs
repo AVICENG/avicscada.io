@@ -186,3 +186,114 @@ impl DiscoveryJob {
         DiscoveryPage { items, next_offset, total }
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job() -> DiscoveryJob {
+        DiscoveryJob::new(DiscoveryRequest {
+            first_unit_id: 1,
+            last_unit_id: 10,
+            page_size: 2,
+        }).unwrap()
+    }
+
+    fn observation(unit_id: u8, probe_id: &str, response: &[u8]) -> DiscoveryObservation {
+        DiscoveryObservation {
+            unit_id,
+            probe_id: probe_id.to_owned(),
+            response: response.to_vec(),
+        }
+    }
+
+    #[test]
+    fn discovery_job_validates_unit_range_and_page_size() {
+        assert_eq!(
+            DiscoveryJob::new(DiscoveryRequest { first_unit_id: 0, last_unit_id: 10, page_size: 2 }).unwrap_err(),
+            DiscoveryError::InvalidUnitRange { first: 0, last: 10 }
+        );
+        assert_eq!(
+            DiscoveryJob::new(DiscoveryRequest { first_unit_id: 1, last_unit_id: 248, page_size: 2 }).unwrap_err(),
+            DiscoveryError::InvalidUnitRange { first: 1, last: 248 }
+        );
+        assert_eq!(
+            DiscoveryJob::new(DiscoveryRequest { first_unit_id: 1, last_unit_id: 10, page_size: 0 }).unwrap_err(),
+            DiscoveryError::InvalidPageSize
+        );
+    }
+
+    #[test]
+    fn discovery_deduplicates_retries_and_rejects_conflicting_evidence() {
+        let mut job = job();
+        job.start().unwrap();
+        assert_eq!(job.record(observation(3, "read-device-id", &[1, 2])).unwrap(), true);
+        assert_eq!(job.record(observation(3, "read-device-id", &[1, 2])).unwrap(), false);
+        assert_eq!(job.discovered_count(), 1);
+        assert_eq!(
+            job.record(observation(3, "read-device-id", &[9])).unwrap_err(),
+            DiscoveryError::ConflictingObservation { unit_id: 3, probe_id: "read-device-id".to_owned() }
+        );
+        assert_eq!(job.record(observation(3, "read-status", &[7])).unwrap(), true);
+        assert_eq!(job.page(0).items[0].observations.len(), 2);
+    }
+
+    #[test]
+    fn discovery_rejects_observations_outside_requested_range() {
+        let mut job = job();
+        job.start().unwrap();
+        assert_eq!(
+            job.record(observation(11, "probe", &[1])).unwrap_err(),
+            DiscoveryError::UnitIdOutsideRequestedRange(11)
+        );
+        assert_eq!(
+            job.record(observation(0, "probe", &[1])).unwrap_err(),
+            DiscoveryError::UnitIdOutOfRange(0)
+        );
+        assert_eq!(
+            job.record(observation(2, " ", &[1])).unwrap_err(),
+            DiscoveryError::EmptyProbeId
+        );
+    }
+
+    #[test]
+    fn discovery_pages_are_stable_and_expose_next_offset() {
+        let mut job = job();
+        job.start().unwrap();
+        for id in [7, 2, 5, 1, 9] {
+            job.record(observation(id, "probe", &[id])).unwrap();
+        }
+        let first = job.page(0);
+        assert_eq!(first.items.iter().map(|item| item.unit_id).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(first.next_offset, Some(2));
+        assert_eq!(first.total, 5);
+        let second = job.page(first.next_offset.unwrap());
+        assert_eq!(second.items.iter().map(|item| item.unit_id).collect::<Vec<_>>(), vec![5, 7]);
+        assert_eq!(second.next_offset, Some(4));
+        let third = job.page(second.next_offset.unwrap());
+        assert_eq!(third.items.iter().map(|item| item.unit_id).collect::<Vec<_>>(), vec![9]);
+        assert_eq!(third.next_offset, None);
+    }
+
+    #[test]
+    fn discovery_terminal_states_reject_late_transport_callbacks() {
+        let mut cancelled = job();
+        cancelled.start().unwrap();
+        cancelled.cancel().unwrap();
+        assert_eq!(cancelled.phase(), DiscoveryPhase::Cancelled);
+        assert_eq!(cancelled.record(observation(1, "probe", &[1])), Err(DiscoveryError::InvalidPhase(DiscoveryPhase::Cancelled)));
+
+        let mut failed = job();
+        failed.start().unwrap();
+        failed.fail("serial port disconnected").unwrap();
+        assert_eq!(failed.phase(), DiscoveryPhase::Failed);
+        assert_eq!(failed.failure(), Some("serial port disconnected"));
+        assert_eq!(failed.complete(), Err(DiscoveryError::InvalidPhase(DiscoveryPhase::Failed)));
+
+        let mut complete = job();
+        complete.start().unwrap();
+        complete.complete().unwrap();
+        assert_eq!(complete.cancel(), Err(DiscoveryError::InvalidPhase(DiscoveryPhase::Completed)));
+    }
+}
