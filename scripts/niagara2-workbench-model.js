@@ -184,7 +184,7 @@ function resetNavigatorSession(state){
 }
 window.AvicNiagara2Model=Object.freeze({
  regions,pathKinds,navigatorModes,sidebarKinds,commands,createState,validatePath,validateNode,
- createNavigatorState,setNavigatorRoot,upsertNavigatorNode,addNavigatorNode,removeNavigatorNode,
+ createNavigatorState,setNavigatorRoot,upsertNavigatorNode,attachChild,addNavigatorNode,removeNavigatorNode,
  renameNavigatorNode,reorderNavigatorNode,replaceNavigatorNode,markNavigatorChildrenLoaded,setNavigatorSelection,setNavigatorExpanded,lookupNavigatorOrd,resetNavigatorSession
 });
 })();
