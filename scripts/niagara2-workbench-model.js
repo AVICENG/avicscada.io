@@ -66,6 +66,8 @@ function validateNode(node){
   id:node.id,label:node.label,type:node.type,
   ord:typeof node.ord==='string'?node.ord:null,
   icon:typeof node.icon==='string'?node.icon:null,
+  pathKind:typeof node.pathKind==='string'&&pathKinds.includes(node.pathKind)?node.pathKind:null,
+  pathSegments:node.pathSegments===undefined?null:Object.freeze(validatePath(node.pathSegments)),
   parentId:typeof node.parentId==='string'?node.parentId:null,
   childIds:Object.freeze([...(node.childIds||[])]),
   childrenLoaded:node.childrenLoaded===true,
