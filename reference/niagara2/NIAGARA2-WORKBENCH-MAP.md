@@ -179,4 +179,4 @@ The web menu currently reproduces the verified static command ordering and the O
 9. Separator.
 10. Undo, Redo.
 
-The HTML toolbar now follows this source order. The current visible text glyphs for icons without yet-imported Niagara PNGs are temporary rendering substitutes, not source-matched artwork; the full icon catalog still needs to be transferred from `icons-ux.jar`.
+The HTML toolbar now follows this source order. The toolbar's Back, Forward, Up One Level, Sidebars, Recent ORDs, Home, Refresh, Refresh Tabs, Session Info, Open, Save, Save BOG, BOG Protection, Export, Cut, Copy, Paste, Duplicate, Delete, Undo and Redo icons now use the corresponding 16×16 PNG assets extracted from `icons-ux.jar`. This is the toolbar subset only; the full Navigator/view icon catalogue remains to be imported.
