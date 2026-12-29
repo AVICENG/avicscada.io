@@ -8,10 +8,11 @@
   <link rel="stylesheet" href="./styles/niagara-workbench.css">
   <link rel="stylesheet" href="./styles/niagara2-source-theme.css">
   <link rel="stylesheet" href="./styles/niagara2-desktop-workbench-theme.css">
+  <link rel="stylesheet" href="./styles/niagara2-icons.css">
 </head>
 <body>
   <div class="workbench" id="workbench">
-    <header class="window-title"><span class="app-mark">N</span><span>AVIC Workbench</span><span class="window-context">No Station session</span><span class="window-spacer"></span><button class="window-button" aria-label="Minimize">—</button><button class="window-button" aria-label="Maximize">□</button><button class="window-button close" aria-label="Close">×</button></header>
+    <header class="window-title"><img class="app-mark niagara-brand-icon" src="./assets/niagara/icons/x16/workbench.png" alt=""><span>AVIC Workbench</span><span class="window-context">No Station session</span><span class="window-spacer"></span><button class="window-button" aria-label="Minimize">—</button><button class="window-button" aria-label="Maximize">□</button><button class="window-button close" aria-label="Close">×</button></header>
     <nav class="menu-bar" id="menu-bar-profile-container" aria-label="Application menu"><div id="menu-bar-profile">
       <button class="menu-trigger" data-menu="file">File</button><button class="menu-trigger" data-menu="edit">Edit</button><button class="menu-trigger" data-menu="search">Search</button><button class="menu-trigger" data-menu="bookmarks">Bookmarks</button><button class="menu-trigger" data-menu="tools">Tools</button><button class="menu-trigger" data-menu="window">Window</button><button class="menu-trigger" data-menu="help">Help</button>
       <div class="menu-popup" id="menu-popup" hidden></div>
@@ -19,7 +20,7 @@
     </div></nav>
     <div class="toolbar" role="toolbar" aria-label="Workbench toolbar">
       <button class="tool-button" data-action="back" title="Back">←</button><button class="tool-button" data-action="forward" title="Forward">→</button><span class="tool-separator"></span>
-      <button class="tool-button" data-action="home" title="Home">⌂</button><button class="tool-button" data-action="refresh" title="Refresh">⟳</button><span class="tool-separator"></span>
+      <button class="tool-button" data-action="home" title="Home"><img class="niagara-icon" src="./assets/niagara/icons/x16/workbench.png" alt=""></button><button class="tool-button" data-action="refresh" title="Refresh"><img class="niagara-icon" src="./assets/niagara/icons/x16/workbench.png" alt=""></button><span class="tool-separator"></span>
       <button class="tool-button" data-action="save" title="Save">▣</button><button class="tool-button" data-action="discover" title="Discover">⌕</button><button class="tool-button" data-action="new" title="New">＋</button>
       <span class="toolbar-spacer"></span><label class="quick-search" id="menu-bar-profile-quick-search-container"><span id="menu-bar-profile-quick-search-icon">⌕</span><input id="quick-search" type="search" placeholder="Quick search"></label>
     </div>

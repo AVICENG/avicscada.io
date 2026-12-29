@@ -1,0 +1,6 @@
+/* Exact 16x16 PNG resources extracted from niagara2.zip / icons-ux.jar. */
+.niagara-icon{display:inline-block;width:16px;height:16px;object-fit:contain;vertical-align:middle;image-rendering:auto}
+.niagara-brand-icon{width:16px;height:16px;object-fit:contain;background:transparent;border-radius:0}
+.tree-icon{display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;flex:none}
+.tree-icon img{width:16px;height:16px;object-fit:contain}
+.tool-button{display:inline-flex;align-items:center;justify-content:center}
