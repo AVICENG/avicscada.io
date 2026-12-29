@@ -237,3 +237,16 @@ The following public API signatures were read from the archive bytecode with `ja
 - `BPathBar`: is a `BEdgePane`; owns a root, path buttons, text field, current tab/view, navigation-file restriction and view-menu flags; exposes `setRestrictToNavFile`, `setShowViewMenu`, layout/paint, and `update(BViewTab)`.
 
 These signatures correct the browser-side component boundaries: the Navigator is not a generic file-tree widget; the path bar is tied to the active Workbench view tab; the tab strip has modified-tab tracking and drag/reorder; the console is an edge pane rather than a free-standing log card.
+
+
+### Source LESS files copied into the branch
+
+The original source files below are now present verbatim under `reference/niagara2/themeIQVision-ux/less/` (source material only; the application does not load LESS at runtime):
+
+- `palette.less`
+- `fonts.less`
+- `mixins.less`
+- `contextMenu.less`
+- `hx.less`
+
+These retain the archive's original selectors, variables, font-face declarations, pathbar rules, outer/inner content geometry, property-sheet styling, context-menu hover behavior, and control states. They are kept as source references rather than rewritten CSS approximations. The compiled browser stylesheet remains a separate port and still needs an asset-complete visual comparison against Niagara 2.
