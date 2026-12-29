@@ -145,3 +145,20 @@ They define the source behavior to port; they are not inferred from the current 
 6. Path bar tracks the selected/open view tab and supports editable typed paths.
 7. View tabs support multiple tabs, modified-state indication, add/remove and reordering.
 8. Console has a buffer/entry contract and must not be represented as static placeholder text.
+
+
+## Verified Workbench menu construction
+
+The menu order below was read from the bytecode of
+`workbench-wb.jar / com.tridium.workbench.shell.WbCommands`, not inferred from a generic IDE.
+
+- The menu bar is assembled in this exact order: File, Edit, Search, Bookmarks, Tools, Window, Help.
+- File begins with an Open submenu. Its source commands are Open Ord, Open File, Open Directory; Open Query and Find Stations are capability-gated. The rest of the File menu is assembled in the source order: New Window, New Tab, Close Tab, Close Other Tabs, Next Tab, Previous Tab; Save, Save All, Save BOG, BOG Protection; Export; Back, Forward, Up One Level; Recent ORDs, Home, Refresh, Refresh Tabs, Session Info; environment-dependent restart entries; Log Off, Close, Exit.
+- Edit: Cut, Copy, Paste, Paste Special, Duplicate, Delete, Rename; Undo, Redo.
+- Search: Find, Find Previous, Find Next, Replace, Go To; Go To File, Find Files, Replace in Files; Previous Console Entry, Next Console Entry.
+- Bookmarks is delegated to `BBookmarkMenu`; it is not a fixed hand-authored list.
+- Tools is assembled from Options plus installed tools allowed by the active Workbench profile.
+- Window conditionally adds the Sidebars submenu, then Path Bar Uses Nav File, Active Plugin, Hide Console, Console, Kill Console.
+- Help: Help Contents; Help on View, Guide on Target, BajaDoc on Target; Find BajaDoc; About.
+
+The web menu currently reproduces the verified static command ordering and the Open submenu. Dynamic items remain gated until AVIC has equivalent profile, installed-tool, bookmark, sidebar, and session capability providers. A visible menu entry is not proof that its command is implemented.
