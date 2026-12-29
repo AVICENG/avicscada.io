@@ -428,11 +428,11 @@ function renderMenuEntries(items,host){
 function showMenu(name,anchor){
  const popup=$('#menu-popup');
  if(!popup.hidden&&anchor.getAttribute('aria-expanded')==='true'){
-  popup.hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'));return;
+  popup.hidden=true;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'));return;
  }
  popup.replaceChildren();popup.setAttribute('role','menu');renderMenuEntries(menuItems[name],popup);
  popup.style.left=anchor.offsetLeft+'px';popup.hidden=false;
- $('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)));
+ $$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)));
 }
 function action(name){
  switch(name){
@@ -447,9 +447,9 @@ function action(name){
  }
  setStatus(name);
 }
-$$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
-document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
+$$$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
+document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#menu-popup').hidden=true;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)action(b.dataset.action)});
 $('#menu-bar-profile-quick-search').addEventListener('input',e=>{const q=e.target.value.toLowerCase();$$('.tree-row').forEach(r=>{r.hidden=q&&!r.textContent.toLowerCase().includes(q)})});
 $ ('.nav-tab').forEach(b=>b.addEventListener('click',()=>{$ ('.nav-tab').forEach(x=>x.classList.toggle('active',x===b));log('Navigator view: '+b.textContent)}));
