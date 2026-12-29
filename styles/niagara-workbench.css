@@ -77,68 +77,114 @@ body{font-family:SourceSansPro,sans-serif;font-size:13px;background:#696f79}
 .tool-button{display:inline-flex;align-items:center;justify-content:center}
 
 
-/* Niagara2 Workbench profile mapping.
-   Source: bajaui-wb.jar!/rc/fx/theme.css and themeIQVision-ux.jar!/less/hx.less,
-   palette.less and contextMenu.less. One active theme; no parallel theme sheets. */
+/* Niagara2 IQVision / Baja UI profile mapping.
+   Values and layout translated from niagara2.zip:
+   themeIQVision-ux.jar (palette.less, hx.less, contextMenu.less)
+   and bajaui-wb.jar!/rc/fx/theme.css. */
 :root{
   --niagara-main:#696f79;
   --niagara-main-fg:#f9f9f9;
-  --niagara-white:#fff;
+  --niagara-view:#ffffff;
   --niagara-fg:#4d4d4d;
   --niagara-primary:#105ccd;
-  --niagara-menu:#333;
-  --niagara-neutral:#ebebeb;
-  --niagara-neutral-mid:#c1c1c1;
-  --niagara-shadow:#808080;
+  --niagara-trend:#ff7800;
+  --niagara-base:#f7f7f7;
+  --niagara-dark:#ebebeb;
+  --niagara-darkest:#a4a4a4;
+  --niagara-hover:#c1c1c1;
+  --niagara-menu:#333333;
+  --niagara-scroll-track:#fafafa;
+  --niagara-scroll-thumb:#c4c4c4;
 }
 html,body{background:var(--niagara-main);color:var(--niagara-fg);font-family:SourceSansPro,"Segoe UI",Arial,sans-serif}
 .workbench{background:var(--niagara-main)}
-#menu-bar-profile-container{
-  background:linear-gradient(to bottom,#686868,#929292),#f7f7f7;
-  background-origin:border-box;
-  background-origin:border-box;
-  border:0;
-  color:#fff;
+/* JavaFX profile menu: background and foreground containers are distinct. */
+#menu-bar-profile-background-container{
+  height:55px;flex:none;display:block;position:relative;
+  padding:0 10px 6px;background:var(--niagara-dark);border:0;
 }
-#menu-bar-profile{background:transparent;display:flex;align-items:stretch;width:100%;height:100%}
-#menu-bar-profile-quick-search-container{padding:0 30px 0 0}
-#menu-bar-profile-quick-search-icon{position:absolute;margin-left:8px;pointer-events:none}
-#menu-bar-profile-quick-search{padding-left:25px}
-.menu-bar{background:linear-gradient(to bottom,#686868,#929292);border:0}
-.menu-trigger{color:#fff}
-.menu-trigger:hover,.menu-trigger[aria-expanded=true]{background:rgba(255,255,255,.18);color:#fff}
-.toolbar,#tool-bar-profile{background:#ebebeb;border:0;border-bottom:1px solid #a4a4a4;padding:0 15px 5px}
-.tool-button{background:#ebebeb;border:0;border-radius:0}
-.tool-button:hover{background:#c1c1c1;border:0}
-.tool-button:active{background:#105ccc;color:#fff}
-.workspace{background:#696f79;padding:5px;gap:5px}
-.navigator{background:#fff;border:0}
-.pane-heading,.console-heading{background:#f3f3f3;color:#4d4d4d;border-bottom:1px solid #c1c1c1;letter-spacing:0;font-weight:600}
+#menu-bar-profile-foreground-container{
+  height:49px;display:block;position:relative;
+  padding:6px 0 10px 15px;
+  background:var(--niagara-trend);
+  border-radius:0 0 20px 20px;
+  box-shadow:0 0 6px rgba(0,0,0,.5);
+}
+#menu-bar-profile{
+  height:100%;display:flex;align-items:stretch;width:100%;
+  background:transparent;
+}
+#menu-bar-profile .menu-trigger{
+  padding:4px 10px;background:transparent;color:#fff;
+  border:0;border-radius:3px 3px 0 0;
+  font:14px SourceSansPro,Arial,sans-serif;
+}
+#menu-bar-profile .menu-trigger:hover,
+#menu-bar-profile .menu-trigger:focus-visible{
+  background:var(--niagara-darkest);color:#fff;
+}
+#menu-bar-profile .menu-trigger[aria-expanded=true]{
+  background:#a1a1a1;color:#fff;
+  box-shadow:inset 0 0 5px rgba(0,0,0,.5);
+}
+#menu-bar-profile .menu-popup{
+  top:100%;left:0;min-width:210px;
+  padding:6px 0;background:var(--niagara-menu);
+  border:0;border-radius:0 6px 6px 6px;
+  box-shadow:0 5px 10px rgba(0,0,0,.7);
+}
+#menu-bar-profile .menu-popup button{
+  height:auto;min-height:26px;padding:2px 12px;
+  background:transparent;color:#fff;
+  font:14px SourceSansPro,Arial,sans-serif;
+}
+#menu-bar-profile .menu-popup button:hover,
+#menu-bar-profile .menu-popup button:focus{
+  background:#ebebeb;color:#333;
+}
+#menu-bar-profile .menu-popup .menu-divider{background:transparent;border-top:1px solid #a9a9a9}
+.connection-state{color:#fff}
+/* Original profile toolbar: square controls on darkBaseColor. */
+#tool-bar-profile,.toolbar{
+  height:35px;flex:none;padding:0 15px 5px;
+  background:var(--niagara-dark);border:0;border-radius:0;
+}
+#tool-bar-profile .tool-button,.toolbar .tool-button{
+  background:var(--niagara-dark);border:0;border-radius:0;
+}
+#tool-bar-profile .tool-button:hover,.toolbar .tool-button:hover{
+  background:var(--niagara-darkest);border:0;
+}
+#tool-bar-profile .tool-button:active,.toolbar .tool-button:active{
+  background:var(--niagara-primary);color:#fff;
+}
+#tool-bar-profile .tool-separator,.toolbar .tool-separator{visibility:hidden}
+.workspace{flex:1;min-height:100px;display:flex;overflow:hidden;background:var(--niagara-main);padding:5px;gap:5px}
+.navigator{background:var(--niagara-view);border:0}
+.pane-heading,.console-heading{background:#f3f3f3;color:var(--niagara-fg);border-bottom:1px solid #c1c1c1;letter-spacing:0;font-weight:600}
 .navigator-tabs{background:#fff;border-bottom:1px solid #e0e0e0}
 .nav-tab{color:#3d3d3d}
-.nav-tab.active{background:#fff;border-bottom:2px solid #105ccd;color:#3d3d3d}
+.nav-tab.active{background:#fff;border-bottom:2px solid var(--niagara-primary);color:#3d3d3d}
 .tree-scroll{background:#fff}
-.tree-row{color:#4d4d4d}
+.tree-row{color:var(--niagara-fg)}
 .tree-row:hover{background:#ebebeb}
 .tree-row.selected{background:#306bc2;color:#fff;outline:0}
 .tree-row.selected .tree-toggle{color:#fff}
-.splitter.vertical{width:5px;background:#696f79;border:0}
-.splitter.horizontal{height:5px;background:#696f79;border:0}
-.center-pane{background:#696f79;padding:5px 5px 5px 0}
+.splitter.vertical,.splitter.horizontal{background:var(--niagara-main);border:0}
+.splitter.vertical{width:5px}.splitter.horizontal{height:5px}
+.center-pane{background:var(--niagara-main);padding:5px 5px 5px 0}
 .pathbar{background:#ebebeb;border:0;box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);padding:0 9px 4px}
 .path-home{color:#4d4d4d}
 .view-host{background:#fff;border-radius:5px;overflow:auto}
-.tab-strip{background:#696f79;border:0;padding:0 5px}
+.tab-strip{background:var(--niagara-main);border:0;padding:0 5px}
 .work-tab{background:#ebebeb;border:0;border-radius:5px 5px 0 0;color:#3d3d3d}
-.work-tab.active{background:#fff;border:0;border-top:2px solid #105ccd;color:#3d3d3d}
+.work-tab.active{background:#fff;border:0;border-top:2px solid var(--niagara-primary);color:#3d3d3d}
 .console-pane{background:#fff;border:0}
 .console-output{background:#fff;color:#4d4d4d}
-.statusbar{background:#696f79;color:#f9f9f9;border:0}
-.menu-popup{background:#333;border:0;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7);padding:8px 0}
-.menu-popup button{height:26px;background:#333;color:#fff;padding:2px 12px;font:13px SourceSansPro,sans-serif}
-.menu-popup button:hover{background:#ebebeb;color:#3d3d3d}
-.menu-popup .menu-divider{background:#a9a9a9}
-.tree-empty{color:#777}
+.statusbar{background:var(--niagara-main);color:#f9f9f9;border:0}
+.menu-popup{background:var(--niagara-menu);border:0;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7)}
+.menu-popup button{background:transparent;color:#fff;font:14px SourceSansPro,Arial,sans-serif}
+.menu-popup button:hover{background:#ebebeb;color:#333}
 .tree-icon{width:16px;height:16px;flex:none}
 .tree-icon img{width:16px;height:16px;object-fit:contain}
 .view-host .welcome-view{background:#fff}
@@ -146,7 +192,7 @@ html,body{background:var(--niagara-main);color:var(--niagara-fg);font-family:Sou
 .view-host .status-pill{border-radius:0;background:#f9f9f9;color:#4d4d4d;border-color:#c1c1c1}
 .navigator-status{background:#f3f3f3;color:#777}
 ::-webkit-scrollbar{width:8px;height:8px}
-::-webkit-scrollbar-track{background:transparent}
-::-webkit-scrollbar-thumb{background:#ccc;box-shadow:inset 0 0 1px rgba(0,0,0,.25);border-radius:4px}
-::-webkit-scrollbar-thumb:hover{background:#bbb}
+::-webkit-scrollbar-track{background:var(--niagara-scroll-track)}
+::-webkit-scrollbar-thumb{background:var(--niagara-scroll-thumb);border-radius:0}
+::-webkit-scrollbar-thumb:hover{background:#a9a9a9}
 @media(max-width:700px){.workspace{padding:3px;gap:3px}.center-pane{padding:3px 3px 3px 0}}
