@@ -227,7 +227,16 @@ window.AvicWorkbenchNavigator=Object.freeze({
  reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);renderTree();},
  getSelection(){return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);},
  getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);},
- getPath(){return activePath.map(segment=>({...segment}));}
+ getPath(){return activePath.map(segment=>({...segment}));},
+ getSelectionParent(){
+  const selected=navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);
+  if(!selected.length)return null;
+  const parentId=selected[0].parentId;
+  return selected.every(node=>node.parentId===parentId)&&parentId
+   ?navigatorModel.nodes[parentId]||null:null;
+ },
+ setReadonly(value){navigatorModel.readOnly=value===true;return navigatorModel.readOnly},
+ getReadonly(){return navigatorModel.readOnly}
 });
 /* BViewTabbedPane port: tabs retain source identity, ORD, modified state and view payload.
    Tabs are created only from a Station/view provider; no sample tab is fabricated. */
