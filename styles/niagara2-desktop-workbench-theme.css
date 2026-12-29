@@ -1,0 +1,39 @@
+/* Source mapping from niagara2.zip: bajaui-wb.jar!/rc/fx/theme.css.
+   JavaFX selectors are mapped to the matching HTML Workbench controls.
+   This file contains only declarations present in that source stylesheet;
+   it does not pretend to implement the complete Curium/Palladium/Custom themes. */
+
+.menu:hover,
+.menu-item:hover,
+.button:hover,
+.menu-button:hover,
+.menu-item:hover,
+.split-menu-button:hover,
+#menu-bar-profile .menu-trigger,
+#menu-bar-profile-quick-search-container {
+  cursor: pointer;
+}
+
+/* Original:
+   #menu-bar-profile-container {
+     -fx-background-color: linear-gradient(to bottom, #686868, #929292), -fx-body-color;
+     -fx-background-insets: 0, 1 0 1 0;
+     -fx-background-radius: 0, 0;
+   }
+*/
+#menu-bar-profile-container {
+  background-image: linear-gradient(to bottom, #686868, #929292);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+/* Original quick-search spacing:
+   #menu-bar-profile-quick-search { -fx-padding: 0 5 0 25; }
+   #menu-bar-profile-quick-search-container { -fx-padding: 0 30 0 0; }
+*/
+#menu-bar-profile-quick-search {
+  padding: 0 5px 0 25px;
+}
+#menu-bar-profile-quick-search-container {
+  padding-right: 30px;
+}
