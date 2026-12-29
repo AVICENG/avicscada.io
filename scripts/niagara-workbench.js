@@ -17,13 +17,13 @@ const treeData=[
  ]}
 ];
 const menuItems={
- file:['New','Open…','Save','Save As…','—','Close Tab','Exit'],
- edit:['Undo','Redo','—','Cut','Copy','Paste','Delete','Select All'],
- view:['Navigator','Console','Toolbar','Status Bar','—','Refresh'],
- nav:['Back','Forward','Up One Level','Home','—','Find…'],
+ file:['New Window','New Tab','—','Open…','Open Ord…','Open File…','Open Directory…','—','Save','Save All','Print…','Export…','—','Exit'],
+ edit:['Undo','Redo','—','Cut','Copy','Paste','Paste Special…','Duplicate','Delete','Rename'],
+ search:['Find…','Find Next','Find Previous','Replace…','Go To…','—','Find Files…','Replace in Files…'],
+ bookmarks:['Add Bookmark','Open Bookmark','Manage Bookmarks…'],
  tools:['Discover','Learn','Device Manager','Point Manager','—','Options…'],
- window:['Console','Navigator','Reset Layout'],
- help:['Help Contents','About AVIC Workbench']
+ window:['New Window','Next Tab','Previous Tab','—','Navigator','Console','Side Bar','Reset Layout'],
+ help:['Help Contents','Help on View','Find BajaDoc…','—','About AVIC Workbench']
 };
 function log(message){const row=document.createElement('div'),time=document.createElement('time'),span=document.createElement('span');time.textContent=new Date().toLocaleTimeString();span.textContent=message;row.append(time,span);$('#console-output').append(row);$('#console-output').scrollTop=$('#console-output').scrollHeight}
 function setStatus(message){$('#status-message').textContent=message}

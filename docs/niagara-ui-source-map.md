@@ -21,3 +21,22 @@ Reference archive: `niagara2.zip` (148 entries; 147 JAR files; ZIP integrity ver
 ## Porting rules
 
 This is a behavior-oriented HTML/CSS/JavaScript reconstruction. Java classes are being inspected as reference contracts; Java/JVM code is not copied into AVIC. The current view placeholders are intentionally marked as unimplemented until their source class behavior and Station APIs are mapped. No Python runtime, scripts, tests, or dependencies are introduced.
+
+
+## Verified Workbench class contracts (javap inspection)
+
+- `BNavTree` extends the generic tree and implements `NavListener`; it exposes selected object(s), selection parent, read-only state, expansion to an Ord/nav node, start/stop lifecycle, nav-event handling, transfer/drop, duplicate, delete and rename operations.
+- `NavTreeNode` exposes its underlying nav node, text, icon, child count, lazy child construction, expansion notification and refresh/reset-session behavior. This means the Navigator must be model-backed and update from navigation events; a fixed static folder list is only a shell fixture.
+- `NavTreeModel` maintains an Ord-to-node map and handles added, removed, renamed, reordered and replaced navigation events.
+- `NavTreeController` owns selection, mouse/key handling, popup menu creation, double-click behavior and focus management.
+- `BPathBar` is a navigation path control with breadcrumb buttons, editable path field, view menu, optional NavFile restriction and progress rendering.
+- `BConsolePane` is a dedicated Workbench pane backed by a console buffer and current console entry.
+- `WbCommands` builds the menu bar and toolbar and declares command groups for File, Edit, Search, Bookmarks, Tools, Window, Help, tab lifecycle, save/open, navigation history, console, sidebar, and view commands.
+- `BNavSideBar` supports a tree selector, new/sync tree actions, saved navigation roots, go-into navigation and bookmark-driven updates.
+- Baja UI contracts include `BMenuBar`, `BTree`, `BTreePane`, `BSplitPane` and `BTreeTable`; HX contracts include `Tree`, `TreeModel`, `TreeNode`, `TreeRenderer`, `BHxPathBar` and `BHxPxSplitPane`.
+
+The current HTML implementation is the first structural shell. Model-backed navigation events, exact popup command enablement, real view dispatch, tree persistence, drag/drop, and live console transport remain subsequent porting tasks; they are not represented as complete.
+
+## Theme excerpts
+
+Inspected LESS excerpts are stored under `reference/themeIQVision/excerpts/`. The full authoritative source (including the complete UX stylesheet, CSS, font binaries and sprite assets) remains inside the supplied `themeIQVision-ux.jar`; the checked-in excerpts are explicitly not a complete vendor theme distribution.
