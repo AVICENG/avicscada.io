@@ -289,3 +289,35 @@ Public adapter:
 This is the HTML-side interaction contract only. The Station resolver, exact Niagara
 ORD parser/encoder, path-agent editing history, and live Station navigation remain
 unconnected and require source-backed integration tests.
+
+
+### Navigator controller port — source-verified against `workbench-wb.jar`
+
+Inspected the actual class signatures and bytecode in `niagara2.zip`:
+- `BNavTree` extends `BTree`, implements `NavListener`, and exposes selection,
+  selection-parent, readonly, expansion-to-ORD/nav-node, NavEvent and transfer operations.
+- `NavTreeNode` obtains display text, icon and child existence from `BINavNode`
+  (`getNavDisplayName`, `getNavIcon`, `hasNavChildren`). Child nodes are
+  materialized lazily by `getNavChildren` when the node builds its children.
+- `NavTreeController` resolves the selected node's `getNavOrd()` and sends it
+  to `BWbShell.hyperlink`. Double-click uses the input event in `HyperlinkInfo`.
+  The controller also delegates the context menu to `NavMenuUtil.makeMenu` and adds
+  a Refresh command for a single selected node.
+- `NavTreeNodeRenderer` owns source-derived foreground, background, selection colors
+  and icons; `NavTreeSelection` is a distinct selection implementation.
+
+HTML port in this branch:
+- Navigator row selection emits `avic:navigator-activate` with the original node ID and ORD.
+- Double-click emits the same navigation contract with source `double-click`.
+- Expanding an unloaded node emits `avic:navigator-children-needed`; lazy child
+  results enter through the normalized `children-loaded` event.
+- Expand All requests unloaded descendants as each parent reports its children.
+- Arrow Up/Down/Left/Right and Enter/Space keyboard handling is implemented.
+- Right-click emits `avic:navigator-context` with node, selected IDs and readonly state;
+  the actual Niagara menu command provider is not yet connected.
+- Node model now retains explicitly supplied `pathKind` and `pathSegments`
+  instead of dropping those fields during validation.
+
+The live `BINavNode` provider, Niagara NavEvent transport, exact `NavMenuUtil`
+  command set, drag/drop transfer semantics, renderer color/icon resolution and multi-select
+  behavior still require further source-backed implementation and Station integration.
