@@ -91,7 +91,7 @@ function log(message){const row=document.createElement('div'),time=document.crea
 function setStatus(message){$('#status-message').textContent=message}
 const navigatorModel=window.AvicNiagara2Model.createNavigatorState();
 function renderTree(){
- const host=$('#station-tree');host.replaceChildren();
+ const host=$('#station-tree');host.setAttribute('aria-multiselectable','true');host.replaceChildren();
  if(!navigatorModel.rootNodeId)return;
  const root=navigatorModel.nodes[navigatorModel.rootNodeId];
  if(root)renderNode(root,host,0,new Set());
@@ -127,13 +127,14 @@ function renderNode(node,parent,depth,ancestors){
    renderTree();
   });
  }
- row.addEventListener('click',()=>selectNode(node));
+ row.addEventListener('click',event=>selectNode(node,event));
  row.addEventListener('dblclick',()=>activateNavigatorNode(node,'double-click'));
  row.addEventListener('contextmenu',event=>{
   event.preventDefault();
-  if(!navigatorModel.selectedNodeIds.includes(node.id))selectNode(node);
+  if(!navigatorModel.selectedNodeIds.includes(node.id))selectNode(node,event);
   row.dispatchEvent(new CustomEvent('avic:navigator-context',{bubbles:true,detail:{
-   nodeId:node.id,ord:node.ord,selectedIds:[...navigatorModel.selectedNodeIds],readOnly:navigatorModel.readOnly
+   nodeId:node.id,ord:node.ord,selectedIds:[...navigatorModel.selectedNodeIds],readOnly:navigatorModel.readOnly,
+   x:event.clientX,y:event.clientY,selectedNodes:navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean)
   }}));
  });
 }
@@ -170,16 +171,35 @@ function requestNavigatorChildren(node){
  document.dispatchEvent(new CustomEvent('avic:navigator-children-needed',{detail:{nodeId:node.id,ord:node.ord}}));
  return true;
 }
-function selectNode(node){
- window.AvicNiagara2Model.setNavigatorSelection(navigatorModel,[node.id]);
+let selectionAnchorId=null;
+function visibleNavigatorRows(){
+ return $('#station-tree [role="treeitem"]').filter(row=>!row.closest('.tree-children[hidden]'));
+}
+function selectNode(node,event){
+ const rows=visibleNavigatorRows(),clicked=rows.findIndex(row=>row.dataset.id===node.id);
+ const modifiers=event||{};
+ let ids=[...navigatorModel.selectedNodeIds];
+ if(modifiers.shiftKey&&selectionAnchorId){
+  const anchor=rows.findIndex(row=>row.dataset.id===selectionAnchorId);
+  if(anchor>=0&&clicked>=0){
+   const range=rows.slice(Math.min(anchor,clicked),Math.max(anchor,clicked)+1).map(row=>row.dataset.id);
+   ids=modifiers.ctrlKey||modifiers.metaKey?[...new Set([...ids,...range])]:range;
+  }else ids=[node.id];
+ }else if(modifiers.ctrlKey||modifiers.metaKey){
+  ids=ids.includes(node.id)?ids.filter(id=>id!==node.id):[...ids,node.id];
+  selectionAnchorId=node.id;
+ }else{
+  ids=[node.id];selectionAnchorId=node.id;
+ }
+ window.AvicNiagara2Model.setNavigatorSelection(navigatorModel,ids);
  renderTree();
  if(Array.isArray(node.pathSegments))renderPathBar(node.pathSegments);
  else if(window.AvicNiagara2Model.pathKinds.includes(node.pathKind||node.type))
   renderPathBar([{kind:node.pathKind||node.type,label:node.label,ord:node.ord,id:node.id}]);
  else renderPathBar([]);
- setStatus(node.label);
- activateNavigatorNode(node,'select');
- log('Selected '+node.label);
+ setStatus(ids.length>1?ids.length+' items selected':node.label);
+ if(ids.includes(node.id))activateNavigatorNode(node,'select');
+ log(ids.length>1?ids.length+' Navigator items selected':'Selected '+node.label);
 }
 function applyNavigatorSnapshot(snapshot){
  if(!snapshot||!snapshot.root||!Array.isArray(snapshot.nodes))throw new TypeError('Navigator snapshot requires root and nodes');
@@ -217,14 +237,66 @@ window.AvicWorkbenchPath=Object.freeze({
  set:renderPathBar,clear(){renderPathBar([])},get(){return activePath.map(segment=>({...segment}))},
  submitOrd:setPathFromOrd
 });
+/* Context menus are provider-owned: BNavMenuAgent builds them per BObject/Subject.
+   The browser accepts the normalized menu returned by the Station adapter only. */
+let contextMenuElement=null;
+function closeNavigatorContextMenu(){
+ if(contextMenuElement){contextMenuElement.remove();contextMenuElement=null;}
+}
+function appendContextItems(host,items){
+ if(!Array.isArray(items))throw new TypeError('Context menu items must be an array');
+ items.forEach(item=>{
+  if(item===null||item.separator===true){
+   const separator=document.createElement('div');separator.className='niagara-context-separator';separator.setAttribute('role','separator');host.append(separator);return;
+  }
+  if(!item||typeof item.id!=='string'||typeof item.label!=='string')throw new TypeError('Context menu item requires provider id and label');
+  const row=document.createElement('div');row.className='niagara-context-entry';
+  const button=document.createElement('button');button.type='button';button.textContent=item.label;
+  button.disabled=item.enabled===false;button.setAttribute('role','menuitem');button.dataset.command=item.id;
+  if(Array.isArray(item.children)){
+   row.classList.add('has-submenu');button.classList.add('submenu-trigger');
+   const arrow=document.createElement('span');arrow.textContent='›';arrow.className='submenu-arrow';button.append(arrow);
+   const child=document.createElement('div');child.className='niagara-context-submenu';child.setAttribute('role','menu');
+   appendContextItems(child,item.children);row.append(button,child);
+  }else{
+   button.addEventListener('click',()=>{
+    document.dispatchEvent(new CustomEvent('avic:navigator-command',{detail:{
+     commandId:item.id,nodeIds:[...navigatorModel.selectedNodeIds],
+     targetNodeId:contextMenuElement?.dataset.targetNodeId||null
+    }}));
+    closeNavigatorContextMenu();
+   });
+   row.append(button);
+  }
+  host.append(row);
+ });
+}
+function showNavigatorContextMenu(model,position){
+ if(!model||!Array.isArray(model.items))throw new TypeError('Provider context menu requires an items array');
+ closeNavigatorContextMenu();
+ const menu=document.createElement('div');menu.className='niagara-context-menu';menu.setAttribute('role','menu');
+ menu.dataset.targetNodeId=typeof model.targetNodeId==='string'?model.targetNodeId:'';
+ appendContextItems(menu,model.items);
+ $('#workbench').append(menu);
+ const x=Number.isFinite(position?.x)?position.x:12,y=Number.isFinite(position?.y)?position.y:12;
+ menu.style.left=Math.max(0,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
+ menu.style.top=Math.max(0,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
+ contextMenuElement=menu;
+ return true;
+}
+document.addEventListener('pointerdown',event=>{
+ if(contextMenuElement&&!contextMenuElement.contains(event.target))closeNavigatorContextMenu();
+});
+document.addEventListener('keydown',event=>{if(event.key==='Escape')closeNavigatorContextMenu()});
 window.AvicWorkbenchViews=Object.freeze({
  open:openViewTab,close:closeViewTab,activate:activateTab,reorder:reorderViewTab,
  setModified:setViewTabModified,getTabs(){return [...viewTabs.values()].map(({id,title,ord,modified})=>({id,title,ord,modified}))},
  getActive(){return activeViewTabId?viewTabs.get(activeViewTabId)||null:null;}
 });
 window.AvicWorkbenchNavigator=Object.freeze({
+ showContextMenu:showNavigatorContextMenu,closeContextMenu:closeNavigatorContextMenu,
  applySnapshot:applyNavigatorSnapshot,applyEvent:applyNavigatorEvent,
- reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);renderTree();},
+ reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);selectionAnchorId=null;renderTree();},
  getSelection(){return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);},
  getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);},
  getPath(){return activePath.map(segment=>({...segment}));},
