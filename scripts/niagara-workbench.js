@@ -380,24 +380,32 @@ function expandAll(open){
  renderTree();
 }
 $('#station-tree').addEventListener('keydown',event=>{
- const rows=$('#station-tree [role="treeitem"]:not([hidden])');
  const row=event.target.closest('[role="treeitem"]');if(!row)return;
- const index=rows.indexOf(row),node=navigatorModel.nodes[row.dataset.id];if(!node)return;
- let target=null;
- if(event.key==='ArrowDown')target=rows[Math.min(rows.length-1,index+1)];
- else if(event.key==='ArrowUp')target=rows[Math.max(0,index-1)];
+ const node=navigatorModel.nodes[row.dataset.id];if(!node)return;
+ const rows=visibleNavigatorRows(),index=rows.indexOf(row);
+ let targetId=null,rerender=false;
+ if(event.key==='ArrowDown')targetId=rows[Math.min(rows.length-1,index+1)]?.dataset.id||null;
+ else if(event.key==='ArrowUp')targetId=rows[Math.max(0,index-1)]?.dataset.id||null;
  else if(event.key==='ArrowRight'){
   if(node.hasChildren&&!navigatorModel.expandedNodeIds.includes(node.id)){
-   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,true);requestNavigatorChildren(node);renderTree();
-  }else if(node.childIds.length)target=$('#station-tree [role="treeitem"]').find(el=>el.dataset.id===node.childIds[0]);
+   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,true);
+   requestNavigatorChildren(node);rerender=true;
+  }else if(node.childIds.length)targetId=node.childIds[0];
  }else if(event.key==='ArrowLeft'){
   if(navigatorModel.expandedNodeIds.includes(node.id)){
-   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,false);renderTree();
-  }else if(node.parentId)target=$('#station-tree [role="treeitem"]').find(el=>el.dataset.id===node.parentId);
- }else if(event.key==='Enter'||event.key===' '){selectNode(node)}
+   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,false);rerender=true;
+  }else if(node.parentId)targetId=node.parentId;
+ }else if(event.key==='Enter'||event.key===' '){selectNode(node);event.preventDefault();return}
  else return;
  event.preventDefault();
- if(target){target.focus();selectNode(navigatorModel.nodes[target.dataset.id])}
+ if(targetId){
+  const targetNode=navigatorModel.nodes[targetId];
+  if(targetNode)selectNode(targetNode);
+ }
+ if(rerender)renderTree();
+ const focusId=targetId||node.id;
+ const focusRow=$$('#station-tree [role="treeitem"]').find(el=>el.dataset.id===focusId);
+ if(focusRow)focusRow.focus();
 });
 function renderMenuEntries(items,host){
  (items||[]).forEach(item=>{
