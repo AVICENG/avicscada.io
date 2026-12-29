@@ -3,10 +3,7 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const treeData=[
  {id:'station',label:'Local Station',icon:'▣',children:[
   {id:'config',label:'Config',icon:'▸',children:[
-   {id:'drivers',label:'Drivers',icon:'▣',children:[
-    {id:'bacnet',label:'BACnetNetwork',icon:'▤',children:[{id:'bacnet-device',label:'Device 1001',icon:'▣',children:[{id:'bacnet-points',label:'Points',icon:'▰',children:[{id:'ai1',label:'AI-1',icon:'◉'},{id:'ao1',label:'AO-1',icon:'◉'}]}]}]},
-    {id:'modbus',label:'ModbusNetwork',icon:'▤',children:[{id:'modbus-device',label:'Controller 1',icon:'▣',children:[{id:'modbus-points',label:'Points',icon:'▰'}]}]}
-   ]},
+   {id:'drivers',label:'Drivers',icon:'▣',children:[]},
    {id:'services',label:'Services',icon:'▣',children:[{id:'alarm-service',label:'AlarmService',icon:'◈'},{id:'history-service',label:'HistoryService',icon:'◷'},{id:'schedule-service',label:'ScheduleService',icon:'▦'},{id:'user-service',label:'UserService',icon:'♙'}]},
    {id:'folders',label:'Files',icon:'▰'}
   ]},
@@ -17,13 +14,13 @@ const treeData=[
  ]}
 ];
 const menuItems={
- file:['New Window','New Tab','—','Open…','Open Ord…','Open File…','Open Directory…','—','Save','Save All','Print…','Export…','—','Exit'],
- edit:['Undo','Redo','—','Cut','Copy','Paste','Paste Special…','Duplicate','Delete','Rename'],
- search:['Find…','Find Next','Find Previous','Replace…','Go To…','—','Find Files…','Replace in Files…'],
+ file:['Open ▸','—','New Window','New Tab','Close Tab','Close Other Tabs','Next Tab','Previous Tab','—','Save','Save All','Save BOG','BOG Protection','—','Export…','—','Back','Forward','Up One Level','—','Recent ORDs','Home','Refresh','Refresh Tabs','Session Info','—','Log Off','Close','Exit'],
+ edit:['Cut','Copy','Paste','Paste Special…','Duplicate','Delete','Rename','—','Undo','Redo'],
+ search:['Find…','Find Previous','Find Next','Replace…','Go To…','Go To File…','Find Files…','Replace in Files…','—','Previous Console Entry','Next Console Entry'],
  bookmarks:['Add Bookmark','Open Bookmark','Manage Bookmarks…'],
- tools:['Discover','Learn','Device Manager','Point Manager','—','Options…'],
- window:['New Window','Next Tab','Previous Tab','—','Navigator','Console','Side Bar','Reset Layout'],
- help:['Help Contents','Help on View','Find BajaDoc…','—','About AVIC Workbench']
+ tools:['Options…'],
+ window:['Sidebars ▸','Use Nav File in Path Bar','Active Plugin','—','Hide Console','Console','Kill Console'],
+ help:['Help Contents','Help on View','Guide on Target','Find BajaDoc…','—','About AVIC Workbench']
 };
 function log(message){const row=document.createElement('div'),time=document.createElement('time'),span=document.createElement('span');time.textContent=new Date().toLocaleTimeString();span.textContent=message;row.append(time,span);$('#console-output').append(row);$('#console-output').scrollTop=$('#console-output').scrollHeight}
 function setStatus(message){$('#status-message').textContent=message}
@@ -36,7 +33,7 @@ function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 renderTree(treeData,$('#station-tree'));
 function expandAll(open){$$('.tree-children').forEach(c=>c.hidden=!open);$$('.tree-toggle').forEach(t=>{if(t.parentElement.getAttribute('aria-expanded')!=='')t.textContent=open?'▾':'▸'});$$('.tree-row[aria-expanded]').forEach(r=>{if(r.getAttribute('aria-expanded')!=='')r.setAttribute('aria-expanded',String(open))})}
 function showMenu(name,anchor){const popup=$('#menu-popup');popup.innerHTML='';(menuItems[name]||[]).forEach(label=>{if(label==='—'){const d=document.createElement('div');d.className='menu-divider';popup.append(d);return}const b=document.createElement('button');b.textContent=label;b.addEventListener('click',()=>{popup.hidden=true;action(label.toLowerCase().replace(/…/g,''))});popup.append(b)});popup.style.left=anchor.offsetLeft+'px';popup.hidden=false;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)))}
-function action(name){switch(name){case'console':case'hide console':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;case'navigator':$('#navigator').hidden=!$('#navigator').hidden;$('#nav-splitter').hidden=$('#navigator').hidden;break;case'collapse all':case'collapse-tree':expandAll(false);break;case'expand all':case'expand-tree':expandAll(true);break;case'refresh':log('Station view refreshed.');break;case'clear console':$('#console-output').innerHTML='';break;case'discover':case'learn':log('Discover/Learn action requested. Connect the Station discovery service to execute.');break;case'open config':{const r=$('.tree-row[data-id="config"]');if(r)r.click();break}default:log('Command selected: '+name)}setStatus(name)}
+function action(name){switch(name){case'console':case'hide console':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;case'navigator':$('#navigator').hidden=!$('#navigator').hidden;$('#nav-splitter').hidden=$('#navigator').hidden;break;case'collapse all':case'collapse-tree':expandAll(false);break;case'expand all':case'expand-tree':expandAll(true);break;case'refresh':case'refresh tabs':log('Refresh requested for the active Workbench view.');break;case'clear console':$('#console-output').innerHTML='';break;case'previous console entry':case'next console entry':case'kill console':log('Console command selected: '+name);break;case'open config':{const r=$('.tree-row[data-id="config"]');if(r)r.click();break}default:log('Workbench command selected: '+name)}setStatus(name)}
 $$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
 document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)action(b.dataset.action)});

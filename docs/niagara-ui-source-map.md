@@ -40,3 +40,13 @@ The current HTML implementation is the first structural shell. Model-backed navi
 ## Theme excerpts
 
 Inspected LESS excerpts are stored under `reference/themeIQVision/excerpts/`. The full authoritative source (including the complete UX stylesheet, CSS, font binaries and sprite assets) remains inside the supplied `themeIQVision-ux.jar`; the checked-in excerpts are explicitly not a complete vendor theme distribution.
+
+
+## Additional layout and command contracts verified from bytecode
+
+- `BWbPane` owns the Workbench chrome: menu bar, toolbar, locator/path bar, tabbed views, sidebar pane, console, horizontal/vertical split panes, content pane and status bar. The HTML shell follows this composition; the sidebar is not the document view.
+- `BViewTabbedPane` manages view tabs, modified-tab state, tab selection, tab creation/removal, and next/previous navigation.
+- `WbCommands` exposes the File/Edit/Search/Bookmarks/Tools/Window/Help menus. File includes open, window/tab lifecycle, save/save-all/BOG protection, export, back/forward/up-level, recent ORDs, home/refresh/refresh-tabs, session info, logoff/close/exit. Edit includes cut/copy/paste/paste-special/duplicate/delete/rename/undo/redo. Search includes find/previous/next/replace/go-to/go-to-file/find-files/replace-in-files and console history. Window controls sidebars, path-bar mode, active plugin and console visibility/control. Bookmarks are delegated to `BBookmarkMenu`; Tools are dynamically supplied, with Options as a built-in command.
+- `themeIQVision-ux.jar` HX CSS defines SourceSansPro, orange `#ff7800` menu/left navigation accents, charcoal `#333333` context menus, gray `#696f79` outer shell, and white inner content. These tokens now inform the HTML shell theme. This is the supplied IQVision theme, not a claim about every stock Niagara Workbench skin.
+
+The tree's BACnet/Modbus demo nodes were removed: the reference archive does not justify hard-coded AVIC devices in a generic Workbench shell. Driver contents must come from the Station navigation model, not sample UI data.
