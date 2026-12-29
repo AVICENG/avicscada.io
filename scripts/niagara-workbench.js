@@ -100,7 +100,8 @@ function renderNode(node,parent,depth,ancestors){
  if(ancestors.has(node.id))return;
  const chain=new Set(ancestors);chain.add(node.id);
  const row=document.createElement('div');row.className='tree-row';row.dataset.id=node.id;
- row.style.paddingLeft=(8+depth*16)+'px';row.setAttribute('role','treeitem');
+ row.style.paddingLeft=(8+depth*16)+'px';row.setAttribute('role','treeitem');row.tabIndex=navigatorModel.selectedNodeIds.includes(node.id)?0:-1;
+ row.setAttribute('aria-level',String(depth+1));
  row.setAttribute('aria-selected',String(navigatorModel.selectedNodeIds.includes(node.id)));
  row.setAttribute('aria-expanded',String(navigatorModel.expandedNodeIds.includes(node.id)));
  const toggle=document.createElement('button');toggle.className='tree-toggle';
@@ -122,11 +123,19 @@ function renderNode(node,parent,depth,ancestors){
    event.stopPropagation();
    const expanded=!navigatorModel.expandedNodeIds.includes(node.id);
    window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,expanded);
-   if(expanded&&!node.childrenLoaded)host.dispatchEvent(new CustomEvent('avic:navigator-children-needed',{detail:{nodeId:node.id,ord:node.ord}}));
+   if(expanded)requestNavigatorChildren(node);
    renderTree();
   });
  }
  row.addEventListener('click',()=>selectNode(node));
+ row.addEventListener('dblclick',()=>activateNavigatorNode(node,'double-click'));
+ row.addEventListener('contextmenu',event=>{
+  event.preventDefault();
+  if(!navigatorModel.selectedNodeIds.includes(node.id))selectNode(node);
+  row.dispatchEvent(new CustomEvent('avic:navigator-context',{bubbles:true,detail:{
+   nodeId:node.id,ord:node.ord,selectedIds:[...navigatorModel.selectedNodeIds],readOnly:navigatorModel.readOnly
+  }}));
+ });
 }
 /* BPathBar port: ordered path agents preserve Niagara path kind, label and ORD.
    Navigation is emitted to the Station adapter; the browser never fabricates an ORD. */
@@ -148,6 +157,19 @@ function setPathFromOrd(ord){
  if(typeof ord!=='string'||!ord.trim())throw new TypeError('ORD must be a non-empty string');
  $('#current-path').dispatchEvent(new CustomEvent('avic:path-ord-submit',{bubbles:true,detail:{ord:ord.trim()}}));
 }
+function activateNavigatorNode(node,source){
+ if(!node||typeof node.id!=='string')return false;
+ if(typeof node.ord==='string'&&node.ord){
+  document.dispatchEvent(new CustomEvent('avic:navigator-activate',{detail:{nodeId:node.id,ord:node.ord,source:source||'select'}}));
+  return true;
+ }
+ return false;
+}
+function requestNavigatorChildren(node){
+ if(!node||!node.hasChildren||node.childrenLoaded)return false;
+ document.dispatchEvent(new CustomEvent('avic:navigator-children-needed',{detail:{nodeId:node.id,ord:node.ord}}));
+ return true;
+}
 function selectNode(node){
  window.AvicNiagara2Model.setNavigatorSelection(navigatorModel,[node.id]);
  renderTree();
@@ -156,6 +178,7 @@ function selectNode(node){
   renderPathBar([{kind:node.pathKind||node.type,label:node.label,ord:node.ord,id:node.id}]);
  else renderPathBar([]);
  setStatus(node.label);
+ activateNavigatorNode(node,'select');
  log('Selected '+node.label);
 }
 function applyNavigatorSnapshot(snapshot){
@@ -250,7 +273,34 @@ function showHome(){$('#view-host').replaceChildren();renderPathBar([]);$('#tab-
 renderTree();
 showHome();
 
-function expandAll(open){Object.values(navigatorModel.nodes).forEach(node=>{if(node.hasChildren)window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,open)});renderTree();}
+function expandAll(open){
+ Object.values(navigatorModel.nodes).forEach(node=>{
+  if(!node.hasChildren)return;
+  window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,open);
+  if(open)requestNavigatorChildren(node);
+ });
+ renderTree();
+}
+$('#station-tree').addEventListener('keydown',event=>{
+ const rows=$('#station-tree [role="treeitem"]:not([hidden])');
+ const row=event.target.closest('[role="treeitem"]');if(!row)return;
+ const index=rows.indexOf(row),node=navigatorModel.nodes[row.dataset.id];if(!node)return;
+ let target=null;
+ if(event.key==='ArrowDown')target=rows[Math.min(rows.length-1,index+1)];
+ else if(event.key==='ArrowUp')target=rows[Math.max(0,index-1)];
+ else if(event.key==='ArrowRight'){
+  if(node.hasChildren&&!navigatorModel.expandedNodeIds.includes(node.id)){
+   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,true);requestNavigatorChildren(node);renderTree();
+  }else if(node.childIds.length)target=$('#station-tree [role="treeitem"]').find(el=>el.dataset.id===node.childIds[0]);
+ }else if(event.key==='ArrowLeft'){
+  if(navigatorModel.expandedNodeIds.includes(node.id)){
+   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,false);renderTree();
+  }else if(node.parentId)target=$('#station-tree [role="treeitem"]').find(el=>el.dataset.id===node.parentId);
+ }else if(event.key==='Enter'||event.key===' '){selectNode(node)}
+ else return;
+ event.preventDefault();
+ if(target){target.focus();selectNode(navigatorModel.nodes[target.dataset.id])}
+});
 function renderMenuEntries(items,host){
  (items||[]).forEach(item=>{
   if(!item){const divider=document.createElement('div');divider.className='menu-divider';divider.setAttribute('role','separator');host.append(divider);return}
