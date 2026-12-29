@@ -324,3 +324,34 @@ The live `BINavNode` provider, Niagara NavEvent transport, exact `NavMenuUtil`
 
 - The browser Navigator adapter also exposes `getSelectionParent()`, `setReadonly(value)`
   and `getReadonly()`, matching the corresponding `BNavTree` contract surfaces.
+
+### Navigator selection and context menu — source-backed continuation
+
+Further bytecode inspection established the exact selection/menu boundary:
+- `NavTreeSelection.getSubject()` creates a `NavTreeSubject` from the complete selected
+  node array and the clicked node.
+- `BNavTree.getSelectionParent()` returns a parent only when every selected node has
+  the same parent object; otherwise it returns null.
+- `NavTreeController.makePopup()` calls `NavMenuUtil.makeMenu(widget, subject)`.
+  `NavMenuUtil.makeMenu(widget, Subject)` builds each selected object's menu through
+  `BNavMenuAgent.makeFor(object).makeMenu(...)` and merges compatible command IDs/classes.
+- For exactly one selected node, the controller adds a separator (when needed) and a
+  `Refresh` command. That command invokes `NavTreeNode.refresh()` and `resetSession()`.
+
+Browser-side changes in this branch:
+- Ctrl/Meta toggles individual rows; Shift selects a visible contiguous range; selection
+  state is retained in the Navigator model and reflected in `aria-selected`.
+- The context request carries the selected source node records, clicked node, ORD,
+  readonly flag and pointer coordinates. It is dispatched at document level so it
+  survives a row rerender caused by right-click selection.
+- Context menu contents are not hardcoded: the Station adapter supplies the normalized
+  `items` returned by its `BNavMenuAgent` equivalent through
+  `window.AvicWorkbenchNavigator.showContextMenu({targetNodeId,items},{x,y})`.
+  Provider command IDs are sent back as `avic:navigator-command`.
+- The exact single-node `Refresh` entry is added by the browser controller and emits
+  `avic:navigator-refresh`; the Station adapter must perform the refresh and return
+  the updated child snapshot/events.
+
+The menu provider, command execution, Niagara Subject merge rules and NavTreeNode
+refresh implementation still need the Rust Station adapter. This branch now exposes
+the UI contract but does not claim that provider-backed commands execute yet.
