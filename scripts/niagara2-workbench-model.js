@@ -102,6 +102,66 @@ function removeNavigatorNode(state,nodeId){
  }
  return true;
 }
+function attachChild(state,parentId,childId,index){
+ const parent=state.nodes[parentId],child=state.nodes[childId];
+ if(!parent||!child)throw new TypeError('Parent and child must exist in the Navigator model');
+ if(childId===parentId)throw new TypeError('A Navigator node cannot be its own parent');
+ let cursor=parent;
+ while(cursor&&cursor.parentId){if(cursor.parentId===childId)throw new TypeError('Navigator hierarchy cannot contain cycles');cursor=state.nodes[cursor.parentId];}
+ const ids=parent.childIds.filter(id=>id!==childId);
+ const at=Number.isInteger(index)?Math.max(0,Math.min(index,ids.length)):ids.length;
+ ids.splice(at,0,childId);
+ state.nodes[parentId]=Object.freeze({...parent,childIds:Object.freeze(ids),hasChildren:true});
+ state.nodes[childId]=Object.freeze({...child,parentId});
+ return state.nodes[childId];
+}
+function addNavigatorNode(state,parentId,input,index){
+ const node=upsertNavigatorNode(state,input);
+ if(!parentId){if(state.rootNodeId)throw new TypeError('Navigator root already exists');state.rootNodeId=node.id;state.rootOrd=node.ord;return node;}
+ return attachChild(state,parentId,node.id,index);
+}
+function renameNavigatorNode(state,nodeId,label){
+ const node=state.nodes[nodeId];if(!node)throw new TypeError('Unknown Navigator node');
+ if(typeof label!=='string'||!label)throw new TypeError('Navigator label must be non-empty');
+ state.nodes[nodeId]=Object.freeze({...node,label});return state.nodes[nodeId];
+}
+function reorderNavigatorNode(state,nodeId,parentId,index){
+ const node=state.nodes[nodeId];if(!node)throw new TypeError('Unknown Navigator node');
+ const oldParent=node.parentId&&state.nodes[node.parentId];
+ if(oldParent)state.nodes[oldParent.id]=Object.freeze({...oldParent,childIds:Object.freeze(oldParent.childIds.filter(id=>id!==nodeId)),hasChildren:oldParent.childIds.length>1||!oldParent.childrenLoaded});
+ if(parentId)return attachChild(state,parentId,nodeId,index);
+ state.nodes[nodeId]=Object.freeze({...node,parentId:null});
+ return state.nodes[nodeId];
+}
+function replaceNavigatorNode(state,nodeId,input){
+ const previous=state.nodes[nodeId];if(!previous)throw new TypeError('Unknown Navigator node');
+ if(!input||typeof input.id!=='string'||!input.id)throw new TypeError('Replacement node requires an id');
+ const replacement=validateNode({...input,parentId:previous.parentId,childIds:input.childIds??previous.childIds});
+ if(replacement.id!==nodeId&&state.nodes[replacement.id])throw new TypeError('Replacement node id already exists');
+ const parent=previous.parentId&&state.nodes[previous.parentId];
+ if(parent){
+  const ids=parent.childIds.map(id=>id===nodeId?replacement.id:id);
+  state.nodes[parent.id]=Object.freeze({...parent,childIds:Object.freeze(ids)});
+ }
+ const children=[...previous.childIds];
+ if(previous.ord)delete state.ordIndex[previous.ord];
+ delete state.nodes[nodeId];
+ state.nodes[replacement.id]=replacement;
+ if(replacement.ord)state.ordIndex[replacement.ord]=replacement.id;
+ children.forEach(childId=>{const child=state.nodes[childId];if(child)state.nodes[childId]=Object.freeze({...child,parentId:replacement.id});});
+ if(state.rootNodeId===nodeId){state.rootNodeId=replacement.id;state.rootOrd=replacement.ord;}
+ state.selectedNodeIds=state.selectedNodeIds.map(id=>id===nodeId?replacement.id:id);
+ state.expandedNodeIds=state.expandedNodeIds.map(id=>id===nodeId?replacement.id:id);
+ return replacement;
+}
+function markNavigatorChildrenLoaded(state,nodeId,children){
+ const parent=state.nodes[nodeId];if(!parent)throw new TypeError('Unknown Navigator node');
+ if(!Array.isArray(children))throw new TypeError('Loaded children must be an array');
+ const ids=[];
+ children.forEach(input=>{const child=upsertNavigatorNode(state,{...input,parentId:nodeId});if(ids.includes(child.id))throw new TypeError('Duplicate child node id');ids.push(child.id);});
+ state.nodes[nodeId]=Object.freeze({...parent,childIds:Object.freeze(ids),childrenLoaded:true,hasChildren:ids.length>0});
+ return state.nodes[nodeId];
+}
 function setNavigatorSelection(state,nodeIds){
  if(!Array.isArray(nodeIds)||nodeIds.some(id=>!state.nodes[id]))throw new TypeError('Selection must reference existing Navigator nodes');
  state.selectedNodeIds=[...new Set(nodeIds)];
@@ -124,7 +184,7 @@ function resetNavigatorSession(state){
 }
 window.AvicNiagara2Model=Object.freeze({
  regions,pathKinds,navigatorModes,sidebarKinds,commands,createState,validatePath,validateNode,
- createNavigatorState,setNavigatorRoot,upsertNavigatorNode,removeNavigatorNode,
- setNavigatorSelection,setNavigatorExpanded,lookupNavigatorOrd,resetNavigatorSession
+ createNavigatorState,setNavigatorRoot,upsertNavigatorNode,addNavigatorNode,removeNavigatorNode,
+ renameNavigatorNode,reorderNavigatorNode,replaceNavigatorNode,markNavigatorChildrenLoaded,setNavigatorSelection,setNavigatorExpanded,lookupNavigatorOrd,resetNavigatorSession
 });
 })();
