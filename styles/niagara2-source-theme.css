@@ -42,7 +42,7 @@ html,body,.workbench{font-family:var(--niagara-font);color:var(--niagara-fg);bac
 .tree-row{height:22px;color:#4d4d4d}
 .tree-row:hover{background:#f9f9f9}
 .tree-row.selected{background:rgba(48,107,194,.18);outline:1px solid rgba(48,107,194,.35);outline-offset:-1px}
-.tree-toggle{background-repeat:no-repeat;background-position:center;background-size:16px 16px}
+.tree-toggle{font-size:0;background-repeat:no-repeat;background-position:center;background-size:16px 16px}
 .tree-toggle[aria-expanded=false]{background-image:url("../reference/niagara2/hx-wb/com/tridium/hx/images/collapsed.png")}
 .tree-toggle[aria-expanded=true]{background-image:url("../reference/niagara2/hx-wb/com/tridium/hx/images/expanded.png")}
 .statusbar{background:#696f79;color:#f3f3f3;border:0}
