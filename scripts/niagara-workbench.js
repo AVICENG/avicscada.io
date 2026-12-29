@@ -92,13 +92,16 @@ window.AvicWorkbenchNavigator=Object.freeze({
  getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);}
 });
 function activateTab(id){$$('.work-tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===id));const row=$('.tree-row[data-id="'+id+'"]');if(row)$('#current-path').textContent=row.querySelector('.tree-label').textContent}
-function showHome(){$('#view-host').replaceChildren();$('#current-path').textContent='';$('#tab-strip').replaceChildren();setStatus('Not connected');}\nrenderTree();\nshowHome();
+function showHome(){$('#view-host').replaceChildren();$('#current-path').textContent='';$('#tab-strip').replaceChildren();setStatus('Not connected');}
+renderTree();
+showHome();
 
 function expandAll(open){Object.values(navigatorModel.nodes).forEach(node=>{if(node.hasChildren)window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,open)});renderTree();}
 function showMenu(name,anchor){const popup=$('#menu-popup');if(!popup.hidden&&anchor.getAttribute('aria-expanded')==='true'){popup.hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'));return}popup.innerHTML='';(menuItems[name]||[]).forEach(label=>{if(label==='—'){const d=document.createElement('div');d.className='menu-divider';popup.append(d);return}const b=document.createElement('button');b.textContent=label;b.addEventListener('click',()=>{popup.hidden=true;action(label.toLowerCase().replace(/…/g,''))});popup.append(b)});popup.style.left=anchor.offsetLeft+'px';popup.hidden=false;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)))}
 function action(name){switch(name){case'console':case'hide console':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;case'navigator':$('#navigator').hidden=!$('#navigator').hidden;$('#nav-splitter').hidden=$('#navigator').hidden;break;case'collapse all':case'collapse-tree':expandAll(false);break;case'expand all':case'expand-tree':expandAll(true);break;case'refresh':case'refresh tabs':log('Refresh requested for the active Workbench view.');break;case'clear console':$('#console-output').innerHTML='';break;case'previous console entry':case'next console entry':case'kill console':log('Console command selected: '+name);break;case'open config':{const r=$('.tree-row[data-id="config"]');if(r)r.click();break}default:log('Workbench command selected: '+name)}setStatus(name)}
 $$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
-document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});\ndocument.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
+document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)action(b.dataset.action)});
 $('#menu-bar-profile-quick-search').addEventListener('input',e=>{const q=e.target.value.toLowerCase();$$('.tree-row').forEach(r=>{r.hidden=q&&!r.textContent.toLowerCase().includes(q)})});
 $('.nav-tab').forEach(b=>b.addEventListener('click',()=>{$('.nav-tab').forEach(x=>x.classList.toggle('active',x===b));log('Navigator view: '+b.textContent)}));
