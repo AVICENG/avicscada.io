@@ -277,6 +277,18 @@ function showNavigatorContextMenu(model,position){
  const menu=document.createElement('div');menu.className='niagara-context-menu';menu.setAttribute('role','menu');
  menu.dataset.targetNodeId=typeof model.targetNodeId==='string'?model.targetNodeId:'';
  appendContextItems(menu,model.items);
+ const selected=[...navigatorModel.selectedNodeIds];
+ if(selected.length===1){
+  if(model.items.length){const separator=document.createElement('div');separator.className='niagara-context-separator';separator.setAttribute('role','separator');menu.append(separator)}
+  const refresh=document.createElement('div');refresh.className='niagara-context-entry';
+  const refreshButton=document.createElement('button');refreshButton.type='button';refreshButton.textContent='Refresh';
+  refreshButton.setAttribute('role','menuitem');refreshButton.dataset.command='navigator.refresh-node';
+  refreshButton.addEventListener('click',()=>{
+   document.dispatchEvent(new CustomEvent('avic:navigator-refresh',{detail:{nodeId:selected[0],ord:navigatorModel.nodes[selected[0]]?.ord||null}}));
+   closeNavigatorContextMenu();
+  });
+  refresh.append(refreshButton);menu.append(refresh);
+ }
  $('#workbench').append(menu);
  const x=Number.isFinite(position?.x)?position.x:12,y=Number.isFinite(position?.y)?position.y:12;
  menu.style.left=Math.max(0,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
