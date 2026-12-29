@@ -6,8 +6,7 @@ const menuItems={
   {id:'open',label:'Open',children:[
    {id:'openOrd',label:'Open ORD…'},
    {id:'openFile',label:'Open File…'},
-   {id:'openDir',label:'Open Directory…'},
-   {id:'openQuery',label:'Open Query…'}
+   {id:'openDir',label:'Open Directory…'}
   ]},
   null,
   {id:'newWindow',label:'New Window'},
