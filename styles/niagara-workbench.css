@@ -75,3 +75,78 @@ body{font-family:SourceSansPro,sans-serif;font-size:13px;background:#696f79}
 .tree-icon{display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;flex:none}
 .tree-icon img{width:16px;height:16px;object-fit:contain}
 .tool-button{display:inline-flex;align-items:center;justify-content:center}
+
+
+/* Niagara2 Workbench profile mapping.
+   Source: bajaui-wb.jar!/rc/fx/theme.css and themeIQVision-ux.jar!/less/hx.less,
+   palette.less and contextMenu.less. One active theme; no parallel theme sheets. */
+:root{
+  --niagara-main:#696f79;
+  --niagara-main-fg:#f9f9f9;
+  --niagara-white:#fff;
+  --niagara-fg:#4d4d4d;
+  --niagara-primary:#105ccd;
+  --niagara-menu:#333;
+  --niagara-neutral:#ebebeb;
+  --niagara-neutral-mid:#c1c1c1;
+  --niagara-shadow:#808080;
+}
+html,body{background:var(--niagara-main);color:var(--niagara-fg);font-family:SourceSansPro,"Segoe UI",Arial,sans-serif}
+.workbench{background:var(--niagara-main)}
+#menu-bar-profile-container{
+  background:linear-gradient(to bottom,#686868,#929292),#f7f7f7;
+  background-origin:border-box;
+  background-inset:0;
+  border:0;
+  color:#fff;
+}
+#menu-bar-profile{background:transparent;display:flex;align-items:stretch;width:100%;height:100%}
+#menu-bar-profile-quick-search-container{padding:0 30px 0 0}
+#menu-bar-profile-quick-search-icon{position:absolute;margin-left:8px;pointer-events:none}
+#menu-bar-profile-quick-search{padding-left:25px}
+.menu-bar{background:linear-gradient(to bottom,#686868,#929292);border:0}
+.menu-trigger{color:#fff}
+.menu-trigger:hover,.menu-trigger[aria-expanded=true]{background:rgba(255,255,255,.18);color:#fff}
+.toolbar,#tool-bar-profile{background:#ebebeb;border:0;border-bottom:1px solid #a4a4a4;padding:0 15px 5px}
+.tool-button{background:#ebebeb;border:0;border-radius:0}
+.tool-button:hover{background:#c1c1c1;border:0}
+.tool-button:active{background:#105ccc;color:#fff}
+.workspace{background:#696f79;padding:5px;gap:5px}
+.navigator{background:#fff;border:0}
+.pane-heading,.console-heading{background:#f3f3f3;color:#4d4d4d;border-bottom:1px solid #c1c1c1;letter-spacing:0;font-weight:600}
+.navigator-tabs{background:#fff;border-bottom:1px solid #e0e0e0}
+.nav-tab{color:#3d3d3d}
+.nav-tab.active{background:#fff;border-bottom:2px solid #105ccd;color:#3d3d3d}
+.tree-scroll{background:#fff}
+.tree-row{color:#4d4d4d}
+.tree-row:hover{background:#ebebeb}
+.tree-row.selected{background:#306bc2;color:#fff;outline:0}
+.tree-row.selected .tree-toggle{color:#fff}
+.splitter.vertical{width:5px;background:#696f79;border:0}
+.splitter.horizontal{height:5px;background:#696f79;border:0}
+.center-pane{background:#696f79;padding:5px 5px 5px 0}
+.pathbar{background:#ebebeb;border:0;box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);padding:0 9px 4px}
+.path-home{color:#4d4d4d}
+.view-host{background:#fff;border-radius:5px;overflow:auto}
+.tab-strip{background:#696f79;border:0;padding:0 5px}
+.work-tab{background:#ebebeb;border:0;border-radius:5px 5px 0 0;color:#3d3d3d}
+.work-tab.active{background:#fff;border:0;border-top:2px solid #105ccd;color:#3d3d3d}
+.console-pane{background:#fff;border:0}
+.console-output{background:#fff;color:#4d4d4d}
+.statusbar{background:#696f79;color:#f9f9f9;border:0}
+.menu-popup{background:#333;border:0;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7);padding:8px 0}
+.menu-popup button{height:26px;background:#333;color:#fff;padding:2px 12px;font:13px SourceSansPro,sans-serif}
+.menu-popup button:hover{background:#ebebeb;color:#3d3d3d}
+.menu-popup .menu-divider{background:#a9a9a9}
+.tree-empty{color:#777}
+.tree-icon{width:16px;height:16px;flex:none}
+.tree-icon img{width:16px;height:16px;object-fit:contain}
+.view-host .welcome-view{background:#fff}
+.view-host .overview-panel{border:1px solid #ebebeb;border-radius:0;background:#fff;box-shadow:none}
+.view-host .status-pill{border-radius:0;background:#f9f9f9;color:#4d4d4d;border-color:#c1c1c1}
+.navigator-status{background:#f3f3f3;color:#777}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#ccc;box-shadow:inset 0 0 1px rgba(0,0,0,.25);border-radius:4px}
+::-webkit-scrollbar-thumb:hover{background:#bbb}
+@media(max-width:700px){.workspace{padding:3px;gap:3px}.center-pane{padding:3px 3px 3px 0}}

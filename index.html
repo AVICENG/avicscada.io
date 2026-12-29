@@ -7,7 +7,7 @@
   <title>AVIC Workbench</title>
   <link rel="stylesheet" href="./styles/niagara-workbench.css">
 </head>
-<body data-workbench-theme="niagara-iqvision">
+<body data-workbench-theme="niagara2-workbench">
   <div class="workbench" id="workbench">
     <header class="window-title"><img class="app-mark niagara-brand-icon" src="./assets/niagara/icons/x16/workbench.png" alt=""><span>AVIC Workbench</span><span class="window-context">No Station session</span><span class="window-spacer"></span><button class="window-button" aria-label="Minimize">—</button><button class="window-button" aria-label="Maximize">□</button><button class="window-button close" aria-label="Close">×</button></header>
     <nav class="menu-bar" id="menu-bar-profile-container" aria-label="Application menu"><div id="menu-bar-profile">
@@ -15,11 +15,11 @@
       <div class="menu-popup" id="menu-popup" hidden></div>
       <div class="menu-spacer"></div><span class="connection-state"><i></i> Disconnected</span>
     </div></nav>
-    <div class="toolbar" role="toolbar" aria-label="Workbench toolbar">
+    <div class="toolbar" id="tool-bar-profile" role="toolbar" aria-label="Workbench toolbar">
       <button class="tool-button" data-action="back" title="Back">←</button><button class="tool-button" data-action="forward" title="Forward">→</button><span class="tool-separator"></span>
       <button class="tool-button" data-action="home" title="Home"><img class="niagara-icon" src="./assets/niagara/icons/x16/home.png" alt=""></button><button class="tool-button" data-action="refresh" title="Refresh"><img class="niagara-icon" src="./assets/niagara/icons/x16/refresh.png" alt=""></button><span class="tool-separator"></span>
       <button class="tool-button" data-action="save" title="Save"><img class="niagara-icon" src="./assets/niagara/icons/x16/save.png" alt=""></button><button class="tool-button" data-action="discover" title="Discover"><img class="niagara-icon" src="./assets/niagara/icons/x16/open.png" alt=""></button><button class="tool-button" data-action="new" title="New">＋</button>
-      <span class="toolbar-spacer"></span><label class="quick-search" id="menu-bar-profile-quick-search-container"><span id="menu-bar-profile-quick-search-icon">⌕</span><input id="quick-search" type="search" placeholder="Quick search"></label>
+      <span class="toolbar-spacer"></span><label class="quick-search" id="menu-bar-profile-quick-search-container"><span id="menu-bar-profile-quick-search-icon">⌕</span><input id="menu-bar-profile-quick-search" type="search" placeholder="Quick search"></label>
     </div>
     <main class="workspace">
       <aside class="navigator pane" id="navigator">
