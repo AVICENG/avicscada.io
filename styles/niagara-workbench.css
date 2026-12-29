@@ -594,3 +594,10 @@ ul.context-menu-list{
 .ux-table:not(.no-stripe) .ux-table-row.even:hover{background:#e2e2e2}
 .ux-table:not(.no-stripe) .ux-table-row:nth-of-type(even).selected,
 .ux-table:not(.no-stripe) .ux-table-row.even.selected{background:rgba(0,0,128,.15)}
+
+/* Niagara2 BPathBar path-agent controls */
+.pathbar #current-path{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:calc(100% - 90px);overflow-x:auto;white-space:nowrap}
+.pathbar #current-path .path-segment{flex:none;border:0;background:transparent;color:#000;font:inherit;font-weight:600;padding:1px 3px;cursor:pointer}
+.pathbar #current-path .path-segment:hover{color:#105ccd;text-decoration:underline}
+.pathbar #current-path .path-segment:focus-visible{outline:1px dotted #105ccd;outline-offset:1px}
+.pathbar #current-path .path-sep{flex:none;color:#808080;font-weight:400}
