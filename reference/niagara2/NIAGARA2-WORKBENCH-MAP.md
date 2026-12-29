@@ -250,3 +250,22 @@ The original source files below are now present verbatim under `reference/niagar
 - `hx.less`
 
 These retain the archive's original selectors, variables, font-face declarations, pathbar rules, outer/inner content geometry, property-sheet styling, context-menu hover behavior, and control states. They are kept as source references rather than rewritten CSS approximations. The compiled browser stylesheet remains a separate port and still needs an asset-complete visual comparison against Niagara 2.
+
+
+### View-tab lifecycle port — 2026-12-29
+
+The browser shell now has a source-shaped view-tab controller based on the verified
+`BViewTabbedPane` contract:
+
+- tabs are keyed by provider-supplied source IDs; the shell does not invent an initial tab;
+- each tab retains title, ORD/path label and modified state;
+- activating a tab restores its provider-rendered view content and updates the path bar;
+- closing the active tab selects the preceding remaining tab, or clears the view host;
+- drag/drop reorders existing tabs without changing their identities;
+- modified-state changes update the tab marker;
+- the browser adapter is exposed as `window.AvicWorkbenchViews` with `open`, `close`,
+  `activate`, `reorder`, `setModified`, `getTabs`, and `getActive`.
+
+This completes only the browser-side tab lifecycle boundary. The Station view provider,
+view-type resolution, dirty-state persistence/save commands, permission checks, and
+live BViewTab parity still require implementation and source-backed integration tests.
