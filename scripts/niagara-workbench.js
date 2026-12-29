@@ -1,6 +1,5 @@
 (()=>{'use strict';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const treeData=[]; // The Niagara tree is populated only from a live Station navigation model.
 const iconFiles={folder:'folder',deviceNetwork:'deviceNetwork',device:'device',pointFolder:'pointFolder',history:'history',alarm:'alarm',platform:'platform',host:'host',workbench:'workbench'};
 const menuItems={
  file:['Open Ord…','Open File…','Open Directory…','Open Query…','Find Stations…','—','New Window','New Tab','Close Tab','Close Other Tabs','Next Tab','Previous Tab','—','Save','Save All','Save BOG','BOG Protection','—','Export…','—','Back','Forward','Up One Level','—','Recent ORDs','Home','Refresh','Refresh Tabs','Session Info','—','Log Off','Close','Exit'],
@@ -93,7 +92,6 @@ window.AvicWorkbenchNavigator=Object.freeze({
  getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);}
 });
 function activateTab(id){$$('.work-tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===id));const row=$('.tree-row[data-id="'+id+'"]');if(row)$('#current-path').textContent=row.querySelector('.tree-label').textContent}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function showHome(){$('#view-host').replaceChildren();$('#current-path').textContent='';$('#tab-strip').replaceChildren();setStatus('Not connected');}\nrenderTree();\nshowHome();
 
 function expandAll(open){Object.values(navigatorModel.nodes).forEach(node=>{if(node.hasChildren)window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,open)});renderTree();}
