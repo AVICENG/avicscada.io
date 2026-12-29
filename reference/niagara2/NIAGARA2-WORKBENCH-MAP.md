@@ -321,3 +321,6 @@ HTML port in this branch:
 The live `BINavNode` provider, Niagara NavEvent transport, exact `NavMenuUtil`
   command set, drag/drop transfer semantics, renderer color/icon resolution and multi-select
   behavior still require further source-backed implementation and Station integration.
+
+- The browser Navigator adapter also exposes `getSelectionParent()`, `setReadonly(value)`
+  and `getReadonly()`, matching the corresponding `BNavTree` contract surfaces.
