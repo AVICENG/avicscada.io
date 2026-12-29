@@ -13,21 +13,97 @@ const menuItems={
 };
 function log(message){const row=document.createElement('div'),time=document.createElement('time'),span=document.createElement('span');time.textContent=new Date().toLocaleTimeString();span.textContent=message;row.append(time,span);$('#console-output').append(row);$('#console-output').scrollTop=$('#console-output').scrollHeight}
 function setStatus(message){$('#status-message').textContent=message}
-function renderTree(items,parent,depth=0){items.forEach(item=>{const row=document.createElement('div');row.className='tree-row';row.dataset.id=item.id;row.style.paddingLeft=(8+depth*16)+'px';row.setAttribute('role','treeitem');row.setAttribute('aria-expanded',item.children?'false':'');const toggle=document.createElement('button');toggle.className='tree-toggle';toggle.textContent=item.children?'▸':'';toggle.setAttribute('aria-label',item.children?'Expand '+item.label:'');if(item.children)toggle.setAttribute('aria-expanded','false');const icon=document.createElement('span');icon.className='tree-icon';const iconName=iconFiles[item.icon]||iconFiles[item.type]||null;if(iconName){const image=document.createElement('img');image.src='./assets/niagara/icons/x16/'+iconName+'.png';image.alt='';icon.append(image)}else{icon.textContent=item.icon||'';}const label=document.createElement('span');label.className='tree-label';label.textContent=item.label;row.append(toggle,icon,label);parent.append(row);let childBox=null;if(item.children){childBox=document.createElement('div');childBox.className='tree-children';childBox.hidden=true;parent.append(childBox);renderTree(item.children,childBox,depth+1);toggle.addEventListener('click',e=>{e.stopPropagation();childBox.hidden=!childBox.hidden;toggle.textContent='';toggle.setAttribute('aria-expanded',String(!childBox.hidden));row.setAttribute('aria-expanded',String(!childBox.hidden))})}row.addEventListener('click',()=>selectNode(item,row));});}
-function selectNode(item,row){$$('.tree-row.selected').forEach(n=>n.classList.remove('selected'));row.classList.add('selected');$('#current-path').textContent=item.label;setStatus(item.label);log('Selected '+item.label);openObjectView(item)}
-function openObjectView(item){const id='tab-'+item.id;let tab=$('[data-tab="'+item.id+'"]');if(!tab){tab=document.createElement('button');tab.className='work-tab';tab.dataset.tab=item.id;tab.textContent=item.label;$('#tab-strip').append(tab);tab.addEventListener('click',()=>activateTab(item.id))}activateTab(item.id);$('#view-host').innerHTML='<section class="welcome-view"><div class="view-title"><div><div class="eyebrow">STATION OBJECT</div><h1>'+escapeHtml(item.label)+'</h1><p>'+escapeHtml(item.id)+' · Niagara-style object view</p></div></div><div class="overview-grid"><article class="overview-panel"><h2>Properties</h2><div class="empty-state">Object properties will be populated from the Station model.</div></article><article class="overview-panel"><h2>Actions</h2><div class="empty-state">Commands and views are being mapped from the Niagara module classes.</div></article></div></section>';log('Opened view: '+item.label)}
+const navigatorModel=window.AvicNiagara2Model.createNavigatorState();
+function renderTree(){
+ const host=$('#station-tree');host.replaceChildren();
+ if(!navigatorModel.rootNodeId)return;
+ const root=navigatorModel.nodes[navigatorModel.rootNodeId];
+ if(root)renderNode(root,host,0,new Set());
+}
+function renderNode(node,parent,depth,ancestors){
+ if(ancestors.has(node.id))return;
+ const chain=new Set(ancestors);chain.add(node.id);
+ const row=document.createElement('div');row.className='tree-row';row.dataset.id=node.id;
+ row.style.paddingLeft=(8+depth*16)+'px';row.setAttribute('role','treeitem');
+ row.setAttribute('aria-selected',String(navigatorModel.selectedNodeIds.includes(node.id)));
+ row.setAttribute('aria-expanded',String(navigatorModel.expandedNodeIds.includes(node.id)));
+ const toggle=document.createElement('button');toggle.className='tree-toggle';
+ toggle.textContent=node.hasChildren?(navigatorModel.expandedNodeIds.includes(node.id)?'▾':'▸'):'';
+ toggle.setAttribute('aria-label',node.hasChildren?(navigatorModel.expandedNodeIds.includes(node.id)?'Collapse '+node.label:'Expand '+node.label):'');
+ toggle.disabled=!node.hasChildren;
+ const icon=document.createElement('span');icon.className='tree-icon';
+ const iconName=iconFiles[node.icon]||iconFiles[node.type]||null;
+ if(iconName){const image=document.createElement('img');image.src='./assets/niagara/icons/x16/'+iconName+'.png';image.alt='';icon.append(image)}
+ else if(node.icon){icon.textContent=node.icon}
+ const label=document.createElement('span');label.className='tree-label';label.textContent=node.label;
+ row.append(toggle,icon,label);parent.append(row);
+ let childBox=null;
+ if(node.hasChildren){
+  childBox=document.createElement('div');childBox.className='tree-children';
+  childBox.hidden=!navigatorModel.expandedNodeIds.includes(node.id);parent.append(childBox);
+  node.childIds.forEach(id=>{const child=navigatorModel.nodes[id];if(child)renderNode(child,childBox,depth+1,chain)});
+  toggle.addEventListener('click',event=>{
+   event.stopPropagation();
+   const expanded=!navigatorModel.expandedNodeIds.includes(node.id);
+   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,expanded);
+   if(expanded&&!node.childrenLoaded)host.dispatchEvent(new CustomEvent('avic:navigator-children-needed',{detail:{nodeId:node.id,ord:node.ord}}));
+   renderTree();
+  });
+ }
+ row.addEventListener('click',()=>selectNode(node));
+}
+function selectNode(node){
+ window.AvicNiagara2Model.setNavigatorSelection(navigatorModel,[node.id]);
+ renderTree();
+ $('#current-path').textContent=node.ord||node.label;
+ setStatus(node.label);
+ log('Selected '+node.label);
+}
+function applyNavigatorSnapshot(snapshot){
+ if(!snapshot||!snapshot.root||!Array.isArray(snapshot.nodes))throw new TypeError('Navigator snapshot requires root and nodes');
+ window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);
+ const root=window.AvicNiagara2Model.validateNode(snapshot.root);
+ window.AvicNiagara2Model.setNavigatorRoot(navigatorModel,root);
+ snapshot.nodes.forEach(node=>window.AvicNiagara2Model.upsertNavigatorNode(navigatorModel,node));
+ snapshot.nodes.forEach(node=>{
+  if(node.parentId)window.AvicNiagara2Model.attachChild
+   ?window.AvicNiagara2Model.attachChild(navigatorModel,node.parentId,node.id,node.index)
+   :null;
+ });
+ renderTree();
+}
+function applyNavigatorEvent(event){
+ if(!event||typeof event.kind!=='string')throw new TypeError('Navigator event requires a kind');
+ const model=window.AvicNiagara2Model;
+ switch(event.kind){
+  case'added':model.addNavigatorNode(navigatorModel,event.parentId||null,event.node,event.index);break;
+  case'removed':model.removeNavigatorNode(navigatorModel,event.nodeId);break;
+  case'renamed':model.renameNavigatorNode(navigatorModel,event.nodeId,event.label);break;
+  case'reordered':model.reorderNavigatorNode(navigatorModel,event.nodeId,event.parentId||null,event.index);break;
+  case'replaced':model.replaceNavigatorNode(navigatorModel,event.nodeId,event.node);break;
+  case'children-loaded':model.markNavigatorChildrenLoaded(navigatorModel,event.nodeId,event.children);break;
+  default:throw new TypeError('Unsupported normalized Navigator event: '+event.kind);
+ }
+ renderTree();
+}
+window.AvicWorkbenchNavigator=Object.freeze({
+ applySnapshot:applyNavigatorSnapshot,applyEvent:applyNavigatorEvent,
+ reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);renderTree();},
+ getSelection(){return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);},
+ getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);}
+});
 function activateTab(id){$$('.work-tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===id));const row=$('.tree-row[data-id="'+id+'"]');if(row)$('#current-path').textContent=row.querySelector('.tree-label').textContent}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function showHome(){$('#view-host').replaceChildren();$('#current-path').textContent='';$('#tab-strip').replaceChildren();setStatus('Not connected');}\nrenderTree(treeData,$('#station-tree'));\nshowHome();
-if(treeData.length===0){const empty=document.createElement('div');empty.className='tree-empty';empty.textContent='Connect to a Station to load its navigation tree.';$('#station-tree').append(empty);}
-function expandAll(open){$$('.tree-children').forEach(c=>c.hidden=!open);$$('.tree-toggle').forEach(t=>{if(t.parentElement.getAttribute('aria-expanded')!=='')t.textContent=open?'▾':'▸'});$$('.tree-row[aria-expanded]').forEach(r=>{if(r.getAttribute('aria-expanded')!=='')r.setAttribute('aria-expanded',String(open))})}
+function showHome(){$('#view-host').replaceChildren();$('#current-path').textContent='';$('#tab-strip').replaceChildren();setStatus('Not connected');}\nrenderTree();\nshowHome();
+
+function expandAll(open){Object.values(navigatorModel.nodes).forEach(node=>{if(node.hasChildren)window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,open)});renderTree();}
 function showMenu(name,anchor){const popup=$('#menu-popup');if(!popup.hidden&&anchor.getAttribute('aria-expanded')==='true'){popup.hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'));return}popup.innerHTML='';(menuItems[name]||[]).forEach(label=>{if(label==='—'){const d=document.createElement('div');d.className='menu-divider';popup.append(d);return}const b=document.createElement('button');b.textContent=label;b.addEventListener('click',()=>{popup.hidden=true;action(label.toLowerCase().replace(/…/g,''))});popup.append(b)});popup.style.left=anchor.offsetLeft+'px';popup.hidden=false;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)))}
 function action(name){switch(name){case'console':case'hide console':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;case'navigator':$('#navigator').hidden=!$('#navigator').hidden;$('#nav-splitter').hidden=$('#navigator').hidden;break;case'collapse all':case'collapse-tree':expandAll(false);break;case'expand all':case'expand-tree':expandAll(true);break;case'refresh':case'refresh tabs':log('Refresh requested for the active Workbench view.');break;case'clear console':$('#console-output').innerHTML='';break;case'previous console entry':case'next console entry':case'kill console':log('Console command selected: '+name);break;case'open config':{const r=$('.tree-row[data-id="config"]');if(r)r.click();break}default:log('Workbench command selected: '+name)}setStatus(name)}
 $$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
 document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});\ndocument.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)action(b.dataset.action)});
 $('#menu-bar-profile-quick-search').addEventListener('input',e=>{const q=e.target.value.toLowerCase();$$('.tree-row').forEach(r=>{r.hidden=q&&!r.textContent.toLowerCase().includes(q)})});
-$$('.nav-tab').forEach(b=>b.addEventListener('click',()=>{$$('.nav-tab').forEach(x=>x.classList.toggle('active',x===b));log('Navigator view: '+b.textContent)}));
+$('.nav-tab').forEach(b=>b.addEventListener('click',()=>{$('.nav-tab').forEach(x=>x.classList.toggle('active',x===b));log('Navigator view: '+b.textContent)}));
 function resize(splitter,orientation,apply){let start=0,base=0;splitter.addEventListener('pointerdown',e=>{start=orientation==='x'?e.clientX:e.clientY;base=orientation==='x'?$('#navigator').getBoundingClientRect().width:$('#console-pane').getBoundingClientRect().height;splitter.setPointerCapture(e.pointerId)});splitter.addEventListener('pointermove',e=>{if(!splitter.hasPointerCapture(e.pointerId))return;apply(base+(orientation==='x'?e.clientX-start:start-e.clientY))});splitter.addEventListener('pointerup',e=>{if(splitter.hasPointerCapture(e.pointerId))splitter.releasePointerCapture(e.pointerId)})}
 resize($('#nav-splitter'),'x',v=>$('#navigator').style.width=Math.max(170,Math.min(innerWidth*.48,v))+'px');resize($('#console-splitter'),'y',v=>$('#console-pane').style.height=Math.max(65,Math.min(innerHeight*.55,v))+'px');
 setStatus('Not connected');
