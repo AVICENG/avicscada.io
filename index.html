@@ -16,10 +16,43 @@
       <div class="menu-spacer"></div><span class="connection-state"><i></i> Disconnected</span>
     </div></div></nav>
     <div class="toolbar" id="tool-bar-profile" role="toolbar" aria-label="Workbench toolbar">
-      <button class="tool-button" data-action="back" title="Back">←</button><button class="tool-button" data-action="forward" title="Forward">→</button><span class="tool-separator"></span>
-      <button class="tool-button" data-action="home" title="Home"><img class="niagara-icon" src="./assets/niagara/icons/x16/home.png" alt=""></button><button class="tool-button" data-action="refresh" title="Refresh"><img class="niagara-icon" src="./assets/niagara/icons/x16/refresh.png" alt=""></button><span class="tool-separator"></span>
-      <button class="tool-button" data-action="save" title="Save"><img class="niagara-icon" src="./assets/niagara/icons/x16/save.png" alt=""></button><button class="tool-button" data-action="discover" title="Discover"><img class="niagara-icon" src="./assets/niagara/icons/x16/open.png" alt=""></button><button class="tool-button" data-action="new" title="New">＋</button>
-      <span class="toolbar-spacer"></span><label class="quick-search" id="menu-bar-profile-quick-search-container"><span id="menu-bar-profile-quick-search-icon">⌕</span><input id="menu-bar-profile-quick-search" type="search" placeholder="Quick search"></label>
+      <div class="toolbar-group" aria-label="Navigation">
+        <button class="tool-button" data-action="back" title="Back" aria-label="Back">←</button>
+        <button class="tool-button" data-action="forward" title="Forward" aria-label="Forward">→</button>
+        <button class="tool-button" data-action="upLevel" title="Up One Level" aria-label="Up One Level">↑</button>
+      </div>
+      <span class="tool-separator"></span>
+      <div class="toolbar-group" aria-label="Navigation tools">
+        <button class="tool-button" data-action="sideBar" title="Sidebars" aria-label="Sidebars">▤</button>
+        <button class="tool-button" data-action="recentOrds" title="Recent ORDs" aria-label="Recent ORDs">◷</button>
+        <button class="tool-button" data-action="home" title="Home" aria-label="Home"><img class="niagara-icon" src="./assets/niagara/icons/x16/home.png" alt=""></button>
+        <button class="tool-button" data-action="refresh" title="Refresh" aria-label="Refresh"><img class="niagara-icon" src="./assets/niagara/icons/x16/refresh.png" alt=""></button>
+        <button class="tool-button" data-action="refreshTabs" title="Refresh Tabs" aria-label="Refresh Tabs">⟳</button>
+        <button class="tool-button" data-action="sessionInfo" title="Session Info" aria-label="Session Info">ⓘ</button>
+      </div>
+      <span class="tool-separator"></span>
+      <div class="toolbar-group" aria-label="File commands">
+        <button class="tool-button" data-action="open" title="Open" aria-label="Open"><img class="niagara-icon" src="./assets/niagara/icons/x16/open.png" alt=""></button>
+        <button class="tool-button" data-action="save" title="Save" aria-label="Save"><img class="niagara-icon" src="./assets/niagara/icons/x16/save.png" alt=""></button>
+        <button class="tool-button" data-action="saveBog" title="Save BOG" aria-label="Save BOG">▣</button>
+        <button class="tool-button" data-action="bogProtection" title="BOG Protection" aria-label="BOG Protection">◈</button>
+        <button class="tool-button" data-action="export" title="Export" aria-label="Export">⇧</button>
+      </div>
+      <span class="tool-separator"></span>
+      <div class="toolbar-group" aria-label="Edit commands">
+        <button class="tool-button" data-action="cut" title="Cut" aria-label="Cut">✂</button>
+        <button class="tool-button" data-action="copy" title="Copy" aria-label="Copy">▢</button>
+        <button class="tool-button" data-action="paste" title="Paste" aria-label="Paste">▤</button>
+        <button class="tool-button" data-action="duplicate" title="Duplicate" aria-label="Duplicate">▣</button>
+        <button class="tool-button" data-action="delete" title="Delete" aria-label="Delete">⌫</button>
+      </div>
+      <span class="tool-separator"></span>
+      <div class="toolbar-group" aria-label="Undo and redo">
+        <button class="tool-button" data-action="undo" title="Undo" aria-label="Undo">↶</button>
+        <button class="tool-button" data-action="redo" title="Redo" aria-label="Redo">↷</button>
+      </div>
+      <span class="toolbar-spacer"></span>
+      <label class="quick-search" id="menu-bar-profile-quick-search-container"><span id="menu-bar-profile-quick-search-icon">⌕</span><input id="menu-bar-profile-quick-search" type="search" placeholder="Quick search"></label>
     </div>
     <main class="workspace">
       <aside class="navigator pane" id="navigator">
