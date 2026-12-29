@@ -522,3 +522,75 @@ ul.context-menu-list{
   visibility:visible;
 }
 #tool-bar-profile .toolbar-spacer{flex:1}
+
+
+/* Niagara2 UX component rules translated from themeIQVision-ux.jar!/less/ux.less.
+   These are source-derived view-control styles, not a replacement for the source LESS. */
+.ux-root{font-family:SourceSansPro,"Segoe UI",Arial,sans-serif;color:#4d4d4d;background:#fff}
+.ux-root input,.ux-root select,.ux-root button,.ux-root textarea{font-family:inherit}
+.ux-root input:not([type]),.ux-root input[type="text"],.ux-root input[type="search"],
+.ux-root input[type="number"],.ux-root input[type="password"],.ux-root input[type="email"],
+.ux-root input[type="url"],.ux-root input[type="date"],.ux-root textarea{
+  border:0;box-shadow:inset 0 0 0 1px rgba(160,160,160,.75);
+  padding:1px 3px;outline:0;background:#fff;color:#4d4d4d;
+}
+.ux-root input[readonly],.ux-root input[disabled],.ux-root textarea[readonly],.ux-root textarea[disabled]{
+  background:#f2f2f2;box-shadow:inset 0 0 0 1px rgba(160,160,160,.5);
+}
+.ux-root select{background-color:rgba(0,0,0,.05);outline:0}
+.ux-btn{
+  margin:.35em .45em;padding:.3em 2.5em;border:0;border-radius:1em;
+  background:#fff;color:#105ccd;box-shadow:0 2px 5px #808080;
+  font-size:13px;font-weight:bold;letter-spacing:.5px;text-decoration:none;text-transform:uppercase;
+}
+.ux-btn:hover,.ux-btn:focus{background:#ebebeb;box-shadow:0 2px 5px #808080,inset 0 0 2px 1px #f9f9f9}
+.ux-btn:active{background:#105ccd;color:#f9f9f9;box-shadow:0 0 2px #808080,inset 0 0 2px #f9f9f9}
+.ux-btn:disabled{background:#fff;color:#a9a9a9;box-shadow:0 2px 5px #808080}
+.ux-btn:focus{outline:0}
+.ux-btn.ux-toggled{background:#f9f9f9;box-shadow:inset 0 0 5px #808080}
+.ux-btn .icon{margin-right:.5em}
+.ux-tb{background:#ebebeb}
+.ux-btn-tb{
+  margin:0;padding:.3em .6em;border:0;background:transparent;color:#808080;
+  font-size:smaller;font-weight:bold;
+}
+.ux-btn-tb:focus{border:0;outline:0}
+.ux-btn-tb:hover{background:#ebebeb}
+.ux-btn-tb:active{background:#a9a9a9;color:#3d3d3d}
+.ux-btn-tb:disabled{background:transparent;color:#c1c1c1}
+.ux-btn-tb.ux-toggled{background:#f9f9f9;box-shadow:inset 0 0 4px #808080}
+.ux-btn-tb-default>span.display>span.icon>img{padding-bottom:2px;border-bottom:2px solid #105ccd}
+.ux-btn-tb-group{white-space:nowrap}
+.ux-btn-tb-group>.ux-btn-tb{min-height:26px}
+.ux-select{border:0;background:#ebebeb;color:#4d4d4d;font-size:16px}
+.ux-select:hover{color:#105ccd}
+.ux-select>.ux-option{background:#696f79;color:#f9f9f9}
+.ux-select>.ux-option:hover{background:#fff;color:#105ccd}
+.ux-window{border-radius:15px;box-shadow:0 0 5px #808080}
+.ux-fg{background:#fff;color:#4d4d4d}
+.ux-bg{background:#696f79;color:#f9f9f9}
+.ux-highlight,.ux-root input.ux-highlight,.ux-root textarea.ux-highlight,
+.ux-root button.ux-highlight,.ux-root select.ux-highlight,.ux-root a.ux-highlight{color:blue}
+.ux-highlight:hover{color:#6c6cff}
+.ux-highlight:disabled{color:#4d4d4d}
+.ux-border{border:1px solid lightgrey}
+.ux-border-top{border-top:1px solid lightgrey}
+.ux-border-bottom{border-bottom:1px solid lightgrey}
+.ux-border-left{border-left:1px solid lightgrey}
+.ux-border-right{border-right:1px solid lightgrey}
+.ux-shadow{box-shadow:0 0 5px #808080}
+.ux-shadow-inset{box-shadow:inset 0 0 5px #808080}
+.ux-table .ux-table-head th{background:#ebebeb;color:#4d4d4d;font-size:16px;font-weight:normal}
+.ux-table .ux-table-head tr{border-color:#ebebeb}
+.ux-table .ux-table-row{background:#fff;border:1px solid #ebebeb}
+.ux-table .ux-table-row:hover{background:#ebebeb;border-color:#ebebeb}
+.ux-table .ux-table-row.alt{background:#f7f7f7;border-color:#e2e2e2}
+.ux-table .ux-table-row.alt:hover{background:#e2e2e2;border-color:#e2e2e2}
+.ux-table .ux-table-row.selected{background:rgba(0,0,128,.15)}
+.ux-table .ux-table-foot{background:#ebebeb}
+.ux-table:not(.no-stripe) .ux-table-row:nth-of-type(even),
+.ux-table:not(.no-stripe) .ux-table-row.even{background:#f7f7f7}
+.ux-table:not(.no-stripe) .ux-table-row:nth-of-type(even):hover,
+.ux-table:not(.no-stripe) .ux-table-row.even:hover{background:#e2e2e2}
+.ux-table:not(.no-stripe) .ux-table-row:nth-of-type(even).selected,
+.ux-table:not(.no-stripe) .ux-table-row.even.selected{background:rgba(0,0,128,.15)}
