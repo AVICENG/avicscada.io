@@ -180,3 +180,46 @@ The web menu currently reproduces the verified static command ordering and the O
 10. Undo, Redo.
 
 The HTML toolbar now follows this source order. The toolbar's Back, Forward, Up One Level, Sidebars, Recent ORDs, Home, Refresh, Refresh Tabs, Session Info, Open, Save, Save BOG, BOG Protection, Export, Cut, Copy, Paste, Duplicate, Delete, Undo and Redo icons now use the corresponding 16×16 PNG assets extracted from `icons-ux.jar`. This is the toolbar subset only; the full Navigator/view icon catalogue remains to be imported.
+
+
+## Archive expansion audit — 2026-12-29
+
+The original `niagara2.zip` was reopened and the nested module archives were inspected directly. This section records the source files and their SHA-256 fingerprints so later UI work can be checked against the exact archive contents.
+
+### IQVision theme module: `themeIQVision-ux.jar`
+
+| Archive member | Bytes | SHA-256 |
+|---|---:|---|
+| `fx/theme.css` | 8,732 | `1718c5d04e9d1d524f8a31cb408c4460d3485857a9361303029fcef1358d6444` |
+| `hx/theme.css` | 8,556 | `e965bdd90b1f9841ef8278049a3993f6959797adbaf64c9018fdc31b2444b617` |
+| `ux/theme.css` | 21,601 | `109e0b7425357bfd0736a6b44578bef70875ad9585ff212ff8e349b3acaf7270` |
+| `less/contextMenu.less` | 1,088 | `00ee889024312ca8f16c37bb4f58cc332c269a409c424584fcc0fd3e4ace4241` |
+| `less/fonts.less` | 567 | `f14441e14734b7c89747cc87b2921dd177c78fc346d52beb17daa0acdcc64763` |
+| `less/hx.less` | 3,447 | `99eb376a0e5ddca9cf8147c7caa2ec866e219870da0a0d2e1504ae224ed8422e` |
+| `less/mixins.less` | 1,730 | `78730fd28087b18f6f1f0de200859352f1fe6040f55fa3df68b14f689e8a0b88` |
+| `less/palette.less` | 461 | `c0fc52321151cb53aeec735d6e0d0b51bc74ba84f7da906b12dfda93ec3c3ba7` |
+| `less/ux.less` | 10,875 | `a412fdab342e32430ac9f2dbc05c69317a8c531ef50bc73fd861a8f00cd76fe8` |
+
+The same module contains the original Source Sans Pro assets:
+- `fonts/SourceSansPro-Light.otf.woff` (129,732 bytes) and `fonts/SourceSansPro-Light.ttf` (293,304 bytes)
+- `fonts/SourceSansPro-Regular.otf.woff` (133,352 bytes) and `fonts/SourceSansPro-Regular.ttf` (293,960 bytes)
+- `fonts/SourceSansPro-Semibold.otf.woff` (134,540 bytes) and `fonts/SourceSansPro-Semibold.ttf` (292,456 bytes)
+
+The HX LESS source defines the actual web shell geometry: `.hx-outer-content` starts at 64px from the top, fills the remaining viewport, has a 5px inset and rounded corners; `.hx-inner-content` is inset by 5px and white. The path bar uses the gray #ebebeb border surface, white path chip, inset shadow and 4px lower padding. Context menus use #333, 6px radius, 0 5px 10px black shadow, and SourceSansPro 13px. These are source rules, not inferred theme values.
+
+### Workbench module: `workbench-wb.jar`
+
+Bytecode inspection of `com.tridium.workbench.shell.WbCommands` confirmed the menu bar construction order and the actual menu command IDs. `makeMenuBar()` adds File, Edit, Search, Bookmarks, Tools, Window, Help in that order. The File menu's source sequence is Open submenu; New Window; New Tab; Close Tab; Close Other Tabs; Next Tab; Previous Tab; Save; Save All; Save BOG; BOG Protection; Export; Back; Forward; Up Level; Recent ORDs; Home; Refresh; Refresh Tabs; Session Info; conditional restart items; Log Off; Close; Exit. The remaining menu IDs are listed in the matching `build*Menu()` bytecode.
+
+Verified source classes include:
+- Navigator: `BNavTree`, `NavTreeModel`, `DefaultNavTreeModel`, `NavTreeNode`, `NavTreeNodeRenderer`, `NavTreeController`, `NavTreeSelection`, `NavTreeSubject`.
+- Path bar: `BPathBar`, `BPathBarTextField`, `BPathBarButton`, `BPathBarAgent` and the path-adapter classes.
+- Workbench shell: `BNiagaraWbShell`, `BWbShell`, `WbCommands`, `BViewTabbedPane`, `BConsolePane`, `BWbSideBarManager`.
+
+### Icon module: `icons-ux.jar`
+
+The archive contains 822 entries, including 794 raster image resources. This is the source inventory for the Workbench icon migration; the existing small subset in `assets/niagara/icons/x16` is not yet the complete icon set. Do not substitute generic Unicode symbols for missing source icons in the final UI.
+
+### Current implementation boundary
+
+The browser menu order and command IDs in `scripts/niagara-workbench.js` now follow the `WbCommands` menu construction sequence. This only ports the verified menu structure; it does not claim that the underlying Station commands, permissions, conditional visibility, localized labels, or JavaFX event behavior have been ported. Those require their corresponding source contracts and Rust/HTML implementations.
