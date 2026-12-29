@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const treeData=[];
 const menuItems={
- file:['Open ▸','—','New Window','New Tab','Close Tab','Close Other Tabs','Next Tab','Previous Tab','—','Save','Save All','Save BOG','BOG Protection','—','Export…','—','Back','Forward','Up One Level','—','Recent ORDs','Home','Refresh','Refresh Tabs','Session Info','—','Log Off','Close','Exit'],
+ file:['Open Ord…','Open File…','Open Directory…','Open Query…','Find Stations…','—','New Window','New Tab','Close Tab','Close Other Tabs','Next Tab','Previous Tab','—','Save','Save All','Save BOG','BOG Protection','—','Export…','—','Back','Forward','Up One Level','—','Recent ORDs','Home','Refresh','Refresh Tabs','Session Info','—','Log Off','Close','Exit'],
  edit:['Cut','Copy','Paste','Paste Special…','Duplicate','Delete','Rename','—','Undo','Redo'],
  search:['Find…','Find Previous','Find Next','Replace…','Go To…','Go To File…','Find Files…','Replace in Files…','—','Previous Console Entry','Next Console Entry'],
  bookmarks:['Add Bookmark','Open Bookmark','Manage Bookmarks…'],
