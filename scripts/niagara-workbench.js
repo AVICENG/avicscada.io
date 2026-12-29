@@ -162,13 +162,62 @@ function applyNavigatorEvent(event){
  }
  renderTree();
 }
+window.AvicWorkbenchViews=Object.freeze({
+ open:openViewTab,close:closeViewTab,activate:activateTab,reorder:reorderViewTab,
+ setModified:setViewTabModified,getTabs(){return [...viewTabs.values()].map(({id,title,ord,modified})=>({id,title,ord,modified}))},
+ getActive(){return activeViewTabId?viewTabs.get(activeViewTabId)||null:null;}
+});
 window.AvicWorkbenchNavigator=Object.freeze({
  applySnapshot:applyNavigatorSnapshot,applyEvent:applyNavigatorEvent,
  reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);renderTree();},
  getSelection(){return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);},
  getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);}
 });
-function activateTab(id){$$('.work-tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===id));const row=$('.tree-row[data-id="'+id+'"]');if(row)$('#current-path').textContent=row.querySelector('.tree-label').textContent}
+/* BViewTabbedPane port: tabs retain source identity, ORD, modified state and view payload.
+   Tabs are created only from a Station/view provider; no sample tab is fabricated. */
+const viewTabs=new Map();let activeViewTabId=null;
+function renderTabs(){
+ const strip=$('#tab-strip');strip.replaceChildren();
+ for(const tab of viewTabs.values()){
+  const button=document.createElement('button');button.type='button';button.className='work-tab'+(tab.id===activeViewTabId?' active':'');
+  button.dataset.tab=tab.id;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(tab.id===activeViewTabId));
+  button.draggable=true;
+  const title=document.createElement('span');title.textContent=(tab.modified?'• ':'')+tab.title;
+  const close=document.createElement('span');close.textContent=' ×';close.setAttribute('aria-hidden','true');
+  button.append(title,close);
+  button.addEventListener('click',event=>{if(event.offsetX>button.clientWidth-22)closeViewTab(tab.id);else activateTab(tab.id)});
+  button.addEventListener('dragstart',event=>{event.dataTransfer.setData('text/plain',tab.id);event.dataTransfer.effectAllowed='move'});
+  button.addEventListener('dragover',event=>{event.preventDefault();event.dataTransfer.dropEffect='move'});
+  button.addEventListener('drop',event=>{event.preventDefault();reorderViewTab(event.dataTransfer.getData('text/plain'),tab.id)});
+  strip.append(button);
+ }
+}
+function activateTab(id){
+ const tab=viewTabs.get(id);if(!tab)return false;
+ activeViewTabId=id;renderTabs();$('#current-path').textContent=tab.pathLabel||tab.ord||tab.title;
+ $('#view-host').replaceChildren();
+ if(tab.render instanceof Function){const content=tab.render();if(content instanceof Node)$('#view-host').append(content)}
+ else if(tab.content instanceof Node)$('#view-host').append(tab.content.cloneNode(true));
+ setStatus(tab.title);return true;
+}
+function openViewTab(input){
+ if(!input||typeof input.id!=='string'||!input.id||typeof input.title!=='string'||!input.title)throw new TypeError('View tab requires source id and title');
+ const tab={id:input.id,title:input.title,ord:typeof input.ord==='string'?input.ord:null,pathLabel:typeof input.pathLabel==='string'?input.pathLabel:null,modified:input.modified===true,render:typeof input.render==='function'?input.render:null,content:input.content instanceof Node?input.content:null};
+ viewTabs.set(tab.id,tab);activateTab(tab.id);return tab;
+}
+function closeViewTab(id){
+ if(!viewTabs.has(id))return false;
+ const ids=[...viewTabs.keys()],index=ids.indexOf(id);viewTabs.delete(id);
+ if(activeViewTabId===id){activeViewTabId=null;const next=[...viewTabs.keys()][Math.max(0,index-1)];if(next)activateTab(next);else{$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs()}}
+ else renderTabs();
+ return true;
+}
+function reorderViewTab(id,targetId){
+ const ids=[...viewTabs.keys()],from=ids.indexOf(id),to=ids.indexOf(targetId);if(from<0||to<0||from===to)return false;
+ ids.splice(to,0,ids.splice(from,1)[0]);const ordered=ids.map(key=>[key,viewTabs.get(key)]);
+ viewTabs.clear();ordered.forEach(([key,value])=>viewTabs.set(key,value));renderTabs();return true;
+}
+function setViewTabModified(id,modified){const tab=viewTabs.get(id);if(!tab)return false;tab.modified=modified===true;renderTabs();return true}
 function showHome(){$('#view-host').replaceChildren();$('#current-path').textContent='';$('#tab-strip').replaceChildren();setStatus('Not connected');}
 renderTree();
 showHome();
