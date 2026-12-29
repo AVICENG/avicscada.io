@@ -132,7 +132,7 @@ function renderNode(node,parent,depth,ancestors){
  row.addEventListener('contextmenu',event=>{
   event.preventDefault();
   if(!navigatorModel.selectedNodeIds.includes(node.id))selectNode(node,event);
-  row.dispatchEvent(new CustomEvent('avic:navigator-context',{bubbles:true,detail:{
+  document.dispatchEvent(new CustomEvent('avic:navigator-context',{detail:{
    nodeId:node.id,ord:node.ord,selectedIds:[...navigatorModel.selectedNodeIds],readOnly:navigatorModel.readOnly,
    x:event.clientX,y:event.clientY,selectedNodes:navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean)
   }}));
