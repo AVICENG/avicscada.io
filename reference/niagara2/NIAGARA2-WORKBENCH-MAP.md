@@ -269,3 +269,23 @@ The browser shell now has a source-shaped view-tab controller based on the verif
 This completes only the browser-side tab lifecycle boundary. The Station view provider,
 view-type resolution, dirty-state persistence/save commands, permission checks, and
 live BViewTab parity still require implementation and source-backed integration tests.
+
+
+### Path bar lifecycle port — 2026-12-29
+
+The browser adapter now represents the Niagara path bar as an ordered list of source
+path agents. Each segment preserves its Niagara path kind, label, ORD and source ID.
+Segments are rendered as individually navigable controls; selecting one emits
+`avic:path-navigate` with the selected segment and the truncated path. ORD submission
+is exposed through `window.AvicWorkbenchPath.submitOrd` and emits
+`avic:path-ord-submit` for the Station adapter to resolve.
+
+Public adapter:
+- `window.AvicWorkbenchPath.set(pathSegments)`
+- `clear()`, `get()`, `submitOrd(ord)`
+- Navigator selection can supply authoritative `pathSegments`; unknown node types do
+  not get coerced into invented Niagara path-agent kinds.
+
+This is the HTML-side interaction contract only. The Station resolver, exact Niagara
+ORD parser/encoder, path-agent editing history, and live Station navigation remain
+unconnected and require source-backed integration tests.
