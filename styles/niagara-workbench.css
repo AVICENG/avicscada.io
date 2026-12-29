@@ -196,3 +196,24 @@ html,body{background:var(--niagara-main);color:var(--niagara-fg);font-family:Sou
 ::-webkit-scrollbar-thumb{background:var(--niagara-scroll-thumb);border-radius:0}
 ::-webkit-scrollbar-thumb:hover{background:#a9a9a9}
 @media(max-width:700px){.workspace{padding:3px;gap:3px}.center-pane{padding:3px 3px 3px 0}}
+
+/* Niagara2 IQVision theme values ported from themeIQVision-ux.jar (fx/theme.css, hx/theme.css, ux/theme.css). */
+@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:400;src:url("../assets/niagara/fonts/SourceSansPro-Regular.otf.woff") format("woff")}
+@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:600;src:url("../assets/niagara/fonts/SourceSansPro-Semibold.otf.woff") format("woff")}
+@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:300;src:url("../assets/niagara/fonts/SourceSansPro-Light.otf.woff") format("woff")}
+:root{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;font-size:13px;color:#4d4d4d;background:#696f79;--niagara-trend:#ff7800;--niagara-menu:#333333;--niagara-hover:#ebebeb;--niagara-primary:#105ccd;--niagara-light:#f9f9f9;--niagara-base:#f7f7f7;--niagara-dark:#ebebeb;--niagara-border:#a9a9a9}
+body{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;background:#696f79}
+#menu-bar-profile-background-container{background:#ebebeb}
+#menu-bar-profile-foreground-container{background:#ff7800;border-radius:0 0 20px 20px;margin:0 10px 6px;padding:6px 0 10px 15px;box-shadow:0 0 6px #0008}
+#menu-bar-profile .menu-trigger,.menu-bar .menu-trigger{background:#ff7800;color:#fff;font-family:"SourceSansPro",sans-serif;font-size:14px;padding:4px 10px}
+#menu-bar-profile .menu-trigger:hover,#menu-bar-profile .menu-trigger[aria-expanded=true],.menu-bar .menu-trigger:hover,.menu-bar .menu-trigger[aria-expanded=true]{background:#a4a4a4;color:#fff;border-radius:3px 3px 0 0}
+#menu-popup,.menu-popup{background:#333;border:0;border-radius:0 6px 6px 6px;padding:6px 0;box-shadow:0 5px 10px #000b}
+#menu-popup button,.menu-popup button{background:#333;color:#fff;font-family:"SourceSansPro",sans-serif;font-size:13px}
+#menu-popup button:hover,.menu-popup button:hover{background:#ebebeb;color:#3d3d3d}
+#tool-bar-profile,.toolbar{background:#ebebeb}
+#tool-bar-profile .tool-button,.toolbar .tool-button{background:#ebebeb;border-radius:0}
+#tool-bar-profile .tool-button:hover,.toolbar .tool-button:hover{background:#a4a4a4}
+.quick-search{font-family:"SourceSansPro",sans-serif}
+.context-menu,.context-menu-list{background:#333;color:#fff;border-radius:6px;box-shadow:0 5px 10px #000b}
+.pathbar{background:#ebebeb;color:#000}
+.navigator,.center-pane,.console-pane{font-family:"SourceSansPro",sans-serif}
