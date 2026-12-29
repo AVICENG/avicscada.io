@@ -162,3 +162,21 @@ The menu order below was read from the bytecode of
 - Help: Help Contents; Help on View, Guide on Target, BajaDoc on Target; Find BajaDoc; About.
 
 The web menu currently reproduces the verified static command ordering and the Open submenu. Dynamic items remain gated until AVIC has equivalent profile, installed-tool, bookmark, sidebar, and session capability providers. A visible menu entry is not proof that its command is implemented.
+
+
+## Verified toolbar construction
+
+`WbCommands.makeToolBar()` in `workbench-wb.jar` builds the toolbar in this order:
+
+1. Back, Forward, Up One Level (Back/Forward/Up Level have history menu controllers).
+2. Separator.
+3. Sidebars menu button when the active Workbench profile supports sidebars.
+4. Recent ORDs, Home, Refresh, Refresh Tabs, Session Info.
+5. Separator.
+6. Open menu button, Save, Save BOG, BOG Protection, Export.
+7. Separator.
+8. Cut, Copy, Paste, Duplicate, Delete.
+9. Separator.
+10. Undo, Redo.
+
+The HTML toolbar now follows this source order. The current visible text glyphs for icons without yet-imported Niagara PNGs are temporary rendering substitutes, not source-matched artwork; the full icon catalog still needs to be transferred from `icons-ux.jar`.
