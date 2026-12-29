@@ -50,3 +50,13 @@ Inspected LESS excerpts are stored under `reference/themeIQVision/excerpts/`. Th
 - `themeIQVision-ux.jar` HX CSS defines SourceSansPro, orange `#ff7800` menu/left navigation accents, charcoal `#333333` context menus, gray `#696f79` outer shell, and white inner content. These tokens now inform the HTML shell theme. This is the supplied IQVision theme, not a claim about every stock Niagara Workbench skin.
 
 The tree's BACnet/Modbus demo nodes were removed: the reference archive does not justify hard-coded AVIC devices in a generic Workbench shell. Driver contents must come from the Station navigation model, not sample UI data.
+
+
+## Exact HX JavaScript source extracted from niagara2.zip
+
+The original HX helper scripts are now preserved under `reference/niagara2/` with their Tridium copyright headers:
+
+- `reference/niagara2/hx-wb/javax/baja/hx/tree/tree.js` — original tree expansion/collapse helper.
+- `reference/niagara2/hx-wb/javax/baja/hx/table/view/tableView.js` — original table selection and editor enable/disable helpers.
+
+These are reference inputs, not product runtime files. AVIC must port the behaviors into its own implementation rather than load legacy scripts. The source archive remains the authoritative source for the full Java class contracts and IQVision styling.
