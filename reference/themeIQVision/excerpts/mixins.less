@@ -1,0 +1,40 @@
+/*
+ Mixins
+*/
+
+.font-face(@font-family; @fonts-path; @font-name; @font-weight: normal) {
+  font-family: @font-family;
+  font-weight: @font-weight;
+  src: local('?'),
+  url('@{fonts-path}@{font-name}.otf.woff') format('woff'),
+  url('@{fonts-path}@{font-name}.ttf') format('truetype');
+}
+
+.horizontal-gradient(@color1, @color2) {
+  background: @color1;
+  background: -moz-linear-gradient(left,  @color1 0%, @color2 100%);
+  background: -webkit-gradient(linear, left top, right top, color-stop(0%,@color1), color-stop(100%,@color2));
+  background: -webkit-linear-gradient(left, @color1 0%, @color2 100%);
+  background: -o-linear-gradient(left, @color1 0%, @color2 100%);
+  background: -ms-linear-gradient(left, @color1 0%, @color2 100%);
+  background: linear-gradient(to right, @color1 0%, @color2 100%);
+}
+
+.border-radius(@topleft: 0, @topright: @topleft, @bottomright: @topleft, @bottomleft: @topright) {
+  -webkit-border-radius: @topleft @topright @bottomright @bottomleft;
+  -moz-border-radius: @topleft @topright @bottomright @bottomleft;
+  border-radius: @topleft @topright @bottomright @bottomleft;
+  -webkit-background-clip: padding-box;
+  -moz-background-clip: padding-box;
+  background-clip: padding-box;
+}
+
+.box-shadow(@shadow) {
+  -moz-box-shadow: @arguments;
+  -webkit-box-shadow: @arguments;
+  box-shadow: @arguments;
+}
+
+.abs-position(@top: 0, @right: @top, @bottom: @top, @left: @right) {
+  top: @top; right: @right; bottom: @bottom; left: @left;
+}

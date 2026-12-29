@@ -1,0 +1,154 @@
+/**
+ * Zebra bajaux theme
+ */
+@import (reference) './palette.less';
+@import (reference) './mixins.less';
+@import './contextMenu.less';
+
+.ux-root {
+  .default-font;
+  color: @fg-color;
+  background-color: @bg-color;
+
+  input, select, button, textarea { .font-family(); }
+
+  input[type=color], input[type=date], input[type=datetime], input[type=datetime-local],
+  input[type=email], input[type=month], input[type=number], input[type=password],
+  input[type=search], input[type=text], input[type=time], input[type=url], textarea {
+    border-width: 0;
+    box-shadow: rgba(160, 160, 160, 0.75) 0px 0px 0px 1px inset;
+    padding: 1px 3px;
+    outline: none;
+    &[readonly], &[disabled] {
+      background-color: @disabled-bg-color;
+      box-shadow: rgba(160, 160, 160, 0.5) 0px 0px 0px 1px inset;
+    }
+  }
+  select { background-color: rgba(0, 0, 0, 0.05); outline: none; }
+}
+
+.ux-btn {
+  background-color: @bg-color;
+  color: @primary;
+  border: 0;
+  margin: 0.35em 0.45em;
+  padding: 0.3em 2.5em;
+  .border-radius(1em);
+  .box-shadow(0 2px 5px @neutral-5);
+  .font-size(13);
+  font-weight: bold;
+  letter-spacing: 0.5px;
+  text-decoration: none;
+  text-transform: uppercase;
+  a& { text-decoration: underline; }
+  &:hover, &:focus {
+    background-color: @neutral-2;
+    .box-shadow(0 2px 5px @neutral-5, inset 0 0 2px 1px @neutral-1;);
+  }
+  &:active {
+    background-color: @primary;
+    color: @neutral-1;
+    .box-shadow(0 0 2px @neutral-5, inset 0 0 2px 0px @neutral-1;);
+  }
+  &:disabled {
+    background-color: @bg-color;
+    color: @neutral-4;
+    .box-shadow(0 2px 5px @neutral-5);
+  }
+  &:focus { outline: 0; }
+  &.ux-toggled { background-color: @neutral-1; .box-shadow(inset 0 0 5px @neutral-5); }
+  .icon { margin-right: 0.5em; }
+}
+
+.ux-tb { background-color: @neutral-2; }
+.ux-btn-tb {
+  background-color: transparent;
+  color: @neutral-5;
+  border: 0;
+  padding: 0.3em 0.6em;
+  margin: 0;
+  font-weight: bold;
+  font-size: smaller;
+  &:focus { border: 0; outline: 0; }
+  &:hover { background-color: @neutral-2; }
+  &:active { background-color: @neutral-4; color: @secondary-1; }
+  &:disabled { background-color: transparent; color: @neutral-3; }
+  &.ux-toggled { background-color: @neutral-1; .box-shadow(inset 0 0 4px @neutral-5); }
+}
+.ux-btn-tb-default > span.display > span.icon > img { padding-bottom: 2px; border-bottom: 2px solid @primary; }
+.ux-btn-tb-group {
+  white-space: nowrap;
+  & > .ux-btn-tb {
+    min-height: 26px;
+    &:hover { background-color: @neutral-2; }
+    &:active { background-color: @neutral-4; color: @secondary-1; }
+    &:disabled { background-color: transparent; color: @neutral-3; }
+  }
+}
+
+.ux-select {
+  border: 0;
+  background-color: @neutral-2;
+  color: @fg-color;
+  .font-size(16);
+  &:hover { color: @primary; }
+  & > .ux-option {
+    background-color: @secondary-2;
+    color: @neutral-1;
+    &:hover { background-color: @bg-color; color: @primary; }
+  }
+}
+
+.ux-window { .border-radius(15px); .box-shadow(0 0 5px @neutral-5); }
+.ux-fg { background-color: @bg-color; color: @fg-color; }
+.ux-bg { background-color: @secondary-2; color: @neutral-2; }
+.ux-highlight, input.ux-highlight, textarea.ux-highlight, button.ux-highlight,
+select.ux-highlight, a.ux-highlight {
+  color: blue;
+  &:hover { color: #6C6CFF; }
+  &:disabled { color: #4d4d4d; }
+}
+.ux-border { border: solid lightGrey 1px; }
+.ux-border-top { border-top: solid lightGrey 1px; }
+.ux-border-bottom { border-bottom: solid lightGrey 1px; }
+.ux-border-left { border-left: solid lightGrey 1px; }
+.ux-border-right { border-right: solid lightGrey 1px; }
+.ux-shadow { .box-shadow(0 0 5px @neutral-5); }
+.ux-shadow-inset { .box-shadow(inset 0 0 5px @neutral-5); }
+
+.ux-table {
+  @row-bg: @bg-color;
+  @hover-bg: @neutral-2;
+  @alt-hover-bg: darken(@hover-bg, 3%);
+  @alt-row-bg: darken(@row-bg, 3%);
+  @selected-row-bg: rgba(0, 0, 128, 0.15);
+  .ux-table-head {
+    th { background-color: @neutral-2; color: @fg-color; font-weight: normal; .font-size(16); }
+    tr { border-color: @neutral-2; }
+  }
+  .ux-table-row {
+    @row-border: @neutral-2;
+    background-color: @row-bg;
+    border: 1px solid @row-border;
+    &:hover { background-color: @hover-bg; border-color: @hover-bg; }
+    &.alt {
+      @alt-row-border: darken(@row-border, 3%);
+      background-color: @alt-row-bg;
+      border-color: @alt-row-border;
+      &:hover { background-color: @alt-hover-bg; border-color: @alt-hover-bg; }
+    }
+    &.selected { background-color: @selected-row-bg; }
+  }
+  .ux-table-foot { background-color: @neutral-2; }
+  &:not(.no-stripe) .ux-table-row {
+    &:nth-of-type(even), &.even {
+      background-color: @alt-row-bg;
+      &:hover { background-color: @alt-hover-bg; }
+      &.selected { background-color: @selected-row-bg; }
+    }
+  }
+}
+
+/* Source file continues with WebShell, PropertySheetRow, scrollbars, charts and alarm-console rules.
+   The full original UX stylesheet remains in themeIQVision-ux.jar; this porting copy preserves the
+   root, controls, toolbar, window, table and selection contracts needed for the Workbench shell. */
