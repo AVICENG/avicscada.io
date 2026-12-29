@@ -601,3 +601,14 @@ ul.context-menu-list{
 .pathbar #current-path .path-segment:hover{color:#105ccd;text-decoration:underline}
 .pathbar #current-path .path-segment:focus-visible{outline:1px dotted #105ccd;outline-offset:1px}
 .pathbar #current-path .path-sep{flex:none;color:#808080;font-weight:400}
+
+/* Niagara2 context menu: provider-supplied BNavMenuAgent commands */
+.niagara-context-menu{position:fixed;z-index:10000;min-width:190px;max-width:360px;padding:8px 0;background:#333;color:#fff;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7);font:13px SourceSansPro,"Segoe UI",sans-serif}
+.niagara-context-entry{position:relative}
+.niagara-context-entry>button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:24px;padding:3px 26px 3px 12px;border:0;background:transparent;color:#fff;text-align:left;white-space:nowrap;cursor:default}
+.niagara-context-entry>button:hover:not(:disabled),.niagara-context-entry>button:focus-visible{background:#ebebeb;color:#3d3d3d;outline:0}
+.niagara-context-entry>button:disabled{color:#777;opacity:.65}
+.niagara-context-separator{height:1px;margin:6px 0;background:#666}
+.niagara-context-submenu{display:none;position:absolute;left:100%;top:-6px;min-width:190px;padding:6px 0;background:#333;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7)}
+.niagara-context-entry.has-submenu:hover>.niagara-context-submenu,.niagara-context-entry.has-submenu:focus-within>.niagara-context-submenu{display:block}
+.niagara-context-entry .submenu-arrow{margin-left:20px}
