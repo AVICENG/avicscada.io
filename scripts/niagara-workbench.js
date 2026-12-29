@@ -151,8 +151,10 @@ function setPathFromOrd(ord){
 function selectNode(node){
  window.AvicNiagara2Model.setNavigatorSelection(navigatorModel,[node.id]);
  renderTree();
- if(node.pathSegments)renderPathBar(node.pathSegments);
- else renderPathBar([{kind:node.type,label:node.label,ord:node.ord,id:node.id}]);
+ if(Array.isArray(node.pathSegments))renderPathBar(node.pathSegments);
+ else if(window.AvicNiagara2Model.pathKinds.includes(node.pathKind||node.type))
+  renderPathBar([{kind:node.pathKind||node.type,label:node.label,ord:node.ord,id:node.id}]);
+ else renderPathBar([]);
  setStatus(node.label);
  log('Selected '+node.label);
 }
@@ -244,7 +246,7 @@ function reorderViewTab(id,targetId){
  viewTabs.clear();ordered.forEach(([key,value])=>viewTabs.set(key,value));renderTabs();return true;
 }
 function setViewTabModified(id,modified){const tab=viewTabs.get(id);if(!tab)return false;tab.modified=modified===true;renderTabs();return true}
-function showHome(){$('#view-host').replaceChildren();$('#current-path').textContent='';$('#tab-strip').replaceChildren();setStatus('Not connected');}
+function showHome(){$('#view-host').replaceChildren();renderPathBar([]);$('#tab-strip').replaceChildren();setStatus('Not connected');}
 renderTree();
 showHome();
 
