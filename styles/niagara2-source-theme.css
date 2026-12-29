@@ -1,47 +1,52 @@
-/* Niagara 2 / themeIQVision-ux source-derived theme.
- * Palette: themeIQVision-ux.jar/less/palette.less.
- * HX shell mapping: less/hx.less, less/contextMenu.less, hx/theme.css.
- * Original resources are reference-only; this is the HTML5 port.
- */
+/* Port of themeIQVision-ux.jar: less/palette.less, less/fonts.less,
+   less/contextMenu.less and less/hx.less. Source-derived selectors are
+   adapted to AVIC's HTML shell; see reference/niagara2/themeIQVision-ux/. */
+@font-face{font-family:SourceSansPro;src:local("Source Sans Pro");font-style:normal;font-weight:400}
+@font-face{font-family:SourceSansPro;src:local("Source Sans Pro Semibold");font-style:normal;font-weight:700}
 :root{
- --niagara-bg:#ffffff;--niagara-fg:#4d4d4d;--niagara-primary:#105ccd;
+ --niagara-bg:#fff;--niagara-fg:#4d4d4d;--niagara-primary:#105ccd;
  --niagara-secondary-1:#3d3d3d;--niagara-secondary-2:#696f79;
  --niagara-neutral-1:#f9f9f9;--niagara-neutral-2:#ebebeb;
  --niagara-neutral-3:#c1c1c1;--niagara-neutral-4:#a9a9a9;--niagara-neutral-5:#808080;
- --niagara-window-fg:#000000;--niagara-window-bg:#f3f3f3;
- --niagara-context-bg:#333333;--niagara-context-fg:#ffffff;
- --niagara-disabled-bg:#f2f2f2;--niagara-disabled-fg:#777777;
+ --niagara-window-fg:#000;--niagara-window-bg:#f3f3f3;
+ --niagara-context-bg:#333;--niagara-context-fg:#fff;
+ --niagara-disabled-bg:#f2f2f2;--niagara-disabled-fg:#777;
  --niagara-modified:#e71919;--niagara-selection:#306bc2;
- --niagara-font:SourceSansPro,"Segoe UI",Arial,sans-serif;
- font-family:var(--niagara-font);color:var(--niagara-fg);background:var(--niagara-bg)
+ --niagara-font:SourceSansPro,sans-serif;
+ font-family:var(--niagara-font);font-size:13px;color:var(--niagara-fg);background:var(--niagara-bg)
 }
 html,body,.workbench{font-family:var(--niagara-font);color:var(--niagara-fg);background:var(--niagara-bg)}
-.window-title{background:var(--niagara-window-bg);color:var(--niagara-window-fg);border-color:var(--niagara-neutral-3)}
-.menu-bar{background:var(--niagara-neutral-2);border-bottom:1px solid var(--niagara-neutral-3);box-shadow:none}
-.menu-trigger{color:var(--niagara-fg);font-size:13px}
-.menu-trigger:hover,.menu-trigger[aria-expanded=true]{background:var(--niagara-neutral-3);color:var(--niagara-secondary-1);border-radius:0}
-.menu-popup{background:var(--niagara-context-bg);border:0;border-radius:6px;box-shadow:0 5px 10px #000b;padding:8px 12px}
-.menu-popup button{background:var(--niagara-context-bg);color:var(--niagara-context-fg);font:13px var(--niagara-font)}
-.menu-popup button:hover{background:var(--niagara-neutral-2);color:var(--niagara-secondary-1)}
-.menu-popup .menu-divider{background:var(--niagara-neutral-4)}
-.toolbar{background:var(--niagara-neutral-2);border-color:var(--niagara-neutral-3)}
+/* HX outer/inner content contract from less/hx.less */
 .workspace{background:var(--niagara-secondary-2);padding:5px;gap:4px}
+.center-pane{background:#fff;border-radius:5px;overflow:hidden}
 .navigator{background:var(--niagara-window-bg);border-radius:5px 5px 0 0;overflow:hidden}
 .pane-heading,.console-heading{background:var(--niagara-secondary-2);color:var(--niagara-window-bg);border:0}
-.navigator-tabs,.tab-strip{background:var(--niagara-neutral-2)}
-.nav-tab.active{border-bottom-color:var(--niagara-primary);color:var(--niagara-fg)}
-.tree-scroll{background:var(--niagara-bg)}
-.tree-row{color:var(--niagara-fg)}
-.tree-row:hover{background:var(--niagara-neutral-2)}
+.pathbar{font-family:var(--niagara-font);background:#ebebeb;border:0;box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);padding-bottom:4px}
+.pathbar #current-path{background:#fff;color:#000;border:0;margin:0 5px 6px;font-weight:bold;padding:2px 8px;box-shadow:0 0 5px #808080;border-radius:0 0 6px 6px}
+.path-home,.path-sep{color:var(--niagara-fg)}
+/* jquery.ContextMenu rules reproduced from less/contextMenu.less */
+.menu-popup{min-width:220px;padding:8px 12px;background:#333;border:0;border-radius:6px;box-shadow:0 5px 10px rgba(0,0,0,.7)}
+.menu-popup button{height:25px;padding:0 14px;background:#333;color:#fff;font:normal 13px SourceSansPro,sans-serif}
+.menu-popup button:hover{background:#ebebeb;color:#3d3d3d}
+.menu-popup button:disabled{background:#333;color:#a9a9a9}
+.menu-popup .menu-divider{background:#a9a9a9;margin:5px 0}
+/* The source top-level HX form uses secondary-2; the orange #ff7800
+   belongs to the IQVision left-side HTML5 form, not the Workbench menu bar. */
+.menu-bar{background:#ebebeb;border-bottom:1px solid #c1c1c1;box-shadow:none}
+.menu-trigger{color:#4d4d4d}
+.menu-trigger:hover,.menu-trigger[aria-expanded=true]{background:#c1c1c1;color:#3d3d3d;border-radius:0}
+.toolbar{background:#ebebeb;border-color:#c1c1c1}
+.navigator-tabs,.tab-strip{background:#ebebeb}
+.nav-tab.active,.work-tab.active{border-bottom-color:#105ccd;border-top-color:#105ccd}
+.tree-scroll{background:#fff}
+.tree-row{height:22px;color:#4d4d4d}
+.tree-row:hover{background:#f9f9f9}
 .tree-row.selected{background:rgba(48,107,194,.18);outline:1px solid rgba(48,107,194,.35);outline-offset:-1px}
-.center-pane{border-radius:5px;overflow:hidden;background:var(--niagara-bg)}
-.pathbar{background:var(--niagara-neutral-2);border:0;box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);padding-bottom:4px}
-.pathbar #current-path{background:#fff;color:#000;font-weight:600;padding:3px 8px;margin:0 5px 4px;box-shadow:0 0 5px var(--niagara-neutral-5);border-radius:0 0 6px 6px}
-.work-tab.active{border-top-color:var(--niagara-primary)}
-.view-host{background:var(--niagara-bg)}
-.console-pane{border-top:0}
-.statusbar{background:var(--niagara-secondary-2);color:var(--niagara-window-bg);border:0}
+.tree-toggle{background-repeat:no-repeat;background-position:center;background-size:16px 16px}
+.tree-toggle[aria-expanded=false]{background-image:url("../reference/niagara2/hx-wb/com/tridium/hx/images/collapsed.png")}
+.tree-toggle[aria-expanded=true]{background-image:url("../reference/niagara2/hx-wb/com/tridium/hx/images/expanded.png")}
+.statusbar{background:#696f79;color:#f3f3f3;border:0}
 .connection-state i,.status-pill i{background:#5baf65}
-button:focus-visible,input:focus-visible{outline:1px solid var(--niagara-primary);outline-offset:1px}
-input:disabled,select:disabled,textarea:disabled{background:var(--niagara-disabled-bg);color:var(--niagara-disabled-fg)}
+input:disabled,select:disabled,textarea:disabled{background:#f2f2f2;color:#777}
+button:focus-visible,input:focus-visible{outline:1px solid #105ccd;outline-offset:1px}
 @media(max-width:700px){.workspace{padding:2px;gap:2px}}
