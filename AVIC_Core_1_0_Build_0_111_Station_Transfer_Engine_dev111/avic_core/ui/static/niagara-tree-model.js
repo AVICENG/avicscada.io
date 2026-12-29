@@ -15,7 +15,7 @@ function treeMarkup(nodes,expanded,selected,query=""){
   for(const node of nodes){const key=node.parent_id??"";if(!byParent.has(key))byParent.set(key,[]);byParent.get(key).push(node)}
   const matches=(node)=>!query||String(node.display_name||"").toLocaleLowerCase().includes(query.toLocaleLowerCase());
   const render=(parent,depth)=> (byParent.get(parent)||[]).filter(matches).map(node=>{
-    const id=String(node.node_id),has=node.has_children===true||byParent.has(id),open=expanded.has(id),active=selected===id;
+    const id=String(node.node_id),has=node.has_children===true||byParent.has(id),open=expanded.has(id),active=selected.has(id);
     const children=open?render(id,depth+1):"";
     return '<div class="wb-tree-node" role="treeitem" aria-level="'+(depth+1)+'" aria-expanded="'+(has?String(open):'false')+'" aria-selected="'+String(active)+'" data-node-id="'+esc(id)+'">'+
       '<div class="wb-tree-row'+(active?' is-selected':'')+'" style="--tree-depth:'+depth+'">'+
@@ -26,7 +26,7 @@ function treeMarkup(nodes,expanded,selected,query=""){
   return render("",0);
 }
 function makeTree(host,{kind,loadChildren,onOpen,onInspect,onCommand,onSelection}){
-  let nodes=[],expanded=new Set(),selected=null,loading=new Set(),model={};
+  let nodes=[],expanded=new Set(),selected=new Set(),selectionAnchor=null,loading=new Set(),model={};
   const paint=()=>{host.innerHTML=treeMarkup(nodes,expanded,selected,kind==="palette"?($("#paletteSearch")?.value||"").trim():"");};
   const addChildren=(parent,children)=>{const incoming=normalize({nodes:children}).map(n=>({...n,parent_id:n.parent_id??parent}));const ids=new Set(incoming.map(n=>n.node_id));nodes=nodes.filter(n=>!ids.has(n.node_id));nodes.push(...incoming);};
   const refresh=async parent=>{if(!loadChildren||!parent||loading.has(parent))return;loading.add(parent);try{const result=await loadChildren(parent);addChildren(parent,result?.nodes||result||[]);expanded.add(parent)}catch(error){model.onError?.(error)}finally{loading.delete(parent);paint()}};
@@ -38,7 +38,7 @@ function makeTree(host,{kind,loadChildren,onOpen,onInspect,onCommand,onSelection
   });
   host.addEventListener("contextmenu",event=>{const row=event.target.closest("[data-node-id]");if(!row)return;const node=nodes.find(n=>n.node_id===row.dataset.nodeId);if(!node)return;event.preventDefault();const actions=(node.commands||[]).filter(a=>a&&a.id&&typeof onCommand==="function");if(!actions.length)return;const menu=document.createElement("div");menu.className="wb-node-context";menu.style.left=event.clientX+"px";menu.style.top=event.clientY+"px";for(const action of actions){const button=document.createElement("button");button.type="button";button.textContent=action.label||action.id;button.addEventListener("click",()=>{menu.remove();onCommand(action.id,node)});menu.append(button)}document.body.append(menu);const close=()=>{menu.remove();document.removeEventListener("pointerdown",close)};setTimeout(()=>document.addEventListener("pointerdown",close,{once:true}),0)});
   const setModel=next=>{model=next||{};nodes=normalize(model);expanded=new Set(model.expanded_ids||[]);selected=model.selected_id||null;paint()};
-  return {setModel,refresh:()=>refresh(model.root_id||nodes.find(n=>!n.parent_id)?.node_id),collapseAll:()=>{expanded.clear();paint()},getSelected:()=>nodes.find(n=>n.node_id===selected)||null,getNodes:()=>nodes,select:id=>{selected=id;paint()}};
+  return {setModel,refresh:()=>refresh(model.root_id||nodes.find(n=>!n.parent_id)?.node_id),collapseAll:()=>{expanded.clear();paint()},getSelected:()=>nodes.find(n=>selected.has(n.node_id))||null,getSelectedMany:()=>nodes.filter(n=>selected.has(n.node_id)),getNodes:()=>nodes,select:id=>{selected=new Set([id]);selectionAnchor=id;paint()}};
 }
 function addPaneButton(toolbar,label,action,title){const b=document.createElement("button");b.type="button";b.textContent=label;b.title=title||label;b.addEventListener("click",action);toolbar.append(b);return b}
 export function createNiagaraTrees(api={}){
@@ -57,6 +57,6 @@ export function createNiagaraTrees(api={}){
   let paletteModel={};
   window.addEventListener("niagara:navigator-model",e=>{const m=e.detail||{};nav.setModel(m);sources(navSelect,m.roots,m.active_root_id,id=>api.openNavigatorRoot?.(id))});
   window.addEventListener("niagara:palette-model",e=>{paletteModel=e.detail||{};palette.setModel(paletteModel);sources(palSelect,paletteModel.palettes,paletteModel.active_palette_id,id=>api.openPalette?.(id))});
-  window.NiagaraWorkbenchTrees={setNavigatorModel:m=>nav.setModel(m),setPaletteModel:m=>{paletteModel=m||{};palette.setModel(paletteModel)},refreshNavigator:()=>nav.refresh(),collapseNavigator:()=>nav.collapseAll(),selectedNavigator:()=>nav.getSelected(),selectedPalette:()=>palette.getSelected()};
+  window.NiagaraWorkbenchTrees={setNavigatorModel:m=>nav.setModel(m),setPaletteModel:m=>{paletteModel=m||{};palette.setModel(paletteModel)},refreshNavigator:()=>nav.refresh(),collapseNavigator:()=>nav.collapseAll(),selectedNavigator:()=>nav.getSelected(),selectedNavigators:()=>nav.getSelectedMany(),selectedPalette:()=>palette.getSelected()};
   return window.NiagaraWorkbenchTrees;
 }
