@@ -96,7 +96,7 @@ html,body{background:var(--niagara-main);color:var(--niagara-fg);font-family:Sou
 #menu-bar-profile-container{
   background:linear-gradient(to bottom,#686868,#929292),#f7f7f7;
   background-origin:border-box;
-  background-inset:0;
+  background-origin:border-box;
   border:0;
   color:#fff;
 }

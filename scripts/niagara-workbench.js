@@ -1,32 +1,9 @@
 (()=>{'use strict';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const treeData=[
-{id:'platform',label:'Platform',type:'platform',icon:'platform',children:[
-{id:'platform-services',label:'Services',type:'folder',icon:'folder'},
-{id:'platform-files',label:'Files',type:'folder',icon:'folder'},
-{id:'platform-software',label:'Software Manager',type:'folder',icon:'folder'}
-]},
-{id:'station',label:'Station',type:'host',icon:'host',children:[
-{id:'config',label:'Config',type:'folder',icon:'folder',children:[
-{id:'drivers',label:'Drivers',type:'folder',icon:'folder',children:[
-{id:'bacnet-network',label:'BACnetNetwork',type:'deviceNetwork',icon:'deviceNetwork',children:[
-{id:'bacnet-devices',label:'Devices',type:'folder',icon:'folder',children:[
-{id:'controller-1',label:'Controller 1',type:'device',icon:'device',children:[
-{id:'points',label:'Points',type:'pointFolder',icon:'pointFolder',children:[
-{id:'ai-1',label:'AI-1',type:'pointFolder',icon:'pointFolder'},
-{id:'ao-1',label:'AO-1',type:'pointFolder',icon:'pointFolder'}
-]}
-]}
-]}
-]}
-]}
-]},
-{id:'services',label:'Services',type:'folder',icon:'folder',children:[
-{id:'alarm-service',label:'AlarmService',type:'alarm',icon:'alarm'},
-{id:'history-service',label:'HistoryService',type:'history',icon:'history'}
-]}
-]}
-]};
+{id:'platform',label:'Platform',type:'platform',icon:'platform'},
+{id:'station',label:'Station',type:'host',icon:'host'}
+];
 const iconFiles={folder:'folder',deviceNetwork:'deviceNetwork',device:'device',pointFolder:'pointFolder',history:'history',alarm:'alarm',platform:'platform',host:'host',workbench:'workbench'};
 const menuItems={
  file:['Open Ord…','Open File…','Open Directory…','Open Query…','Find Stations…','—','New Window','New Tab','Close Tab','Close Other Tabs','Next Tab','Previous Tab','—','Save','Save All','Save BOG','BOG Protection','—','Export…','—','Back','Forward','Up One Level','—','Recent ORDs','Home','Refresh','Refresh Tabs','Session Info','—','Log Off','Close','Exit'],
