@@ -198,9 +198,10 @@ html,body{background:var(--niagara-main);color:var(--niagara-fg);font-family:Sou
 @media(max-width:700px){.workspace{padding:3px;gap:3px}.center-pane{padding:3px 3px 3px 0}}
 
 /* Niagara2 IQVision theme values ported from themeIQVision-ux.jar (fx/theme.css, hx/theme.css, ux/theme.css). */
-@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:400;src:url("../assets/niagara/fonts/SourceSansPro-Regular.otf.woff") format("woff")}
-@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:600;src:url("../assets/niagara/fonts/SourceSansPro-Semibold.otf.woff") format("woff")}
-@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:300;src:url("../assets/niagara/fonts/SourceSansPro-Light.otf.woff") format("woff")}
+/* Source Sans Pro font files are not yet in the web asset tree. Use an installed local copy when available; otherwise fall back cleanly. */
+@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:400;src:local("Source Sans Pro"),local("SourceSansPro")}
+@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:600;src:local("Source Sans Pro Semibold"),local("SourceSansPro-Semibold")}
+@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:300;src:local("Source Sans Pro Light"),local("SourceSansPro-Light")}
 :root{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;font-size:13px;color:#4d4d4d;background:#696f79;--niagara-trend:#ff7800;--niagara-menu:#333333;--niagara-hover:#ebebeb;--niagara-primary:#105ccd;--niagara-light:#f9f9f9;--niagara-base:#f7f7f7;--niagara-dark:#ebebeb;--niagara-border:#a9a9a9}
 body{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;background:#696f79}
 #menu-bar-profile-background-container{background:#ebebeb}
@@ -267,3 +268,98 @@ body{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;background:#696f79}
 #console-pane .console-output{background:#fff;color:#4d4d4d}
 #console-pane .console-output time{color:#808080}
 .statusbar{background:#696f79;color:#fff;border:0}
+
+
+/* Source-verified Niagara2 HX geometry: themeIQVision-ux.jar -> hx/theme.css.
+   These rules map the original .hx-outer-content/.hx-inner-content and
+   .hx-PathBar-* contracts onto the AVIC Workbench shell regions. */
+.workspace{
+  position:relative;
+  min-height:0;
+  margin:0;
+  padding:5px;
+  gap:0;
+  background:#696f79;
+}
+.navigator{
+  border-radius:5px 0 0 5px;
+  background:#f3f3f3;
+}
+.center-pane{
+  min-width:0;
+  margin:0 0 0 5px;
+  padding:0;
+  border-radius:5px;
+  background:#fff;
+  overflow:hidden;
+}
+.pathbar{
+  min-height:27px;
+  background:#ebebeb;
+  border:0;
+  box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);
+  padding:0 9px 4px;
+}
+#current-path{
+  background:#fff;
+  color:#000;
+  border:0;
+  margin:0 5px 6px;
+  padding:2px 8px;
+  font-weight:700;
+  box-shadow:0 0 5px #808080;
+  border-radius:0 0 6px 6px;
+}
+.view-host{
+  min-height:0;
+  margin:0;
+  border-radius:5px;
+  background:#fff;
+  overflow:auto;
+}
+.console-pane{
+  margin:0 5px;
+  border-radius:0;
+  background:#fff;
+}
+.navigator .pane-heading,
+.console-pane .console-heading{
+  background:#696f79;
+  color:#f3f3f3;
+  border:0;
+}
+.navigator .tree-scroll{background:#fff}
+.navigator .tree-row.selected{
+  background:rgba(0,0,128,.15);
+  color:#4d4d4d;
+  outline:0;
+}
+.navigator .tree-row.selected .tree-label{color:#4d4d4d}
+.context-menu-list,
+ul.context-menu-list{
+  padding:8px 12px;
+  border:0;
+  border-radius:6px;
+  background:#333;
+  color:#fff;
+  box-shadow:0 5px 10px rgba(0,0,0,.7);
+}
+.context-menu-item{
+  background:#333;
+  color:#fff;
+  font:normal 13px SourceSansPro,sans-serif;
+}
+.context-menu-item:hover,
+.context-menu-item.hover{
+  margin-left:-12px;
+  margin-right:-12px;
+  padding-left:14px;
+  padding-right:14px;
+  background:#ebebeb;
+  color:#3d3d3d;
+}
+.context-menu-item:disabled,
+.context-menu-item.context-menu-disabled{
+  background:#333;
+  color:#a9a9a9;
+}
