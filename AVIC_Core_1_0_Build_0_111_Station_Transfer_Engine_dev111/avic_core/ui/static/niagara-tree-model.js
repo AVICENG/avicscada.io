@@ -33,11 +33,13 @@ function makeTree(host,{kind,loadChildren,onOpen,onInspect,onCommand,onSelection
   host.addEventListener("click",async event=>{
     const expand=event.target.closest("[data-tree-expand]");if(expand){const id=expand.dataset.treeExpand;if(expanded.has(id))expanded.delete(id);else{expanded.add(id);const node=nodes.find(n=>n.node_id===id);if(node?.has_children&&!nodes.some(n=>n.parent_id===id))await refresh(id)}paint();return}
     const select=event.target.closest("[data-tree-select]");if(!select)return;
-    const id=select.dataset.treeSelect;selected=id;const node=nodes.find(n=>n.node_id===id);onSelection?.(node);paint();
-    if(event.detail===2&&capability(node||{},"open"))onOpen?.(node);
+    const id=select.dataset.treeSelect;const node=nodes.find(n=>n.node_id===id);if(!node)return;
+    if(event.shiftKey&&selectionAnchor){const visible=nodes.filter(n=>!n.parent_id||expanded.has(n.parent_id)).map(n=>n.node_id);const a=visible.indexOf(selectionAnchor),b=visible.indexOf(id);if(a>=0&&b>=0){selected.clear();for(const key of visible.slice(Math.min(a,b),Math.max(a,b)+1))selected.add(key)}}else if(event.ctrlKey||event.metaKey){if(selected.has(id))selected.delete(id);else selected.add(id);selectionAnchor=id}else{selected.clear();selected.add(id);selectionAnchor=id}
+    onSelection?.(node,[...selected].map(key=>nodes.find(n=>n.node_id===key)).filter(Boolean));paint();
+    if(event.detail===2&&capability(node,"open"))onOpen?.(node);
   });
   host.addEventListener("contextmenu",event=>{const row=event.target.closest("[data-node-id]");if(!row)return;const node=nodes.find(n=>n.node_id===row.dataset.nodeId);if(!node)return;event.preventDefault();const actions=(node.commands||[]).filter(a=>a&&a.id&&typeof onCommand==="function");if(!actions.length)return;const menu=document.createElement("div");menu.className="wb-node-context";menu.style.left=event.clientX+"px";menu.style.top=event.clientY+"px";for(const action of actions){const button=document.createElement("button");button.type="button";button.textContent=action.label||action.id;button.addEventListener("click",()=>{menu.remove();onCommand(action.id,node)});menu.append(button)}document.body.append(menu);const close=()=>{menu.remove();document.removeEventListener("pointerdown",close)};setTimeout(()=>document.addEventListener("pointerdown",close,{once:true}),0)});
-  const setModel=next=>{model=next||{};nodes=normalize(model);expanded=new Set(model.expanded_ids||[]);selected=model.selected_id||null;paint()};
+  const setModel=next=>{model=next||{};nodes=normalize(model);expanded=new Set(model.expanded_ids||[]);selected=new Set(model.selected_ids||(model.selected_id?[model.selected_id]:[]));selectionAnchor=model.selected_id||null;paint()};
   return {setModel,refresh:()=>refresh(model.root_id||nodes.find(n=>!n.parent_id)?.node_id),collapseAll:()=>{expanded.clear();paint()},getSelected:()=>nodes.find(n=>selected.has(n.node_id))||null,getSelectedMany:()=>nodes.filter(n=>selected.has(n.node_id)),getNodes:()=>nodes,select:id=>{selected=new Set([id]);selectionAnchor=id;paint()}};
 }
 function addPaneButton(toolbar,label,action,title){const b=document.createElement("button");b.type="button";b.textContent=label;b.title=title||label;b.addEventListener("click",action);toolbar.append(b);return b}
