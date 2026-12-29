@@ -480,3 +480,45 @@ ul.context-menu-list{
   background:#ebebeb;color:#333;
 }
 .menu-entry.has-submenu:hover>.submenu-trigger .submenu-arrow{color:#333}
+
+
+/* WbCommands.makeToolBar() source sequence and JavaFX profile spacing. */
+#tool-bar-profile{
+  min-height:35px;
+  height:auto;
+  padding:0 15px 5px 15px;
+  gap:0;
+  align-items:center;
+  background:#ebebeb;
+}
+#tool-bar-profile .toolbar-group{
+  display:flex;
+  align-items:center;
+  gap:0;
+  min-height:26px;
+  white-space:nowrap;
+}
+#tool-bar-profile .tool-button{
+  min-width:26px;
+  min-height:26px;
+  width:26px;
+  height:26px;
+  padding:2px 5px;
+  color:#808080;
+  font-weight:600;
+  font-size:14px;
+}
+#tool-bar-profile .tool-button img{
+  display:block;
+  width:16px;
+  height:16px;
+  object-fit:contain;
+}
+#tool-bar-profile .tool-separator{
+  height:20px;
+  margin:0 7px;
+  border:0;
+  border-left:1px solid #c1c1c1;
+  visibility:visible;
+}
+#tool-bar-profile .toolbar-spacer{flex:1}
