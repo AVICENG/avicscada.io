@@ -217,3 +217,53 @@ body{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;background:#696f79}
 .context-menu,.context-menu-list{background:#333;color:#fff;border-radius:6px;box-shadow:0 5px 10px #000b}
 .pathbar{background:#ebebeb;color:#000}
 .navigator,.center-pane,.console-pane{font-family:"SourceSansPro",sans-serif}
+
+
+/* Niagara 2 IQVision profile/menu geometry mapped to the actual index.html DOM. */
+#menu-bar-profile-background-container{
+  height:38px;min-height:38px;align-items:flex-start;
+  background:#ebebeb;padding:0 10px;border:0;box-shadow:none;
+}
+#menu-bar-profile-foreground-container{
+  display:flex;align-items:stretch;min-height:32px;margin:0;
+  padding:0 8px 0 5px;background:#ff7800;
+  border-radius:0 0 20px 20px;box-shadow:0 1px 6px #0007;
+}
+#menu-bar-profile{display:flex;align-items:stretch;gap:0;width:100%}
+#menu-bar-profile .menu-trigger{
+  min-height:28px;margin-top:0;padding:0 10px;
+  color:#fff;background:#ff7800;border:0;
+  font-family:"Source Sans Pro","Segoe UI",Arial,sans-serif;font-size:14px;
+}
+#menu-bar-profile .menu-trigger:hover,
+#menu-bar-profile .menu-trigger[aria-expanded="true"]{
+  color:#fff;background:#a4a4a4;border-radius:3px 3px 0 0;
+}
+#menu-bar-profile .menu-spacer{flex:1}
+#menu-bar-profile .connection-state{color:#fff;padding:0 9px}
+#menu-bar-profile .connection-state i{background:#fff}
+#tool-bar-profile{
+  min-height:35px;background:#ebebeb;border:0;
+  border-bottom:1px solid #c1c1c1;box-shadow:inset 0 1px #fff;
+}
+#tool-bar-profile .tool-button{border:0;border-radius:0;background:transparent}
+#tool-bar-profile .tool-button:hover{background:#a4a4a4}
+#menu-bar-profile-quick-search-container{
+  background:#fff;border:1px solid #a9a9a9;border-radius:2px;
+}
+#menu-bar-profile-quick-search-icon{color:#4d4d4d}
+#menu-bar-profile-quick-search{color:#4d4d4d}
+#navigator .pane-heading,#console-pane .console-heading{
+  background:#696f79;color:#fff;border:0;
+}
+#navigator .navigator-tabs{background:#ebebeb;border-bottom:1px solid #c1c1c1}
+#navigator .nav-tab{color:#4d4d4d}
+#navigator .nav-tab.active{background:#f9f9f9;border-bottom-color:#ff7800}
+#navigator .tree-row.selected{background:#306bc2;color:#fff}
+#navigator .tree-row.selected .tree-label{color:#fff}
+#navigator .tree-toggle{color:inherit}
+#navigator .navigator-status{background:#f3f3f3;border-top:1px solid #c1c1c1}
+#current-path{font-family:"Source Sans Pro","Segoe UI",Arial,sans-serif}
+#console-pane .console-output{background:#fff;color:#4d4d4d}
+#console-pane .console-output time{color:#808080}
+.statusbar{background:#696f79;color:#fff;border:0}
