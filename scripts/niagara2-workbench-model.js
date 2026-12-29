@@ -89,16 +89,16 @@ function upsertNavigatorNode(state,input){
 }
 function removeNavigatorNode(state,nodeId){
  const node=state.nodes[nodeId];if(!node)return false;
+ const descendants=[...node.childIds];
+ descendants.forEach(id=>removeNavigatorNode(state,id));
  if(node.ord)delete state.ordIndex[node.ord];
  delete state.nodes[nodeId];
  state.expandedNodeIds=state.expandedNodeIds.filter(id=>id!==nodeId);
  state.selectedNodeIds=state.selectedNodeIds.filter(id=>id!==nodeId);
  if(state.rootNodeId===nodeId){state.rootNodeId=null;state.rootOrd=null;}
- for(const [id,parent] of Object.entries(state.nodes)){
-  if(parent.childIds.includes(nodeId)){
-   const childIds=parent.childIds.filter(id=>id!==nodeId);
-   state.nodes[id]=Object.freeze({...parent,childIds,hasChildren:childIds.length>0||!parent.childrenLoaded});
-  }
+ if(node.parentId&&state.nodes[node.parentId]){
+  const parent=state.nodes[node.parentId],childIds=parent.childIds.filter(id=>id!==nodeId);
+  state.nodes[node.parentId]=Object.freeze({...parent,childIds:Object.freeze(childIds),hasChildren:childIds.length>0||!parent.childrenLoaded});
  }
  return true;
 }
