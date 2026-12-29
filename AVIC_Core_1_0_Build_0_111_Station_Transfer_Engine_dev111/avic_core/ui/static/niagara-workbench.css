@@ -20,3 +20,52 @@
 .wb-view-heading{height:27px;padding:6px 9px;border-bottom:1px solid #c8c8c8;background:#f2f2f2;font-weight:bold}.wb-view-body{padding:10px;color:#555}.wb-manager-toolbar{display:flex;gap:2px;min-height:27px;padding:3px 5px;background:#ededed;border-bottom:1px solid #c5c5c5}.wb-manager-toolbar button{padding:2px 9px;border:1px solid #c7c7c7;background:#f8f8f8}.wb-manager-toolbar button.is-active{background:#fff;border-bottom-color:#fff;font-weight:bold}.wb-manager-content{min-height:0;overflow:auto;flex:1}.wb-data-table{width:100%;border-collapse:collapse;table-layout:auto;font-size:12px}.wb-data-table th{position:sticky;top:0;background:#eaeaea;border:1px solid #c5c5c5;text-align:left}.wb-data-table th button{width:100%;padding:5px 7px;text-align:left;font-weight:bold}.wb-data-table td{padding:4px 7px;border:1px solid #dedede;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}.wb-data-table tbody tr:nth-child(even){background:#fafafa}.wb-data-table tbody tr:hover{background:#edf4fb}.wb-data-table tbody tr.is-selected{background:#cfe3f6}.wb-table-pager,.wb-manager-footer{display:flex;align-items:center;gap:8px;min-height:24px;padding:2px 7px;border-top:1px solid #d0d0d0;background:#f5f5f5;color:#555}.wb-table-pager button{margin-left:auto;border:1px solid #bbb;min-width:24px}.wb-learn-tree{padding:4px}.wb-learn-row{display:flex;align-items:center;gap:8px;min-height:23px;border-bottom:1px solid #eee}.wb-learn-row span{flex:1}.wb-learn-row small{color:#777}.wb-file-path{height:25px;padding:5px 7px;border-bottom:1px solid #ccc;background:#f6f6f6}.wb-file-list{display:flex;flex-direction:column;align-items:stretch}.wb-file-list button{text-align:left;padding:4px 8px;border-bottom:1px solid #eee}.wb-file-list button.is-selected{background:#cfe3f6}.wb-file-preview{margin:0;padding:8px;overflow:auto;border-top:1px solid #bbb;background:#fafafa;white-space:pre-wrap}
 
 .wb-property-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-content:start;gap:7px;padding:9px}.wb-field-editor{min-width:0;display:grid;grid-template-columns:minmax(90px,34%) minmax(0,1fr);align-items:center;gap:6px}.wb-field-label{color:#444}.wb-field-editor input:not([type=checkbox]),.wb-field-editor select,.wb-field-editor textarea{width:100%;min-width:0;min-height:22px;border:1px solid #aaa;padding:2px 4px;background:#fff}.wb-field-editor textarea{min-height:62px;resize:vertical}.wb-field-editor input:disabled,.wb-field-editor select:disabled,.wb-field-editor textarea:disabled{background:#eee;color:#666}.wb-field-help{grid-column:2;color:#777;font-size:10px}.wb-property-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:6px;padding-top:8px;border-top:1px solid #ccc}.wb-property-actions button{min-width:72px;padding:4px 10px;border:1px solid #aaa;background:#f2f2f2}.wb-form-error{grid-column:1/-1;color:#a32222;padding:4px 0}.wb-manager-job{min-height:22px;padding:4px 7px;background:#fff9e8;border-bottom:1px solid #e4d7b4;color:#665322}.wb-learn-expander,.wb-learn-expander-spacer{width:16px;flex:none;padding:0}.wb-learn-row{gap:6px}
+
+/* Workbench shell refinement: compact desktop chrome, independent dock panes and status cells. */
+:root{--nav-width:264px;--palette-width:252px;--console-height:148px}
+.wb-titlebar{background:linear-gradient(#fbfbfb,#ededed);height:28px}
+.wb-brand-mark{border:1px solid #777;box-shadow:inset 0 0 0 2px #f4f4f4;font-weight:bold;color:#444}
+.wb-menubar{background:#f7f7f7}
+.wb-toolbar{height:29px;gap:4px;background:linear-gradient(#fafafa,#ededed);padding:2px 6px}
+.wb-tool-group{display:flex;align-items:center;gap:1px}
+.wb-tool-icon{width:25px;height:24px;display:grid;place-items:center;padding:0;border:1px solid transparent;font-size:15px;color:#333}
+.wb-tool-icon span{display:block;line-height:1}
+.wb-tool-action{height:24px;padding:0 8px;border:1px solid transparent;display:inline-flex;align-items:center;gap:5px}
+.wb-tool-glyph{font-size:15px;color:#555}
+.wb-perspective{height:24px;padding:0 8px;border:1px solid #bdbdbd;background:#f8f8f8;display:flex;align-items:center;gap:6px}
+.wb-perspective-mark{font-size:14px;color:#555}
+.wb-toolbar button:hover,.wb-pane-toolbar button:hover{background:#e2eef9;border-color:#9bbbd8}
+.wb-locator-row{height:27px;background:#fafafa}
+.wb-locator-field{height:21px;min-width:0;flex:1;display:flex;border:1px solid #999;background:#fff}
+.wb-locator-field input{height:19px;min-width:0;flex:1;border:0!important;outline:0!important;padding:1px 5px}
+.wb-locator-history{width:22px;border-left:1px solid #bbb!important;font-size:10px}
+.wb-locator-go{height:21px;min-width:42px;border:1px solid #999;background:#f5f5f5}
+.wb-main{grid-template-columns:var(--nav-width) 5px var(--palette-width) 5px minmax(0,1fr)}
+.wb-pane-title{height:25px;background:linear-gradient(#f2f2f2,#e3e3e3);border-color:#bdbdbd;padding-left:7px}
+.wb-pane-title strong{font-size:11px;font-weight:bold;color:#333}
+.wb-pane-title button{width:19px;height:19px;color:#555}
+.wb-pane-content{border-color:#bdbdbd}
+.wb-pane-toolbar,.wb-palette-toolbar{height:26px;background:#f4f4f4}
+.wb-pane-toolbar button{min-width:23px;height:21px;background:linear-gradient(#fff,#f0f0f0)}
+.wb-pane-toolbar-spacer{flex:1}
+.wb-palette-toolbar{gap:4px}
+.wb-palette-filter-icon{width:15px;text-align:center;color:#666;font-size:16px}
+.wb-palette-toolbar input{height:21px}
+.wb-palette-toolbar button{height:21px;min-width:21px}
+.wb-tree-host{padding:3px 2px}
+.wb-splitter{background:#eee;border-color:#c4c4c4}
+.wb-splitter:hover{background:#b5cfe6}
+.wb-tabs{height:26px;background:#e6e6e6}
+.wb-view-tab{height:25px;border-radius:0 0 0 0}
+.wb-view-tab.is-active{border-top:2px solid #477eae}
+.wb-console-heading{background:linear-gradient(#f1f1f1,#e5e5e5)}
+.wb-statusbar{gap:0;background:#e9e9e9;padding:0 5px}
+.wb-status-cell{height:20px;display:inline-flex;align-items:center;padding:0 9px;border-left:1px solid #c5c5c5}
+.wb-status-main{padding:0 7px}
+.wb-status-led{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:6px;background:#999;border:1px solid #777}
+.wb-status-clock{min-width:58px;justify-content:center;font-variant-numeric:tabular-nums}
+.wb-welcome{background:#fff}
+.wb-welcome-title{font-size:16px;font-weight:normal;color:#555}
+.wb-source-pending{font-style:normal;color:#777}
+@media(max-width:1000px){:root{--nav-width:230px;--palette-width:220px}}
+@media(max-width:760px){:root{--nav-width:190px;--palette-width:185px}.wb-tool-action{padding:0 4px}.wb-perspective{padding:0 4px}}
