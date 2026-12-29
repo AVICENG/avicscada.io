@@ -2,13 +2,60 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const iconFiles={folder:'folder',deviceNetwork:'deviceNetwork',device:'device',pointFolder:'pointFolder',history:'history',alarm:'alarm',platform:'platform',host:'host',workbench:'workbench'};
 const menuItems={
- file:['Open Ord…','Open File…','Open Directory…','Open Query…','Find Stations…','—','New Window','New Tab','Close Tab','Close Other Tabs','Next Tab','Previous Tab','—','Save','Save All','Save BOG','BOG Protection','—','Export…','—','Back','Forward','Up One Level','—','Recent ORDs','Home','Refresh','Refresh Tabs','Session Info','—','Log Off','Close','Exit'],
- edit:['Cut','Copy','Paste','Paste Special…','Duplicate','Delete','Rename','—','Undo','Redo'],
- search:['Find…','Find Previous','Find Next','Replace…','Go To…','Go To File…','Find Files…','Replace in Files…','—','Previous Console Entry','Next Console Entry'],
- bookmarks:['Add Bookmark','Open Bookmark','Manage Bookmarks…'],
- tools:['Options…'],
- window:['Sidebars ▸','Use Nav File in Path Bar','Active Plugin','—','Hide Console','Console','Kill Console'],
- help:['Help Contents','Help on View','Guide on Target','Find BajaDoc…','—','About AVIC Workbench']
+ file:[
+  {id:'open',label:'Open',children:[
+   {id:'openOrd',label:'Open Ord…'},
+   {id:'openFile',label:'Open File…'},
+   {id:'openDir',label:'Open Directory…'}
+  ]},
+  null,
+  {id:'newWindow',label:'New Window'},{id:'newTab',label:'New Tab'},
+  {id:'closeTab',label:'Close Tab'},{id:'closeOtherTabs',label:'Close Other Tabs'},
+  {id:'nextTab',label:'Next Tab'},{id:'prevTab',label:'Previous Tab'},
+  null,
+  {id:'save',label:'Save'},{id:'saveAll',label:'Save All'},
+  {id:'saveBog',label:'Save BOG'},{id:'bogProtection',label:'BOG Protection'},
+  null,{id:'export',label:'Export…'},null,
+  {id:'back',label:'Back'},{id:'forward',label:'Forward'},{id:'upLevel',label:'Up One Level'},
+  null,
+  {id:'recentOrds',label:'Recent ORDs'},{id:'home',label:'Home'},
+  {id:'refresh',label:'Refresh'},{id:'refreshTabs',label:'Refresh Tabs'},
+  {id:'sessionInfo',label:'Session Info'},
+  null,
+  {id:'logoff',label:'Log Off'},{id:'close',label:'Close'},{id:'exit',label:'Exit'}
+ ],
+ edit:[
+  {id:'cut',label:'Cut'},{id:'copy',label:'Copy'},{id:'paste',label:'Paste'},
+  {id:'pasteSpecial',label:'Paste Special…'},{id:'duplicate',label:'Duplicate'},
+  {id:'delete',label:'Delete'},{id:'rename',label:'Rename'},
+  null,{id:'undo',label:'Undo'},{id:'redo',label:'Redo'}
+ ],
+ search:[
+  {id:'find',label:'Find…'},{id:'findPrev',label:'Find Previous'},
+  {id:'findNext',label:'Find Next'},{id:'replace',label:'Replace…'},
+  {id:'goto',label:'Go To…'},null,
+  {id:'gotoFile',label:'Go To File…'},{id:'findFiles',label:'Find Files…'},
+  {id:'replaceInFiles',label:'Replace in Files…'},null,
+  {id:'consolePrev',label:'Previous Console Entry'},
+  {id:'consoleNext',label:'Next Console Entry'}
+ ],
+ bookmarks:[],
+ tools:[{id:'options',label:'Options…'}],
+ window:[
+  {id:'sidebars',label:'Sidebars',children:[]},
+  null,{id:'pathBarUsesNavFile',label:'Path Bar Uses Nav File'},
+  {id:'activePlugin',label:'Active Plugin'},null,
+  {id:'hideConsole',label:'Hide Console'},{id:'console',label:'Console'},
+  {id:'consoleKill',label:'Kill Console'}
+ ],
+ help:[
+  {id:'contents',label:'Help Contents'},null,
+  {id:'onView',label:'Help on View'},
+  {id:'guideOnTarget',label:'Guide on Target'},
+  {id:'bajadocOnTarget',label:'BajaDoc on Target'},null,
+  {id:'findBajadoc',label:'Find BajaDoc…'},null,
+  {id:'about',label:'About Workbench'}
+ ]
 };
 function log(message){const row=document.createElement('div'),time=document.createElement('time'),span=document.createElement('span');time.textContent=new Date().toLocaleTimeString();span.textContent=message;row.append(time,span);$('#console-output').append(row);$('#console-output').scrollTop=$('#console-output').scrollHeight}
 function setStatus(message){$('#status-message').textContent=message}
@@ -97,8 +144,46 @@ renderTree();
 showHome();
 
 function expandAll(open){Object.values(navigatorModel.nodes).forEach(node=>{if(node.hasChildren)window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,open)});renderTree();}
-function showMenu(name,anchor){const popup=$('#menu-popup');if(!popup.hidden&&anchor.getAttribute('aria-expanded')==='true'){popup.hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'));return}popup.innerHTML='';(menuItems[name]||[]).forEach(label=>{if(label==='—'){const d=document.createElement('div');d.className='menu-divider';popup.append(d);return}const b=document.createElement('button');b.textContent=label;b.addEventListener('click',()=>{popup.hidden=true;action(label.toLowerCase().replace(/…/g,''))});popup.append(b)});popup.style.left=anchor.offsetLeft+'px';popup.hidden=false;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)))}
-function action(name){switch(name){case'console':case'hide console':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;case'navigator':$('#navigator').hidden=!$('#navigator').hidden;$('#nav-splitter').hidden=$('#navigator').hidden;break;case'collapse all':case'collapse-tree':expandAll(false);break;case'expand all':case'expand-tree':expandAll(true);break;case'refresh':case'refresh tabs':log('Refresh requested for the active Workbench view.');break;case'clear console':$('#console-output').innerHTML='';break;case'previous console entry':case'next console entry':case'kill console':log('Console command selected: '+name);break;case'open config':{const r=$('.tree-row[data-id="config"]');if(r)r.click();break}default:log('Workbench command selected: '+name)}setStatus(name)}
+function renderMenuEntries(items,host){
+ (items||[]).forEach(item=>{
+  if(!item){const divider=document.createElement('div');divider.className='menu-divider';divider.setAttribute('role','separator');host.append(divider);return}
+  const entry=document.createElement('div');entry.className='menu-entry';
+  const button=document.createElement('button');button.type='button';button.textContent=item.label;
+  button.dataset.command=item.id;button.setAttribute('role','menuitem');
+  if(item.children){
+   entry.classList.add('has-submenu');button.classList.add('submenu-trigger');
+   const arrow=document.createElement('span');arrow.className='submenu-arrow';arrow.textContent='›';button.append(arrow);
+   const child=document.createElement('div');child.className='menu-submenu';child.setAttribute('role','menu');
+   renderMenuEntries(item.children,child);entry.append(button,child);
+  }else{
+   button.addEventListener('click',()=>{ $('#menu-popup').hidden=true; action(item.id); });
+   entry.append(button);
+  }
+  host.append(entry);
+ });
+}
+function showMenu(name,anchor){
+ const popup=$('#menu-popup');
+ if(!popup.hidden&&anchor.getAttribute('aria-expanded')==='true'){
+  popup.hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'));return;
+ }
+ popup.replaceChildren();popup.setAttribute('role','menu');renderMenuEntries(menuItems[name],popup);
+ popup.style.left=anchor.offsetLeft+'px';popup.hidden=false;
+ $('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)));
+}
+function action(name){
+ switch(name){
+  case'console':case'hideConsole':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;
+  case'collapse all':case'collapse-tree':expandAll(false);break;
+  case'expand all':case'expand-tree':expandAll(true);break;
+  case'refresh':case'refreshTabs':log('Refresh requested; no Station session is connected.');break;
+  case'clear console':$('#console-output').replaceChildren();break;
+  case'consolePrev':case'consoleNext':case'consoleKill':log('Console command: '+name);break;
+  case'open':case'sidebars':log('This command requires the Niagara Station/session command provider.');break;
+  default:log('Niagara Workbench command: '+name+' (command provider not connected).');
+ }
+ setStatus(name);
+}
 $$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
 document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#menu-popup').hidden=true;$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
