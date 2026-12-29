@@ -157,9 +157,12 @@ function replaceNavigatorNode(state,nodeId,input){
 function markNavigatorChildrenLoaded(state,nodeId,children){
  const parent=state.nodes[nodeId];if(!parent)throw new TypeError('Unknown Navigator node');
  if(!Array.isArray(children))throw new TypeError('Loaded children must be an array');
- const ids=[];
- children.forEach(input=>{const child=upsertNavigatorNode(state,{...input,parentId:nodeId});if(ids.includes(child.id))throw new TypeError('Duplicate child node id');ids.push(child.id);});
- state.nodes[nodeId]=Object.freeze({...parent,childIds:Object.freeze(ids),childrenLoaded:true,hasChildren:ids.length>0});
+ const incoming=children.map(validateNode),ids=incoming.map(node=>node.id);
+ if(new Set(ids).size!==ids.length)throw new TypeError('Duplicate child node id');
+ incoming.forEach((node,index)=>{upsertNavigatorNode(state,{...node,parentId:nodeId});attachChild(state,nodeId,node.id,index);});
+ parent.childIds.filter(id=>!ids.includes(id)).forEach(id=>removeNavigatorNode(state,id));
+ const current=state.nodes[nodeId];
+ state.nodes[nodeId]=Object.freeze({...current,childIds:Object.freeze(ids),childrenLoaded:true,hasChildren:ids.length>0});
  return state.nodes[nodeId];
 }
 function setNavigatorSelection(state,nodeIds){
