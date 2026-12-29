@@ -50,3 +50,19 @@ html,body,.workbench{font-family:var(--niagara-font);color:var(--niagara-fg);bac
 input:disabled,select:disabled,textarea:disabled{background:#f2f2f2;color:#777}
 button:focus-visible,input:focus-visible{outline:1px solid #105ccd;outline-offset:1px}
 @media(max-width:700px){.workspace{padding:2px;gap:2px}}
+
+/* Direct HX theme values from themeIQVision-ux.jar/hx/theme.css. */
+:root{--niagara-fg:#4d4d4d;--niagara-primary:#105ccd;--niagara-secondary-1:#3d3d3d;--niagara-secondary-2:#696f79;--niagara-neutral-1:#f9f9f9;--niagara-neutral-2:#ebebeb;--niagara-neutral-3:#c1c1c1;--niagara-neutral-4:#a9a9a9;--niagara-neutral-5:#808080;--niagara-window-fg:#000;--niagara-window-bg:#f3f3f3;--niagara-context-bg:#333;--niagara-context-fg:#fff;--niagara-disabled-bg:#f2f2f2;--niagara-disabled-fg:#777;--niagara-modified:#e71919;--niagara-selection:#306bc2}
+body{font-family:SourceSansPro,sans-serif;font-size:13px;background:#696f79}
+.menu-popup{border-radius:6px;box-shadow:0 5px 10px rgba(0,0,0,.7);background:#333;padding:8px 12px;border:0}
+.menu-popup button{background:#333;color:#fff;font-family:SourceSansPro,sans-serif;font-size:13px;font-weight:400}
+.menu-popup button:hover{background:#ebebeb;color:#3d3d3d;font-weight:400;margin-left:-12px;margin-right:-12px;padding-left:14px;padding-right:14px}
+.menu-popup button:disabled{color:#a9a9a9;background:#333}
+.pathbar{font-family:SourceSansPro,sans-serif;background:#ebebeb;border:0;box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);padding-bottom:4px}
+.pathbar #current-path{background:#fff;color:#000;border:0;margin:0 5px 6px;font-weight:bold;box-shadow:0 0 5px #808080;border-radius:0 0 6px 6px}
+.workspace{background:#696f79;padding:5px;gap:4px}
+.center-pane{border-radius:5px;overflow:hidden;background:#fff}
+.navigator{border-radius:5px 5px 0 0;overflow:hidden;background:#f3f3f3}
+.pane-heading,.console-heading{background:#696f79;color:#f3f3f3;border:0}
+.statusbar{background:#696f79;color:#f3f3f3;border:0}
+.tree-row.selected{background:rgba(48,107,194,.18);outline:1px solid rgba(48,107,194,.35);outline-offset:-1px}
