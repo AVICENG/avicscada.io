@@ -128,10 +128,31 @@ function renderNode(node,parent,depth,ancestors){
  }
  row.addEventListener('click',()=>selectNode(node));
 }
+/* BPathBar port: ordered path agents preserve Niagara path kind, label and ORD.
+   Navigation is emitted to the Station adapter; the browser never fabricates an ORD. */
+let activePath=[];
+function renderPathBar(path){
+ const host=$('#current-path');host.replaceChildren();
+ activePath=window.AvicNiagara2Model.validatePath(path);
+ activePath.forEach((segment,index)=>{
+  if(index){const separator=document.createElement('span');separator.className='path-sep';separator.textContent='›';host.append(separator)}
+  const button=document.createElement('button');button.type='button';button.className='path-segment';
+  button.textContent=segment.label;button.title=segment.ord||segment.label;
+  button.dataset.pathIndex=String(index);
+  button.addEventListener('click',()=>host.dispatchEvent(new CustomEvent('avic:path-navigate',{bubbles:true,detail:{segment,index,path:activePath.slice(0,index+1)}})));
+  host.append(button);
+ });
+ host.setAttribute('aria-label',activePath.length?'Current Niagara navigation path':'No active navigation path');
+}
+function setPathFromOrd(ord){
+ if(typeof ord!=='string'||!ord.trim())throw new TypeError('ORD must be a non-empty string');
+ $('#current-path').dispatchEvent(new CustomEvent('avic:path-ord-submit',{bubbles:true,detail:{ord:ord.trim()}}));
+}
 function selectNode(node){
  window.AvicNiagara2Model.setNavigatorSelection(navigatorModel,[node.id]);
  renderTree();
- $('#current-path').textContent=node.ord||node.label;
+ if(node.pathSegments)renderPathBar(node.pathSegments);
+ else renderPathBar([{kind:node.type,label:node.label,ord:node.ord,id:node.id}]);
  setStatus(node.label);
  log('Selected '+node.label);
 }
@@ -162,6 +183,10 @@ function applyNavigatorEvent(event){
  }
  renderTree();
 }
+window.AvicWorkbenchPath=Object.freeze({
+ set:renderPathBar,clear(){renderPathBar([])},get(){return activePath.map(segment=>({...segment}))},
+ submitOrd:setPathFromOrd
+});
 window.AvicWorkbenchViews=Object.freeze({
  open:openViewTab,close:closeViewTab,activate:activateTab,reorder:reorderViewTab,
  setModified:setViewTabModified,getTabs(){return [...viewTabs.values()].map(({id,title,ord,modified})=>({id,title,ord,modified}))},
@@ -171,7 +196,8 @@ window.AvicWorkbenchNavigator=Object.freeze({
  applySnapshot:applyNavigatorSnapshot,applyEvent:applyNavigatorEvent,
  reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);renderTree();},
  getSelection(){return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);},
- getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);}
+ getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);},
+ getPath(){return activePath.map(segment=>({...segment}));}
 });
 /* BViewTabbedPane port: tabs retain source identity, ORD, modified state and view payload.
    Tabs are created only from a Station/view provider; no sample tab is fabricated. */
