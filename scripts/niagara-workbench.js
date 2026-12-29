@@ -173,7 +173,7 @@ function requestNavigatorChildren(node){
 }
 let selectionAnchorId=null;
 function visibleNavigatorRows(){
- return $('#station-tree [role="treeitem"]').filter(row=>!row.closest('.tree-children[hidden]'));
+ return $$('[role="treeitem"]').filter(row=>!row.closest('.tree-children[hidden]'));
 }
 function selectNode(node,event){
  const rows=visibleNavigatorRows(),clicked=rows.findIndex(row=>row.dataset.id===node.id);
