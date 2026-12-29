@@ -457,3 +457,26 @@ ul.context-menu-list{
 .context-menu-item:disabled,.context-menu-item.context-menu-disabled{
   background:#333;color:#a9a9a9;
 }
+
+
+/* Nested menu geometry follows Niagara's JavaFX ContextMenu profile. */
+.menu-entry{position:relative}
+.menu-entry>button{
+  display:flex;align-items:center;justify-content:space-between;
+  width:100%;min-height:25px;text-align:left;
+}
+.menu-entry.has-submenu>.menu-submenu{
+  display:none;position:absolute;z-index:25;left:100%;top:-6px;
+  min-width:205px;padding:6px 0;background:#333;
+  border:0;border-radius:0 6px 6px 6px;
+  box-shadow:0 5px 10px rgba(0,0,0,.7);
+}
+.menu-entry.has-submenu:hover>.menu-submenu,
+.menu-entry.has-submenu:focus-within>.menu-submenu{display:block}
+.menu-entry.has-submenu>.submenu-trigger .submenu-arrow{
+  margin-left:24px;color:#fff;font-size:17px;line-height:1;
+}
+.menu-entry.has-submenu:hover>.submenu-trigger{
+  background:#ebebeb;color:#333;
+}
+.menu-entry.has-submenu:hover>.submenu-trigger .submenu-arrow{color:#333}
