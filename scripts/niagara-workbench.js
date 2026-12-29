@@ -203,7 +203,12 @@ function applyNavigatorEvent(event){
   case'renamed':model.renameNavigatorNode(navigatorModel,event.nodeId,event.label);break;
   case'reordered':model.reorderNavigatorNode(navigatorModel,event.nodeId,event.parentId||null,event.index);break;
   case'replaced':model.replaceNavigatorNode(navigatorModel,event.nodeId,event.node);break;
-  case'children-loaded':model.markNavigatorChildrenLoaded(navigatorModel,event.nodeId,event.children);break;
+  case'children-loaded':{
+   const parent=model.markNavigatorChildrenLoaded(navigatorModel,event.nodeId,event.children);
+   if(navigatorModel.expandedNodeIds.includes(parent.id))
+    parent.childIds.forEach(id=>requestNavigatorChildren(navigatorModel.nodes[id]));
+   break;
+  }
   default:throw new TypeError('Unsupported normalized Navigator event: '+event.kind);
  }
  renderTree();
