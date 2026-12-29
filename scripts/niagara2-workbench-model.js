@@ -108,6 +108,10 @@ function attachChild(state,parentId,childId,index){
  if(childId===parentId)throw new TypeError('A Navigator node cannot be its own parent');
  let cursor=parent;
  while(cursor&&cursor.parentId){if(cursor.parentId===childId)throw new TypeError('Navigator hierarchy cannot contain cycles');cursor=state.nodes[cursor.parentId];}
+ if(child.parentId&&child.parentId!==parentId&&state.nodes[child.parentId]){
+  const oldParent=state.nodes[child.parentId];
+  state.nodes[child.parentId]=Object.freeze({...oldParent,childIds:Object.freeze(oldParent.childIds.filter(id=>id!==childId))});
+ }
  const ids=parent.childIds.filter(id=>id!==childId);
  const at=Number.isInteger(index)?Math.max(0,Math.min(index,ids.length)):ids.length;
  ids.splice(at,0,childId);
