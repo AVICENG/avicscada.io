@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>AVIC Workbench</title>
+  <link rel="stylesheet" href="./styles/niagara-workbench.css">
+</head>
+<body>
+  <div class="workbench" id="workbench">
+    <header class="window-title"><span class="app-mark">N</span><span>AVIC Workbench</span><span class="window-context">Station: Local</span><span class="window-spacer"></span><button class="window-button" aria-label="Minimize">—</button><button class="window-button" aria-label="Maximize">□</button><button class="window-button close" aria-label="Close">×</button></header>
+    <nav class="menu-bar" aria-label="Application menu">
+      <button class="menu-trigger" data-menu="file">File</button><button class="menu-trigger" data-menu="edit">Edit</button><button class="menu-trigger" data-menu="view">View</button><button class="menu-trigger" data-menu="nav">Navigate</button><button class="menu-trigger" data-menu="tools">Tools</button><button class="menu-trigger" data-menu="window">Window</button><button class="menu-trigger" data-menu="help">Help</button>
+      <div class="menu-popup" id="menu-popup" hidden></div>
+      <div class="menu-spacer"></div><span class="connection-state"><i></i> Local Station</span>
+    </nav>
+    <div class="toolbar" role="toolbar" aria-label="Workbench toolbar">
+      <button class="tool-button" data-action="back" title="Back">←</button><button class="tool-button" data-action="forward" title="Forward">→</button><span class="tool-separator"></span>
+      <button class="tool-button" data-action="home" title="Home">⌂</button><button class="tool-button" data-action="refresh" title="Refresh">⟳</button><span class="tool-separator"></span>
+      <button class="tool-button" data-action="save" title="Save">▣</button><button class="tool-button" data-action="discover" title="Discover">⌕</button><button class="tool-button" data-action="new" title="New">＋</button>
+      <span class="toolbar-spacer"></span><label class="quick-search"><span>⌕</span><input id="quick-search" type="search" placeholder="Quick search"></label>
+    </div>
+    <main class="workspace">
+      <aside class="navigator pane" id="navigator">
+        <div class="pane-heading"><span>NAVIGATOR</span><div><button class="pane-icon" data-action="collapse-tree" title="Collapse all">⌄</button><button class="pane-icon" data-action="navigator-menu" title="Navigator menu">⋮</button></div></div>
+        <div class="navigator-tabs"><button class="nav-tab active" data-nav="tree">Tree</button><button class="nav-tab" data-nav="search">Search</button><button class="nav-tab" data-nav="history">History</button></div>
+        <div class="tree-toolbar"><button data-action="expand-tree">Expand all</button><button data-action="collapse-tree">Collapse all</button></div>
+        <div class="tree-scroll"><div class="tree" id="station-tree" role="tree" aria-label="Station navigation"></div></div>
+        <div class="navigator-status">Station navigation</div>
+      </aside>
+      <div class="splitter vertical" id="nav-splitter" role="separator" aria-orientation="vertical" aria-label="Resize Navigator"></div>
+      <section class="center-pane">
+        <div class="pathbar"><span class="path-home">⌂</span><span class="path-sep">›</span><span id="current-path">Local Station</span><span class="pathbar-spacer"></span><button class="pane-icon" title="Path options">⌄</button></div>
+        <div class="tab-strip" id="tab-strip" role="tablist"><button class="work-tab active" data-tab="station">Station</button></div>
+        <div class="view-host" id="view-host">
+          <section class="welcome-view" id="station-view">
+            <div class="view-title"><div><div class="eyebrow">STATION</div><h1>Local Station</h1><p>Workbench navigation and station overview</p></div><span class="status-pill"><i></i> Running</span></div>
+            <div class="overview-grid">
+              <article class="overview-panel"><h2>Station</h2><dl><div><dt>Name</dt><dd>Local Station</dd></div><div><dt>State</dt><dd class="state-good">Running</dd></div><div><dt>Platform</dt><dd>AVIC Host</dd></div><div><dt>Runtime</dt><dd>Station Runtime</dd></div></dl></article>
+              <article class="overview-panel"><h2>Navigation</h2><p>Select an item in the Navigator tree to open its view. Expand folders to inspect station services, drivers, devices and points.</p><button class="primary-button" data-action="open-config">Open Config</button></article>
+              <article class="overview-panel wide"><h2>Recent activity</h2><div class="empty-state">No recent station activity.</div></article>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+    <div class="splitter horizontal" id="console-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize console"></div>
+    <section class="console-pane" id="console-pane">
+      <div class="console-heading"><span>CONSOLE</span><div><button class="pane-icon" data-action="clear-console" title="Clear console">⌫</button><button class="pane-icon" data-action="hide-console" title="Hide console">×</button></div></div>
+      <div class="console-output" id="console-output"><div><time>Ready</time><span>AVIC Workbench shell initialized.</span></div></div>
+    </section>
+    <footer class="statusbar"><span id="status-message">Ready</span><span class="statusbar-spacer"></span><span>Local Station</span><span class="status-separator"></span><span>EN</span></footer>
+  </div>
+  <script src="./scripts/niagara-workbench.js"></script>
+</body>
+</html>
