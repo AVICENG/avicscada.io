@@ -223,3 +223,17 @@ The archive contains 822 entries, including 794 raster image resources. This is 
 ### Current implementation boundary
 
 The browser menu order and command IDs in `scripts/niagara-workbench.js` now follow the `WbCommands` menu construction sequence. This only ports the verified menu structure; it does not claim that the underlying Station commands, permissions, conditional visibility, localized labels, or JavaFX event behavior have been ported. Those require their corresponding source contracts and Rust/HTML implementations.
+
+
+### Confirmed Java class API signatures
+
+The following public API signatures were read from the archive bytecode with `javap` (these signatures are reference evidence only; AVIC does not ship Java):
+
+- `BNavTree`: constructors accept `NavTreeModel`, `BINavNode`, or no args; exposes selected object(s), selection parent, read-only state, `expandToOrd`, `expandToNavNode`, `setExpanded`, lifecycle `started/stopped`, `navEvent`, and transfer operations for insert/remove/duplicate/delete/rename/drag/drop.
+- `NavTreeModel`: maintains an ORD lookup map; exposes `lookup`, `add`, `remove`, and event handlers for added/removed/renamed/reordered/replaced; creates nodes from `BINavNode`.
+- `DefaultNavTreeModel`: constructed with a `BINavNode`; has configurable root visibility and root count/root accessors.
+- `BViewTabbedPane`: exposes `tab`, `getTabs`, `getModifiedTabs`, tab selection modification, `selectNextTab`, `selectPrevTab`, `addTab`, and `removeTab`; also handles mouse drag/reorder and tab painting.
+- `BConsolePane`: is a `BEdgePane`, constructed from console buffer/label/entry and owns its paint/style selector.
+- `BPathBar`: is a `BEdgePane`; owns a root, path buttons, text field, current tab/view, navigation-file restriction and view-menu flags; exposes `setRestrictToNavFile`, `setShowViewMenu`, layout/paint, and `update(BViewTab)`.
+
+These signatures correct the browser-side component boundaries: the Navigator is not a generic file-tree widget; the path bar is tied to the active Workbench view tab; the tab strip has modified-tab tracking and drag/reorder; the console is an edge pane rather than a free-standing log card.
