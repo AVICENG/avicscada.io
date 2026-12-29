@@ -101,3 +101,47 @@ The IQVision palette values extracted from the source LESS are:
 - Do not add Python to the product, tests, scripts, build or CI.
 - Do not mix BACnet or Modbus implementation work into this UI branch.
 - Do not invent a fake Station tree or placeholder device inventory.
+
+
+## Verified Navigator API contract from `workbench-wb.jar`
+
+The following signatures were inspected from the compiled classes in the supplied archive.
+They define the source behavior to port; they are not inferred from the current HTML preview.
+
+### `javax.baja.workbench.nav.tree.BNavTree`
+- Extends `javax.baja.ui.tree.BTree` and implements `javax.baja.nav.NavListener`.
+- Constructors accept a `NavTreeModel`, a `BINavNode`, or no argument.
+- Selection API: `getSelectedObject()`, `getSelectedObjects()`, `getSelectionParent()`.
+- Read-only state: `setReadonly(boolean)` / `getReadonly()`.
+- Navigation: `expandToOrd(BObject, BOrd)`, `expandToNavNode(BINavNode)`, `setExpanded(TreeNode, boolean)`.
+- Lifecycle and live updates: `started()`, `stopped()`, `navEvent(NavEvent)`.
+- Transfer/commands: transfer data insert/remove, duplicate, delete, rename, drag-over/exit/drop.
+
+### `NavTreeModel` and `DefaultNavTreeModel`
+- `NavTreeModel` extends the generic `TreeModel` and maintains an ORD-to-node lookup map.
+- Public model operations include `lookup(BOrd)`, `add(NavTreeNode)`, `remove(NavTreeNode)`, and `navEvent(NavEvent)`.
+- Navigation event handlers are distinct: added, removed, renamed, reordered and replaced.
+- `DefaultNavTreeModel` is rooted at a supplied `BINavNode`; it exposes `getRootNavNode()`, root visibility, root count and indexed root access.
+- Therefore the web tree must be backed by a live navigation model and navigation events; a hard-coded list of sample rows is not equivalent.
+
+### `NavTreeNode` and renderer/controller
+- A node retains its source `BINavNode`, navigation name and ORD, icon, child array and lazy-build/refresh state.
+- Node contract includes text/icon, child presence/count/index, child lookup by name or nav node, add/remove/replace child, `expanded()`, `refresh()` and `resetSession()`.
+- `NavTreeNodeRenderer` provides foreground, icon, background and selection colors independently.
+- `NavTreeController` owns selection actions, mouse/key handling, popup creation, double-click behavior, viewport pulse and focus.
+- The HTML port must keep model, renderer and controller responsibilities separate rather than embedding all behavior in a static DOM list.
+
+### Other shell components verified in the same archive
+- `BPathBar` is a Workbench `BEdgePane`; it tracks a navigation root, path-segment buttons, editable path field, active view tab, view widget, NavFile restriction and view-menu state. It updates from a `BViewTab`.
+- `BViewTabbedPane` extends `BTabbedPane`; it exposes the active tab, all tabs, modified tabs, add/remove tab and next/previous selection, and handles drag/reorder mouse events.
+- `BConsolePane` is an `BEdgePane` backed by `BConsoleBuffer`, a label and a console entry. It is not merely a decorative log box.
+
+### Port acceptance requirements derived from these signatures
+1. No fabricated root/child nodes: root comes from the active navigation session.
+2. Node children are loaded/refreshed through the navigation model; add/remove/rename/reorder/replace events update the tree.
+3. Selection returns the selected source object(s) and parent; read-only state gates mutation actions.
+4. Expand-to-ORD and expand-to-navigation-node are first-class navigation operations.
+5. Rename/delete/duplicate/drag-drop are controller/model commands with source permissions and transfer semantics.
+6. Path bar tracks the selected/open view tab and supports editable typed paths.
+7. View tabs support multiple tabs, modified-state indication, add/remove and reordering.
+8. Console has a buffer/entry contract and must not be represented as static placeholder text.
