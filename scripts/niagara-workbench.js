@@ -538,10 +538,26 @@ function showNavigatorContextMenu(model,position){
  appendContextItems(menu,model.items);
  const selected=[...navigatorModel.selectedNodeIds];
  if(selected.length===1){
-  if(model.items.length){const separator=document.createElement('div');separator.className='niagara-context-separator';separator.setAttribute('role','separator');menu.append(separator)}
+  const refreshItem=model.refreshItem&&typeof model.refreshItem==='object'?model.refreshItem:{};
+  const previous=menu.lastElementChild;
+  if(previous&&!previous.classList.contains('niagara-context-separator')){
+   const separator=document.createElement('div');separator.className='niagara-context-separator';
+   separator.setAttribute('role','separator');menu.append(separator);
+  }
   const refresh=document.createElement('div');refresh.className='niagara-context-entry';
-  const refreshButton=document.createElement('button');refreshButton.type='button';refreshButton.textContent='Refresh';
+  const refreshButton=document.createElement('button');refreshButton.type='button';
+  refreshButton.textContent=typeof refreshItem.label==='string'?refreshItem.label:'Refresh';
+  refreshButton.disabled=refreshItem.enabled===false;
   refreshButton.setAttribute('role','menuitem');refreshButton.dataset.command='navigator.refresh-node';
+  if(typeof refreshItem.icon==='string'&&refreshItem.icon){
+   const icon=document.createElement('img');icon.className='niagara-context-icon';
+   icon.src=niagaraIconUrl(refreshItem.icon);icon.alt='';icon.onerror=()=>icon.remove();
+   refreshButton.prepend(icon);
+  }
+  if(typeof refreshItem.shortcut==='string'&&refreshItem.shortcut){
+   const shortcut=document.createElement('span');shortcut.className='niagara-context-shortcut';
+   shortcut.textContent=refreshItem.shortcut;refreshButton.append(shortcut);
+  }
   refreshButton.addEventListener('click',()=>{
    window.AvicWorkbenchNavigator.refreshNode(selected[0]);
    closeNavigatorContextMenu();
