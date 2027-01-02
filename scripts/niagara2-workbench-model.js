@@ -166,12 +166,12 @@ function markNavigatorChildrenLoaded(state,nodeId,children){
  const incoming=children.map(validateNode),ids=incoming.map(node=>node.id);
  if(new Set(ids).size!==ids.length)throw new TypeError('Duplicate child node id');
  incoming.forEach((node,index)=>{
-  const previous=state.nodes[node.id];
+  const raw=children[index],previous=state.nodes[node.id];
   const merged=previous?{
    ...node,parentId:nodeId,
-   childIds:node.childIds===undefined?previous.childIds:node.childIds,
-   childrenLoaded:node.childrenLoaded===undefined?previous.childrenLoaded:node.childrenLoaded,
-   hasChildren:node.hasChildren===true||previous.hasChildren||((node.childIds||previous.childIds).length>0)
+   childIds:raw.childIds===undefined?previous.childIds:node.childIds,
+   childrenLoaded:raw.childrenLoaded===undefined?previous.childrenLoaded:node.childrenLoaded,
+   hasChildren:raw.hasChildren===undefined?(previous.hasChildren||node.childIds.length>0):(node.hasChildren||node.childIds.length>0)
   }:{...node,parentId:nodeId};
   upsertNavigatorNode(state,merged);
   attachChild(state,nodeId,node.id,index);
