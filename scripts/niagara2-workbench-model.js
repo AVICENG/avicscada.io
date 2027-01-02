@@ -175,7 +175,7 @@ function replaceNavigatorNode(state,nodeId,input){
 function markNavigatorChildrenLoaded(state,nodeId,children){
  const parent=state.nodes[nodeId];if(!parent)throw new TypeError('Unknown Navigator node');
  if(!Array.isArray(children))throw new TypeError('Loaded children must be an array');
- const incoming=children.map(validateNode),ids=incoming.map(node=>node.id);
+ const incoming=children.map(validateNode).filter(node=>!node.hiddenSlot&&!(parent.isLocalHost&&node.kioskAccessible===false)),ids=incoming.map(node=>node.id);
  if(new Set(ids).size!==ids.length)throw new TypeError('Duplicate child node id');
  incoming.forEach((node,index)=>{
   const raw=children[index],previous=state.nodes[node.id];
