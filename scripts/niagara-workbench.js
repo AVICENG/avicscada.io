@@ -393,6 +393,19 @@ function expandAll(open){
  });
  renderTree();
 }
+/* NavTreeController.mousePressed() calls NavTreeNode.resetSession().
+   Niagara resetSession() marks Fox-session user activity; it does not clear or rebuild children.
+   Forward that activity to the Station adapter without mutating the browser-side tree. */
+$('#station-tree').addEventListener('pointerdown',event=>{
+ const row=event.target.closest('[role="treeitem"]');
+ if(!row)return;
+ const node=navigatorModel.nodes[row.dataset.id];
+ if(!node)return;
+ document.dispatchEvent(new CustomEvent('avic:navigator-session-activity',{detail:{
+  nodeId:node.id,ord:node.ord||null,sessionGeneration:navigatorModel.sessionGeneration,
+  pointerType:event.pointerType||'mouse',button:event.button
+ }}));
+},{capture:true});
 $('#station-tree').addEventListener('keydown',event=>{
  const row=event.target.closest('[role="treeitem"]');if(!row)return;
  const node=navigatorModel.nodes[row.dataset.id];if(!node)return;
