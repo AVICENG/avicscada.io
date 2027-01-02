@@ -86,13 +86,13 @@ button{cursor:default}
 .tree{min-width:max-content;padding-right:8px}
 .tree-row{min-height:16px;display:flex;align-items:center;gap:0;padding-right:8px;white-space:nowrap;cursor:default;color:#000;font-family:Arial,sans-serif;font-size:11pt;font-weight:400;line-height:normal}
 .tree-row:hover:not(.selected){background:#e5e5e5}
-.tree-row.selected{background:#669;color:#fff;outline:1px dashed #669;outline-offset:-1px}
+.tree-row.selected{background:#669;color:#fff;outline:0}
 .tree-row.selected .tree-toggle{color:var(--niagara-selection-fg)}
 .tree-row.is-pending-move{color:#646464}
 .tree-row.is-drag-over{color:#fff;background:var(--niagara-drop)}
-.tree-toggle{position:relative;width:9px;height:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin:2px 4px;padding:0;border:0;background:transparent;color:#000}.tree-toggle::before{content:"";position:absolute;inset:0;border:1px solid #c0c0c0;background:transparent}.tree-toggle::after{content:"";position:absolute;left:2px;top:2px;width:5px;height:5px;background:linear-gradient(#000,#000) center/5px 1px no-repeat,linear-gradient(#000,#000) center/1px 5px no-repeat}.tree-toggle[data-expanded="true"]::after{background:linear-gradient(#000,#000) center/5px 1px no-repeat}
+.tree-toggle{position:relative;width:9px;height:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin:2px 2px;padding:0;border:0;background:transparent;color:#000}.tree-toggle::before{content:"";position:absolute;inset:0;border:1px solid #c0c0c0;background:transparent}.tree-toggle::after{content:"";position:absolute;left:2px;top:2px;width:5px;height:5px;background:linear-gradient(#000,#000) center/5px 1px no-repeat,linear-gradient(#000,#000) center/1px 5px no-repeat}.tree-toggle[data-expanded="true"]::after{background:linear-gradient(#000,#000) center/5px 1px no-repeat}
 .tree-toggle:disabled{visibility:hidden}
-.tree-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tree-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin-right:4px}
 .tree-icon img{width:16px;height:16px;object-fit:contain}
 .tree-label{font:inherit}
 .tree-children[hidden]{display:none}
