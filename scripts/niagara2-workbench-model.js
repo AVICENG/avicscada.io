@@ -71,6 +71,8 @@ function validateNode(node){
   parentId:typeof node.parentId==='string'?node.parentId:null,
   childIds:Object.freeze([...(node.childIds||[])]),
   childrenLoaded:node.childrenLoaded===true,
+  pendingMove:node.pendingMove===true,
+  dragOver:node.dragOver===true,
   hasChildren:node.hasChildren===true||((node.childIds||[]).length>0)
  });
 }
