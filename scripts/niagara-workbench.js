@@ -481,7 +481,7 @@ function appendContextItems(host,items){
   button.disabled=item.enabled===false;button.setAttribute('role','menuitem');button.dataset.command=item.id;
   if(typeof item.icon==='string'&&item.icon){
    const icon=document.createElement('img');icon.className='niagara-context-icon';
-   icon.src=item.icon.startsWith('module://')?'./assets/niagara/icons/'+item.icon.slice('module://'.length):'./assets/niagara/icons/x16/'+item.icon+'.png';
+   icon.src=item.icon.startsWith('module://')?'./assets/niagara/icons/'+item.icon.split('/').slice(-2).join('/'):'./assets/niagara/icons/x16/'+item.icon+'.png';
    icon.alt='';icon.onerror=()=>icon.remove();button.prepend(icon);
   }
   if(typeof item.shortcut==='string'&&item.shortcut){
