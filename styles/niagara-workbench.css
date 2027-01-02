@@ -614,3 +614,19 @@ ul.context-menu-list{
 .niagara-context-submenu{display:none;position:absolute;left:100%;top:-6px;min-width:190px;padding:6px 0;background:#333;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7)}
 .niagara-context-entry.has-submenu:hover>.niagara-context-submenu,.niagara-context-entry.has-submenu:focus-within>.niagara-context-submenu{display:block}
 .niagara-context-entry .submenu-arrow{margin-left:20px}
+
+.path-edit{display:flex;align-items:center;gap:3px;min-width:0;flex:1}
+.path-edit[hidden]{display:none}
+.path-edit input{height:23px;min-width:100px;flex:1;border:1px solid #999;background:#fff;padding:1px 6px;color:#222;outline-offset:1px}
+.path-edit button{height:23px;border:1px solid #aaa;background:#eee;padding:0 9px;color:#222}
+.path-edit button:hover{background:#e2e2e2}
+.console-entry{height:25px;flex:none;display:flex;align-items:center;gap:7px;padding:0 8px;border-top:1px solid #d5d5d5;background:#fff}
+.console-entry label{font-family:monospace;color:#555}
+.console-entry input{height:22px;min-width:0;flex:1;border:0;outline:0;background:transparent;color:#222;font-family:monospace}
+.console-entry input:disabled{color:#888}
+.console-line{display:flex;gap:9px;min-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.console-line time{flex:none;color:#888;font-size:11px}
+.console-command span{color:#333;font-family:monospace}
+.console-system span{color:#555}
+.console-error span{color:#a22}
+.work-tab:focus-visible,.path-edit input:focus-visible{outline:1px solid #4779a8;outline-offset:-1px}
