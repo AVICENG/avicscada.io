@@ -428,3 +428,19 @@ The HTML model now carries explicit provider metadata for these source decisions
 ### Additional BNavTree and NavTreeController surfaces
 
 The HTML Navigator adapter now exposes source-shaped selection APIs (`getSelectedObject`, `getSelectedObjects`), a focus operation, and `expandToOrd(baseOrd, ord)`. The last emits `avic:navigator-expand-to-ord`; the Station adapter must resolve the base ORD and target ORD, expand the corresponding path and return authoritative Navigator state. Session activity is also forwarded for pointer-down, viewport pointer movement across rows, and focus changes, corresponding to the inspected `mousePressed`, `pulseViewport` and `setFocus` hooks. These events are contracts only until the Station session adapter is connected.
+
+### BPathBar and BPathBarTextField — source-backed HTML port
+
+The `BPathBar` source exposes the active `BViewTab`, navigation root, path buttons, text field, NavFile restriction and optional view menu. `update(BViewTab)` rebuilds the visible path from the active view rather than treating the path as an independent static label. Each `BPathBarButton` owns its text/icon, reset value, command and optional menu controller; its menu is a hierarchical navigation menu, not a generic dropdown.
+
+`BPathBarTextField` is the editable ORD navigation field. Its source key filter accepts ORD start/part characters, Backspace/Delete and Ctrl+V. It resolves submitted ORD values through the shell hyperlink path. Its suggestion list is populated from Workbench navigation history: entries whose ORD contains the typed prefix are offered, and the popup is capped at ten visible rows. The HTML port now provides an edit mode, ORD submission event, recent-ORD datalist and keyboard navigation through the current session's recent ORD list. The Rust Station adapter must still resolve submitted ORDs and supply the persistent Workbench history; no server resolution is faked in the browser.
+
+### BConsole, BConsoleEntry and BConsoleBuffer — source-backed HTML port
+
+The source `BConsole` owns a prompt, command entry, output buffer, NShell, command history and execution callback. `exec()` appends the prompt and command to the buffer, updates history, clears the entry, scrolls to the end and dispatches execution; `kill()` is a separate operation. `BConsoleEntry` handles command-entry key events, while `BConsoleBuffer` owns line rendering, file/ORD line metadata and line hit testing.
+
+The HTML shell now has a dedicated console command entry. Submitting a command appends the prompt line and emits `avic:console-exec`; it does not claim that a shell executed the command. History follows the inspected source ordering: duplicate commands are removed before the new command is appended, Up/Down navigate the command list, and the browser-side history is bounded to 100 entries. `cls`/clear presentation is exposed through the console API, while Kill emits `avic:console-kill`. Rust must connect these events to NShell-equivalent execution, output callbacks, status, buffer/file/ORD hyperlink metadata and process termination. The console entry stays disabled until the Station adapter calls `AvicWorkbenchConsole.setConnected(true)`.
+
+### BMiniTabbedPane — source-backed tab-strip continuation
+
+`BMiniTabbedPane` computes tab label geometry and horizontal offset, tracks left/right navigation availability when labels exceed the available width, and selects child panes from the tab strip. The HTML tab strip now uses a horizontally scrollable tab viewport with Niagara-style left/right overflow controls, active-tab visibility, keyboard Left/Right/Home/End navigation, Delete/Ctrl+W close, and middle-click close. Tab content, modified state and lifecycle still come from the Station/view provider; this UI work does not invent a default view or claim full `BViewTabbedPane` renderer parity.
