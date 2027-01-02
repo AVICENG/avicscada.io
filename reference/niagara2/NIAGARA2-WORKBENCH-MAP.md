@@ -559,3 +559,20 @@ Verified against workbench-wb.jar!/com/tridium/workbench/bookmark/BBookmarkMenu 
 - Exact labels from the archive lexicon: “Add to Bookmarks”, “Bookmark All Tabs”, “Manage Bookmarks”.
 
 The browser menu model now reproduces this fixed prefix and accepts persisted bookmark folders/entries plus active-target/tab-count state through AvicWorkbenchMenus.applyProfile. The actual add/manage/open operations still require the Station/bookmark provider.
+
+### Component Navigator context-menu construction — bytecode verified
+
+ BComponentMenuAgent.doMakeMenu was inspected from workbench-wb.jar. The menu is not a universal static list: its shape depends on the selected object, component space, permissions, read-only state, and Workbench mode.
+
+- A BComponentSpace selection is normalized to its root component before commands are constructed.
+- For non-memory BOG components, the provider first adds Views and Actions submenus, then a separator.
+- Write capability is checked using adminWrite permissions and the component-space read-only flag.
+- Tool-space components take a restricted branch that adds Find.
+- A read-only object in the configured restricted mode receives the copy-only branch.
+- The memory-BOG branch builds New, Edit Tags, Cut, Copy, Paste, Paste Special, Duplicate and Delete; then link commands (Link Mark/From/To), relation commands (Relation Mark/Relate From/To), Rename, Set Display Name, Reorder, Composite and Export, with separators matching the source construction.
+- The normal writable branch uses the corresponding permission-gated component commands and adds Find in its source-defined position.
+- Registered BIComponentMenuDecorator agents decorate the resulting menu after the standard commands are built.
+
+NavMenuUtil.makeMenu(widget, Subject) calls the selected object's BNavMenuAgent for each selected object. Multi-selection menus are merged by matching component names and exact component classes; action commands survive only when their Command.merge operation returns a compatible command. Consecutive separators are removed after the merge. The browser must therefore not concatenate arbitrary menu arrays or assume that a command valid for one selected object is valid for a mixed selection.
+
+The HTML renderer now preserves provider-supplied context-menu icons (module://... or Niagara x16 icon names), shortcut labels, nested submenus, disabled state and separators. It continues to delegate the authoritative command list and permission decisions to the Station provider; the client does not fabricate component commands.
