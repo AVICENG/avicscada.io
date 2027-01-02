@@ -479,6 +479,14 @@ function appendContextItems(host,items){
   const row=document.createElement('div');row.className='niagara-context-entry';
   const button=document.createElement('button');button.type='button';button.textContent=item.label;
   button.disabled=item.enabled===false;button.setAttribute('role','menuitem');button.dataset.command=item.id;
+  if(typeof item.icon==='string'&&item.icon){
+   const icon=document.createElement('img');icon.className='niagara-context-icon';
+   icon.src=item.icon.startsWith('module://')?'./assets/niagara/icons/'+item.icon.slice('module://'.length):'./assets/niagara/icons/x16/'+item.icon+'.png';
+   icon.alt='';icon.onerror=()=>icon.remove();button.prepend(icon);
+  }
+  if(typeof item.shortcut==='string'&&item.shortcut){
+   const shortcut=document.createElement('span');shortcut.className='niagara-context-shortcut';shortcut.textContent=item.shortcut;button.append(shortcut);
+  }
   if(Array.isArray(item.children)){
    row.classList.add('has-submenu');button.classList.add('submenu-trigger');
    const arrow=document.createElement('span');arrow.textContent='›';arrow.className='submenu-arrow';button.append(arrow);
