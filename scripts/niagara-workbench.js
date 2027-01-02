@@ -215,8 +215,9 @@ function renderPathMenu(segment,anchor){
 }
 function renderPathBar(path,options={}){
  const host=$('#current-path');host.replaceChildren();
+ const viewHost=$('#path-view');if(viewHost)viewHost.replaceChildren();
  activePath=window.AvicNiagara2Model.validatePath(path);
- const showError=options.targetReady===false||options.agentsReady===false;
+ const showError=options.targetReady===false||options.agentsReady===false||(options.agentsReady===true&&activePath.length===0);
  if(showError){
   const error=document.createElement('span');error.className='pathbar-error';
   error.textContent=options.ord||activePath.at(-1)?.ord||'';
@@ -249,6 +250,16 @@ function renderPathBar(path,options={}){
   host.append(wrapper);
  });
  host.setAttribute('aria-label',activePath.length?'Current Niagara navigation path':'No active navigation path');
+ if(viewHost&&options.view){
+  const view=options.view,button=document.createElement('button');button.type='button';button.className='path-view-button';
+  if(view.icon){const icon=document.createElement('span');icon.className='path-agent-icon';icon.textContent=view.icon;button.append(icon)}
+  const label=document.createElement('span');label.textContent=view.label||'';button.append(label);
+  if(options.showViewMenu!==false){
+   const arrow=document.createElement('span');arrow.className='path-view-arrow';arrow.textContent='▾';button.append(arrow);
+   button.addEventListener('click',()=>renderPathMenu({agentId:view.agentId||null,navId:view.navId||null,menuKind:'view',menuItems:view.menuItems||[],menuGroups:view.menuGroups||[]},button));
+  }else button.disabled=true;
+  viewHost.append(button);
+ }
 }
 document.addEventListener('avic:pathbar-update',event=>{
  const detail=event.detail||{};
@@ -258,12 +269,8 @@ document.addEventListener('avic:pathbar-update',event=>{
   isSession:agent.isSession===true,
   menuKind:agent.menuKind||((agent.isRoot&&agent.rootKind==='host')?'host':null)
  }));
- const view=detail.view;
- if(view&&detail.showViewMenu!==false){
-  agents.push({kind:'module',label:view.label,ord:detail.ord||null,icon:view.icon||null,
-   enabled:true,pinArrow:true,menuKind:'view',agentId:view.agentId||null,navId:view.navId||null});
- }
- renderPathBar(agents,{targetReady:detail.targetReady!==false,agentsReady:true,ord:detail.ord});
+ const view=detail.view||null;
+ renderPathBar(agents,{targetReady:detail.targetReady!==false,agentsReady:true,ord:detail.ord,view,showViewMenu:detail.showViewMenu!==false});
 });
 const recentPathOrds=[];
 const MAX_WB_HISTORY=50;
