@@ -164,19 +164,107 @@ function renderNode(node,parent,depth,ancestors){
 /* BPathBar port: ordered path agents preserve Niagara path kind, label and ORD.
    Navigation is emitted to the Station adapter; the browser never fabricates an ORD. */
 let activePath=[];
-function renderPathBar(path){
+function emitPathCommand(segment,source,event){
+ if(!segment||segment.enabled===false||!segment.ord)return false;
+ const mode=event&&event.ctrlKey?'newTab':segment.commandMode;
+ document.dispatchEvent(new CustomEvent('avic:path-navigate',{detail:{
+  segment,index:activePath.indexOf(segment),path:activePath.slice(0,activePath.indexOf(segment)+1),
+  ord:segment.ord,mode,source:source||'pathbar'
+ }}));
+ return true;
+}
+function closePathMenu(){
+ const menu=$('#pathbar-menu');if(menu)menu.remove();
+}
+function renderPathMenu(segment,anchor){
+ closePathMenu();
+ const items=segment.menuItems||[],groups=segment.menuGroups||[];
+ if(!items.length&&!groups.length){
+  document.dispatchEvent(new CustomEvent('avic:path-menu-needed',{detail:{
+   agentId:segment.agentId,navId:segment.navId,menuKind:segment.menuKind,ord:segment.ord
+  }}));
+  return false;
+ }
+ const menu=document.createElement('div');menu.id='pathbar-menu';menu.className='pathbar-menu';menu.setAttribute('role','menu');
+ const addItem=(item,parent)=>{
+  const button=document.createElement('button');button.type='button';button.className='pathbar-menu-item';
+  button.setAttribute('role','menuitem');button.disabled=item.enabled===false;
+  if(item.icon){const icon=document.createElement('span');icon.className='pathbar-menu-icon';icon.textContent=item.icon;button.append(icon)}
+  const label=document.createElement('span');label.textContent=item.label;button.append(label);
+  button.addEventListener('click',()=>{
+   closePathMenu();
+   document.dispatchEvent(new CustomEvent('avic:path-menu-command',{detail:{
+    agentId:segment.agentId,menuKind:segment.menuKind,item,ord:item.ord,kind:item.kind
+   }}));
+   if(item.ord)document.dispatchEvent(new CustomEvent('avic:path-navigate',{detail:{ord:item.ord,mode:'replace',source:'pathbar-menu',item}}));
+  });
+  parent.append(button);
+ };
+ items.slice(0,30).forEach(item=>addItem(item,menu));
+ groups.forEach(group=>{
+  const section=document.createElement('section');section.className='pathbar-menu-group';
+  const heading=document.createElement('div');heading.className='pathbar-menu-group-title';heading.textContent=group.label;section.append(heading);
+  group.items.slice(0,30).forEach(item=>addItem(item,section));menu.append(section);
+ });
+ document.body.append(menu);
+ const rect=anchor.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(rect.left,innerWidth-menu.offsetWidth-4))+'px';
+ menu.style.top=Math.min(innerHeight-menu.offsetHeight-4,rect.bottom)+'px';
+ const dismiss=event=>{if(!menu.contains(event.target)&&event.target!==anchor){closePathMenu();document.removeEventListener('pointerdown',dismiss,true)}};
+ queueMicrotask(()=>document.addEventListener('pointerdown',dismiss,true));
+ return true;
+}
+function renderPathBar(path,options={}){
  const host=$('#current-path');host.replaceChildren();
  activePath=window.AvicNiagara2Model.validatePath(path);
+ const showError=options.targetReady===false||options.agentsReady===false;
+ if(showError){
+  const error=document.createElement('span');error.className='pathbar-error';
+  error.textContent=options.ord||activePath.at(-1)?.ord||'';
+  error.title='Niagara ORD could not be resolved';
+  host.append(error);host.setAttribute('aria-label','Path resolution error');return;
+ }
  activePath.forEach((segment,index)=>{
+  if(segment.withinRoot===false||segment.isSession) return;
   if(index){const separator=document.createElement('span');separator.className='path-sep';separator.textContent='›';host.append(separator)}
-  const button=document.createElement('button');button.type='button';button.className='path-segment';
+  const wrapper=document.createElement('span');wrapper.className='path-agent';
+  const button=document.createElement('button');button.type='button';
+  button.className='path-segment'+(segment.enabled===false?' disabled':'');
   button.textContent=segment.label;button.title=segment.ord||segment.label;
-  button.dataset.pathIndex=String(index);
-  button.addEventListener('click',()=>host.dispatchEvent(new CustomEvent('avic:path-navigate',{bubbles:true,detail:{segment,index,path:activePath.slice(0,index+1)}})));
-  host.append(button);
+  button.dataset.pathIndex=String(index);button.disabled=segment.enabled===false&&!segment.menuKind;
+  if(segment.icon){const icon=document.createElement('span');icon.className='path-agent-icon';icon.textContent=segment.icon;button.prepend(icon)}
+  if(segment.hasCommand&&segment.ord){
+   button.addEventListener('click',event=>emitPathCommand(segment,'pathbar',event));
+  }else if(!segment.menuKind&&segment.ord&&segment.enabled!==false){
+   button.addEventListener('click',event=>emitPathCommand(segment,'pathbar',event));
+  }else if(!segment.menuKind){
+   button.disabled=true;
+  }
+  wrapper.append(button);
+  if(segment.menuKind||segment.pinArrow){
+   const arrow=document.createElement('button');arrow.type='button';arrow.className='path-agent-menu';
+   arrow.textContent='▾';arrow.title='Open '+segment.menuKind+' menu';arrow.setAttribute('aria-label',arrow.title);
+   arrow.addEventListener('click',event=>{event.stopPropagation();renderPathMenu(segment,arrow)});
+   wrapper.append(arrow);
+  }
+  host.append(wrapper);
  });
  host.setAttribute('aria-label',activePath.length?'Current Niagara navigation path':'No active navigation path');
 }
+document.addEventListener('avic:pathbar-update',event=>{
+ const detail=event.detail||{};
+ if(!Array.isArray(detail.agents)){renderPathBar([], {agentsReady:false,ord:detail.ord});return;}
+ const agents=detail.agents.map((agent,index)=>({...agent,
+  withinRoot:agent.withinRoot!==false,
+  isSession:agent.isSession===true,
+  menuKind:agent.menuKind||((agent.isRoot&&agent.rootKind==='host')?'host':null)
+ }));
+ const view=detail.view;
+ if(view&&detail.showViewMenu!==false){
+  agents.push({kind:'module',label:view.label,ord:detail.ord||null,icon:view.icon||null,
+   enabled:true,pinArrow:true,menuKind:'view',agentId:view.agentId||null,navId:view.navId||null});
+ }
+ renderPathBar(agents,{targetReady:detail.targetReady!==false,agentsReady:true,ord:detail.ord});
+});
 const recentPathOrds=[];
 const MAX_WB_HISTORY=50;
 function historyForTab(tab){if(!tab)return null;if(!tab.history)tab.history={entries:[],current:-1};return tab.history;}
