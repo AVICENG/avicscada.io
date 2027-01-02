@@ -87,7 +87,29 @@ const menuItems={
   {id:'about',label:'About Workbench'}
  ]
 };
-function log(message){const row=document.createElement('div'),time=document.createElement('time'),span=document.createElement('span');time.textContent=new Date().toLocaleTimeString();span.textContent=message;row.append(time,span);$('#console-output').append(row);$('#console-output').scrollTop=$('#console-output').scrollHeight}
+function appendConsoleLine(message,kind='output'){
+ const row=document.createElement('div');row.className='console-line console-'+kind;
+ const time=document.createElement('time'),span=document.createElement('span');
+ time.textContent=new Date().toLocaleTimeString();span.textContent=String(message);
+ row.append(time,span);$('#console-output').append(row);$('#console-output').scrollTop=$('#console-output').scrollHeight;
+ return row;
+}
+function log(message){return appendConsoleLine(message,'system')}
+const consoleHistory=[];let consoleHistoryIndex=0,consoleBusy=false;
+const consoleEntry=$('#console-entry'),consoleCommand=$('#console-command');
+function submitConsoleCommand(command){
+ const value=String(command??'').trim();if(!value||consoleBusy)return false;
+ consoleHistory.unshift(value);if(consoleHistory.length>100)consoleHistory.pop();consoleHistoryIndex=0;
+ appendConsoleLine('› '+value,'command');consoleCommand.value='';
+ document.dispatchEvent(new CustomEvent('avic:console-exec',{detail:{command:value,history:[...consoleHistory]}}));
+ return true;
+}
+consoleEntry.addEventListener('submit',event=>{event.preventDefault();submitConsoleCommand(consoleCommand.value)});
+consoleCommand.addEventListener('keydown',event=>{
+ if(event.key==='ArrowUp'){event.preventDefault();if(consoleHistory.length){consoleHistoryIndex=Math.min(consoleHistory.length,consoleHistoryIndex+1);consoleCommand.value=consoleHistory[consoleHistoryIndex-1]||'';}}
+ if(event.key==='ArrowDown'){event.preventDefault();consoleHistoryIndex=Math.max(0,consoleHistoryIndex-1);consoleCommand.value=consoleHistoryIndex?consoleHistory[consoleHistoryIndex-1]:'';}
+});
+
 function setStatus(message){$('#status-message').textContent=message}
 const navigatorModel=window.AvicNiagara2Model.createNavigatorState();
 function renderTree(){
@@ -154,10 +176,35 @@ function renderPathBar(path){
  });
  host.setAttribute('aria-label',activePath.length?'Current Niagara navigation path':'No active navigation path');
 }
+const recentPathOrds=[];
 function setPathFromOrd(ord){
  if(typeof ord!=='string'||!ord.trim())throw new TypeError('ORD must be a non-empty string');
- $('#current-path').dispatchEvent(new CustomEvent('avic:path-ord-submit',{bubbles:true,detail:{ord:ord.trim()}}));
+ const value=ord.trim();
+ if(recentPathOrds[0]!==value){recentPathOrds.unshift(value);if(recentPathOrds.length>64)recentPathOrds.pop();}
+ document.dispatchEvent(new CustomEvent('avic:path-ord-submit',{detail:{ord:value,source:'pathbar'}}));
 }
+const pathEdit=$('#path-edit'),pathInput=$('#path-ord-input');
+function enterPathEdit(){
+ pathEdit.hidden=false;pathInput.value=activePath.at(-1)?.ord||'';
+ pathInput.focus();pathInput.select();
+}
+function exitPathEdit(){pathEdit.hidden=true;$('#current-path').querySelector('.path-segment')?.focus();}
+pathEdit.addEventListener('submit',event=>{
+ event.preventDefault();if(!pathInput.value.trim())return;
+ setPathFromOrd(pathInput.value);pathEdit.hidden=true;
+});
+pathInput.addEventListener('keydown',event=>{
+ if(event.key==='Escape'){event.preventDefault();pathEdit.hidden=true;}
+ if(event.key==='ArrowDown'&&recentPathOrds.length){
+  const current=recentPathOrds.indexOf(pathInput.value.trim());
+  pathInput.value=recentPathOrds[Math.min(recentPathOrds.length-1,current+1)]||recentPathOrds[0];
+ }
+ if(event.key==='ArrowUp'&&recentPathOrds.length){
+  const current=recentPathOrds.indexOf(pathInput.value.trim());
+  pathInput.value=recentPathOrds[Math.max(0,current<0?0:current-1)];
+ }
+});
+
 /* NavTreeController.doSelectAction(): open the selected node by ORD.
    Niagara expands the node before handing its ORD to BWbShell.hyperlink(). */
 function activateNavigatorNode(node,source){
@@ -252,7 +299,14 @@ function applyNavigatorEvent(event){
 }
 window.AvicWorkbenchPath=Object.freeze({
  set:renderPathBar,clear(){renderPathBar([])},get(){return activePath.map(segment=>({...segment}))},
- submitOrd:setPathFromOrd
+ submitOrd:setPathFromOrd,edit:enterPathEdit,getRecentOrds(){return [...recentPathOrds]}
+});
+window.AvicWorkbenchConsole=Object.freeze({
+ append:appendConsoleLine,clear(){ $('#console-output').replaceChildren(); },
+ execute:submitConsoleCommand,getHistory(){return [...consoleHistory]},
+ setConnected(connected){consoleCommand.disabled=!connected;consoleCommand.placeholder=connected?'Enter console command':'Console is not connected';},
+ setBusy(value){consoleBusy=value===true;consoleCommand.disabled=consoleBusy;},
+ focus(){if(!consoleCommand.disabled)consoleCommand.focus();}
 });
 /* Context menus are provider-owned: BNavMenuAgent builds them per BObject/Subject.
    The browser accepts the normalized menu returned by the Station adapter only. */
