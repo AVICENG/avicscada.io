@@ -84,9 +84,9 @@ button{cursor:default}
 .tree-toolbar button:hover{border-color:var(--niagara-shadow);background:var(--niagara-control)}
 .tree-scroll{flex:1;overflow:auto;padding:2px 0;background:var(--niagara-window)}
 .tree{min-width:max-content;padding-right:8px}
-.tree-row{min-height:16px;display:flex;align-items:center;gap:0;padding-right:8px;white-space:nowrap;cursor:default;color:#000;font-family:Arial,sans-serif;font-size:11pt;font-weight:400;line-height:normal}
+.tree-row{height:16px;min-height:16px;display:flex;align-items:center;gap:0;padding-right:8px;white-space:nowrap;cursor:default;color:#000;font-family:SansSerif,Arial,sans-serif;font-size:11pt;font-weight:400;line-height:normal}
 .tree-row:hover:not(.selected){background:#e5e5e5}
-.tree-row.selected{background:#669;color:#fff;outline:0}
+.tree-row.selected{background:#669;color:#fff;outline:1px dashed #669;outline-offset:-1px}
 .tree-row.selected .tree-toggle{color:var(--niagara-selection-fg)}
 .tree-row.is-pending-move{color:#646464}
 .tree-row.is-drag-over{color:#fff;background:var(--niagara-drop)}
