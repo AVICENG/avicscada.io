@@ -191,9 +191,18 @@ function resetNavigatorSession(state){
  state.expandedNodeIds=[];state.selectedNodeIds=[];state.sessionGeneration++;
  return state;
 }
+function resetNavigatorNodeSession(state,nodeId){
+ const node=state.nodes[nodeId];if(!node)throw new TypeError('Unknown Navigator node');
+ const descendants=[...node.childIds];
+ descendants.forEach(id=>removeNavigatorNode(state,id));
+ const current=state.nodes[nodeId];
+ state.nodes[nodeId]=Object.freeze({...current,childIds:Object.freeze([]),childrenLoaded:false,hasChildren:current.hasChildren||descendants.length>0});
+ state.expandedNodeIds=state.expandedNodeIds.filter(id=>id!==nodeId);
+ return state.nodes[nodeId];
+}
 window.AvicNiagara2Model=Object.freeze({
  regions,pathKinds,navigatorModes,sidebarKinds,commands,createState,validatePath,validateNode,
  createNavigatorState,setNavigatorRoot,upsertNavigatorNode,attachChild,addNavigatorNode,removeNavigatorNode,
- renameNavigatorNode,reorderNavigatorNode,replaceNavigatorNode,markNavigatorChildrenLoaded,setNavigatorSelection,setNavigatorExpanded,lookupNavigatorOrd,resetNavigatorSession
+ renameNavigatorNode,reorderNavigatorNode,replaceNavigatorNode,markNavigatorChildrenLoaded,setNavigatorSelection,setNavigatorExpanded,lookupNavigatorOrd,resetNavigatorSession,resetNavigatorNodeSession
 });
 })();
