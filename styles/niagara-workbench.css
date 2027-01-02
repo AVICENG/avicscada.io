@@ -181,3 +181,7 @@ button{cursor:default}
 .view-fault{position:relative;display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 40px);margin:10px;padding:8px;border:1px solid #000;background:rgba(255,255,255,.92);color:#000;overflow-wrap:anywhere}
 .view-fault-icon{font-size:16px;flex:none}
 @media(max-width:700px){.navigator{width:220px}.quick-search{width:125px}.overview-grid{grid-template-columns:1fr}.overview-panel.wide{grid-column:auto}.menu-trigger{padding:2px 5px}.window-context{display:none}}
+
+.niagara-context-icon{width:16px;height:16px;flex:none;object-fit:contain;margin-right:2px}
+.niagara-context-shortcut{margin-left:auto;padding-left:22px;font-size:12px;color:inherit}
+.niagara-context-entry>button{gap:7px}
