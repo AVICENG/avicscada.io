@@ -584,7 +584,7 @@ function openViewTab(input){
  tab.onActivate=typeof input.onActivate==='function'?input.onActivate:null;
  tab.onDeactivate=typeof input.onDeactivate==='function'?input.onDeactivate:null;
  tab.beforeClose=typeof input.beforeClose==='function'?input.beforeClose:null;
- viewTabs.set(tab.id,tab);activateTab(tab.id);return tab;
+ viewTabs.set(tab.id,tab);if(!existing&&ord)appendTabHistory(tab,ord);activateTab(tab.id);return tab;
 }
 function closeViewTab(id){
  const tab=viewTabs.get(id);if(!tab)return false;
@@ -592,11 +592,10 @@ function closeViewTab(id){
  const request=new CustomEvent('avic:view-tab-before-close',{cancelable:true,detail:{id,ord:tab.ord,modified:tab.modified}});
  if(!document.dispatchEvent(request))return false;
  const ids=[...viewTabs.keys()],wasActive=activeViewTabId===id;
- if(wasActive)notifyViewLifecycle(tab,'deactivated','tab-close');
  if(wasActive&&ids.length>1){
   const previous=ids[(ids.indexOf(id)-1+ids.length)%ids.length];
-  activeViewTabId=null;activateTab(previous);
- }
+  activateTab(previous);
+ }else if(wasActive)notifyViewLifecycle(tab,'deactivated','tab-close');
  viewTabs.delete(id);
  if(wasActive&&!viewTabs.size){
   activeViewTabId=null;$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs();
