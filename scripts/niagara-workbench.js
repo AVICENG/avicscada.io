@@ -7,8 +7,8 @@ const menuItems={
    {id:'openOrd',label:'Open ORD…'},
    {id:'openFile',label:'Open File…'},
    {id:'openDir',label:'Open Directory…'},
-   {id:'openQuery',label:'Open Query…',capability:'openQuery'},
-   {id:'findStations',label:'Find Stations…',capability:'findStations'}
+   {id:'openQuery',label:'Open Query…',enabled:false,capability:'openQuery'},
+   {id:'findStations',label:'Find Stations…',enabled:false,capability:'findStations'}
   ]},
   null,
   {id:'newWindow',label:'New Window'},
@@ -875,7 +875,7 @@ window.AvicWorkbenchMenus=Object.freeze({
    }):null
   });
   const active=$('.menu-trigger[aria-expanded="true"]')[0];
-  if(active&&active.dataset.menu===name)showMenu(name,active);
+  if(active&&active.dataset.menu===name){const popup=$('#menu-popup');popup.replaceChildren();renderMenuEntries(menuItems[name],popup);}
   return true;
  },
  setEnabled(commandId,enabled){
