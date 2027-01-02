@@ -356,23 +356,27 @@ The menu provider, command execution, Niagara Subject merge rules and NavTreeNod
 refresh implementation still need the Rust Station adapter. This branch now exposes
 the UI contract but does not claim that provider-backed commands execute yet.
 
-### Navigator node refresh/session reset — HTML port
+### Navigator refresh and child reconciliation — HTML port
 
-The Navigator model now has a node-scoped reset operation corresponding to the
-source `NavTreeNode.refresh()` / `resetSession()` lifecycle boundary:
+Direct bytecode inspection of `NavTreeNode.refresh(boolean)` established that refresh
+does not simply clear the child cache. It obtains the current `BINavNode.getNavChildren()`
+list, matches existing child nodes by source-object identity, remaps retained nodes,
+creates nodes for new children, removes stale nodes from the model/ORD index, and
+replaces the parent's ordered child list. `NavTreeNode.resetSession()` is a separate
+operation: it walks to the enclosing Fox session and records user activity.
 
-- `resetNavigatorNodeSession(state, nodeId)` removes the node's currently materialized
-  descendants from the ORD index and node map, clears the cached child list, and
-  preserves the node's source identity, ORD and child-capability flag.
-- `AvicWorkbenchNavigator.refreshNode(nodeId)` applies that reset, rerenders the tree,
-  then emits `avic:navigator-refresh` with the source node ID, ORD and session generation.
-- The context-menu Refresh entry now uses this same path rather than emitting a
-  separate partial refresh event.
-- Normalized Navigator events carrying a `sessionGeneration` are ignored when they
-  belong to a different active session generation. This prevents delayed events from
-  a previous disconnected/replaced navigation session from mutating the current tree.
+The browser port now follows that distinction:
 
-This is the browser/model side of refresh and stale-session fencing. The Rust Station
-adapter still has to resolve the ORD, perform the authoritative source refresh, and
-return the refreshed children through `children-loaded`; no remote refresh is claimed
-until that adapter is connected.
+- `refreshNode(nodeId)` preserves the current tree and emits
+  `avic:navigator-refresh` with source node ID, ORD and session generation.
+- The Station adapter must perform the authoritative source refresh and return the
+  refreshed child list through `children-loaded`.
+- Child reconciliation preserves the cached descendants and loaded/expanded state of
+  children whose source IDs remain stable, updates their source metadata, reorders them
+  to match the returned source order, and removes stale subtrees and ORD-index entries.
+- A full Navigator session reset increments the generation. Events carrying a different
+  generation are ignored so delayed updates cannot mutate a replacement session.
+
+This corrects the earlier browser approximation: Refresh no longer discards a node's
+children before the Station has returned the authoritative refreshed list. The Rust
+Station adapter and live navigation transport remain to be connected.
