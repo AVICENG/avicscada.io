@@ -1017,6 +1017,35 @@ function applyNavigatorQuickSearch(query){
  visit(host);
 }
 $('#menu-bar-profile-quick-search').addEventListener('input',e=>applyNavigatorQuickSearch(e.target.value));
+$('#station-tree').addEventListener('keydown',event=>{
+ const rows=visibleNavigatorRows(),current=event.target.closest('.tree-row');
+ if(!current)return;
+ const index=rows.indexOf(current),id=current.dataset.id,node=navigatorModel.nodes[id];
+ let target=null;
+ if(event.key==='ArrowDown')target=rows[index+1]||null;
+ else if(event.key==='ArrowUp')target=rows[index-1]||null;
+ else if(event.key==='Home')target=rows[0]||null;
+ else if(event.key==='End')target=rows[rows.length-1]||null;
+ else if(event.key==='ArrowLeft'){
+  if(node?.hasChildren&&navigatorModel.expandedNodeIds.includes(id)){
+   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,id,false);renderTree();target=$('[data-id="'+CSS.escape(id)+'"]');
+  }else{
+   const group=current.parentElement.closest('.tree-children');
+   target=group?.previousElementSibling?.classList.contains('tree-row')?group.previousElementSibling:null;
+  }
+ }else if(event.key==='ArrowRight'){
+  if(node?.hasChildren&&!navigatorModel.expandedNodeIds.includes(id)){
+   window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,id,true);requestNavigatorChildren(node);renderTree();target=$('[data-id="'+CSS.escape(id)+'"]');
+  }else{
+   const group=current.nextElementSibling;
+   target=group?.classList.contains('tree-children')?group.querySelector('.tree-row'):null;
+  }
+ }else if(event.key==='Enter'||event.key===' '){
+  event.preventDefault();if(node)selectNode(node,{});return;
+ }else return;
+ event.preventDefault();
+ if(target){target.focus();const targetNode=navigatorModel.nodes[target.dataset.id];if(targetNode)selectNode(targetNode,{});}
+});
 $('.nav-tab').forEach(b=>b.addEventListener('click',()=>{
  $('.nav-tab').forEach(x=>{const active=x===b;x.classList.toggle('active',active);x.setAttribute('aria-selected',String(active))});
  const tree=$('.tree-scroll'),toolbar=$('.tree-toolbar');
