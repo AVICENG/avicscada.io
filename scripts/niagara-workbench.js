@@ -127,7 +127,7 @@ function renderNode(node,parent,depth,ancestors){
  row.setAttribute('aria-selected',String(navigatorModel.selectedNodeIds.includes(node.id)));
  row.setAttribute('aria-expanded',String(navigatorModel.expandedNodeIds.includes(node.id)));
  const toggle=document.createElement('button');toggle.className='tree-toggle';
- toggle.textContent=node.hasChildren?(navigatorModel.expandedNodeIds.includes(node.id)?'▾':'▸'):'';
+ if(node.hasChildren){const arrow=document.createElement('img');arrow.src=navigatorModel.expandedNodeIds.includes(node.id)?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAMAAAC67D+PAAAANlBMVEUAAACnp6epqam2trapqampqamqqqqoqKizs7Opqampqammpqaqqqqqqqqpqampqamqqqqpqanb7ebRAAAAEXRSTlMAGtYHw7e83Qq6shS2EsrNCZ6v9DYAAAAxSURBVAgddcFJDgAQEATAto9d//+zRMSJKryFC5FHgSRubQAmcukVi3hSZ2zirMLPBIXfAjWo+Sh1AAAAAElFTkSuQmCC':'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAMAAAC67D+PAAAANlBMVEUAAACpqamqqqqmpqapqamnp6epqamoqKizs7Opqamqqqqpqamqqqqpqam2trapqamqqqqpqaku2I5mAAAAEXRSTlMA1rwUwxq33Qq6Esq2sgfNCZ6v9DYAAAA0SURBVAjXY2BgYOcRYIACdkFuLjhTkJ8ZzhRkZIUzBVkQTDY4k4kDxuTkgGnj5YMZBhUDAHvMAjUhEkJnAAAAAElFTkSuQmCC';arrow.alt='';arrow.draggable=false;toggle.append(arrow);}
  toggle.setAttribute('aria-label',node.hasChildren?(navigatorModel.expandedNodeIds.includes(node.id)?'Collapse '+node.label:'Expand '+node.label):'');
  toggle.disabled=!node.hasChildren;
  const icon=document.createElement('span');icon.className='tree-icon';
