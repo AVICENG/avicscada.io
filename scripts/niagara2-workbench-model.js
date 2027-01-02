@@ -155,6 +155,10 @@ function replaceNavigatorNode(state,nodeId,input){
  const previous=state.nodes[nodeId];if(!previous)throw new TypeError('Unknown Navigator node');
  if(!input||typeof input.id!=='string'||!input.id)throw new TypeError('Replacement node requires an id');
  const replacement=validateNode({...input,parentId:previous.parentId,childIds:input.childIds??previous.childIds});
+ const parentForAdmission=previous.parentId&&state.nodes[previous.parentId];
+ if(replacement.hiddenSlot||(parentForAdmission?.isLocalHost&&replacement.kioskAccessible===false)){
+  removeNavigatorNode(state,nodeId);return null;
+ }
  if(replacement.id!==nodeId&&state.nodes[replacement.id])throw new TypeError('Replacement node id already exists');
  const parent=previous.parentId&&state.nodes[previous.parentId];
  if(parent){
