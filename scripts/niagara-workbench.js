@@ -300,7 +300,7 @@ function normalizeNiagaraPathEntry(value){
  let ord=value;
  if(!/.*:.*/.test(ord)){
   ord='http://'+ord;
-  if(!(/.*\\..*/.test(ord)||/^https?:\/\/localhost$/i.test(ord)))ord+='.com';
+  if(!(/.*\..*/.test(ord)||/^https?:\/\/localhost$/i.test(ord)))ord+='.com';
  }
  return ord;
 }
@@ -311,7 +311,16 @@ function setPathFromOrd(ord,options={}){
  if(activeViewTabId)appendTabHistory(viewTabs.get(activeViewTabId),value);
  else{const recentIndex=recentPathOrds.indexOf(value);if(recentIndex>=0)recentPathOrds.splice(recentIndex,1);recentPathOrds.unshift(value);if(recentPathOrds.length>MAX_WB_HISTORY)recentPathOrds.pop();}
  document.dispatchEvent(new CustomEvent('avic:path-ord-submit',{detail:{ord:value,source:'pathbar'}}));
+ return value;
 }
+window.AvicWorkbenchPathBar=Object.freeze({
+ update(agents,options={}){if(!Array.isArray(agents))throw new TypeError('Path agents must be an array');renderPathBar(agents,options);return activePath.length;},
+ submit:setPathFromOrd,
+ enterEdit:enterPathEdit,
+ exitEdit:exitPathEdit,
+ getAgents(){return activePath.map(agent=>agent)},
+ closeMenu:closePathMenu
+});
 const pathEdit=$('#path-edit'),pathInput=$('#path-ord-input');
 function enterPathEdit(){
  pathEdit.hidden=false;pathInput.value=activePath.at(-1)?.ord||(activeViewTabId?viewTabs.get(activeViewTabId)?.ord:'')||'';
