@@ -522,8 +522,8 @@ function notifyViewLifecycle(tab,phase,reason){
 }
 function activateTab(id){
  const tab=viewTabs.get(id);if(!tab)return false;
- if(activeViewTabId===id)return true;
- const previous=activeViewTabId?viewTabs.get(activeViewTabId):null;
+ const changed=activeViewTabId!==id;
+ const previous=changed&&activeViewTabId?viewTabs.get(activeViewTabId):null;
  if(previous)notifyViewLifecycle(previous,'deactivated','tab-selection');
  activeViewTabId=id;
  renderTabs();$('#current-path').textContent=tab.pathLabel||tab.ord||tab.title;
@@ -540,7 +540,7 @@ function activateTab(id){
   if(content instanceof Node)host.append(content);
  }
  setStatus(tab.title);
- notifyViewLifecycle(tab,'activated','tab-selection');
+ if(changed)notifyViewLifecycle(tab,'activated','tab-selection');
  document.dispatchEvent(new CustomEvent('avic:view-tab-selected',{detail:{id:tab.id,ord:tab.ord,modified:tab.modified}}));
  return true;
 }
