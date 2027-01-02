@@ -136,8 +136,11 @@ function renderNode(node,parent,depth,ancestors){
  const icon=document.createElement('span');icon.className='tree-icon';
  const suppliedIcon=typeof node.icon==='string'?node.icon:(typeof node.type==='string'?node.type:'');
  const iconName=iconFiles[suppliedIcon]||(/^[A-Za-z0-9_-]+$/.test(suppliedIcon)?suppliedIcon:null);
- if(iconName){const image=document.createElement('img');image.src='./assets/niagara/icons/x16/'+iconName+'.png';image.alt='';icon.append(image)}
- else if(node.icon){icon.textContent=node.icon}
+ const moduleIcon=typeof node.icon==='string'&&node.icon.startsWith('module://')
+  ? './assets/niagara/icons/'+node.icon.slice('module://'.length)
+  : null;
+ const iconSrc=moduleIcon||(iconName?'./assets/niagara/icons/x16/'+iconName+'.png':null);
+ if(iconSrc){const image=document.createElement('img');image.src=iconSrc;image.alt='';image.onerror=()=>{image.remove();row.dataset.iconMissing='true'};icon.append(image)}
  const label=document.createElement('span');label.className='tree-label';label.textContent=node.label;
  row.append(toggle,icon,label);parent.append(row);
  let childBox=null;
