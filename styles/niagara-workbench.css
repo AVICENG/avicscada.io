@@ -84,13 +84,13 @@ button{cursor:default}
 .tree-toolbar button:hover{border-color:var(--niagara-shadow);background:var(--niagara-control)}
 .tree-scroll{flex:1;overflow:auto;padding:2px 0;background:var(--niagara-window)}
 .tree{min-width:max-content;padding-right:8px}
-.tree-row{height:20px;display:flex;align-items:center;gap:4px;padding-right:8px;white-space:nowrap;cursor:default;color:var(--niagara-fg)}
-.tree-row:hover{background:#e5e5e5}
-.tree-row.selected{background:var(--niagara-selection);color:var(--niagara-selection-fg);outline:0}
+.tree-row{height:20px;display:flex;align-items:center;gap:0;padding-right:8px;white-space:nowrap;cursor:default;color:#000;font-family:Arial,sans-serif;font-size:11pt;font-weight:400}
+.tree-row:hover:not(.selected){background:#e5e5e5}
+.tree-row.selected{background:#669;color:#fff;outline:0}
 .tree-row.selected .tree-toggle{color:var(--niagara-selection-fg)}
 .tree-row.is-pending-move{color:#646464}
 .tree-row.is-drag-over{color:#fff;background:var(--niagara-drop)}
-.tree-toggle{position:relative;width:9px;height:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;border:0;background:transparent;color:#000}.tree-toggle::before{content:"";position:absolute;inset:0;border:1px solid #c0c0c0;background:var(--niagara-window)}.tree-toggle::after{content:"";position:absolute;left:2px;right:2px;top:4px;height:1px;background:#000}.tree-toggle[data-expanded="false"]{background-image:linear-gradient(#000,#000);background-repeat:no-repeat;background-size:1px 5px;background-position:center}
+.tree-toggle{position:relative;width:9px;height:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;margin:2px 4px;padding:0;border:0;background:transparent;color:#000}.tree-toggle::before{content:"";position:absolute;inset:0;border:1px solid #c0c0c0;background:transparent}.tree-toggle::after{content:"";position:absolute;left:2px;right:2px;top:4px;height:1px;background:#000}.tree-toggle[data-expanded="false"]{background-image:linear-gradient(#000,#000);background-repeat:no-repeat;background-size:1px 5px;background-position:center}
 .tree-toggle:disabled{visibility:hidden}
 .tree-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:none}
 .tree-icon img{width:16px;height:16px;object-fit:contain}
