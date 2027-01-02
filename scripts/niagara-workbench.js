@@ -470,6 +470,8 @@ function renderTabs(){
  const left=document.createElement('button');left.type='button';left.className='tab-scroll tab-scroll-left';left.textContent='‹';left.title='Scroll tabs left';left.setAttribute('aria-label','Scroll tabs left');
  const list=document.createElement('div');list.className='tab-list';list.setAttribute('role','presentation');
  const right=document.createElement('button');right.type='button';right.className='tab-scroll tab-scroll-right';right.textContent='›';right.title='Scroll tabs right';right.setAttribute('aria-label','Scroll tabs right');
+ const closeCurrent=document.createElement('button');closeCurrent.type='button';closeCurrent.className='tab-control-close';closeCurrent.textContent='×';closeCurrent.title='Close current tab';closeCurrent.setAttribute('aria-label','Close current tab');
+ closeCurrent.disabled=!activeViewTabId;closeCurrent.addEventListener('click',()=>{if(activeViewTabId)closeViewTab(activeViewTabId)});
  left.addEventListener('click',()=>list.scrollBy({left:-Math.max(120,list.clientWidth*.7),behavior:'smooth'}));
  right.addEventListener('click',()=>list.scrollBy({left:Math.max(120,list.clientWidth*.7),behavior:'smooth'}));
  for(const tab of viewTabs.values()){
@@ -477,17 +479,15 @@ function renderTabs(){
   button.dataset.tab=tab.id;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(tab.id===activeViewTabId));
   button.setAttribute('aria-label',(tab.modified?'Modified: ':'')+tab.title+', close button at end');button.tabIndex=tab.id===activeViewTabId?0:-1;button.draggable=true;
   const title=document.createElement('span');title.textContent=(tab.modified?'• ':'')+tab.title;
-  const close=document.createElement('span');close.textContent=' ×';close.className='work-tab-close';close.setAttribute('aria-hidden','true');
-  button.append(title,close);
-  button.addEventListener('click',event=>{if(event.offsetX>button.clientWidth-24)closeViewTab(tab.id);else activateTab(tab.id)});
+  button.append(title);
+  button.addEventListener('click',()=>activateTab(tab.id));
   button.addEventListener('auxclick',event=>{if(event.button===1){event.preventDefault();closeViewTab(tab.id)}});
   button.addEventListener('keydown',event=>{
    const ids=[...viewTabs.keys()],index=ids.indexOf(tab.id);
-   if(event.key==='ArrowRight'||event.key==='ArrowLeft'||event.key==='Home'||event.key==='End'){
-    event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?ids.length-1:
-     Math.max(0,Math.min(ids.length-1,index+(event.key==='ArrowRight'?1:-1)));
+   if(event.key==='ArrowRight'||event.key==='ArrowLeft'){
+    event.preventDefault();const next=(index+(event.key==='ArrowRight'?1:-1)+ids.length)%ids.length;
     activateTab(ids[next]);list.querySelector('[data-tab="'+CSS.escape(ids[next])+'"]')?.focus();
-   }else if(event.key==='Delete'||(event.key==='w'&&(event.ctrlKey||event.metaKey))){event.preventDefault();closeViewTab(tab.id);}
+   }
   });
   button.addEventListener('dragstart',event=>{
    draggedViewTabId=tab.id;lastViewTabSwapId=null;event.dataTransfer.setData('text/plain',tab.id);event.dataTransfer.effectAllowed='move';
@@ -504,7 +504,7 @@ function renderTabs(){
   button.addEventListener('dragend',()=>{draggedViewTabId=null;lastViewTabSwapId=null});
   list.append(button);
  }
- strip.append(left,list,right);
+ strip.append(left,list,right,closeCurrent);
  const updateOverflow=()=>{
   const overflow=list.scrollWidth>list.clientWidth+1;
   left.hidden=!overflow||list.scrollLeft<=1;right.hidden=!overflow||list.scrollLeft+list.clientWidth>=list.scrollWidth-1;
@@ -535,14 +535,12 @@ function openViewTab(input){
 }
 function closeViewTab(id){
  if(!viewTabs.has(id))return false;
- const ids=[...viewTabs.keys()],index=ids.indexOf(id),wasActive=activeViewTabId===id;
- if(wasActive&&ids.length>1)activateTab(ids[(index-1+ids.length)%ids.length]);
+ const ids=[...viewTabs.keys()],wasActive=activeViewTabId===id;
+ if(wasActive&&ids.length)selectPreviousViewTab();
  viewTabs.delete(id);
  if(wasActive){
-  activeViewTabId=null;
-  const remaining=[...viewTabs.keys()];
-  if(remaining.length)activateTab(remaining[Math.max(0,index-1)]||remaining[remaining.length-1]);
-  else{$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs()}
+  if(viewTabs.has(activeViewTabId))activateTab(activeViewTabId);
+  else{activeViewTabId=null;$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs()}
  }else renderTabs();
  document.dispatchEvent(new CustomEvent('avic:view-tab-closed',{detail:{id,remaining:[...viewTabs.keys()]}}));
  return true;
