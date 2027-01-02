@@ -1,685 +1,183 @@
-:root{font-family:"Source Sans Pro","Segoe UI",Arial,sans-serif;color:#252525;background:#fff;font-size:13px;font-synthesis:none;--ui:#f4f4f4;--line:#c9c9c9;--line-soft:#e2e2e2;--text:#252525;--muted:#707070;--accent:#d96b20;--selection:#dceaf7;--hover:#e9e9e9;--toolbar:#ededed}
-*{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden}button,input{font:inherit}.workbench{height:100%;min-height:420px;display:flex;flex-direction:column;background:#fff}.window-title{height:27px;flex:none;display:flex;align-items:center;gap:7px;padding:0 7px;background:#f7f7f7;border-bottom:1px solid #d5d5d5;color:#333;font-size:12px}.app-mark{width:16px;height:16px;display:grid;place-items:center;background:#e4772d;color:white;font-weight:700;border-radius:2px}.window-context{color:#777;margin-left:10px}.window-spacer,.menu-spacer,.toolbar-spacer,.pathbar-spacer,.statusbar-spacer{flex:1}.window-button{border:0;background:transparent;color:#555;width:28px;height:24px}.window-button:hover{background:#e5e5e5}.window-button.close:hover{background:#d9534f;color:white}
-.menu-bar{height:29px;flex:none;display:flex;align-items:stretch;position:relative;background:#f0f0f0;border-bottom:1px solid #c9c9c9;padding:0 5px}.menu-trigger{border:0;background:transparent;padding:0 10px;color:#303030}.menu-trigger:hover,.menu-trigger[aria-expanded=true]{background:#dedede}.menu-popup{position:absolute;z-index:20;top:27px;left:5px;min-width:210px;padding:4px 0;background:#fff;border:1px solid #aaa;box-shadow:0 3px 8px #0003}.menu-popup button{display:block;width:100%;height:26px;text-align:left;padding:0 28px;border:0;background:#fff;color:#222}.menu-popup button:hover{background:#e4edf7}.menu-popup .menu-divider{height:1px;background:#ddd;margin:4px 6px}.connection-state{display:flex;align-items:center;gap:6px;padding:0 9px;color:#555;font-size:12px}.connection-state i,.status-pill i{width:7px;height:7px;border-radius:50%;background:#58a45b;display:inline-block}
-.toolbar{height:35px;flex:none;display:flex;align-items:center;gap:2px;padding:0 7px;background:#e9e9e9;border-bottom:1px solid #c4c4c4}.tool-button{width:27px;height:26px;border:1px solid transparent;background:transparent;color:#444;font-size:17px}.tool-button:hover{background:#d9d9d9;border-color:#c3c3c3}.tool-separator{height:20px;border-left:1px solid #c5c5c5;margin:0 5px}.quick-search{display:flex;align-items:center;gap:6px;width:185px;height:24px;padding:0 7px;background:#fff;border:1px solid #c7c7c7;color:#777}.quick-search input{width:100%;border:0;outline:0;background:transparent;font-size:12px}
-.workspace{flex:1;min-height:100px;display:flex;overflow:hidden}.pane{background:#f8f8f8}.navigator{width:270px;min-width:170px;max-width:48%;display:flex;flex-direction:column;flex:none}.pane-heading,.console-heading{height:27px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 8px;background:#e8e8e8;border-bottom:1px solid #c5c5c5;color:#555;font-size:11px;font-weight:700;letter-spacing:.04em}.pane-heading>div,.console-heading>div{display:flex}.pane-icon{width:23px;height:22px;border:0;background:transparent;color:#555;font-size:15px}.pane-icon:hover{background:#d5d5d5}.navigator-tabs{height:28px;display:flex;align-items:stretch;padding-left:5px;background:#eee;border-bottom:1px solid #ccc}.nav-tab{padding:0 13px;border:0;border-bottom:2px solid transparent;background:transparent;color:#555}.nav-tab.active{border-bottom-color:#d96b20;color:#222;background:#f8f8f8}.tree-toolbar{height:25px;display:flex;gap:5px;align-items:center;padding:0 7px;border-bottom:1px solid #e0e0e0}.tree-toolbar button{border:0;background:transparent;color:#666;font-size:11px;padding:3px 5px}.tree-toolbar button:hover{text-decoration:underline}.tree-scroll{flex:1;overflow:auto;padding:6px 0;background:#fff}.tree{min-width:max-content;padding-right:10px}.tree-row{height:22px;display:flex;align-items:center;gap:5px;padding-right:8px;white-space:nowrap;cursor:default;color:#333}
-.tree-row.is-pending-move{color:#646464}
-.tree-row.is-drag-over{color:var(--niagara-drop-foreground,var(--text));background:var(--niagara-drop-background,transparent)}.tree-row:hover{background:#f0f0f0}.tree-row.selected{background:#dceaf7;outline:1px solid #b8d2e8;outline-offset:-1px}.tree-toggle{width:13px;height:16px;display:grid;place-items:center;border:0;background:transparent;color:#666;padding:0;font-size:10px}.tree-icon{width:16px;text-align:center;color:#8a7858;font-size:13px}.tree-label{font-size:12px}.tree-children[hidden]{display:none}.navigator-status{height:21px;flex:none;padding:3px 8px;background:#f1f1f1;border-top:1px solid #ccc;color:#777;font-size:11px}
-.splitter{flex:none;background:#d0d0d0;z-index:2}.splitter.vertical{width:4px;cursor:col-resize;border-left:1px solid #f8f8f8;border-right:1px solid #bdbdbd}.splitter.horizontal{height:4px;cursor:row-resize;border-top:1px solid #f8f8f8;border-bottom:1px solid #bdbdbd}.splitter:hover{background:#b6c8d8}.center-pane{flex:1;min-width:180px;display:flex;flex-direction:column;overflow:hidden;background:#fff}.pathbar{height:27px;flex:none;display:flex;align-items:center;gap:8px;padding:0 9px;background:#f8f8f8;border-bottom:1px solid #d5d5d5;color:#555}.path-home{color:#8a7858}.path-sep{color:#aaa}.tab-strip{height:29px;flex:none;display:flex;align-items:stretch;background:#eaeaea;border-bottom:1px solid #bdbdbd;padding-left:4px;min-width:0;overflow:hidden}
-.tab-list{display:flex;align-items:stretch;min-width:0;flex:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
-.tab-list::-webkit-scrollbar{display:none}
-.tab-scroll{flex:none;width:20px;border:0;border-left:1px solid #c8c8c8;background:#e5e5e5;color:#555;font-size:17px;line-height:20px}
-.tab-scroll:hover{background:#d8d8d8}
-.tab-scroll[hidden]{display:none}
-.work-tab{flex:none;min-width:90px;max-width:260px;padding:0 12px;border:1px solid #c6c6c6;border-bottom:0;background:#dedede;color:#444;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.work-tab.active{background:#fff;border-top:2px solid #d96b20;color:#222}
-.view-host{flex:1;overflow:auto;background:#fff}.welcome-view{padding:22px 26px}.view-title{display:flex;align-items:flex-start;justify-content:space-between;border-bottom:1px solid #ddd;padding-bottom:15px}.eyebrow{font-size:10px;letter-spacing:.12em;color:#888}.view-title h1{font-size:21px;font-weight:400;margin:4px 0}.view-title p{margin:0;color:#777}.status-pill{display:flex;align-items:center;gap:7px;border:1px solid #d5e4d4;background:#f6fbf5;padding:4px 9px;color:#4f7950;font-size:11px}.overview-grid{display:grid;grid-template-columns:repeat(2,minmax(220px,1fr));gap:12px;margin-top:18px}.overview-panel{border:1px solid #d4d4d4;background:#fff;min-height:140px;padding:12px 14px}.overview-panel h2{font-size:13px;font-weight:600;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid #e4e4e4}.overview-panel dl{margin:0}.overview-panel dl div{display:grid;grid-template-columns:100px 1fr;padding:4px 0}.overview-panel dt{color:#777}.overview-panel dd{margin:0}.state-good{color:#4d8c50}.overview-panel p{line-height:1.55;color:#555}.overview-panel.wide{grid-column:1/-1;min-height:80px}.empty-state{color:#888;padding:12px 0}.primary-button{background:#e9e9e9;border:1px solid #bbb;padding:5px 12px;color:#333}.primary-button:hover{background:#ddd}
-.console-pane{height:145px;min-height:65px;flex:none;display:flex;flex-direction:column;background:#fff}.console-output{flex:1;overflow:auto;padding:5px 9px;font:12px/1.6 Consolas,monospace}.console-output>div{display:flex;gap:12px}.console-output time{color:#888;min-width:70px}.console-output span{color:#444}.statusbar{height:22px;flex:none;display:flex;align-items:center;gap:10px;padding:0 8px;background:#eee;border-top:1px solid #c5c5c5;color:#666;font-size:11px}.status-separator{height:12px;border-left:1px solid #bbb}
-@media(max-width:700px){.navigator{width:220px}.quick-search{width:125px}.overview-grid{grid-template-columns:1fr}.overview-panel.wide{grid-column:auto}.menu-trigger{padding:0 6px}.window-context{display:none}}
-
-
-/* IQVision HX theme tokens transcribed from niagara2.zip/themeIQVision-ux.jar. */
+/* Niagara 2 desktop Workbench: Palladium is the non-touch default in bajaui-wb.jar.
+   Palette, typography and widget metrics below are transcribed from the Palladium theme
+   classes. IQVision HX web-theme colors are intentionally not applied to the desktop shell. */
 :root{
- --iq-bg:#696f79;--iq-orange:#ff7800;--iq-charcoal:#333333;--iq-panel:#f3f3f3;
- --iq-line:#d0d0d0;--iq-muted:#a9a9a9;--iq-white:#ffffff;--iq-hover:#ebebeb;
- font-family:"SourceSansPro","Source Sans Pro",Arial,sans-serif;
-}
-body{background:var(--iq-bg)}
-.window-title{background:#f3f3f3;border-bottom-color:#b9b9b9}
-.menu-bar{background:var(--iq-orange);border:0;padding:0 10px;box-shadow:0 2px 6px #0005}
-.menu-trigger{color:#fff;font-size:13px;padding:0 10px}
-.menu-trigger:hover,.menu-trigger[aria-expanded=true]{background:#a1a1a1;color:#fff;border-radius:3px 3px 0 0}
-.menu-popup{top:29px;min-width:220px;padding:8px 0;background:var(--iq-charcoal);border:0;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px #000b}
-.menu-popup button{height:25px;padding:0 14px;background:var(--iq-charcoal);color:#fff;font-size:13px}
-.menu-popup button:hover{background:var(--iq-hover);color:#3d3d3d}
-.menu-popup .menu-divider{background:#a9a9a9;margin:5px 0}
-.toolbar{background:#ebebeb;border-bottom:1px solid #c1c1c1}
-.workspace{background:var(--iq-bg);padding:5px;gap:4px}
-.navigator{background:#f3f3f3;border-radius:5px 5px 0 0;overflow:hidden}
-.pane-heading{background:#696f79;color:#f3f3f3;border:0}
-.navigator-tabs{background:#ebebeb}
-.nav-tab.active{border-bottom-color:var(--iq-orange)}
-.tree-scroll{background:#fff}
-.tree-row.selected{background:rgba(0,0,128,.15);outline:0}
-.center-pane{border-radius:5px;overflow:hidden}
-.pathbar{background:#ebebeb;border:0;box-shadow:inset 1px -4px 11px -4px #000b;padding-bottom:4px}
-.pathbar #current-path{background:#fff;color:#111;font-weight:600;padding:3px 8px;margin:0 5px 4px;box-shadow:0 0 5px #808080;border-radius:0 0 6px 6px}
-.tab-strip{background:#ebebeb}
-.work-tab.active{border-top-color:var(--iq-orange)}
-.view-host{background:#fff}
-.console-pane{border-top:0}
-.console-heading{background:#696f79;color:#f3f3f3;border:0}
-.statusbar{background:#696f79;color:#f3f3f3;border:0}
-.connection-state i,.status-pill i{background:#5baf65}
-@media(max-width:700px){.workspace{padding:2px;gap:2px}}
-
-.tree-empty{padding:8px 10px;color:#777;font-size:12px;line-height:1.45;white-space:normal;max-width:230px}
-
-
-/* ===== Niagara2 IQVision source theme ===== */
-/* Ported selectors from the original HX CSS in themeIQVision-ux.jar.
-   Source LESS is preserved under reference/niagara2/themeIQVision-ux/less/. */
-:root{--bg-color:#fff;--fg-color:#4d4d4d;--primary:#105ccd;--secondary-1:#3d3d3d;--secondary-2:#696f79;--neutral-1:#f9f9f9;--neutral-2:#ebebeb;--neutral-3:#c1c1c1;--neutral-4:#a9a9a9;--neutral-5:#808080;--hx-window-fg:#000;--hx-window-bg:#f3f3f3;--context-menu-bg:#333;--context-menu-fg:#fff;--disabled-bg-color:#f2f2f2;--disabled-fg-color:#777;--modified-color:#e71919;--selection-background-color:#306bc2;font-family:SourceSansPro,sans-serif}
-body{font-family:SourceSansPro,sans-serif;font-size:13px;background:#696f79}
-.workspace{background:#696f79;padding:5px;gap:4px}
-.center-pane{border-radius:5px;overflow:hidden;background:#fff}
-.navigator{border-radius:5px 5px 0 0;overflow:hidden;background:#f3f3f3}
-.pane-heading,.console-heading{background:#696f79;color:#f3f3f3;border:0}
-.pathbar{font-family:SourceSansPro,sans-serif;background:#ebebeb;border:0;box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);padding-bottom:4px}
-.pathbar #current-path{background:#fff;color:#000;border:0;margin:0 5px 6px;font-weight:bold;padding:2px 8px;box-shadow:0 0 5px #808080;border-radius:0 0 6px 6px}
-.menu-popup{border-radius:6px;box-shadow:0 5px 10px rgba(0,0,0,.7);background:#333;padding:8px 12px;border:0}
-.menu-popup button{background:#333;color:#fff;font-family:SourceSansPro,sans-serif;font-size:13px;font-weight:normal}
-.menu-popup button:hover{background:#ebebeb;color:#3d3d3d;font-weight:normal;margin-left:-12px;margin-right:-12px;padding-left:14px;padding-right:14px}
-.menu-popup button:disabled{color:#a9a9a9;background:#333}
-.tree-row.selected{background:rgba(48,107,194,.18);outline:1px solid rgba(48,107,194,.35);outline-offset:-1px}
-.statusbar{background:#696f79;color:#f3f3f3;border:0}
-
-
-/* ===== Niagara2 original icon presentation ===== */
-/* Exact 16x16 PNG resources extracted from niagara2.zip / icons-ux.jar. */
-.niagara-icon{display:inline-block;width:16px;height:16px;object-fit:contain;vertical-align:middle;image-rendering:auto}
-.niagara-brand-icon{width:16px;height:16px;object-fit:contain;background:transparent;border-radius:0}
-.tree-icon{display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;flex:none}
-.tree-icon img{width:16px;height:16px;object-fit:contain}
-.tool-button{display:inline-flex;align-items:center;justify-content:center}
-
-
-/* Niagara2 IQVision / Baja UI profile mapping.
-   Values and layout translated from niagara2.zip:
-   themeIQVision-ux.jar (palette.less, hx.less, contextMenu.less)
-   and bajaui-wb.jar!/rc/fx/theme.css. */
-:root{
-  --niagara-main:#696f79;
-  --niagara-main-fg:#f9f9f9;
-  --niagara-view:#ffffff;
-  --niagara-fg:#4d4d4d;
-  --niagara-primary:#105ccd;
-  --niagara-trend:#ff7800;
-  --niagara-base:#f7f7f7;
-  --niagara-dark:#ebebeb;
-  --niagara-darkest:#a4a4a4;
-  --niagara-hover:#c1c1c1;
-  --niagara-menu:#333333;
-  --niagara-scroll-track:#fafafa;
-  --niagara-scroll-thumb:#c4c4c4;
-}
-html,body{background:var(--niagara-main);color:var(--niagara-fg);font-family:SourceSansPro,"Segoe UI",Arial,sans-serif}
-.workbench{background:var(--niagara-main)}
-/* JavaFX profile menu: background and foreground containers are distinct. */
-#menu-bar-profile-background-container{
-  height:55px;flex:none;display:block;position:relative;
-  padding:0 10px 6px;background:var(--niagara-dark);border:0;
-}
-#menu-bar-profile-foreground-container{
-  height:49px;display:block;position:relative;
-  padding:6px 0 10px 15px;
-  background:var(--niagara-trend);
-  border-radius:0 0 20px 20px;
-  box-shadow:0 0 6px rgba(0,0,0,.5);
-}
-#menu-bar-profile{
-  height:100%;display:flex;align-items:stretch;width:100%;
-  background:transparent;
-}
-#menu-bar-profile .menu-trigger{
-  padding:4px 10px;background:transparent;color:#fff;
-  border:0;border-radius:3px 3px 0 0;
-  font:14px SourceSansPro,Arial,sans-serif;
-}
-#menu-bar-profile .menu-trigger:hover,
-#menu-bar-profile .menu-trigger:focus-visible{
-  background:var(--niagara-darkest);color:#fff;
-}
-#menu-bar-profile .menu-trigger[aria-expanded=true]{
-  background:#a1a1a1;color:#fff;
-  box-shadow:inset 0 0 5px rgba(0,0,0,.5);
-}
-#menu-bar-profile .menu-popup{
-  top:100%;left:0;min-width:210px;
-  padding:6px 0;background:var(--niagara-menu);
-  border:0;border-radius:0 6px 6px 6px;
-  box-shadow:0 5px 10px rgba(0,0,0,.7);
-}
-#menu-bar-profile .menu-popup button{
-  height:auto;min-height:26px;padding:2px 12px;
-  background:transparent;color:#fff;
-  font:14px SourceSansPro,Arial,sans-serif;
-}
-#menu-bar-profile .menu-popup button:hover,
-#menu-bar-profile .menu-popup button:focus{
-  background:#ebebeb;color:#333;
-}
-#menu-bar-profile .menu-popup .menu-divider{background:transparent;border-top:1px solid #a9a9a9}
-.connection-state{color:#fff}
-/* Original profile toolbar: square controls on darkBaseColor. */
-#tool-bar-profile,.toolbar{
-  height:35px;flex:none;padding:0 15px 5px;
-  background:var(--niagara-dark);border:0;border-radius:0;
-}
-#tool-bar-profile .tool-button,.toolbar .tool-button{
-  background:var(--niagara-dark);border:0;border-radius:0;
-}
-#tool-bar-profile .tool-button:hover,.toolbar .tool-button:hover{
-  background:var(--niagara-darkest);border:0;
-}
-#tool-bar-profile .tool-button:active,.toolbar .tool-button:active{
-  background:var(--niagara-primary);color:#fff;
-}
-#tool-bar-profile .tool-separator,.toolbar .tool-separator{visibility:hidden}
-.workspace{flex:1;min-height:100px;display:flex;overflow:hidden;background:var(--niagara-main);padding:5px;gap:5px}
-.navigator{background:var(--niagara-view);border:0}
-.pane-heading,.console-heading{background:#f3f3f3;color:var(--niagara-fg);border-bottom:1px solid #c1c1c1;letter-spacing:0;font-weight:600}
-.navigator-tabs{background:#fff;border-bottom:1px solid #e0e0e0}
-.nav-tab{color:#3d3d3d}
-.nav-tab.active{background:#fff;border-bottom:2px solid var(--niagara-primary);color:#3d3d3d}
-.tree-scroll{background:#fff}
-.tree-row{color:var(--niagara-fg)}
-.tree-row:hover{background:#ebebeb}
-.tree-row.selected{background:#306bc2;color:#fff;outline:0}
-.tree-row.selected .tree-toggle{color:#fff}
-.splitter.vertical,.splitter.horizontal{background:var(--niagara-main);border:0}
-.splitter.vertical{width:5px}.splitter.horizontal{height:5px}
-.center-pane{background:var(--niagara-main);padding:5px 5px 5px 0}
-.pathbar{background:#ebebeb;border:0;box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);padding:0 9px 4px}
-.path-home{color:#4d4d4d}
-.view-host{background:#fff;border-radius:5px;overflow:auto}
-.tab-strip{background:var(--niagara-main);border:0;padding:0 5px}
-.work-tab{background:#ebebeb;border:0;border-radius:5px 5px 0 0;color:#3d3d3d}
-.work-tab.active{background:#fff;border:0;border-top:2px solid var(--niagara-primary);color:#3d3d3d}
-.console-pane{background:#fff;border:0}
-.console-output{background:#fff;color:#4d4d4d}
-.statusbar{background:var(--niagara-main);color:#f9f9f9;border:0}
-.menu-popup{background:var(--niagara-menu);border:0;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7)}
-.menu-popup button{background:transparent;color:#fff;font:14px SourceSansPro,Arial,sans-serif}
-.menu-popup button:hover{background:#ebebeb;color:#333}
-.tree-icon{width:16px;height:16px;flex:none}
-.tree-icon img{width:16px;height:16px;object-fit:contain}
-.view-host .welcome-view{background:#fff}
-.view-host .overview-panel{border:1px solid #ebebeb;border-radius:0;background:#fff;box-shadow:none}
-.view-host .status-pill{border-radius:0;background:#f9f9f9;color:#4d4d4d;border-color:#c1c1c1}
-.navigator-status{background:#f3f3f3;color:#777}
-::-webkit-scrollbar{width:8px;height:8px}
-::-webkit-scrollbar-track{background:var(--niagara-scroll-track)}
-::-webkit-scrollbar-thumb{background:var(--niagara-scroll-thumb);border-radius:0}
-::-webkit-scrollbar-thumb:hover{background:#a9a9a9}
-@media(max-width:700px){.workspace{padding:3px;gap:3px}.center-pane{padding:3px 3px 3px 0}}
-
-/* Niagara2 IQVision theme values ported from themeIQVision-ux.jar (fx/theme.css, hx/theme.css, ux/theme.css). */
-/* Source Sans Pro font files are not yet in the web asset tree. Use an installed local copy when available; otherwise fall back cleanly. */
-@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:400;src:local("Source Sans Pro"),local("SourceSansPro")}
-@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:600;src:local("Source Sans Pro Semibold"),local("SourceSansPro-Semibold")}
-@font-face{font-family:"SourceSansPro";font-style:normal;font-weight:300;src:local("Source Sans Pro Light"),local("SourceSansPro-Light")}
-:root{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;font-size:13px;color:#4d4d4d;background:#696f79;--niagara-trend:#ff7800;--niagara-menu:#333333;--niagara-hover:#ebebeb;--niagara-primary:#105ccd;--niagara-light:#f9f9f9;--niagara-base:#f7f7f7;--niagara-dark:#ebebeb;--niagara-border:#a9a9a9}
-body{font-family:"SourceSansPro","Segoe UI",Arial,sans-serif;background:#696f79}
-#menu-bar-profile-background-container{background:#ebebeb}
-#menu-bar-profile-foreground-container{background:#ff7800;border-radius:0 0 20px 20px;margin:0 10px 6px;padding:6px 0 10px 15px;box-shadow:0 0 6px #0008}
-#menu-bar-profile .menu-trigger,.menu-bar .menu-trigger{background:#ff7800;color:#fff;font-family:"SourceSansPro",sans-serif;font-size:14px;padding:4px 10px}
-#menu-bar-profile .menu-trigger:hover,#menu-bar-profile .menu-trigger[aria-expanded=true],.menu-bar .menu-trigger:hover,.menu-bar .menu-trigger[aria-expanded=true]{background:#a4a4a4;color:#fff;border-radius:3px 3px 0 0}
-#menu-popup,.menu-popup{background:#333;border:0;border-radius:0 6px 6px 6px;padding:6px 0;box-shadow:0 5px 10px #000b}
-#menu-popup button,.menu-popup button{background:#333;color:#fff;font-family:"SourceSansPro",sans-serif;font-size:13px}
-#menu-popup button:hover,.menu-popup button:hover{background:#ebebeb;color:#3d3d3d}
-#tool-bar-profile,.toolbar{background:#ebebeb}
-#tool-bar-profile .tool-button,.toolbar .tool-button{background:#ebebeb;border-radius:0}
-#tool-bar-profile .tool-button:hover,.toolbar .tool-button:hover{background:#a4a4a4}
-.quick-search{font-family:"SourceSansPro",sans-serif}
-.context-menu,.context-menu-list{background:#333;color:#fff;border-radius:6px;box-shadow:0 5px 10px #000b}
-.pathbar{background:#ebebeb;color:#000}
-.navigator,.center-pane,.console-pane{font-family:"SourceSansPro",sans-serif}
-
-
-/* Niagara 2 IQVision profile/menu geometry mapped to the actual index.html DOM. */
-#menu-bar-profile-background-container{
-  height:38px;min-height:38px;align-items:flex-start;
-  background:#ebebeb;padding:0 10px;border:0;box-shadow:none;
-}
-#menu-bar-profile-foreground-container{
-  display:flex;align-items:stretch;min-height:32px;margin:0;
-  padding:0 8px 0 5px;background:#ff7800;
-  border-radius:0 0 20px 20px;box-shadow:0 1px 6px #0007;
-}
-#menu-bar-profile{display:flex;align-items:stretch;gap:0;width:100%}
-#menu-bar-profile .menu-trigger{
-  min-height:28px;margin-top:0;padding:0 10px;
-  color:#fff;background:#ff7800;border:0;
-  font-family:"Source Sans Pro","Segoe UI",Arial,sans-serif;font-size:14px;
-}
-#menu-bar-profile .menu-trigger:hover,
-#menu-bar-profile .menu-trigger[aria-expanded="true"]{
-  color:#fff;background:#a4a4a4;border-radius:3px 3px 0 0;
-}
-#menu-bar-profile .menu-spacer{flex:1}
-#menu-bar-profile .connection-state{color:#fff;padding:0 9px}
-#menu-bar-profile .connection-state i{background:#fff}
-#tool-bar-profile{
-  min-height:35px;background:#ebebeb;border:0;
-  border-bottom:1px solid #c1c1c1;box-shadow:inset 0 1px #fff;
-}
-#tool-bar-profile .tool-button{border:0;border-radius:0;background:transparent}
-#tool-bar-profile .tool-button:hover{background:#a4a4a4}
-#menu-bar-profile-quick-search-container{
-  background:#fff;border:1px solid #a9a9a9;border-radius:2px;
-}
-#menu-bar-profile-quick-search-icon{color:#4d4d4d}
-#menu-bar-profile-quick-search{color:#4d4d4d}
-#navigator .pane-heading,#console-pane .console-heading{
-  background:#696f79;color:#fff;border:0;
-}
-#navigator .navigator-tabs{background:#ebebeb;border-bottom:1px solid #c1c1c1}
-#navigator .nav-tab{color:#4d4d4d}
-#navigator .nav-tab.active{background:#f9f9f9;border-bottom-color:#ff7800}
-#navigator .tree-row.selected{background:#306bc2;color:#fff}
-#navigator .tree-row.selected .tree-label{color:#fff}
-#navigator .tree-toggle{color:inherit}
-#navigator .navigator-status{background:#f3f3f3;border-top:1px solid #c1c1c1}
-#current-path{font-family:"Source Sans Pro","Segoe UI",Arial,sans-serif}
-#console-pane .console-output{background:#fff;color:#4d4d4d}
-#console-pane .console-output time{color:#808080}
-.statusbar{background:#696f79;color:#fff;border:0}
-
-
-/* Source-verified Niagara2 HX geometry: themeIQVision-ux.jar -> hx/theme.css.
-   These rules map the original .hx-outer-content/.hx-inner-content and
-   .hx-PathBar-* contracts onto the AVIC Workbench shell regions. */
-.workspace{
-  position:relative;
-  min-height:0;
-  margin:0;
-  padding:5px;
-  gap:0;
-  background:#696f79;
-}
-.navigator{
-  border-radius:5px 0 0 5px;
-  background:#f3f3f3;
-}
-.center-pane{
-  min-width:0;
-  margin:0 0 0 5px;
-  padding:0;
-  border-radius:5px;
-  background:#fff;
-  overflow:hidden;
-}
-.pathbar{
-  min-height:27px;
-  background:#ebebeb;
-  border:0;
-  box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);
-  padding:0 9px 4px;
-}
-#current-path{
-  background:#fff;
-  color:#000;
-  border:0;
-  margin:0 5px 6px;
-  padding:2px 8px;
-  font-weight:700;
-  box-shadow:0 0 5px #808080;
-  border-radius:0 0 6px 6px;
-}
-.view-host{
-  min-height:0;
-  margin:0;
-  border-radius:5px;
-  background:#fff;
-  overflow:auto;
-}
-.console-pane{
-  margin:0 5px;
-  border-radius:0;
-  background:#fff;
-}
-.navigator .pane-heading,
-.console-pane .console-heading{
-  background:#696f79;
-  color:#f3f3f3;
-  border:0;
-}
-.navigator .tree-scroll{background:#fff}
-.navigator .tree-row.selected{
-  background:rgba(0,0,128,.15);
-  color:#4d4d4d;
-  outline:0;
-}
-.navigator .tree-row.selected .tree-label{color:#4d4d4d}
-.context-menu-list,
-ul.context-menu-list{
-  padding:8px 12px;
-  border:0;
-  border-radius:6px;
-  background:#333;
-  color:#fff;
-  box-shadow:0 5px 10px rgba(0,0,0,.7);
-}
-.context-menu-item{
-  background:#333;
-  color:#fff;
-  font:normal 13px SourceSansPro,sans-serif;
-}
-.context-menu-item:hover,
-.context-menu-item.hover{
-  margin-left:-12px;
-  margin-right:-12px;
-  padding-left:14px;
-  padding-right:14px;
-  background:#ebebeb;
-  color:#3d3d3d;
-}
-.context-menu-item:disabled,
-.context-menu-item.context-menu-disabled{
-  background:#333;
-  color:#a9a9a9;
-}
-
-
-/* Niagara2 source corrections: JavaFX Workbench theme + HX layout.
-   Source files: themeIQVision-ux.jar/fx/theme.css and hx/theme.css. */
-#menu-bar-profile-background-container{
-  height:38px; min-height:38px; display:flex; align-items:flex-start;
-  background:#ebebeb; padding:0; border:0; box-shadow:none;
-}
-#menu-bar-profile-foreground-container{
-  display:flex; align-items:stretch; min-height:32px;
-  margin:0 10px 6px; padding:6px 0 10px 15px;
-  background:#ff7800; border-radius:0 0 20px 20px;
-  box-shadow:0 0 6px rgba(0,0,0,.5);
-}
-#menu-bar-profile{display:flex;align-items:stretch;gap:0;width:100%}
-#menu-bar-profile .menu-trigger{
-  min-height:28px; margin:0; padding:4px 10px;
-  color:#fff; background:#ff7800; border:0; border-radius:0;
-  font-family:SourceSansPro,"Segoe UI",Arial,sans-serif;font-size:14px;
-}
-#menu-bar-profile .menu-trigger:hover,
-#menu-bar-profile .menu-trigger[aria-expanded="true"]{
-  color:#fff;background:#a4a4a4;border-radius:3px 3px 0 0;
-}
-#menu-bar-profile .connection-state{color:#fff}
-#menu-bar-profile .connection-state i{background:#fff}
-#tool-bar-profile,.toolbar{background:#ebebeb}
-#tool-bar-profile .tool-button,.toolbar .tool-button{
-  background:#ebebeb;border:0;border-radius:0;
-}
-#tool-bar-profile .tool-button:hover,.toolbar .tool-button:hover{background:#c1c1c1}
-#tool-bar-profile .tool-button:active,.toolbar .tool-button:active{background:#105ccc;color:#fff}
-.menu-popup,#menu-popup{
-  padding:6px 0;background:#333;border:0;border-radius:0 6px 6px 6px;
-  box-shadow:0 5px 10px rgba(0,0,0,.7);
-}
-.menu-popup button,#menu-popup button{
-  height:auto;min-height:25px;padding:2px 12px;
-  background:transparent;color:#fff;
-  font-family:SourceSansPro,"Segoe UI",Arial,sans-serif;font-size:14px;
-}
-.menu-popup button:hover,#menu-popup button:hover{
-  background:#ebebeb;color:#333;
-}
-.menu-popup .menu-divider,#menu-popup .menu-divider{
-  height:1px;margin:4px 0;background:#a9a9a9;
-}
-.workspace{
-  position:relative;min-height:0;margin:0;padding:5px;gap:0;
-  background:#696f79;overflow:hidden;
-}
-.navigator{
-  border-radius:5px 0 0 5px;background:#f3f3f3;
-}
-.center-pane{
-  min-width:0;margin:0 0 0 5px;padding:0;
-  border-radius:5px;background:#fff;overflow:hidden;
-}
-.pathbar{
-  min-height:27px;background:#ebebeb;border:0;
-  box-shadow:inset 1px -4px 11px -4px rgba(0,0,0,.75);
-  padding:0 9px 4px;
-}
-#current-path{
-  background:#fff;color:#000;border:0;margin:0 5px 6px;
-  padding:2px 8px;font-weight:bold;
-  box-shadow:0 0 5px #808080;border-radius:0 0 6px 6px;
-}
-.view-host{
-  min-height:0;margin:0;border-radius:5px;
-  background:#fff;overflow:auto;
-}
-.console-pane{margin:0 5px;border:0;background:#fff}
-.navigator .pane-heading,.console-pane .console-heading{
-  background:#696f79;color:#f3f3f3;border:0;
-}
-.navigator .tree-scroll{background:#fff}
-.navigator .tree-row.selected{
-  background:rgba(0,0,128,.15);color:#4d4d4d;outline:0;
-}
-.navigator .tree-row.selected .tree-label{color:#4d4d4d}
-.navigator .tree-row.selected .tree-toggle{color:#4d4d4d}
-.context-menu-list,ul.context-menu-list{
-  padding:8px 12px;border:0;border-radius:6px;
-  background:#333;color:#fff;box-shadow:0 5px 10px rgba(0,0,0,.7);
-}
-.context-menu-item{
-  background:#333;color:#fff;
-  font:normal 13px SourceSansPro,"Segoe UI",Arial,sans-serif;
-}
-.context-menu-item:hover,.context-menu-item.hover{
-  margin-left:-12px;margin-right:-12px;padding-left:14px;padding-right:14px;
-  background:#ebebeb;color:#3d3d3d;
-}
-.context-menu-item:disabled,.context-menu-item.context-menu-disabled{
-  background:#333;color:#a9a9a9;
-}
-
-
-/* Nested menu geometry follows Niagara's JavaFX ContextMenu profile. */
-.menu-entry{position:relative}
-.menu-entry>button{
-  display:flex;align-items:center;justify-content:space-between;
-  width:100%;min-height:25px;text-align:left;
-}
-.menu-entry.has-submenu>.menu-submenu{
-  display:none;position:absolute;z-index:25;left:100%;top:-6px;
-  min-width:205px;padding:6px 0;background:#333;
-  border:0;border-radius:0 6px 6px 6px;
-  box-shadow:0 5px 10px rgba(0,0,0,.7);
-}
-.menu-entry.has-submenu:hover>.menu-submenu,
-.menu-entry.has-submenu:focus-within>.menu-submenu{display:block}
-.menu-entry.has-submenu>.submenu-trigger .submenu-arrow{
-  margin-left:24px;color:#fff;font-size:17px;line-height:1;
-}
-.menu-entry.has-submenu:hover>.submenu-trigger{
-  background:#ebebeb;color:#333;
-}
-.menu-entry.has-submenu:hover>.submenu-trigger .submenu-arrow{color:#333}
-
-
-/* WbCommands.makeToolBar() source sequence and JavaFX profile spacing. */
-#tool-bar-profile{
-  min-height:35px;
-  height:auto;
-  padding:0 15px 5px 15px;
-  gap:0;
-  align-items:center;
-  background:#ebebeb;
-}
-#tool-bar-profile .toolbar-group{
-  display:flex;
-  align-items:center;
-  gap:0;
-  min-height:26px;
-  white-space:nowrap;
-}
-#tool-bar-profile .tool-button{
-  min-width:26px;
-  min-height:26px;
-  width:26px;
-  height:26px;
-  padding:2px 5px;
-  color:#808080;
-  font-weight:600;
+  color-scheme:light;
+  font-family:Arial,"SansSerif",sans-serif;
   font-size:14px;
+  color:#000;
+  background:#eee;
+  --niagara-window:#eee;
+  --niagara-control:#ccc;
+  --niagara-shadow:#666;
+  --niagara-highlight:#fff;
+  --niagara-fg:#000;
+  --niagara-aux:#999;
+  --niagara-selection:#669;
+  --niagara-selection-fg:#fff;
+  --niagara-drop:#21a121;
+  --niagara-path:#a4a098;
+  --niagara-line:#999;
+  --niagara-disabled:#666;
 }
-#tool-bar-profile .tool-button img{
-  display:block;
-  width:16px;
-  height:16px;
-  object-fit:contain;
-}
-#tool-bar-profile .tool-separator{
-  height:20px;
-  margin:0 7px;
-  border:0;
-  border-left:1px solid #c1c1c1;
-  visibility:visible;
-}
-#tool-bar-profile .toolbar-spacer{flex:1}
-
-
-/* Niagara2 UX component rules translated from themeIQVision-ux.jar!/less/ux.less.
-   These are source-derived view-control styles, not a replacement for the source LESS. */
-.ux-root{font-family:SourceSansPro,"Segoe UI",Arial,sans-serif;color:#4d4d4d;background:#fff}
-.ux-root input,.ux-root select,.ux-root button,.ux-root textarea{font-family:inherit}
-.ux-root input:not([type]),.ux-root input[type="text"],.ux-root input[type="search"],
-.ux-root input[type="number"],.ux-root input[type="password"],.ux-root input[type="email"],
-.ux-root input[type="url"],.ux-root input[type="date"],.ux-root textarea{
-  border:0;box-shadow:inset 0 0 0 1px rgba(160,160,160,.75);
-  padding:1px 3px;outline:0;background:#fff;color:#4d4d4d;
-}
-.ux-root input[readonly],.ux-root input[disabled],.ux-root textarea[readonly],.ux-root textarea[disabled]{
-  background:#f2f2f2;box-shadow:inset 0 0 0 1px rgba(160,160,160,.5);
-}
-.ux-root select{background-color:rgba(0,0,0,.05);outline:0}
-.ux-btn{
-  margin:.35em .45em;padding:.3em 2.5em;border:0;border-radius:1em;
-  background:#fff;color:#105ccd;box-shadow:0 2px 5px #808080;
-  font-size:13px;font-weight:bold;letter-spacing:.5px;text-decoration:none;text-transform:uppercase;
-}
-.ux-btn:hover,.ux-btn:focus{background:#ebebeb;box-shadow:0 2px 5px #808080,inset 0 0 2px 1px #f9f9f9}
-.ux-btn:active{background:#105ccd;color:#f9f9f9;box-shadow:0 0 2px #808080,inset 0 0 2px #f9f9f9}
-.ux-btn:disabled{background:#fff;color:#a9a9a9;box-shadow:0 2px 5px #808080}
-.ux-btn:focus{outline:0}
-.ux-btn.ux-toggled{background:#f9f9f9;box-shadow:inset 0 0 5px #808080}
-.ux-btn .icon{margin-right:.5em}
-.ux-tb{background:#ebebeb}
-.ux-btn-tb{
-  margin:0;padding:.3em .6em;border:0;background:transparent;color:#808080;
-  font-size:smaller;font-weight:bold;
-}
-.ux-btn-tb:focus{border:0;outline:0}
-.ux-btn-tb:hover{background:#ebebeb}
-.ux-btn-tb:active{background:#a9a9a9;color:#3d3d3d}
-.ux-btn-tb:disabled{background:transparent;color:#c1c1c1}
-.ux-btn-tb.ux-toggled{background:#f9f9f9;box-shadow:inset 0 0 4px #808080}
-.ux-btn-tb-default>span.display>span.icon>img{padding-bottom:2px;border-bottom:2px solid #105ccd}
-.ux-btn-tb-group{white-space:nowrap}
-.ux-btn-tb-group>.ux-btn-tb{min-height:26px}
-.ux-select{border:0;background:#ebebeb;color:#4d4d4d;font-size:16px}
-.ux-select:hover{color:#105ccd}
-.ux-select>.ux-option{background:#696f79;color:#f9f9f9}
-.ux-select>.ux-option:hover{background:#fff;color:#105ccd}
-.ux-window{border-radius:15px;box-shadow:0 0 5px #808080}
-.ux-fg{background:#fff;color:#4d4d4d}
-.ux-bg{background:#696f79;color:#f9f9f9}
-.ux-highlight,.ux-root input.ux-highlight,.ux-root textarea.ux-highlight,
-.ux-root button.ux-highlight,.ux-root select.ux-highlight,.ux-root a.ux-highlight{color:blue}
-.ux-highlight:hover{color:#6c6cff}
-.ux-highlight:disabled{color:#4d4d4d}
-.ux-border{border:1px solid lightgrey}
-.ux-border-top{border-top:1px solid lightgrey}
-.ux-border-bottom{border-bottom:1px solid lightgrey}
-.ux-border-left{border-left:1px solid lightgrey}
-.ux-border-right{border-right:1px solid lightgrey}
-.ux-shadow{box-shadow:0 0 5px #808080}
-.ux-shadow-inset{box-shadow:inset 0 0 5px #808080}
-.ux-table .ux-table-head th{background:#ebebeb;color:#4d4d4d;font-size:16px;font-weight:normal}
-.ux-table .ux-table-head tr{border-color:#ebebeb}
-.ux-table .ux-table-row{background:#fff;border:1px solid #ebebeb}
-.ux-table .ux-table-row:hover{background:#ebebeb;border-color:#ebebeb}
-.ux-table .ux-table-row.alt{background:#f7f7f7;border-color:#e2e2e2}
-.ux-table .ux-table-row.alt:hover{background:#e2e2e2;border-color:#e2e2e2}
-.ux-table .ux-table-row.selected{background:rgba(0,0,128,.15)}
-.ux-table .ux-table-foot{background:#ebebeb}
-.ux-table:not(.no-stripe) .ux-table-row:nth-of-type(even),
-.ux-table:not(.no-stripe) .ux-table-row.even{background:#f7f7f7}
-.ux-table:not(.no-stripe) .ux-table-row:nth-of-type(even):hover,
-.ux-table:not(.no-stripe) .ux-table-row.even:hover{background:#e2e2e2}
-.ux-table:not(.no-stripe) .ux-table-row:nth-of-type(even).selected,
-.ux-table:not(.no-stripe) .ux-table-row.even.selected{background:rgba(0,0,128,.15)}
-
-/* Niagara2 BPathBar path-agent controls */
-.pathbar #current-path{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:calc(100% - 90px);overflow-x:auto;white-space:nowrap}
-.pathbar #current-path .path-segment{flex:none;border:0;background:transparent;color:#000;font:inherit;font-weight:600;padding:1px 3px;cursor:pointer}
-.pathbar #current-path .path-segment:hover{color:#105ccd;text-decoration:underline}
-.pathbar #current-path .path-segment:focus-visible{outline:1px dotted #105ccd;outline-offset:1px}
-.pathbar #current-path .path-sep{flex:none;color:#808080;font-weight:400}
-
-/* Niagara2 context menu: provider-supplied BNavMenuAgent commands */
-.niagara-context-menu{position:fixed;z-index:10000;min-width:190px;max-width:360px;padding:8px 0;background:#333;color:#fff;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7);font:13px SourceSansPro,"Segoe UI",sans-serif}
-.niagara-context-entry{position:relative}
-.niagara-context-entry>button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:24px;padding:3px 26px 3px 12px;border:0;background:transparent;color:#fff;text-align:left;white-space:nowrap;cursor:default}
-.niagara-context-entry>button:hover:not(:disabled),.niagara-context-entry>button:focus-visible{background:#ebebeb;color:#3d3d3d;outline:0}
-.niagara-context-entry>button:disabled{color:#777;opacity:.65}
-.niagara-context-separator{height:1px;margin:6px 0;background:#666}
-.niagara-context-submenu{display:none;position:absolute;left:100%;top:-6px;min-width:190px;padding:6px 0;background:#333;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7)}
-.niagara-context-entry.has-submenu:hover>.niagara-context-submenu,.niagara-context-entry.has-submenu:focus-within>.niagara-context-submenu{display:block}
-.niagara-context-entry .submenu-arrow{margin-left:20px}
-
-.path-edit{display:flex;align-items:center;gap:3px;min-width:0;flex:1}
-.path-edit[hidden]{display:none}
-.path-edit input{height:23px;min-width:100px;flex:1;border:1px solid #999;background:#fff;padding:1px 6px;color:#222;outline-offset:1px}
-.path-edit button{height:23px;border:1px solid #aaa;background:#eee;padding:0 9px;color:#222}
-.path-edit button:hover{background:#e2e2e2}
-.console-entry{height:25px;flex:none;display:flex;align-items:center;gap:7px;padding:0 8px;border-top:1px solid #d5d5d5;background:#fff}
-.console-entry label{font-family:monospace;color:#555}
-.console-entry input{height:22px;min-width:0;flex:1;border:0;outline:0;background:transparent;color:#222;font-family:monospace}
-.console-entry input:disabled{color:#888}
-.console-line{display:flex;gap:9px;min-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
-.console-line time{flex:none;color:#888;font-size:11px}
-.console-command span{color:#333;font-family:monospace}
-.console-system span{color:#555}
-.console-error span{color:#a22}
-.work-tab:focus-visible,.path-edit input:focus-visible{outline:1px solid #4779a8;outline-offset:-1px}
-
-.console-pane[hidden]{display:none}
-.console-entry{box-sizing:border-box}
-.pathbar #current-path{min-width:0}
-
-.tab-control-close{flex:none;width:25px;border:0;border-left:1px solid #c8c8c8;background:#e5e5e5;color:#555;font-size:17px}
-.tab-control-close:hover:not(:disabled){background:#d8d8d8;color:#222}
-.tab-control-close:disabled{color:#aaa}
-.view-fault{position:relative;display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 40px);margin:10px;padding:8px 10px;border:1px solid #222;background:rgba(255,255,255,.92);color:#222;overflow-wrap:anywhere}
-.view-fault-icon{font-size:16px;flex:none}
-
-/* BPathBarButton / BPathBarGridPane source behavior */
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:default}
+[hidden]{display:none!important}
+.workbench{height:100%;min-height:420px;display:flex;flex-direction:column;background:var(--niagara-window);color:var(--niagara-fg)}
+.window-title{height:27px;flex:none;display:flex;align-items:center;gap:7px;padding:0 7px;background:var(--niagara-window);border-bottom:1px solid var(--niagara-shadow);font-size:12px}
+.app-mark{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center}
+.window-context{color:#444;margin-left:10px}
+.window-spacer,.menu-spacer,.toolbar-spacer,.pathbar-spacer,.statusbar-spacer{flex:1}
+.window-button{width:28px;height:24px;border:1px solid transparent;background:transparent}
+.window-button:hover{border-color:var(--niagara-shadow);background:var(--niagara-control)}
+.window-button.close:hover{background:#900;color:#fff}
+.menu-bar{height:27px;min-height:27px;flex:none;display:flex;align-items:stretch;position:relative;padding:1px;background:var(--niagara-control);border-top:1px solid var(--niagara-highlight);border-bottom:1px solid var(--niagara-shadow)}
+#menu-bar-profile-background-container,#menu-bar-profile-foreground-container,#menu-bar-profile{display:flex;align-items:stretch;min-width:0;width:100%;height:100%;background:transparent}
+.menu-trigger{min-width:0;padding:2px 7px;border:1px solid transparent;background:transparent;color:var(--niagara-fg);font:14px Arial,sans-serif}
+.menu-trigger:hover,.menu-trigger[aria-expanded=true],.menu-trigger:focus-visible{background:var(--niagara-selection);color:var(--niagara-selection-fg);outline:0}
+.menu-popup{position:absolute;z-index:1000;top:100%;left:0;min-width:210px;max-width:min(360px,calc(100vw - 8px));max-height:calc(100vh - 60px);overflow:auto;padding:3px;background:var(--niagara-control);border:1px solid var(--niagara-shadow);box-shadow:2px 2px 4px #0006}
+.menu-entry{position:relative;min-height:23px}
+.menu-entry>button,.menu-popup button{display:flex;align-items:center;gap:8px;width:100%;min-height:23px;padding:2px 22px;border:1px solid transparent;background:transparent;color:var(--niagara-fg);text-align:left;font:14px Arial,sans-serif;white-space:nowrap}
+.menu-entry>button:hover:not(:disabled),.menu-entry>button:focus-visible,.menu-popup button:hover:not(:disabled),.menu-popup button:focus-visible{background:var(--niagara-selection);color:var(--niagara-selection-fg);outline:0}
+.menu-entry>button:disabled,.menu-popup button:disabled{color:var(--niagara-disabled)}
+.menu-divider{height:1px;margin:3px 2px;background:var(--niagara-shadow)}
+.menu-item-icon{width:16px;height:16px;flex:none;object-fit:contain}
+.menu-shortcut{margin-left:auto;padding-left:28px;color:inherit;font-size:12px}
+.submenu-arrow{margin-left:auto;padding-left:16px}
+.menu-submenu{display:none;position:absolute;z-index:2;left:100%;top:-3px;min-width:210px;padding:3px;background:var(--niagara-control);border:1px solid var(--niagara-shadow);box-shadow:2px 2px 4px #0006}
+.menu-entry.has-submenu:hover>.menu-submenu,.menu-entry.has-submenu:focus-within>.menu-submenu{display:block}
+.connection-state{display:flex;align-items:center;gap:6px;padding:0 8px;font-size:12px}
+.connection-state i{width:7px;height:7px;display:inline-block;border:1px solid #333;background:#999}
+.toolbar{height:28px;min-height:28px;flex:none;display:flex;align-items:center;gap:2px;padding:1px;background:var(--niagara-control);border-top:1px solid var(--niagara-highlight);border-bottom:1px solid var(--niagara-shadow)}
+.toolbar-group{display:flex;align-items:center;gap:1px;min-height:25px;white-space:nowrap}
+.tool-button{width:26px;height:25px;display:inline-flex;align-items:center;justify-content:center;padding:2px;border:1px solid transparent;background:transparent}
+.tool-button:hover{border-color:var(--niagara-shadow);background:#ddd}
+.tool-button:active{border-color:var(--niagara-shadow);background:#aaa}
+.tool-button:disabled{opacity:.45}
+.niagara-icon{display:block;width:16px;height:16px;object-fit:contain}
+.tool-separator{height:20px;margin:0 5px;border-left:1px solid var(--niagara-shadow);border-right:1px solid var(--niagara-highlight)}
+.quick-search{display:flex;align-items:center;gap:5px;width:185px;height:23px;padding:0 5px;background:#fff;border:1px solid var(--niagara-shadow)}
+.quick-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;font:13px Arial,sans-serif}
+#menu-bar-profile-quick-search-icon{position:absolute;margin-left:6px;color:#444}
+.workspace{flex:1;min-height:100px;display:flex;overflow:hidden;background:var(--niagara-window)}
+.pane{background:var(--niagara-window)}
+.navigator{width:270px;min-width:170px;max-width:48%;display:flex;flex-direction:column;flex:none;border-right:1px solid var(--niagara-shadow)}
+.pane-heading,.console-heading{height:25px;min-height:25px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 6px;background:var(--niagara-aux);border-bottom:1px solid var(--niagara-shadow);color:#fff;font-size:12px;font-weight:bold;letter-spacing:0}
+.pane-heading>div,.console-heading>div{display:flex}
+.pane-icon{width:23px;height:22px;border:1px solid transparent;background:transparent;color:inherit}
+.pane-icon:hover{border-color:var(--niagara-shadow);background:var(--niagara-control)}
+.navigator-tabs{height:25px;display:flex;align-items:stretch;padding-left:3px;background:var(--niagara-control);border-bottom:1px solid var(--niagara-shadow)}
+.nav-tab{padding:2px 9px;border:1px solid transparent;background:transparent;color:var(--niagara-fg);font-size:13px}
+.nav-tab.active{background:var(--niagara-window);border-color:var(--niagara-shadow);border-bottom-color:var(--niagara-window)}
+.tree-toolbar{height:23px;display:flex;gap:4px;align-items:center;padding:0 5px;background:var(--niagara-window);border-bottom:1px solid #bbb}
+.tree-toolbar button{padding:2px 5px;border:1px solid transparent;background:transparent;font-size:12px}
+.tree-toolbar button:hover{border-color:var(--niagara-shadow);background:var(--niagara-control)}
+.tree-scroll{flex:1;overflow:auto;padding:2px 0;background:var(--niagara-window)}
+.tree{min-width:max-content;padding-right:8px}
+.tree-row{height:20px;display:flex;align-items:center;gap:4px;padding-right:8px;white-space:nowrap;cursor:default;color:var(--niagara-fg)}
+.tree-row:hover{background:#e5e5e5}
+.tree-row.selected{background:var(--niagara-selection);color:var(--niagara-selection-fg);outline:0}
+.tree-row.selected .tree-toggle{color:var(--niagara-selection-fg)}
+.tree-row.is-pending-move{color:#646464}
+.tree-row.is-drag-over{color:#fff;background:var(--niagara-drop)}
+.tree-toggle{width:9px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;border:0;background:transparent;color:#000;font:10px Arial,sans-serif}
+.tree-toggle:disabled{visibility:hidden}
+.tree-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tree-icon img{width:16px;height:16px;object-fit:contain}
+.tree-label{font-size:13px}
+.tree-children[hidden]{display:none}
+.navigator-status{height:20px;flex:none;padding:2px 6px;background:var(--niagara-control);border-top:1px solid var(--niagara-shadow);font-size:11px}
+.splitter{flex:none;z-index:2;background:var(--niagara-control)}
+.splitter.vertical{width:5px;cursor:col-resize;border-left:1px solid var(--niagara-highlight);border-right:1px solid var(--niagara-shadow)}
+.splitter.horizontal{height:5px;cursor:row-resize;border-top:1px solid var(--niagara-highlight);border-bottom:1px solid var(--niagara-shadow)}
+.center-pane{flex:1;min-width:180px;display:flex;flex-direction:column;overflow:hidden;background:var(--niagara-window)}
+.pathbar{height:28px;min-height:28px;flex:none;display:flex;align-items:center;gap:6px;padding:0 7px;background:var(--niagara-path);border-bottom:1px solid #555;color:#fff}
+.path-home,.path-sep{color:#fff}
+.pathbar #current-path{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:calc(100% - 90px);overflow-x:auto;white-space:nowrap;color:#fff}
+.pathbar #current-path .path-segment{display:inline-flex;align-items:center;gap:4px;flex:none;padding:1px 3px;border:0;background:transparent;color:#fff;font:inherit;cursor:pointer}
+.pathbar #current-path .path-segment:hover{text-decoration:underline}
+.pathbar #current-path .path-segment:focus-visible{outline:1px dotted #fff}
+.pathbar #current-path .path-sep{flex:none;color:#eee}
 .path-agent{display:inline-flex;align-items:stretch;min-width:0;flex:none}
 .path-agent>.path-segment{display:inline-flex;align-items:center;gap:4px}
-.path-agent-icon{display:inline-flex;align-items:center;justify-content:center;min-width:14px;font-size:12px}
-.path-agent-menu{align-self:stretch;min-width:16px;padding:0 2px;border:0;border-left:1px solid rgba(0,0,0,.13);background:transparent;color:inherit;font:11px Arial,sans-serif;cursor:default}
-.path-agent-menu:hover,.path-agent-menu:focus-visible{background:rgba(0,0,0,.09);outline:0}
+.path-agent-icon{display:inline-flex;align-items:center;justify-content:center;min-width:14px}
+.path-agent-menu{align-self:stretch;min-width:16px;padding:0 2px;border:0;border-left:1px solid #777;background:transparent;color:inherit;font:11px Arial,sans-serif}
+.path-agent-menu:hover,.path-agent-menu:focus-visible{background:#777;outline:0}
 .path-segment.disabled{opacity:.55;cursor:default}
-.pathbar-error{display:inline-flex;align-items:center;min-width:0;color:#a00000;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pathbar-menu{position:fixed;z-index:11000;min-width:190px;max-width:min(360px,calc(100vw - 8px));max-height:min(70vh,560px);overflow:auto;padding:4px 0;border:1px solid #777;background:#f4f4f4;color:#222;box-shadow:0 3px 8px rgba(0,0,0,.35);font:12px Arial,sans-serif}
-.pathbar-menu-item{display:flex;align-items:center;gap:8px;width:100%;min-height:24px;padding:3px 12px;border:0;background:transparent;color:inherit;text-align:left;white-space:nowrap;cursor:default}
-.pathbar-menu-item:hover:not(:disabled),.pathbar-menu-item:focus-visible{background:#dce8f6;outline:0}
-.pathbar-menu-item:disabled{color:#999}
+.pathbar-error{display:inline-flex;align-items:center;min-width:0;color:#fff;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.path-view{display:inline-flex;align-items:center;flex:none;margin-left:4px}
+.path-view-button{display:inline-flex;align-items:center;gap:4px;height:23px;padding:0 5px;border:0;background:transparent;color:#fff;font:inherit;white-space:nowrap}
+.path-view-button:hover:not(:disabled){background:#777}
+.path-view-button:disabled{opacity:.55}
+.path-view-arrow{padding-left:5px;border-left:1px solid #777;font-size:10px}
+.pathbar-menu{position:fixed;z-index:11000;min-width:190px;max-width:min(360px,calc(100vw - 8px));max-height:min(70vh,560px);overflow:auto;padding:3px;background:var(--niagara-control);border:1px solid var(--niagara-shadow);box-shadow:2px 2px 4px #0006;font:13px Arial,sans-serif}
+.pathbar-menu-item{display:flex;align-items:center;gap:8px;width:100%;min-height:23px;padding:2px 12px;border:1px solid transparent;background:transparent;color:#000;text-align:left;white-space:nowrap}
+.pathbar-menu-item:hover:not(:disabled),.pathbar-menu-item:focus-visible{background:var(--niagara-selection);color:#fff;outline:0}
+.pathbar-menu-item:disabled{color:var(--niagara-disabled)}
 .pathbar-menu-icon{display:inline-flex;width:16px;justify-content:center}
 .pathbar-menu-group{padding:2px 0}
-.pathbar-menu-group-title{padding:5px 12px 3px;font-weight:600;border-bottom:1px solid #d0d0d0}
-.path-view{display:inline-flex;align-items:center;flex:none;margin-left:4px}
-.path-view-button{display:inline-flex;align-items:center;gap:4px;height:23px;padding:0 5px;border:0;background:transparent;color:#222;font:inherit;white-space:nowrap;cursor:default}
-.path-view-button:hover:not(:disabled){background:rgba(0,0,0,.07)}
-.path-view-button:disabled{opacity:.55}
-.path-view-arrow{padding-left:5px;border-left:1px solid rgba(0,0,0,.14);font-size:10px}
-
-
-/* Source-derived Niagara 2 Workbench menu item geometry and IQVision context palette. */
-.menu-popup{min-width:220px;padding:6px 0;background:#333;border:0;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7);font-family:SourceSansPro,"Segoe UI",sans-serif}
-.menu-entry{position:relative;min-height:25px}
-.menu-entry>button{display:flex;align-items:center;gap:8px;width:100%;height:25px;padding:0 14px;border:0;background:#333;color:#fff;text-align:left;font:13px SourceSansPro,"Segoe UI",sans-serif;white-space:nowrap;cursor:default}
-.menu-entry>button:hover:not(:disabled),.menu-entry>button:focus-visible{background:#ebebeb;color:#3d3d3d;outline:0}
-.menu-entry>button:disabled{background:#333;color:#a9a9a9;cursor:default}
-.menu-item-icon{width:16px;height:16px;flex:none;object-fit:contain}
-.menu-shortcut{margin-left:auto;padding-left:28px;color:inherit;opacity:.8;font-size:12px}
-.menu-entry .submenu-arrow{margin-left:auto;padding-left:18px;color:#c1c1c1;font-size:16px;line-height:1}
-.menu-submenu{display:none;position:absolute;z-index:2;left:100%;top:-6px;min-width:210px;padding:6px 0;background:#333;border-radius:0 6px 6px 6px;box-shadow:0 5px 10px rgba(0,0,0,.7)}
-.menu-entry.has-submenu:hover>.menu-submenu,.menu-entry.has-submenu:focus-within>.menu-submenu{display:block}
-.menu-divider{height:1px;margin:6px 0;background:#a9a9a9}
+.pathbar-menu-group-title{padding:4px 12px 3px;font-weight:bold;border-bottom:1px solid var(--niagara-shadow)}
+.tab-strip{height:29px;flex:none;display:flex;align-items:stretch;background:var(--niagara-control);border-bottom:1px solid var(--niagara-shadow);padding-left:3px;min-width:0;overflow:hidden}
+.tab-list{display:flex;align-items:stretch;min-width:0;flex:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.tab-list::-webkit-scrollbar{display:none}
+.tab-scroll,.tab-control-close{flex:none;width:22px;border:1px solid var(--niagara-shadow);background:var(--niagara-control);color:#000}
+.tab-scroll:hover,.tab-control-close:hover:not(:disabled){background:#ddd}
+.tab-scroll[hidden]{display:none}
+.work-tab{flex:none;min-width:90px;max-width:260px;padding:2px 9px;border:1px solid var(--niagara-shadow);border-bottom:0;background:#bbb;color:#000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.work-tab.active{background:var(--niagara-window);color:#000;border-top:2px solid var(--niagara-selection);border-bottom:0}
+.work-tab:focus-visible{outline:1px dotted var(--niagara-selection);outline-offset:-2px}
+.view-host{flex:1;min-height:0;overflow:auto;background:var(--niagara-window)}
+.welcome-view{padding:16px 18px}
+.view-title{display:flex;align-items:flex-start;justify-content:space-between;border-bottom:1px solid #aaa;padding-bottom:12px}
+.eyebrow{font-size:11px;color:#555}
+.view-title h1{font-size:20px;font-weight:normal;margin:4px 0}
+.view-title p{margin:0;color:#444}
+.status-pill{display:flex;align-items:center;gap:6px;border:1px solid var(--niagara-shadow);background:var(--niagara-window);padding:3px 7px;color:#000;font-size:12px}
+.status-pill i{width:7px;height:7px;border:1px solid #333;background:#21a121;display:inline-block}
+.overview-grid{display:grid;grid-template-columns:repeat(2,minmax(220px,1fr));gap:8px;margin-top:12px}
+.overview-panel{border:1px solid var(--niagara-shadow);background:var(--niagara-window);min-height:120px;padding:9px 10px}
+.overview-panel h2{font-size:14px;font-weight:bold;margin:0 0 9px;padding-bottom:6px;border-bottom:1px solid #aaa}
+.overview-panel dl{margin:0}
+.overview-panel dl div{display:grid;grid-template-columns:100px 1fr;padding:3px 0}
+.overview-panel dt{color:#444}
+.overview-panel dd{margin:0}
+.overview-panel p{line-height:1.45;color:#222}
+.overview-panel.wide{grid-column:1/-1;min-height:70px}
+.empty-state{color:#444;padding:9px 0}
+.primary-button{background:var(--niagara-control);border:1px solid var(--niagara-shadow);padding:3px 9px}
+.primary-button:hover{background:#ddd}
+.console-pane{height:145px;min-height:65px;flex:none;display:flex;flex-direction:column;background:var(--niagara-window);border-top:1px solid var(--niagara-shadow)}
+.console-heading{background:var(--niagara-aux);color:#fff}
+.console-output{flex:1;overflow:auto;padding:4px 7px;background:#fff;font:12px/1.5 monospace}
+.console-output>div,.console-line{display:flex;gap:9px;min-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.console-output time,.console-line time{color:#555;min-width:65px}
+.console-output span,.console-line span{color:#000}
+.console-command span{font-family:monospace}
+.console-error span{color:#900}
+.console-entry{height:25px;flex:none;display:flex;align-items:center;gap:7px;padding:0 7px;border-top:1px solid #aaa;background:#fff}
+.console-entry label{font-family:monospace}
+.console-entry input{height:22px;min-width:0;flex:1;border:0;outline:0;background:transparent;font:12px monospace}
+.console-entry input:disabled{color:#666}
+.statusbar{height:21px;flex:none;display:flex;align-items:center;gap:9px;padding:0 7px;background:var(--niagara-control);border-top:1px solid var(--niagara-shadow);font-size:11px}
+.status-separator{height:12px;border-left:1px solid var(--niagara-shadow);border-right:1px solid var(--niagara-highlight)}
+.splitter:hover{background:#bbb}
+.tree-row.is-pending-move{color:#646464}
+.tree-row.is-drag-over{color:#fff;background:var(--niagara-drop)}
+.niagara-context-menu{position:fixed;z-index:12000;min-width:190px;max-width:360px;max-height:calc(100vh - 10px);overflow:auto;padding:3px;background:var(--niagara-control);color:#000;border:1px solid var(--niagara-shadow);box-shadow:2px 2px 4px #0006;font:13px Arial,sans-serif}
+.niagara-context-entry{position:relative}
+.niagara-context-entry>button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:23px;padding:2px 12px;border:1px solid transparent;background:transparent;color:inherit;text-align:left;white-space:nowrap}
+.niagara-context-entry>button:hover:not(:disabled),.niagara-context-entry>button:focus-visible{background:var(--niagara-selection);color:#fff;outline:0}
+.niagara-context-entry>button:disabled{color:var(--niagara-disabled)}
+.niagara-context-separator{height:1px;margin:3px 2px;background:var(--niagara-shadow)}
+.niagara-context-submenu{display:none;position:absolute;left:100%;top:-3px;min-width:190px;padding:3px;background:var(--niagara-control);border:1px solid var(--niagara-shadow);box-shadow:2px 2px 4px #0006}
+.niagara-context-entry.has-submenu:hover>.niagara-context-submenu,.niagara-context-entry.has-submenu:focus-within>.niagara-context-submenu{display:block}
+.niagara-context-entry .submenu-arrow{margin-left:20px}
+.path-edit{display:flex;align-items:center;gap:3px;min-width:0;flex:1}
+.path-edit[hidden]{display:none}
+.path-edit input{height:23px;min-width:100px;flex:1;border:1px solid var(--niagara-shadow);background:#fff;padding:1px 6px}
+.path-edit button{height:23px;border:1px solid var(--niagara-shadow);background:var(--niagara-control);padding:0 8px}
+.view-fault{position:relative;display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 40px);margin:10px;padding:8px;border:1px solid #000;background:rgba(255,255,255,.92);color:#000;overflow-wrap:anywhere}
+.view-fault-icon{font-size:16px;flex:none}
+@media(max-width:700px){.navigator{width:220px}.quick-search{width:125px}.overview-grid{grid-template-columns:1fr}.overview-panel.wide{grid-column:auto}.menu-trigger{padding:2px 5px}.window-context{display:none}}
