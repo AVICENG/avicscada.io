@@ -836,6 +836,10 @@ function showMenu(name,anchor){
  $('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)));
 }
 function action(name){
+ const requestStationCommand=command=>{
+  document.dispatchEvent(new CustomEvent('avic:workbench-command',{detail:{command,source:'menu'}}));
+  log('Command requires the Niagara Station command provider: '+command);
+ };
  switch(name){
   case'edit-path':enterPathEdit();break;
   case'console':case'hideConsole':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;
@@ -856,10 +860,21 @@ function action(name){
   case'consolePrev':if(consoleHistory.length){consoleHistoryIndex=Math.max(0,consoleHistoryIndex-1);consoleCommand.value=consoleHistory[consoleHistoryIndex]||'';}consoleCommand.focus();break;
   case'consoleNext':if(consoleHistoryIndex<consoleHistory.length)consoleHistoryIndex++;consoleCommand.value=consoleHistory[consoleHistoryIndex]||'';consoleCommand.focus();break;
   case'consoleKill':document.dispatchEvent(new CustomEvent('avic:console-kill'));break;
-  case'open':case'sidebars':log('This command requires the Niagara Station/session command provider.');break;
-  default:log('Niagara Workbench command: '+name+' (command provider not connected).');
+  case'open':case'sidebars':case'addBookmark':case'bookmarkAllTabs':case'manageBookmarks':case'nonFipsRestart':case'fipsRestart':requestStationCommand(name);break;
+  default:requestStationCommand(name);
  }
  setStatus(name);
+}
+function normalizeMenuItem(item){
+ if(item===null)return null;
+ if(!item||typeof item!=='object')throw new TypeError('Menu item must be an object or separator');
+ return {
+  id:String(item.id),label:String(item.label),enabled:item.enabled!==false,
+  icon:typeof item.icon==='string'?item.icon:null,
+  shortcut:typeof item.shortcut==='string'?item.shortcut:null,
+  capability:typeof item.capability==='string'?item.capability:null,
+  children:Array.isArray(item.children)?item.children.map(normalizeMenuItem):null
+ };
 }
 window.AvicWorkbenchMenus=Object.freeze({
  applyProfile(profile){
@@ -882,17 +897,7 @@ window.AvicWorkbenchMenus=Object.freeze({
  update(name,items){
   if(!Object.prototype.hasOwnProperty.call(menuItems,name)||!Array.isArray(items))
    throw new TypeError('Menu update requires a known Niagara menu and an item array');
-  menuItems[name]=items.map(item=>item===null?null:{
-   id:String(item.id),label:String(item.label),enabled:item.enabled!==false,
-   icon:typeof item.icon==='string'?item.icon:null,
-   shortcut:typeof item.shortcut==='string'?item.shortcut:null,
-   capability:typeof item.capability==='string'?item.capability:null,
-   children:Array.isArray(item.children)?item.children.map(child=>child===null?null:{
-    id:String(child.id),label:String(child.label),enabled:child.enabled!==false,
-    icon:typeof child.icon==='string'?child.icon:null,
-    shortcut:typeof child.shortcut==='string'?child.shortcut:null
-   }):null
-  });
+  menuItems[name]=items.map(normalizeMenuItem);
   const active=$('.menu-trigger[aria-expanded="true"]')[0];
   if(active&&active.dataset.menu===name){const popup=$('#menu-popup');popup.replaceChildren();renderMenuEntries(menuItems[name],popup);}
   return true;
