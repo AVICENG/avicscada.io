@@ -165,7 +165,17 @@ function markNavigatorChildrenLoaded(state,nodeId,children){
  if(!Array.isArray(children))throw new TypeError('Loaded children must be an array');
  const incoming=children.map(validateNode),ids=incoming.map(node=>node.id);
  if(new Set(ids).size!==ids.length)throw new TypeError('Duplicate child node id');
- incoming.forEach((node,index)=>{upsertNavigatorNode(state,{...node,parentId:nodeId});attachChild(state,nodeId,node.id,index);});
+ incoming.forEach((node,index)=>{
+  const previous=state.nodes[node.id];
+  const merged=previous?{
+   ...node,parentId:nodeId,
+   childIds:node.childIds===undefined?previous.childIds:node.childIds,
+   childrenLoaded:node.childrenLoaded===undefined?previous.childrenLoaded:node.childrenLoaded,
+   hasChildren:node.hasChildren===true||previous.hasChildren||((node.childIds||previous.childIds).length>0)
+  }:{...node,parentId:nodeId};
+  upsertNavigatorNode(state,merged);
+  attachChild(state,nodeId,node.id,index);
+ });
  parent.childIds.filter(id=>!ids.includes(id)).forEach(id=>removeNavigatorNode(state,id));
  const current=state.nodes[nodeId];
  state.nodes[nodeId]=Object.freeze({...current,childIds:Object.freeze(ids),childrenLoaded:true,hasChildren:ids.length>0});
@@ -191,18 +201,9 @@ function resetNavigatorSession(state){
  state.expandedNodeIds=[];state.selectedNodeIds=[];state.sessionGeneration++;
  return state;
 }
-function resetNavigatorNodeSession(state,nodeId){
- const node=state.nodes[nodeId];if(!node)throw new TypeError('Unknown Navigator node');
- const descendants=[...node.childIds];
- descendants.forEach(id=>removeNavigatorNode(state,id));
- const current=state.nodes[nodeId];
- state.nodes[nodeId]=Object.freeze({...current,childIds:Object.freeze([]),childrenLoaded:false,hasChildren:current.hasChildren||descendants.length>0});
- state.expandedNodeIds=state.expandedNodeIds.filter(id=>id!==nodeId);
- return state.nodes[nodeId];
-}
 window.AvicNiagara2Model=Object.freeze({
  regions,pathKinds,navigatorModes,sidebarKinds,commands,createState,validatePath,validateNode,
  createNavigatorState,setNavigatorRoot,upsertNavigatorNode,attachChild,addNavigatorNode,removeNavigatorNode,
- renameNavigatorNode,reorderNavigatorNode,replaceNavigatorNode,markNavigatorChildrenLoaded,setNavigatorSelection,setNavigatorExpanded,lookupNavigatorOrd,resetNavigatorSession,resetNavigatorNodeSession
+ renameNavigatorNode,reorderNavigatorNode,replaceNavigatorNode,markNavigatorChildrenLoaded,setNavigatorSelection,setNavigatorExpanded,lookupNavigatorOrd,resetNavigatorSession
 });
 })();
