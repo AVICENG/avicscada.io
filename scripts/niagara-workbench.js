@@ -217,6 +217,7 @@ function applyNavigatorSnapshot(snapshot){
 function applyNavigatorEvent(event){
  if(!event||typeof event.kind!=='string')throw new TypeError('Navigator event requires a kind');
  const model=window.AvicNiagara2Model;
+ if(Number.isInteger(event.sessionGeneration)&&event.sessionGeneration!==navigatorModel.sessionGeneration)return false;
  switch(event.kind){
   case'added':model.addNavigatorNode(navigatorModel,event.parentId||null,event.node,event.index);break;
   case'removed':model.removeNavigatorNode(navigatorModel,event.nodeId);break;
@@ -284,7 +285,7 @@ function showNavigatorContextMenu(model,position){
   const refreshButton=document.createElement('button');refreshButton.type='button';refreshButton.textContent='Refresh';
   refreshButton.setAttribute('role','menuitem');refreshButton.dataset.command='navigator.refresh-node';
   refreshButton.addEventListener('click',()=>{
-   document.dispatchEvent(new CustomEvent('avic:navigator-refresh',{detail:{nodeId:selected[0],ord:navigatorModel.nodes[selected[0]]?.ord||null}}));
+   window.AvicWorkbenchNavigator.refreshNode(selected[0]);
    closeNavigatorContextMenu();
   });
   refresh.append(refreshButton);menu.append(refresh);
@@ -308,6 +309,13 @@ window.AvicWorkbenchViews=Object.freeze({
 window.AvicWorkbenchNavigator=Object.freeze({
  showContextMenu:showNavigatorContextMenu,closeContextMenu:closeNavigatorContextMenu,
  applySnapshot:applyNavigatorSnapshot,applyEvent:applyNavigatorEvent,
+ refreshNode(nodeId){
+  const node=window.AvicNiagara2Model.resetNavigatorNodeSession(navigatorModel,nodeId);
+  renderTree();
+  document.dispatchEvent(new CustomEvent('avic:navigator-refresh',{detail:{nodeId:node.id,ord:node.ord||null,sessionGeneration:navigatorModel.sessionGeneration}}));
+  return true;
+ },
+ getSessionGeneration(){return navigatorModel.sessionGeneration},
  reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);selectionAnchorId=null;renderTree();},
  getSelection(){return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);},
  getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);},
