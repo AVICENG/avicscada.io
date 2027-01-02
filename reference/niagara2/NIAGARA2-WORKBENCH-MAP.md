@@ -355,3 +355,24 @@ Browser-side changes in this branch:
 The menu provider, command execution, Niagara Subject merge rules and NavTreeNode
 refresh implementation still need the Rust Station adapter. This branch now exposes
 the UI contract but does not claim that provider-backed commands execute yet.
+
+### Navigator node refresh/session reset — HTML port
+
+The Navigator model now has a node-scoped reset operation corresponding to the
+source `NavTreeNode.refresh()` / `resetSession()` lifecycle boundary:
+
+- `resetNavigatorNodeSession(state, nodeId)` removes the node's currently materialized
+  descendants from the ORD index and node map, clears the cached child list, and
+  preserves the node's source identity, ORD and child-capability flag.
+- `AvicWorkbenchNavigator.refreshNode(nodeId)` applies that reset, rerenders the tree,
+  then emits `avic:navigator-refresh` with the source node ID, ORD and session generation.
+- The context-menu Refresh entry now uses this same path rather than emitting a
+  separate partial refresh event.
+- Normalized Navigator events carrying a `sessionGeneration` are ignored when they
+  belong to a different active session generation. This prevents delayed events from
+  a previous disconnected/replaced navigation session from mutating the current tree.
+
+This is the browser/model side of refresh and stale-session fencing. The Rust Station
+adapter still has to resolve the ORD, perform the authoritative source refresh, and
+return the refreshed children through `children-loaded`; no remote refresh is claimed
+until that adapter is connected.
