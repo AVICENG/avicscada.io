@@ -60,8 +60,10 @@ button{cursor:default}
 .tool-button:disabled{opacity:.45}
 .niagara-icon{display:block;width:16px;height:16px;object-fit:contain}
 .tool-separator{height:20px;margin:0 5px;border-left:1px solid var(--niagara-shadow);border-right:1px solid var(--niagara-highlight)}
-.quick-search{display:flex;align-items:center;gap:5px;width:185px;height:23px;padding:0 5px;background:#fff;border:1px solid var(--niagara-shadow)}
-.quick-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;font:13px Arial,sans-serif}
+.quick-search{display:flex;align-items:center;gap:5px;width:185px;height:23px;padding:0 5px 0 0;background:#fff;border:1px solid var(--niagara-shadow)}
+#menu-bar-profile-quick-search-container{padding:0 30px 0 0}
+.quick-search input,#menu-bar-profile-quick-search{width:100%;min-width:0;padding:0 5px 0 25px;border:0;outline:0;background:transparent;font:13px Arial,sans-serif}
+#menu-bar-profile-quick-search-icon{background:transparent}
 #menu-bar-profile-quick-search-icon{position:absolute;margin-left:6px;color:#444}
 .workspace{flex:1;min-height:100px;display:flex;overflow:hidden;background:var(--niagara-window)}
 .pane{background:var(--niagara-window)}
