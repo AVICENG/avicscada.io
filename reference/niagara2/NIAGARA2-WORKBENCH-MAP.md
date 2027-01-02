@@ -407,3 +407,9 @@ guess is made about the renamed label or final order.
 ### Navigator pointer activity — HTML port
 
 `NavTreeController.mousePressed()` invokes `NavTreeNode.resetSession()` for the clicked Navigator node. The inspected `resetSession()` implementation records user activity on the enclosing Fox session; it does not invalidate or clear the node's children. The browser now forwards Navigator row pointer-down as `avic:navigator-session-activity` with node ID, ORD, session generation and pointer metadata. The Station adapter must translate this into the corresponding session activity operation. No child-cache mutation is performed in the browser.
+
+### Navigator controller activation — HTML port
+
+Bytecode inspection of `NavTreeController.doSelectAction()` shows the source action expands the selected node, obtains its `BINavNode` ORD, and calls `BWbShell.hyperlink()` with the default hyperlink action. The HTML port now exposes `AvicWorkbenchNavigator.doSelectAction(nodeId)` and emits `avic:navigator-activate` only for an explicit activation action. When the activated node has children, it is expanded and lazy child loading is requested before the ORD activation event is emitted. Keyboard Enter and row double-click use this activation path; ordinary single-click remains selection-only. This avoids treating selection as navigation, which would diverge from the source controller.
+
+The `avic:navigator-activate` event is a Station integration contract, not proof of a connected hyperlink/session implementation. The Station adapter must resolve and execute the ORD navigation and return resulting view/navigation state.
