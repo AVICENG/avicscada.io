@@ -512,3 +512,16 @@ This removes the IQVision orange/dark-HX presentation from the desktop shell.
 The HTML layout is still a web port, not a pixel-certified screenshot clone;
 the remaining desktop window/pane behavior and every icon mapping require
 continued component-by-component source verification.
+
+
+### Navigator icon resource resolution — source URI preservation
+
+The Navigator renderer now preserves a Station-supplied Niagara `module://` icon URI
+and maps it to the matching extracted icon resource path without changing its
+module-relative suffix (for example `module://icons/x16/device.png` maps to
+`assets/niagara/icons/x16/device.png`). Plain resource basenames are resolved
+against the source `icons/x16` directory. Missing resources leave the icon cell
+empty and expose `data-icon-missing` on the row; the renderer no longer prints
+an icon name as fake artwork. The existing icon bundle in this branch is still
+a subset of `icons-ux.jar`; full object coverage requires adding the remaining
+source resources and the corresponding Niagara component-to-icon metadata.
