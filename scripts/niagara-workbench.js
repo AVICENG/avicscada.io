@@ -2,93 +2,79 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const iconFiles={folder:'folder',deviceNetwork:'deviceNetwork',device:'device',pointFolder:'pointFolder',history:'history',alarm:'alarm',platform:'platform',host:'host',workbench:'workbench'};
 const menuItems={
- file:[
-  {id:'open',label:'Open',children:[
-   {id:'openOrd',label:'Open ORD…'},
-   {id:'openFile',label:'Open File…'},
-   {id:'openDir',label:'Open Directory…'},
-   {id:'openQuery',label:'Open Query…',enabled:false,capability:'openQuery'},
-   {id:'findStations',label:'Find Stations…',enabled:false,capability:'findStations'}
-  ]},
-  null,
-  {id:'newWindow',label:'New Window'},
-  {id:'newTab',label:'New Tab'},
-  {id:'closeTab',label:'Close Tab'},
-  {id:'closeOtherTabs',label:'Close Other Tabs'},
-  {id:'nextTab',label:'Next Tab'},
-  {id:'prevTab',label:'Previous Tab'},
-  null,
-  {id:'save',label:'Save'},
-  {id:'saveAll',label:'Save All'},
-  {id:'saveBog',label:'Save BOG'},
-  {id:'bogProtection',label:'BOG Protection'},
-  null,
-  {id:'export',label:'Export…'},
-  null,
-  {id:'back',label:'Back'},
-  {id:'forward',label:'Forward'},
-  {id:'upLevel',label:'Up One Level'},
-  null,
-  {id:'recentOrds',label:'Recent ORDs'},
-  {id:'home',label:'Home'},
-  {id:'refresh',label:'Refresh'},
-  {id:'refreshTabs',label:'Refresh Tabs'},
-  {id:'sessionInfo',label:'Session Info'},
-  null,
-  {id:'logoff',label:'Log Off'},
-  {id:'close',label:'Close'},
-  {id:'exit',label:'Exit'}
- ],
- edit:[
-  {id:'cut',label:'Cut'},
-  {id:'copy',label:'Copy'},
-  {id:'paste',label:'Paste'},
-  {id:'pasteSpecial',label:'Paste Special…'},
-  {id:'duplicate',label:'Duplicate'},
-  {id:'delete',label:'Delete'},
-  {id:'rename',label:'Rename'},
-  null,
-  {id:'undo',label:'Undo'},
-  {id:'redo',label:'Redo'}
- ],
- search:[
-  {id:'find',label:'Find…'},
-  {id:'findPrev',label:'Find Previous'},
-  {id:'findNext',label:'Find Next'},
-  {id:'replace',label:'Replace…'},
-  {id:'goto',label:'Go To…'},
-  null,
-  {id:'gotoFile',label:'Go To File…'},
-  {id:'findFiles',label:'Find Files…'},
-  {id:'replaceInFiles',label:'Replace in Files…'},
-  null,
-  {id:'consolePrev',label:'Previous Console Entry'},
+ file:[],edit:[
+  {id:'cut',label:'Cut'},{id:'copy',label:'Copy'},{id:'paste',label:'Paste'},
+  {id:'pasteSpecial',label:'Paste Special…'},{id:'duplicate',label:'Duplicate'},
+  {id:'delete',label:'Delete'},{id:'rename',label:'Rename'},null,
+  {id:'undo',label:'Undo'},{id:'redo',label:'Redo'}
+ ],search:[
+  {id:'find',label:'Find…'},{id:'findPrev',label:'Find Previous'},
+  {id:'findNext',label:'Find Next'},{id:'replace',label:'Replace…'},
+  {id:'goto',label:'Go To…'},null,{id:'gotoFile',label:'Go To File…'},
+  {id:'findFiles',label:'Find Files…'},{id:'replaceInFiles',label:'Replace in Files…'},
+  null,{id:'consolePrev',label:'Previous Console Entry'},
   {id:'consoleNext',label:'Next Console Entry'}
- ],
- bookmarks:[],
- tools:[{id:'options',label:'Options…'}],
- window:[
-  {id:'sidebars',label:'Sidebars',children:[]},
-  null,
-  {id:'pathBarUsesNavFile',label:'Path Bar Uses Nav File'},
-  {id:'activePlugin',label:'Active Plugin'},
-  null,
-  {id:'hideConsole',label:'Hide Console'},
-  {id:'console',label:'Console'},
-  {id:'consoleKill',label:'Kill Console'}
- ],
- help:[
-  {id:'contents',label:'Help Contents'},
-  null,
-  {id:'onView',label:'Help on View'},
-  {id:'guideOnTarget',label:'Guide on Target'},
-  {id:'bajadocOnTarget',label:'BajaDoc on Target'},
-  null,
-  {id:'findBajadoc',label:'Find BajaDoc…'},
-  null,
+ ],bookmarks:[],tools:[],window:[],help:[
+  {id:'contents',label:'Help Contents'},null,
+  {id:'onView',label:'Help on View'},{id:'guideOnTarget',label:'Guide on Target'},
+  {id:'bajadocOnTarget',label:'BajaDoc on Target'},null,
+  {id:'findBajadoc',label:'Find BajaDoc…'},null,
   {id:'about',label:'About Workbench'}
- ]
+ ]};
+const menuProfile={
+ kiosk:false,isFips:false,canHyperlinkFox:false,hasSideBar:false,
+ sidebars:[],tools:[],connectionCommands:[]
 };
+function menuCommand(id,label,extra={}){
+ return {id,label,...extra};
+}
+function rebuildSourceMenus(){
+ const openItems=[
+  menuCommand('openOrd','Open ORD…'),
+  menuCommand('openFile','Open File…'),
+  menuCommand('openDir','Open Directory…')
+ ];
+ if(menuProfile.canHyperlinkFox){
+  openItems.push(...menuProfile.connectionCommands.map(x=>menuCommand(x.id,x.label,{enabled:x.enabled!==false,icon:x.icon||null})));
+  openItems.push(null,menuCommand('openQuery','Open Query…'));
+ }
+ if(menuProfile.canHyperlinkFox)openItems.push(null,menuCommand('findStations','Find Stations…'));
+ const file=[
+  menuCommand('open','Open',{icon:'open',children:openItems}),null
+ ];
+ if(!menuProfile.kiosk)file.push(menuCommand('newWindow','New Window'));
+ file.push(
+  menuCommand('newTab','New Tab'),menuCommand('closeTab','Close Tab'),
+  menuCommand('closeOtherTabs','Close Other Tabs'),menuCommand('nextTab','Next Tab'),
+  menuCommand('prevTab','Previous Tab'),null,
+  menuCommand('save','Save'),menuCommand('saveAll','Save All'),
+  menuCommand('saveBog','Save BOG'),menuCommand('bogProtection','BOG Protection'),null,
+  menuCommand('export','Export…'),null,
+  menuCommand('back','Back'),menuCommand('forward','Forward'),
+  menuCommand('upLevel','Up One Level'),null,
+  menuCommand('recentOrds','Recent ORDs'),menuCommand('home','Home'),
+  menuCommand('refresh','Refresh'),menuCommand('refreshTabs','Refresh Tabs'),
+  menuCommand('sessionInfo','Session Info'),null
+ );
+ if(menuProfile.isFips)file.push(menuCommand('nonFipsRestart','Restart without FIPS'));
+ else file.push(menuCommand('fipsRestart','Restart with FIPS'));
+ file.push(menuCommand('logoff','Log Off'));
+ if(!menuProfile.kiosk)file.push(menuCommand('close','Close'),menuCommand('exit','Exit'));
+ menuItems.file=file;
+ menuItems.tools=[menuCommand('options','Options…')];
+ if(menuProfile.tools.length)menuItems.tools.push(null,...menuProfile.tools.map(x=>menuCommand(x.id,x.label,{enabled:x.enabled!==false,icon:x.icon||null})));
+ menuItems.window=[];
+ if(menuProfile.hasSideBar){
+  menuItems.window.push(menuCommand('sidebars','Sidebars',{children:menuProfile.sidebars.map(x=>menuCommand(x.id,x.label,{enabled:x.enabled!==false,icon:x.icon||null}))}),null);
+ }
+ menuItems.window.push(
+  menuCommand('pathBarUsesNavFile','Path Bar Uses Nav File'),
+  menuCommand('activePlugin','Active Plugin'),null,
+  menuCommand('hideConsole','Hide Console'),menuCommand('console','Console'),
+  menuCommand('consoleKill','Kill Console')
+ );
+}
+rebuildSourceMenus();
 function appendConsoleLine(message,kind='output'){
  const row=document.createElement('div');row.className='console-line console-'+kind;
  const time=document.createElement('time'),span=document.createElement('span');
@@ -864,6 +850,20 @@ function action(name){
  setStatus(name);
 }
 window.AvicWorkbenchMenus=Object.freeze({
+ applyProfile(profile){
+  if(!profile||typeof profile!=='object')throw new TypeError('Niagara menu profile must be an object');
+  menuProfile.kiosk=profile.kiosk===true;
+  menuProfile.isFips=profile.isFips===true;
+  menuProfile.canHyperlinkFox=profile.canHyperlinkFox===true;
+  menuProfile.hasSideBar=profile.hasSideBar===true;
+  menuProfile.sidebars=Array.isArray(profile.sidebars)?profile.sidebars:[];
+  menuProfile.tools=Array.isArray(profile.tools)?profile.tools:[];
+  menuProfile.connectionCommands=Array.isArray(profile.connectionCommands)?profile.connectionCommands:[];
+  rebuildSourceMenus();
+  const active=$('.menu-trigger[aria-expanded="true"]')[0];
+  if(active)showMenu(active.dataset.menu,active);
+  return true;
+ },
  update(name,items){
   if(!Object.prototype.hasOwnProperty.call(menuItems,name)||!Array.isArray(items))
    throw new TypeError('Menu update requires a known Niagara menu and an item array');
