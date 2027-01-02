@@ -413,3 +413,18 @@ guess is made about the renamed label or final order.
 Bytecode inspection of `NavTreeController.doSelectAction()` shows the source action expands the selected node, obtains its `BINavNode` ORD, and calls `BWbShell.hyperlink()` with the default hyperlink action. The HTML port now exposes `AvicWorkbenchNavigator.doSelectAction(nodeId)` and emits `avic:navigator-activate` only for an explicit activation action. When the activated node has children, it is expanded and lazy child loading is requested before the ORD activation event is emitted. Keyboard Enter and row double-click use this activation path; ordinary single-click remains selection-only. This avoids treating selection as navigation, which would diverge from the source controller.
 
 The `avic:navigator-activate` event is a Station integration contract, not proof of a connected hyperlink/session implementation. The Station adapter must resolve and execute the ORD navigation and return resulting view/navigation state.
+
+### Navigator node admission and renderer state — bytecode port
+
+`NavTreeModel.makeNavTreeNode(parent, navNode)` was inspected directly. It applies two source filters before constructing a `NavTreeNode`:
+
+- When the parent node's `BINavNode` is the `BLocalHost` singleton, the candidate child's ORD is checked with `WbMain.isKioskAccessible`; inaccessible nodes are not materialized.
+- When the candidate is a `BComponent`, the source checks its parent and property-in-parent and omits the node when `Flags.isHidden(parent, property)` is true.
+
+The HTML model now carries explicit provider metadata for these source decisions (`isLocalHost`, `kioskAccessible`, `hiddenSlot`) and applies the same admission boundary on child attachment, child refresh and replacement. The Station adapter must supply these facts from the resolved Niagara-equivalent object/property metadata; the browser does not infer them from labels or types.
+
+`NavTreeNodeRenderer` bytecode also establishes that a pending-move `BISpaceNode` uses the fixed cut foreground brush RGB(100,100,100), while `isDragOver` selects the Workbench theme's drop-OK foreground and background for normal and selected rendering. The HTML renderer now carries `pendingMove` and `dragOver` flags from provider snapshots. Pending-move text uses the verified RGB value. Drag-over colors remain theme-provider CSS variables; no substitute color is asserted as the Niagara theme value.
+
+### Additional BNavTree and NavTreeController surfaces
+
+The HTML Navigator adapter now exposes source-shaped selection APIs (`getSelectedObject`, `getSelectedObjects`), a focus operation, and `expandToOrd(baseOrd, ord)`. The last emits `avic:navigator-expand-to-ord`; the Station adapter must resolve the base ORD and target ORD, expand the corresponding path and return authoritative Navigator state. Session activity is also forwarded for pointer-down, viewport pointer movement across rows, and focus changes, corresponding to the inspected `mousePressed`, `pulseViewport` and `setFocus` hooks. These events are contracts only until the Station session adapter is connected.
