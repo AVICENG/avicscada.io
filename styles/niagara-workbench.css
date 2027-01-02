@@ -8,6 +8,7 @@
   color:#000;
   background:#eee;
   --niagara-window:#eee;
+  --niagara-body-color:var(--niagara-control);
   --niagara-control:#ccc;
   --niagara-shadow:#666;
   --niagara-highlight:#fff;
@@ -34,8 +35,8 @@ button{cursor:default}
 .window-button:hover{border-color:var(--niagara-shadow);background:var(--niagara-control)}
 .window-button.close:hover{background:#900;color:#fff}
 .menu-bar{height:27px;min-height:27px;flex:none;display:flex;align-items:stretch;position:relative;padding:1px;background:var(--niagara-control);border-top:1px solid var(--niagara-highlight);border-bottom:1px solid var(--niagara-shadow)}
-/* Exact selector and values from bajaui-wb.jar: rc/fx/theme.css */
-#menu-bar-profile-container{display:flex;align-items:stretch;min-width:0;width:100%;height:100%;background:linear-gradient(to bottom,#686868,#929292),var(--niagara-control);background-clip:border-box,padding-box;background-origin:border-box,padding-box;background-repeat:no-repeat;background-size:100% 100%;border-radius:0}
+/* Source: bajaui-wb.jar!/rc/fx/theme.css — JavaFX selectors and declarations mapped to CSS. */
+#menu-bar-profile-container{display:flex;align-items:stretch;min-width:0;width:100%;height:100%;background-color:var(--niagara-body-color);background-image:linear-gradient(to bottom,#686868,#929292);background-clip:border-box,padding-box;background-origin:border-box,padding-box;background-repeat:no-repeat;background-size:auto;background-radius:0 0}
 #menu-bar-profile{display:flex;align-items:stretch;min-width:0;width:100%;height:100%;background:transparent}
 #menu-bar-profile-quick-search-container{padding:0 30px 0 0}
 #menu-bar-profile-quick-search{padding:0 5px 0 25px}
