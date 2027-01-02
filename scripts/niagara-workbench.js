@@ -178,6 +178,28 @@ function renderPathBar(path){
  host.setAttribute('aria-label',activePath.length?'Current Niagara navigation path':'No active navigation path');
 }
 const recentPathOrds=[];
+const MAX_WB_HISTORY=50;
+function historyForTab(tab){if(!tab)return null;if(!tab.history)tab.history={entries:[],current:-1};return tab.history;}
+function appendTabHistory(tab,ord){
+ const history=historyForTab(tab);if(!history||typeof ord!=='string'||!ord)return false;
+ const current=history.entries[history.current];if(current===ord)return false;
+ history.entries=history.entries.slice(0,history.current+1);history.entries.push(ord);
+ if(history.entries.length>MAX_WB_HISTORY)history.entries.shift();
+ history.current=history.entries.length-1;
+ const recentIndex=recentPathOrds.indexOf(ord);if(recentIndex>=0)recentPathOrds.splice(recentIndex,1);
+ recentPathOrds.unshift(ord);if(recentPathOrds.length>MAX_WB_HISTORY)recentPathOrds.pop();
+ renderPathSuggestions(pathInput?.value||'');
+ document.dispatchEvent(new CustomEvent('avic:path-history-changed',{detail:{tabId:tab.id,canBack:history.current>0,canForward:history.current<history.entries.length-1,ord}}));
+ return true;
+}
+function moveTabHistory(direction){
+ const tab=activeViewTabId?viewTabs.get(activeViewTabId):null,history=historyForTab(tab);if(!history)return false;
+ const next=history.current+direction;if(next<0||next>=history.entries.length)return false;
+ history.current=next;const ord=history.entries[next];
+ document.dispatchEvent(new CustomEvent('avic:path-history-navigate',{detail:{tabId:tab.id,ord,direction}}));
+ document.dispatchEvent(new CustomEvent('avic:path-history-changed',{detail:{tabId:tab.id,canBack:history.current>0,canForward:history.current<history.entries.length-1,ord}}));
+ return true;
+}
 function renderPathSuggestions(prefix=''){
  const list=$('#path-ord-history');if(!list)return;
  const q=prefix.toLowerCase();list.replaceChildren();
@@ -189,7 +211,8 @@ function renderPathSuggestions(prefix=''){
 function setPathFromOrd(ord){
  if(typeof ord!=='string'||!ord.trim())throw new TypeError('ORD must be a non-empty string');
  const value=ord.trim();
- if(recentPathOrds[0]!==value){recentPathOrds.unshift(value);if(recentPathOrds.length>64)recentPathOrds.pop();}
+ if(activeViewTabId)appendTabHistory(viewTabs.get(activeViewTabId),value);
+ else{const recentIndex=recentPathOrds.indexOf(value);if(recentIndex>=0)recentPathOrds.splice(recentIndex,1);recentPathOrds.unshift(value);if(recentPathOrds.length>MAX_WB_HISTORY)recentPathOrds.pop();}
  document.dispatchEvent(new CustomEvent('avic:path-ord-submit',{detail:{ord:value,source:'pathbar'}}));
 }
 const pathEdit=$('#path-edit'),pathInput=$('#path-ord-input');
@@ -385,6 +408,10 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape')closeNavigat
 window.AvicWorkbenchViews=Object.freeze({
  open:openViewTab,close:closeViewTab,activate:activateTab,reorder:reorderViewTab,
  next:selectNextViewTab,previous:selectPreviousViewTab,
+ back(){return moveTabHistory(-1)},forward(){return moveTabHistory(1)},
+ recordOrd(ord){const tab=activeViewTabId?viewTabs.get(activeViewTabId):null;return appendTabHistory(tab,ord)},
+ getHistory(id=activeViewTabId){const tab=id?viewTabs.get(id):null,history=historyForTab(tab);return history?{entries:[...history.entries],current:history.current,canBack:history.current>0,canForward:history.current<history.entries.length-1}:null},
+ getRecentOrds(){return [...recentPathOrds]},
  setModified:setViewTabModified,
  setFault(id,fault){const tab=viewTabs.get(id);if(!tab)return false;tab.fault=fault==null?null:String(fault);if(id===activeViewTabId)activateTab(id);return true;},
  getTabs(){return [...viewTabs.values()].map(({id,title,ord,modified,fault})=>({id,title,ord,modified,fault}))},
