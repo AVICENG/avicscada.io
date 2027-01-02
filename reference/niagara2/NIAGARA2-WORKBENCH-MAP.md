@@ -525,3 +525,25 @@ empty and expose `data-icon-missing` on the row; the renderer no longer prints
 an icon name as fake artwork. The existing icon bundle in this branch is still
 a subset of `icons-ux.jar`; full object coverage requires adding the remaining
 source resources and the corresponding Niagara component-to-icon metadata.
+
+
+### WbCommands menu construction — conditional source model
+
+Reconstructed the menu model from `workbench-wb.jar!/com/tridium/workbench/shell/WbCommands`:
+- Main menu insertion order: File, Edit, Search, Bookmarks, Tools, Window, Help.
+- File > Open contains Open ORD, Open File, Open Directory; Open Query and Find Stations
+  are only inserted when the profile can hyperlink `local:|fox:` or `local:|foxs:`.
+  Connection-specific commands are inserted between the standard Open entries and Find Stations.
+- File menu New Window, Close, Exit are omitted in kiosk mode. FIPS restart command
+  switches based on the active FIPS state; Log Off remains before the non-kiosk Close/Exit.
+- Bookmarks is a dedicated dynamic `BBookmarkMenu`, not a static empty placeholder.
+- Tools contains Options followed by dynamically installed tools allowed by the profile.
+- Window adds Sidebars only when the profile has sidebars, then Path Bar Uses Nav File,
+  Active Plugin, Hide Console, Console and Kill Console.
+- Edit, Search and Help preserve the source item order and separators.
+
+The browser now exposes `AvicWorkbenchMenus.applyProfile(profile)` for the Station/profile
+adapter to supply these source conditions and dynamic commands. Until that adapter supplies
+the profile, only the conservative non-kiosk/default menu is shown; no fake dynamic entries
+are synthesized. Commands without a connected Station handler remain command-provider
+actions rather than being represented as successfully executed.
