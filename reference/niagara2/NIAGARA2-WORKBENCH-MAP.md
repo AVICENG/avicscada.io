@@ -590,3 +590,33 @@ The remaining built-in navigation agents in `workbench-wb.jar` were inspected. T
 - These agents create commands against the selected Niagara object and current Workbench widget. The browser implementation must receive the resolved menu from the Station/provider adapter, including localized labels, icons, enablement and dynamic connection/template entries. It must not infer that a disconnected session has Views or synthesize connection commands.
 
 This pass records the recovered source behavior only. It does not claim that the corresponding Station-side menu providers or file/session operations are already implemented in the HTML client.
+
+
+### Icon resource audit — full archive inventory
+
+The `icons-ux.jar` in the supplied `niagara2.zip` was extracted and every PNG was checked by its actual pixel dimensions. The archive contains **733 PNG resources exactly 16×16 px** (plus larger and special-purpose resources). These 733 icons are distributed across the Workbench resource families, not just the top-level `x16/` folder:
+
+| Source folder | 16×16 resources |
+|---|---:|
+| `x16/` | 390 |
+| `x16/alarm/` | 6 |
+| `x16/badges/` | 39 |
+| `x16/charts/` | 6 |
+| `x16/control/` | 11 |
+| `x16/control/logic/` | 10 |
+| `x16/control/math/` | 17 |
+| `x16/control/util/` | 9 |
+| `x16/files/` | 22 |
+| `x16/job/` | 4 |
+| `x16/navOnly/` | 47 |
+| `x16/r2/` | 46 |
+| `x16/shapes/` | 30 |
+| `x16/unused/` | 25 |
+| `x16/views/` | 16 |
+| `x16/whiteIcons/` | 6 |
+| `x16/widgets/` | 49 |
+| **Total** | **733** |
+
+The source-relative folder is significant: names such as `x16/badges/edit.png` must not be flattened to `badges/edit.png`. The client icon URL resolver was corrected to preserve the complete path following `module://icons/`, including nested directories, and to resolve plain basenames under `x16/`. This fixes resource lookup without renaming or substituting the source artwork.
+
+The audit is not a claim that all 733 binary resources have been committed to the branch. The current checked-in icon directory remains incomplete; the next asset pass must copy the original pixels and paths, then verify every source entry against the checked-in manifest. No lossy recoloring, redrawing or invented icon substitutions are acceptable.
