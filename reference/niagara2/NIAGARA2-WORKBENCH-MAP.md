@@ -576,3 +576,17 @@ The browser menu model now reproduces this fixed prefix and accepts persisted bo
 NavMenuUtil.makeMenu(widget, Subject) calls the selected object's BNavMenuAgent for each selected object. Multi-selection menus are merged by matching component names and exact component classes; action commands survive only when their Command.merge operation returns a compatible command. Consecutive separators are removed after the merge. The browser must therefore not concatenate arbitrary menu arrays or assume that a command valid for one selected object is valid for a mixed selection.
 
 The HTML renderer now preserves provider-supplied context-menu icons (module://... or Niagara x16 icon names), shortcut labels, nested submenus, disabled state and separators. It continues to delegate the authoritative command list and permission decisions to the Station provider; the client does not fabricate component commands.
+
+
+### File, Session and Host Navigator agents — bytecode verified
+
+The remaining built-in navigation agents in `workbench-wb.jar` were inspected. Their menus are object-specific and are not interchangeable with the component menu:
+
+- **BFileMenuAgent** resolves a selected scoped file-space to its file in the current session; a plain file-space resolves its root (`^`); a file selection is used directly. The menu begins with the Views submenu. A directory adds the New submenu only when it is writable (subject to the source `workbench.disableIfNoPermission` setting). A separator precedes the standard file edit commands. For a local-store directory, another separator and Find Files are appended.
+- File edit-command eligibility is derived from two flags: read-only file and root/drive-root path. Cut, Copy, Paste, Duplicate and Delete are added only for a transfer-capable widget; Rename is added separately. The command implementations perform the final permission/clipboard checks. New contains New Directory followed by the entries discovered from `file:!defaults/workbench/newfiles`; these are source-provided templates, not a hard-coded list.
+- **BSessionMenuAgent** adds Views and a separator only when the session is connected, then always adds Connect, Disconnect and Close. If the session exposes the `spy` navigation child, a separator and a hyperlink to that Spy Space follow. Disconnect confirmation is source-localized and has distinct one-item and batch forms; the confirmation path also checks the save-before-disconnect preference.
+- **BHostMenuAgent** adds Disconnect, Close, a separator, then the host's dynamic connection commands from `BCnxHandler.getCnxCommands`.
+- **BLocalHostMenuAgent** is intentionally different from the generic host menu: Disconnect, separator, dynamic local-host connection commands, separator, then the Spy Space hyperlink. It does not add the generic Host Close command.
+- These agents create commands against the selected Niagara object and current Workbench widget. The browser implementation must receive the resolved menu from the Station/provider adapter, including localized labels, icons, enablement and dynamic connection/template entries. It must not infer that a disconnected session has Views or synthesize connection commands.
+
+This pass records the recovered source behavior only. It does not claim that the corresponding Station-side menu providers or file/session operations are already implemented in the HTML client.
