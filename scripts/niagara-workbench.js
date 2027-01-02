@@ -430,19 +430,41 @@ window.AvicWorkbenchNavigator=Object.freeze({
 const viewTabs=new Map();let activeViewTabId=null;
 function renderTabs(){
  const strip=$('#tab-strip');strip.replaceChildren();
+ const left=document.createElement('button');left.type='button';left.className='tab-scroll tab-scroll-left';left.textContent='‹';left.title='Scroll tabs left';left.setAttribute('aria-label','Scroll tabs left');
+ const list=document.createElement('div');list.className='tab-list';list.setAttribute('role','presentation');
+ const right=document.createElement('button');right.type='button';right.className='tab-scroll tab-scroll-right';right.textContent='›';right.title='Scroll tabs right';right.setAttribute('aria-label','Scroll tabs right');
+ left.addEventListener('click',()=>list.scrollBy({left:-Math.max(120,list.clientWidth*.7),behavior:'smooth'}));
+ right.addEventListener('click',()=>list.scrollBy({left:Math.max(120,list.clientWidth*.7),behavior:'smooth'}));
  for(const tab of viewTabs.values()){
   const button=document.createElement('button');button.type='button';button.className='work-tab'+(tab.id===activeViewTabId?' active':'');
   button.dataset.tab=tab.id;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(tab.id===activeViewTabId));
-  button.draggable=true;
+  button.setAttribute('aria-label',(tab.modified?'Modified: ':'')+tab.title+', close button at end');button.tabIndex=tab.id===activeViewTabId?0:-1;button.draggable=true;
   const title=document.createElement('span');title.textContent=(tab.modified?'• ':'')+tab.title;
-  const close=document.createElement('span');close.textContent=' ×';close.setAttribute('aria-hidden','true');
+  const close=document.createElement('span');close.textContent=' ×';close.className='work-tab-close';close.setAttribute('aria-hidden','true');
   button.append(title,close);
-  button.addEventListener('click',event=>{if(event.offsetX>button.clientWidth-22)closeViewTab(tab.id);else activateTab(tab.id)});
+  button.addEventListener('click',event=>{if(event.offsetX>button.clientWidth-24)closeViewTab(tab.id);else activateTab(tab.id)});
+  button.addEventListener('auxclick',event=>{if(event.button===1){event.preventDefault();closeViewTab(tab.id)}});
+  button.addEventListener('keydown',event=>{
+   const ids=[...viewTabs.keys()],index=ids.indexOf(tab.id);
+   if(event.key==='ArrowRight'||event.key==='ArrowLeft'||event.key==='Home'||event.key==='End'){
+    event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?ids.length-1:
+     Math.max(0,Math.min(ids.length-1,index+(event.key==='ArrowRight'?1:-1)));
+    activateTab(ids[next]);list.querySelector('[data-tab="'+CSS.escape(ids[next])+'"]')?.focus();
+   }else if(event.key==='Delete'||(event.key==='w'&&(event.ctrlKey||event.metaKey))){event.preventDefault();closeViewTab(tab.id);}
+  });
   button.addEventListener('dragstart',event=>{event.dataTransfer.setData('text/plain',tab.id);event.dataTransfer.effectAllowed='move'});
   button.addEventListener('dragover',event=>{event.preventDefault();event.dataTransfer.dropEffect='move'});
   button.addEventListener('drop',event=>{event.preventDefault();reorderViewTab(event.dataTransfer.getData('text/plain'),tab.id)});
-  strip.append(button);
+  list.append(button);
  }
+ strip.append(left,list,right);
+ const updateOverflow=()=>{
+  const overflow=list.scrollWidth>list.clientWidth+1;
+  left.hidden=!overflow||list.scrollLeft<=1;right.hidden=!overflow||list.scrollLeft+list.clientWidth>=list.scrollWidth-1;
+ };
+ list.addEventListener('scroll',updateOverflow,{passive:true});
+ requestAnimationFrame(updateOverflow);
+ const active=list.querySelector('.work-tab.active');if(active)active.scrollIntoView({block:'nearest',inline:'nearest'});
 }
 function activateTab(id){
  const tab=viewTabs.get(id);if(!tab)return false;
