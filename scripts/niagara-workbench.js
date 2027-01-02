@@ -158,10 +158,20 @@ function setPathFromOrd(ord){
  if(typeof ord!=='string'||!ord.trim())throw new TypeError('ORD must be a non-empty string');
  $('#current-path').dispatchEvent(new CustomEvent('avic:path-ord-submit',{bubbles:true,detail:{ord:ord.trim()}}));
 }
+/* NavTreeController.doSelectAction(): open the selected node by ORD.
+   Niagara expands the node before handing its ORD to BWbShell.hyperlink(). */
 function activateNavigatorNode(node,source){
  if(!node||typeof node.id!=='string')return false;
+ if(node.hasChildren){
+  window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,true);
+  requestNavigatorChildren(node);
+  renderTree();
+ }
  if(typeof node.ord==='string'&&node.ord){
-  document.dispatchEvent(new CustomEvent('avic:navigator-activate',{detail:{nodeId:node.id,ord:node.ord,source:source||'select'}}));
+  document.dispatchEvent(new CustomEvent('avic:navigator-activate',{detail:{
+   nodeId:node.id,ord:node.ord,source:source||'select-action',
+   sessionGeneration:navigatorModel.sessionGeneration
+  }}));
   return true;
  }
  return false;
@@ -198,7 +208,6 @@ function selectNode(node,event){
   renderPathBar([{kind:node.pathKind||node.type,label:node.label,ord:node.ord,id:node.id}]);
  else renderPathBar([]);
  setStatus(ids.length>1?ids.length+' items selected':node.label);
- if(ids.includes(node.id))activateNavigatorNode(node,'select');
  log(ids.length>1?ids.length+' Navigator items selected':'Selected '+node.label);
 }
 function applyNavigatorSnapshot(snapshot){
@@ -323,6 +332,11 @@ window.AvicWorkbenchNavigator=Object.freeze({
  },
  getSessionGeneration(){return navigatorModel.sessionGeneration},
  reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);selectionAnchorId=null;renderTree();},
+ doSelectAction(nodeId){
+  const node=nodeId?navigatorModel.nodes[nodeId]:navigatorModel.selectedNodeIds.length===1
+   ?navigatorModel.nodes[navigatorModel.selectedNodeIds[0]]:null;
+  return activateNavigatorNode(node,'do-select-action');
+ },
  getSelection(){return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);},
  getNodeByOrd(ord){return window.AvicNiagara2Model.lookupNavigatorOrd(navigatorModel,ord);},
  getPath(){return activePath.map(segment=>({...segment}));},
@@ -422,7 +436,8 @@ $('#station-tree').addEventListener('keydown',event=>{
   if(navigatorModel.expandedNodeIds.includes(node.id)){
    window.AvicNiagara2Model.setNavigatorExpanded(navigatorModel,node.id,false);rerender=true;
   }else if(node.parentId)targetId=node.parentId;
- }else if(event.key==='Enter'||event.key===' '){selectNode(node);event.preventDefault();return}
+ }else if(event.key==='Enter'){activateNavigatorNode(node,'keyboard');event.preventDefault();return}
+ else if(event.key===' '){selectNode(node,event);event.preventDefault();return}
  else return;
  event.preventDefault();
  if(targetId){
