@@ -99,15 +99,16 @@ const consoleHistory=[];let consoleHistoryIndex=0,consoleBusy=false;
 const consoleEntry=$('#console-entry'),consoleCommand=$('#console-command');
 function submitConsoleCommand(command){
  const value=String(command??'').trim();if(!value||consoleBusy)return false;
- consoleHistory.unshift(value);if(consoleHistory.length>100)consoleHistory.pop();consoleHistoryIndex=0;
+ const duplicate=consoleHistory.indexOf(value);if(duplicate>=0)consoleHistory.splice(duplicate,1);
+ consoleHistory.push(value);if(consoleHistory.length>100)consoleHistory.shift();consoleHistoryIndex=consoleHistory.length;
  appendConsoleLine('› '+value,'command');consoleCommand.value='';
  document.dispatchEvent(new CustomEvent('avic:console-exec',{detail:{command:value,history:[...consoleHistory]}}));
  return true;
 }
 consoleEntry.addEventListener('submit',event=>{event.preventDefault();submitConsoleCommand(consoleCommand.value)});
 consoleCommand.addEventListener('keydown',event=>{
- if(event.key==='ArrowUp'){event.preventDefault();if(consoleHistory.length){consoleHistoryIndex=Math.min(consoleHistory.length,consoleHistoryIndex+1);consoleCommand.value=consoleHistory[consoleHistoryIndex-1]||'';}}
- if(event.key==='ArrowDown'){event.preventDefault();consoleHistoryIndex=Math.max(0,consoleHistoryIndex-1);consoleCommand.value=consoleHistoryIndex?consoleHistory[consoleHistoryIndex-1]:'';}
+ if(event.key==='ArrowUp'){event.preventDefault();if(consoleHistory.length){consoleHistoryIndex=Math.max(0,consoleHistoryIndex-1);consoleCommand.value=consoleHistory[consoleHistoryIndex]||'';}}
+ if(event.key==='ArrowDown'){event.preventDefault();if(consoleHistoryIndex<consoleHistory.length)consoleHistoryIndex++;consoleCommand.value=consoleHistory[consoleHistoryIndex]||'';}
 });
 
 function setStatus(message){$('#status-message').textContent=message}
@@ -177,6 +178,14 @@ function renderPathBar(path){
  host.setAttribute('aria-label',activePath.length?'Current Niagara navigation path':'No active navigation path');
 }
 const recentPathOrds=[];
+function renderPathSuggestions(prefix=''){
+ const list=$('#path-ord-history');if(!list)return;
+ const q=prefix.toLowerCase();list.replaceChildren();
+ recentPathOrds.filter(ord=>ord.toLowerCase().includes(q)).slice(0,10).forEach(ord=>{
+  const option=document.createElement('option');option.value=ord;list.append(option);
+ });
+}
+
 function setPathFromOrd(ord){
  if(typeof ord!=='string'||!ord.trim())throw new TypeError('ORD must be a non-empty string');
  const value=ord.trim();
@@ -193,6 +202,8 @@ pathEdit.addEventListener('submit',event=>{
  event.preventDefault();if(!pathInput.value.trim())return;
  setPathFromOrd(pathInput.value);pathEdit.hidden=true;
 });
+pathInput.addEventListener('input',()=>renderPathSuggestions(pathInput.value));
+pathInput.addEventListener('focus',()=>renderPathSuggestions(pathInput.value));
 pathInput.addEventListener('keydown',event=>{
  if(event.key==='Escape'){event.preventDefault();pathEdit.hidden=true;}
  if(event.key==='ArrowDown'&&recentPathOrds.length){
@@ -597,8 +608,8 @@ function action(name){
   case'expand all':case'expand-tree':expandAll(true);break;
   case'refresh':case'refreshTabs':log('Refresh requested; no Station session is connected.');break;
   case'clear console':case'clear-console':window.AvicWorkbenchConsole.clear();break;
-  case'consolePrev':consoleHistoryIndex=Math.min(consoleHistory.length,consoleHistoryIndex+1);consoleCommand.value=consoleHistory[consoleHistoryIndex-1]||'';consoleCommand.focus();break;
-  case'consoleNext':consoleHistoryIndex=Math.max(0,consoleHistoryIndex-1);consoleCommand.value=consoleHistoryIndex?consoleHistory[consoleHistoryIndex-1]:'';consoleCommand.focus();break;
+  case'consolePrev':if(consoleHistory.length){consoleHistoryIndex=Math.max(0,consoleHistoryIndex-1);consoleCommand.value=consoleHistory[consoleHistoryIndex]||'';}consoleCommand.focus();break;
+  case'consoleNext':if(consoleHistoryIndex<consoleHistory.length)consoleHistoryIndex++;consoleCommand.value=consoleHistory[consoleHistoryIndex]||'';consoleCommand.focus();break;
   case'consoleKill':document.dispatchEvent(new CustomEvent('avic:console-kill'));break;
   case'open':case'sidebars':log('This command requires the Niagara Station/session command provider.');break;
   default:log('Niagara Workbench command: '+name+' (command provider not connected).');
