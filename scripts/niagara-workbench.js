@@ -30,15 +30,15 @@ function menuCommand(id,label,extra={}){
 }
 function rebuildSourceMenus(){
  const openItems=[
-  menuCommand('openOrd','Open ORD…'),
-  menuCommand('openFile','Open File…'),
-  menuCommand('openDir','Open Directory…')
+  menuCommand('openOrd','ORD'),
+  menuCommand('openFile','File'),
+  menuCommand('openDir','Directory')
  ];
+ if(menuProfile.canHyperlinkFox)openItems.push(menuCommand('openQuery','Query'));
  if(menuProfile.canHyperlinkFox){
-  openItems.push(...menuProfile.connectionCommands.map(x=>menuCommand(x.id,x.label,{enabled:x.enabled!==false,icon:x.icon||null})));
-  openItems.push(null,menuCommand('openQuery','Open Query…'));
+  openItems.push(null,...menuProfile.connectionCommands.map(x=>menuCommand(x.id,x.label,{enabled:x.enabled!==false,icon:x.icon||null})));
+  openItems.push(null,menuCommand('findStations','Find Stations…'));
  }
- if(menuProfile.canHyperlinkFox)openItems.push(null,menuCommand('findStations','Find Stations…'));
  const file=[
   menuCommand('open','Open',{icon:'open',children:openItems}),null
  ];
@@ -61,17 +61,16 @@ function rebuildSourceMenus(){
  file.push(menuCommand('logoff','Log Off'));
  if(!menuProfile.kiosk)file.push(menuCommand('close','Close'),menuCommand('exit','Exit'));
  menuItems.file=file;
+ const fromProfileItem=item=>item===null?null:menuCommand(item.id,item.label,{
+  enabled:item.enabled!==false,icon:item.icon||null,shortcut:item.shortcut||null,
+  children:Array.isArray(item.children)?item.children.map(fromProfileItem):null
+ });
  menuItems.bookmarks=[
-  menuCommand('addBookmark','Add to Bookmarks',{enabled:menuProfile.bookmarkHasTarget}),
-  menuCommand('bookmarkAllTabs','Bookmark All Tabs',{enabled:menuProfile.bookmarkTabCount>1}),
-  menuCommand('manageBookmarks','Manage Bookmarks'),null,
-  ...menuProfile.bookmarkItems.map(x=>menuCommand(x.id,x.label,{
-   enabled:x.enabled!==false,icon:x.icon||null,
-   children:Array.isArray(x.children)?x.children.map(child=>child===null?null:menuCommand(child.id,child.label,{
-    enabled:child.enabled!==false,icon:child.icon||null,
-    children:Array.isArray(child.children)?child.children.map(grand=>grand===null?null:menuCommand(grand.id,grand.label,{enabled:grand.enabled!==false,icon:grand.icon||null})):null
-   })):null
-  }))
+  menuCommand('addBookmark','Add to Bookmarks',{enabled:menuProfile.bookmarkHasTarget,icon:'bookmarkAdd'}),
+  menuCommand('bookmarkAllTabs','Bookmark All Tabs',{enabled:menuProfile.bookmarkTabCount>1,icon:'newTab'}),
+  menuCommand('manageBookmarks','Manage Bookmarks',{icon:'bookmark'}),
+  null,
+  ...menuProfile.bookmarkItems.map(fromProfileItem)
  ];
  menuItems.tools=[menuCommand('options','Options…')];
  if(menuProfile.tools.length)menuItems.tools.push(null,...menuProfile.tools.map(x=>menuCommand(x.id,x.label,{enabled:x.enabled!==false,icon:x.icon||null})));
