@@ -498,7 +498,7 @@ function renderTabs(){
  const list=document.createElement('div');list.className='tab-list';list.setAttribute('role','presentation');
  const right=document.createElement('button');right.type='button';right.className='tab-scroll tab-scroll-right';right.textContent='›';right.title='Scroll tabs right';right.setAttribute('aria-label','Scroll tabs right');
  const closeCurrent=document.createElement('button');closeCurrent.type='button';closeCurrent.className='tab-control-close';closeCurrent.textContent='×';closeCurrent.title='Close current tab';closeCurrent.setAttribute('aria-label','Close current tab');
- closeCurrent.disabled=!activeViewTabId;closeCurrent.addEventListener('click',()=>{if(activeViewTabId)closeViewTab(activeViewTabId)});
+ closeCurrent.disabled=!activeViewTabId||viewTabs.size<=1;closeCurrent.addEventListener('click',()=>{if(activeViewTabId)closeViewTab(activeViewTabId)});
  left.addEventListener('click',()=>list.scrollBy({left:-Math.max(120,list.clientWidth*.7),behavior:'smooth'}));
  right.addEventListener('click',()=>list.scrollBy({left:Math.max(120,list.clientWidth*.7),behavior:'smooth'}));
  for(const tab of viewTabs.values()){
@@ -716,6 +716,16 @@ function action(name){
   case'console':case'hideConsole':$('#console-pane').hidden=!$('#console-pane').hidden;$('#console-splitter').hidden=$('#console-pane').hidden;break;
   case'collapse all':case'collapse-tree':expandAll(false);break;
   case'expand all':case'expand-tree':expandAll(true);break;
+  case'back':window.AvicWorkbenchViews.back();break;
+  case'forward':window.AvicWorkbenchViews.forward();break;
+  case'nextTab':case'next-tab':window.AvicWorkbenchViews.next();break;
+  case'prevTab':case'previous-tab':window.AvicWorkbenchViews.previous();break;
+  case'closeTab':case'close-tab':if(window.AvicWorkbenchViews.getTabs().length>1&&window.AvicWorkbenchViews.getActive())window.AvicWorkbenchViews.close(window.AvicWorkbenchViews.getActive().id);break;
+  case'closeOtherTabs':case'close-other-tabs':{
+   const active=window.AvicWorkbenchViews.getActive();
+   if(active)window.AvicWorkbenchViews.getTabs().filter(tab=>tab.id!==active.id).forEach(tab=>window.AvicWorkbenchViews.close(tab.id));
+   break;
+  }
   case'refresh':case'refreshTabs':log('Refresh requested; no Station session is connected.');break;
   case'clear console':case'clear-console':window.AvicWorkbenchConsole.clear();break;
   case'consolePrev':if(consoleHistory.length){consoleHistoryIndex=Math.max(0,consoleHistoryIndex-1);consoleCommand.value=consoleHistory[consoleHistoryIndex]||'';}consoleCommand.focus();break;
