@@ -64,7 +64,7 @@
       </aside>
       <div class="splitter vertical" id="nav-splitter" role="separator" aria-orientation="vertical" aria-label="Resize Navigator"></div>
       <section class="center-pane">
-        <div class="pathbar"><span class="path-home">⌂</span><span class="path-sep">›</span><span id="current-path">No active navigation path</span><form class="path-edit" id="path-edit" hidden><input id="path-ord-input" type="text" spellcheck="false" autocomplete="off" aria-label="Enter Niagara ORD" placeholder="Enter ORD…"><button type="submit">Go</button></form><span class="pathbar-spacer"></span><button class="pane-icon" data-action="edit-path" title="Edit path (ORD)">⌄</button></div>
+        <div class="pathbar"><span class="path-home">⌂</span><span class="path-sep">›</span><span id="current-path">No active navigation path</span><form class="path-edit" id="path-edit" hidden><input id="path-ord-input" type="text" list="path-ord-history" spellcheck="false" autocomplete="off" aria-label="Enter Niagara ORD" placeholder="Enter ORD…"><datalist id="path-ord-history"></datalist><button type="submit">Go</button></form><span class="pathbar-spacer"></span><button class="pane-icon" data-action="edit-path" title="Edit path (ORD)">⌄</button></div>
         <div class="tab-strip" id="tab-strip" role="tablist"></div>
         <div class="view-host" id="view-host"></div>
       </section>
