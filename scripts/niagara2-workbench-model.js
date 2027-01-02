@@ -43,7 +43,37 @@ function validatePath(path){
  return path.map((segment,index)=>{
   if(!segment||!pathKinds.includes(segment.kind)||typeof segment.label!=='string')
    throw new TypeError('Invalid Niagara path segment at index '+index);
-  return Object.freeze({kind:segment.kind,label:segment.label,ord:typeof segment.ord==='string'?segment.ord:null,id:segment.id??null});
+  const items=Array.isArray(segment.menuItems)?segment.menuItems.map((item,itemIndex)=>{
+   if(!item||typeof item.label!=='string')throw new TypeError('Invalid path menu item at '+index+':'+itemIndex);
+   return Object.freeze({id:typeof item.id==='string'?item.id:null,label:item.label,
+    ord:typeof item.ord==='string'?item.ord:null,icon:typeof item.icon==='string'?item.icon:null,
+    enabled:item.enabled!==false,kind:typeof item.kind==='string'?item.kind:'hyperlink'});
+  }):[];
+  const groups=Array.isArray(segment.menuGroups)?segment.menuGroups.map((group,groupIndex)=>{
+   if(!group||typeof group.label!=='string'||!Array.isArray(group.items))throw new TypeError('Invalid path menu group at '+index+':'+groupIndex);
+   return Object.freeze({id:typeof group.id==='string'?group.id:null,label:group.label,
+    icon:typeof group.icon==='string'?group.icon:null,
+    items:Object.freeze(group.items.map((item,itemIndex)=>{
+     if(!item||typeof item.label!=='string')throw new TypeError('Invalid path menu group item at '+index+':'+groupIndex+':'+itemIndex);
+     return Object.freeze({id:typeof item.id==='string'?item.id:null,label:item.label,
+      ord:typeof item.ord==='string'?item.ord:null,icon:typeof item.icon==='string'?item.icon:null,
+      enabled:item.enabled!==false,kind:typeof item.kind==='string'?item.kind:'hyperlink'});
+    }))});
+  }):[];
+  return Object.freeze({kind:segment.kind,label:segment.label,
+   ord:typeof segment.ord==='string'?segment.ord:null,id:segment.id??null,
+   agentId:typeof segment.agentId==='string'?segment.agentId:null,
+   icon:typeof segment.icon==='string'?segment.icon:null,
+   enabled:segment.enabled!==false,pinArrow:segment.pinArrow===true,
+   menuKind:['host','view','agent'].includes(segment.menuKind)?segment.menuKind:null,
+   menuItems:Object.freeze(items),menuGroups:Object.freeze(groups),
+   navId:typeof segment.navId==='string'?segment.navId:null,
+   navParentIds:Object.freeze(Array.isArray(segment.navParentIds)?segment.navParentIds.filter(x=>typeof x==='string'):[]),
+   isRoot:segment.isRoot===true,isSession:segment.isSession===true,
+   withinRoot:segment.withinRoot!==false,hasCommand:segment.hasCommand===true,
+   commandMode:segment.commandMode==='newTab'?'newTab':'replace',
+   error:typeof segment.error==='string'?segment.error:null
+  });
  });
 }
 /*
