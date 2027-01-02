@@ -648,3 +648,19 @@ ul.context-menu-list{
 .tab-control-close:disabled{color:#aaa}
 .view-fault{position:relative;display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 40px);margin:10px;padding:8px 10px;border:1px solid #222;background:rgba(255,255,255,.92);color:#222;overflow-wrap:anywhere}
 .view-fault-icon{font-size:16px;flex:none}
+
+/* BPathBarButton / BPathBarGridPane source behavior */
+.path-agent{display:inline-flex;align-items:stretch;min-width:0;flex:none}
+.path-agent>.path-segment{display:inline-flex;align-items:center;gap:4px}
+.path-agent-icon{display:inline-flex;align-items:center;justify-content:center;min-width:14px;font-size:12px}
+.path-agent-menu{align-self:stretch;min-width:16px;padding:0 2px;border:0;border-left:1px solid rgba(0,0,0,.13);background:transparent;color:inherit;font:11px Arial,sans-serif;cursor:default}
+.path-agent-menu:hover,.path-agent-menu:focus-visible{background:rgba(0,0,0,.09);outline:0}
+.path-segment.disabled{opacity:.55;cursor:default}
+.pathbar-error{display:inline-flex;align-items:center;min-width:0;color:#a00000;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pathbar-menu{position:fixed;z-index:11000;min-width:190px;max-width:min(360px,calc(100vw - 8px));max-height:min(70vh,560px);overflow:auto;padding:4px 0;border:1px solid #777;background:#f4f4f4;color:#222;box-shadow:0 3px 8px rgba(0,0,0,.35);font:12px Arial,sans-serif}
+.pathbar-menu-item{display:flex;align-items:center;gap:8px;width:100%;min-height:24px;padding:3px 12px;border:0;background:transparent;color:inherit;text-align:left;white-space:nowrap;cursor:default}
+.pathbar-menu-item:hover:not(:disabled),.pathbar-menu-item:focus-visible{background:#dce8f6;outline:0}
+.pathbar-menu-item:disabled{color:#999}
+.pathbar-menu-icon{display:inline-flex;width:16px;justify-content:center}
+.pathbar-menu-group{padding:2px 0}
+.pathbar-menu-group-title{padding:5px 12px 3px;font-weight:600;border-bottom:1px solid #d0d0d0}
