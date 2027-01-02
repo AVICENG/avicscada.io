@@ -6,7 +6,9 @@ const menuItems={
   {id:'open',label:'Open',children:[
    {id:'openOrd',label:'Open ORD…'},
    {id:'openFile',label:'Open File…'},
-   {id:'openDir',label:'Open Directory…'}
+   {id:'openDir',label:'Open Directory…'},
+   {id:'openQuery',label:'Open Query…',capability:'openQuery'},
+   {id:'findStations',label:'Find Stations…',capability:'findStations'}
   ]},
   null,
   {id:'newWindow',label:'New Window'},
@@ -25,7 +27,7 @@ const menuItems={
   null,
   {id:'back',label:'Back'},
   {id:'forward',label:'Forward'},
-  {id:'upLevel',label:'Up Level'},
+  {id:'upLevel',label:'Up One Level'},
   null,
   {id:'recentOrds',label:'Recent ORDs'},
   {id:'home',label:'Home'},
@@ -807,6 +809,9 @@ function renderMenuEntries(items,host){
   const entry=document.createElement('div');entry.className='menu-entry';
   const button=document.createElement('button');button.type='button';button.textContent=item.label;
   button.dataset.command=item.id;button.setAttribute('role','menuitem');
+  button.disabled=item.enabled===false;
+  if(item.shortcut){const shortcut=document.createElement('span');shortcut.className='menu-shortcut';shortcut.textContent=item.shortcut;button.append(shortcut)}
+  if(item.icon){const icon=document.createElement('img');icon.className='menu-item-icon';icon.src=item.icon.startsWith('module://')?'./assets/niagara/icons/'+item.icon.split('/').slice(-2).join('/'):'./assets/niagara/icons/x16/'+item.icon+'.png';icon.alt='';button.prepend(icon)}
   if(item.children){
    entry.classList.add('has-submenu');button.classList.add('submenu-trigger');
    const arrow=document.createElement('span');arrow.className='submenu-arrow';arrow.textContent='›';button.append(arrow);
@@ -826,7 +831,7 @@ function showMenu(name,anchor){
  }
  popup.replaceChildren();popup.setAttribute('role','menu');renderMenuEntries(menuItems[name],popup);
  popup.style.left=anchor.offsetLeft+'px';popup.hidden=false;
- $$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)));
+ $('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded',String(b===anchor)));
 }
 function action(name){
  switch(name){
@@ -854,7 +859,33 @@ function action(name){
  }
  setStatus(name);
 }
-$$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
+window.AvicWorkbenchMenus=Object.freeze({
+ update(name,items){
+  if(!Object.prototype.hasOwnProperty.call(menuItems,name)||!Array.isArray(items))
+   throw new TypeError('Menu update requires a known Niagara menu and an item array');
+  menuItems[name]=items.map(item=>item===null?null:{
+   id:String(item.id),label:String(item.label),enabled:item.enabled!==false,
+   icon:typeof item.icon==='string'?item.icon:null,
+   shortcut:typeof item.shortcut==='string'?item.shortcut:null,
+   capability:typeof item.capability==='string'?item.capability:null,
+   children:Array.isArray(item.children)?item.children.map(child=>child===null?null:{
+    id:String(child.id),label:String(child.label),enabled:child.enabled!==false,
+    icon:typeof child.icon==='string'?child.icon:null,
+    shortcut:typeof child.shortcut==='string'?child.shortcut:null
+   }):null
+  });
+  const active=$('.menu-trigger[aria-expanded="true"]')[0];
+  if(active&&active.dataset.menu===name)showMenu(name,active);
+  return true;
+ },
+ setEnabled(commandId,enabled){
+  const walk=items=>(items||[]).forEach(item=>{if(item){if(item.id===commandId)item.enabled=enabled===true;if(item.children)walk(item.children)}});
+  Object.values(menuItems).forEach(walk);
+  const active=$('.menu-trigger[aria-expanded="true"]')[0];
+  if(active)showMenu(active.dataset.menu,active);
+ }
+});
+$('.menu-trigger').forEach(b=>b.addEventListener('click',()=>showMenu(b.dataset.menu,b)));
 document.addEventListener('click',e=>{if(!e.target.closest('.menu-bar')){$('#menu-popup').hidden=true;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#menu-popup').hidden=true;$$('.menu-trigger').forEach(b=>b.setAttribute('aria-expanded','false'))}});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b)action(b.dataset.action)});
