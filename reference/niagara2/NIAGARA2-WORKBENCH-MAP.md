@@ -403,3 +403,7 @@ longer locally rename or move a row. They request an authoritative reload of the
 children through `avic:navigator-children-needed`, matching the source parent's refresh
 path. This requires the Station adapter to return the current child list; no client-side
 guess is made about the renamed label or final order.
+
+### Navigator pointer activity — HTML port
+
+`NavTreeController.mousePressed()` invokes `NavTreeNode.resetSession()` for the clicked Navigator node. The inspected `resetSession()` implementation records user activity on the enclosing Fox session; it does not invalidate or clear the node's children. The browser now forwards Navigator row pointer-down as `avic:navigator-session-activity` with node ID, ORD, session generation and pointer metadata. The Station adapter must translate this into the corresponding session activity operation. No child-cache mutation is performed in the browser.
