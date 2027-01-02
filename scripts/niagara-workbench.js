@@ -173,8 +173,10 @@ function emitPathCommand(segment,source,event){
  }}));
  return true;
 }
+let pathMenuDismissHandler=null;
 function closePathMenu(){
  const menu=$('#pathbar-menu');if(menu)menu.remove();
+ if(pathMenuDismissHandler){document.removeEventListener('pointerdown',pathMenuDismissHandler,true);pathMenuDismissHandler=null;}
 }
 function renderPathMenu(segment,anchor){
  closePathMenu();
@@ -193,10 +195,13 @@ function renderPathMenu(segment,anchor){
   const label=document.createElement('span');label.textContent=item.label;button.append(label);
   button.addEventListener('click',()=>{
    closePathMenu();
-   document.dispatchEvent(new CustomEvent('avic:path-menu-command',{detail:{
-    agentId:segment.agentId,menuKind:segment.menuKind,item,ord:item.ord,kind:item.kind
-   }}));
-   if(item.ord)document.dispatchEvent(new CustomEvent('avic:path-navigate',{detail:{ord:item.ord,mode:'replace',source:'pathbar-menu',item}}));
+   if(item.kind==='hyperlink'&&item.ord){
+    document.dispatchEvent(new CustomEvent('avic:path-navigate',{detail:{ord:item.ord,mode:'replace',source:'pathbar-menu',item,agentId:segment.agentId}}));
+   }else{
+    document.dispatchEvent(new CustomEvent('avic:path-menu-command',{detail:{
+     agentId:segment.agentId,menuKind:segment.menuKind,item,ord:item.ord,kind:item.kind
+    }}));
+   }
   });
   parent.append(button);
  };
@@ -209,8 +214,8 @@ function renderPathMenu(segment,anchor){
  document.body.append(menu);
  const rect=anchor.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(rect.left,innerWidth-menu.offsetWidth-4))+'px';
  menu.style.top=Math.min(innerHeight-menu.offsetHeight-4,rect.bottom)+'px';
- const dismiss=event=>{if(!menu.contains(event.target)&&event.target!==anchor){closePathMenu();document.removeEventListener('pointerdown',dismiss,true)}};
- queueMicrotask(()=>document.addEventListener('pointerdown',dismiss,true));
+ pathMenuDismissHandler=event=>{if(!menu.contains(event.target)&&event.target!==anchor)closePathMenu()};
+ queueMicrotask(()=>{if(pathMenuDismissHandler)document.addEventListener('pointerdown',pathMenuDismissHandler,true)});
  return true;
 }
 function renderPathBar(path,options={}){
