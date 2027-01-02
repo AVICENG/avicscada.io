@@ -121,10 +121,10 @@ function renderTree(){
 function renderNode(node,parent,depth,ancestors){
  if(ancestors.has(node.id))return;
  const chain=new Set(ancestors);chain.add(node.id);
- const row=document.createElement('div');row.className='tree-row'+(node.pendingMove?' is-pending-move':'')+(node.dragOver?' is-drag-over':'');row.dataset.id=node.id;
- row.style.paddingLeft=(8+depth*16)+'px';row.setAttribute('role','treeitem');row.tabIndex=navigatorModel.selectedNodeIds.includes(node.id)?0:-1;
+ const selected=navigatorModel.selectedNodeIds.includes(node.id);const row=document.createElement('div');row.className='tree-row'+(selected?' selected':'')+(node.pendingMove?' is-pending-move':'')+(node.dragOver?' is-drag-over':'');row.dataset.id=node.id;
+ row.style.paddingLeft=(8+depth*16)+'px';row.setAttribute('role','treeitem');row.tabIndex=selected?0:-1;
  row.setAttribute('aria-level',String(depth+1));
- row.setAttribute('aria-selected',String(navigatorModel.selectedNodeIds.includes(node.id)));
+ row.setAttribute('aria-selected',String(selected));
  row.setAttribute('aria-expanded',String(navigatorModel.expandedNodeIds.includes(node.id)));
  const toggle=document.createElement('button');toggle.className='tree-toggle';
  toggle.dataset.expanded=String(navigatorModel.expandedNodeIds.includes(node.id));
