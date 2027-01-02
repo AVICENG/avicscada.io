@@ -639,3 +639,7 @@ ul.context-menu-list{
 .console-system span{color:#555}
 .console-error span{color:#a22}
 .work-tab:focus-visible,.path-edit input:focus-visible{outline:1px solid #4779a8;outline-offset:-1px}
+
+.console-pane[hidden]{display:none}
+.console-entry{box-sizing:border-box}
+.pathbar #current-path{min-width:0}
