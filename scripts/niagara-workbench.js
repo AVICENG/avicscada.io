@@ -99,7 +99,7 @@ function renderTree(){
 function renderNode(node,parent,depth,ancestors){
  if(ancestors.has(node.id))return;
  const chain=new Set(ancestors);chain.add(node.id);
- const row=document.createElement('div');row.className='tree-row';row.dataset.id=node.id;
+ const row=document.createElement('div');row.className='tree-row'+(node.pendingMove?' is-pending-move':'')+(node.dragOver?' is-drag-over':'');row.dataset.id=node.id;
  row.style.paddingLeft=(8+depth*16)+'px';row.setAttribute('role','treeitem');row.tabIndex=navigatorModel.selectedNodeIds.includes(node.id)?0:-1;
  row.setAttribute('aria-level',String(depth+1));
  row.setAttribute('aria-selected',String(navigatorModel.selectedNodeIds.includes(node.id)));
@@ -332,6 +332,27 @@ window.AvicWorkbenchNavigator=Object.freeze({
  },
  getSessionGeneration(){return navigatorModel.sessionGeneration},
  reset(){window.AvicNiagara2Model.resetNavigatorSession(navigatorModel);selectionAnchorId=null;renderTree();},
+ getSelectedObject(){
+  if(navigatorModel.selectedNodeIds.length!==1)return null;
+  return navigatorModel.nodes[navigatorModel.selectedNodeIds[0]]||null;
+ },
+ getSelectedObjects(){
+  return navigatorModel.selectedNodeIds.map(id=>navigatorModel.nodes[id]).filter(Boolean);
+ },
+ expandToOrd(baseOrd,ord){
+  if(typeof baseOrd!=='string'||!baseOrd||typeof ord!=='string'||!ord)
+   throw new TypeError('expandToOrd requires base ORD and target ORD');
+  document.dispatchEvent(new CustomEvent('avic:navigator-expand-to-ord',{detail:{
+   baseOrd,ord,sessionGeneration:navigatorModel.sessionGeneration
+  }}));
+  return true;
+ },
+ focusNode(nodeId){
+  const node=navigatorModel.nodes[nodeId];if(!node)return false;
+  const row=$('#station-tree [role="treeitem"]').find(el=>el.dataset.id===nodeId);
+  if(!row)return false;
+  row.focus();notifyNavigatorSessionActivity(node,'set-focus',null);return true;
+ },
  doSelectAction(nodeId){
   const node=nodeId?navigatorModel.nodes[nodeId]:navigatorModel.selectedNodeIds.length===1
    ?navigatorModel.nodes[navigatorModel.selectedNodeIds[0]]:null;
@@ -410,16 +431,32 @@ function expandAll(open){
 /* NavTreeController.mousePressed() calls NavTreeNode.resetSession().
    Niagara resetSession() marks Fox-session user activity; it does not clear or rebuild children.
    Forward that activity to the Station adapter without mutating the browser-side tree. */
+function notifyNavigatorSessionActivity(node,source,event){
+ if(!node)return false;
+ document.dispatchEvent(new CustomEvent('avic:navigator-session-activity',{detail:{
+  nodeId:node.id,ord:node.ord||null,sessionGeneration:navigatorModel.sessionGeneration,
+  source,pointerType:event?.pointerType||null,button:Number.isInteger(event?.button)?event.button:null
+ }}));
+ return true;
+}
+let lastPulsedNodeId=null;
 $('#station-tree').addEventListener('pointerdown',event=>{
  const row=event.target.closest('[role="treeitem"]');
  if(!row)return;
- const node=navigatorModel.nodes[row.dataset.id];
- if(!node)return;
- document.dispatchEvent(new CustomEvent('avic:navigator-session-activity',{detail:{
-  nodeId:node.id,ord:node.ord||null,sessionGeneration:navigatorModel.sessionGeneration,
-  pointerType:event.pointerType||'mouse',button:event.button
- }}));
+ notifyNavigatorSessionActivity(navigatorModel.nodes[row.dataset.id],'mouse-pressed',event);
 },{capture:true});
+$('#station-tree').addEventListener('pointermove',event=>{
+ const row=event.target.closest('[role="treeitem"]');
+ const node=row&&navigatorModel.nodes[row.dataset.id];
+ if(!node||node.id===lastPulsedNodeId)return;
+ lastPulsedNodeId=node.id;
+ notifyNavigatorSessionActivity(node,'pulse-viewport',event);
+},{capture:true});
+$('#station-tree').addEventListener('pointerleave',()=>{lastPulsedNodeId=null;},{capture:true});
+$('#station-tree').addEventListener('focusin',event=>{
+ const row=event.target.closest('[role="treeitem"]');
+ if(row)notifyNavigatorSessionActivity(navigatorModel.nodes[row.dataset.id],'set-focus',null);
+});
 $('#station-tree').addEventListener('keydown',event=>{
  const row=event.target.closest('[role="treeitem"]');if(!row)return;
  const node=navigatorModel.nodes[row.dataset.id];if(!node)return;
