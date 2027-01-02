@@ -620,3 +620,8 @@ The `icons-ux.jar` in the supplied `niagara2.zip` was extracted and every PNG wa
 The source-relative folder is significant: names such as `x16/badges/edit.png` must not be flattened to `badges/edit.png`. The client icon URL resolver was corrected to preserve the complete path following `module://icons/`, including nested directories, and to resolve plain basenames under `x16/`. This fixes resource lookup without renaming or substituting the source artwork.
 
 The audit is not a claim that all 733 binary resources have been committed to the branch. The current checked-in icon directory remains incomplete; the next asset pass must copy the original pixels and paths, then verify every source entry against the checked-in manifest. No lossy recoloring, redrawing or invented icon substitutions are acceptable.
+
+
+### Palladium Workbench profile menu bar — CSS source port
+
+The `bajaui-wb.jar` resource `rc/fx/theme.css` defines the desktop Palladium profile menu-bar container with a vertical gradient from `#686868` to `#929292`, layered over the body color using background insets `0, 1 0 1 0`. The web shell maps that container to `#menu-bar-profile-background-container` and reproduces the two-layer background; the foreground/profile nodes remain transparent. This is a desktop Workbench theme rule, not the separate IQVision HX web theme.
