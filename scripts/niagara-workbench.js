@@ -136,7 +136,7 @@ function renderNode(node,parent,depth,ancestors){
  const moduleIcon=typeof node.icon==='string'&&node.icon.startsWith('module://')
   ? './assets/niagara/icons/'+node.icon.slice('module://'.length)
   : null;
- const iconSrc=moduleIcon||(iconName?'./assets/niagara/icons/x16/'+iconName+'.png':null);
+ const iconSrc=moduleIcon||(iconName?'./assets/niagara/icons/x16/'+iconName+'.png':'./assets/niagara/icons/x16/folder.png');
  if(iconSrc){const image=document.createElement('img');image.src=iconSrc;image.alt='';image.onerror=()=>{image.remove();row.dataset.iconMissing='true'};icon.append(image)}
  const label=document.createElement('span');label.className='tree-label';label.textContent=node.label;
  row.append(toggle,icon,label);parent.append(row);
