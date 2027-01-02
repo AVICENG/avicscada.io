@@ -547,3 +547,15 @@ adapter to supply these source conditions and dynamic commands. Until that adapt
 the profile, only the conservative non-kiosk/default menu is shown; no fake dynamic entries
 are synthesized. Commands without a connected Station handler remain command-provider
 actions rather than being represented as successfully executed.
+
+
+### BBookmarkMenu dynamic structure and enablement
+
+Verified against workbench-wb.jar!/com/tridium/workbench/bookmark/BBookmarkMenu and workbench-wb.lexicon:
+- Add to Bookmarks (bookmark.add) is enabled only when the shell has an active ORD target.
+- Bookmark All Tabs (bookmark.addAll) is enabled only when there is more than one view tab.
+- Manage Bookmarks (bookmark.manage) is always present.
+- A separator follows these commands; then root bookmark folders and bookmark entries are appended in persisted order. Folders recursively contain nested folders/bookmarks.
+- Exact labels from the archive lexicon: “Add to Bookmarks”, “Bookmark All Tabs”, “Manage Bookmarks”.
+
+The browser menu model now reproduces this fixed prefix and accepts persisted bookmark folders/entries plus active-target/tab-count state through AvicWorkbenchMenus.applyProfile. The actual add/manage/open operations still require the Station/bookmark provider.
