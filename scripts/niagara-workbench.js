@@ -479,6 +479,19 @@ let contextMenuElement=null;
 function closeNavigatorContextMenu(){
  if(contextMenuElement){contextMenuElement.remove();contextMenuElement=null;}
 }
+function normalizeContextItems(items){
+ const normalized=[];
+ (items||[]).forEach(item=>{
+  if(item===null||item?.separator===true){
+   if(normalized.length&&normalized[normalized.length-1]!==null)normalized.push(null);
+   return;
+  }
+  if(!item||typeof item.id!=='string'||typeof item.label!=='string')return;
+  normalized.push({...item,children:Array.isArray(item.children)?normalizeContextItems(item.children):item.children});
+ });
+ if(normalized[normalized.length-1]===null)normalized.pop();
+ return normalized;
+}
 function appendContextItems(host,items){
  if(!Array.isArray(items))throw new TypeError('Context menu items must be an array');
  items.forEach(item=>{
@@ -535,7 +548,7 @@ function showNavigatorContextMenu(model,position){
  closeNavigatorContextMenu();
  const menu=document.createElement('div');menu.className='niagara-context-menu';menu.setAttribute('role','menu');
  menu.dataset.targetNodeId=typeof model.targetNodeId==='string'?model.targetNodeId:'';
- appendContextItems(menu,model.items);
+ appendContextItems(menu,normalizeContextItems(model.items));
  const selected=[...navigatorModel.selectedNodeIds];
  if(selected.length===1){
   const refreshItem=model.refreshItem&&typeof model.refreshItem==='object'?model.refreshItem:{};
