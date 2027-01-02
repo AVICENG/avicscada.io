@@ -73,6 +73,9 @@ function validateNode(node){
   childrenLoaded:node.childrenLoaded===true,
   pendingMove:node.pendingMove===true,
   dragOver:node.dragOver===true,
+  isLocalHost:node.isLocalHost===true,
+  kioskAccessible:node.kioskAccessible!==false,
+  hiddenSlot:node.hiddenSlot===true,
   hasChildren:node.hasChildren===true||((node.childIds||[]).length>0)
  });
 }
@@ -109,6 +112,13 @@ function removeNavigatorNode(state,nodeId){
 function attachChild(state,parentId,childId,index){
  const parent=state.nodes[parentId],child=state.nodes[childId];
  if(!parent||!child)throw new TypeError('Parent and child must exist in the Navigator model');
+ /* NavTreeModel.makeNavTreeNode(): hidden component slots are omitted;
+    kiosk accessibility is checked only beneath the local-host root. */
+ if(child.hiddenSlot||(parent.isLocalHost&&child.kioskAccessible===false)){
+  if(child.ord)delete state.ordIndex[child.ord];
+  delete state.nodes[childId];
+  return null;
+ }
  if(childId===parentId)throw new TypeError('A Navigator node cannot be its own parent');
  let cursor=parent;
  while(cursor&&cursor.parentId){if(cursor.parentId===childId)throw new TypeError('Navigator hierarchy cannot contain cycles');cursor=state.nodes[cursor.parentId];}
