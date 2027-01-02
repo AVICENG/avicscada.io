@@ -513,35 +513,68 @@ function renderTabs(){
  requestAnimationFrame(updateOverflow);
  const active=list.querySelector('.work-tab.active');if(active)active.scrollIntoView({block:'nearest',inline:'nearest'});
 }
+function notifyViewLifecycle(tab,phase,reason){
+ if(!tab)return;
+ const hook=phase==='activated'?tab.onActivate:tab.onDeactivate;
+ try{if(typeof hook==='function')hook({id:tab.id,ord:tab.ord,reason})}
+ catch(error){document.dispatchEvent(new CustomEvent('avic:view-lifecycle-error',{detail:{id:tab.id,phase,message:String(error)}}))}
+ document.dispatchEvent(new CustomEvent('avic:view-lifecycle',{detail:{id:tab.id,ord:tab.ord,phase,reason}}));
+}
 function activateTab(id){
  const tab=viewTabs.get(id);if(!tab)return false;
- activeViewTabId=id;renderTabs();$('#current-path').textContent=tab.pathLabel||tab.ord||tab.title;
- $('#view-host').replaceChildren();
+ if(activeViewTabId===id)return true;
+ const previous=activeViewTabId?viewTabs.get(activeViewTabId):null;
+ if(previous)notifyViewLifecycle(previous,'deactivated','tab-selection');
+ activeViewTabId=id;
+ renderTabs();$('#current-path').textContent=tab.pathLabel||tab.ord||tab.title;
+ const host=$('#view-host');host.replaceChildren();
  if(tab.fault){
   const fault=document.createElement('div');fault.className='view-fault';
   const icon=document.createElement('span');icon.className='view-fault-icon';icon.textContent='⚠';
-  const message=document.createElement('span');message.textContent=tab.fault;fault.append(icon,message);$('#view-host').append(fault);
- }else if(tab.render instanceof Function){const content=tab.render();if(content instanceof Node)$('#view-host').append(content)}
- else if(tab.content instanceof Node)$('#view-host').append(tab.content.cloneNode(true));
+  const message=document.createElement('span');message.textContent=tab.fault;fault.append(icon,message);host.append(fault);
+ }else{
+  if(!tab.renderedNode&&typeof tab.render==='function'){
+   const rendered=tab.render();if(rendered instanceof Node)tab.renderedNode=rendered;
+  }
+  const content=tab.renderedNode||tab.content;
+  if(content instanceof Node)host.append(content);
+ }
  setStatus(tab.title);
+ notifyViewLifecycle(tab,'activated','tab-selection');
  document.dispatchEvent(new CustomEvent('avic:view-tab-selected',{detail:{id:tab.id,ord:tab.ord,modified:tab.modified}}));
  return true;
 }
 function openViewTab(input){
  if(!input||typeof input.id!=='string'||!input.id||typeof input.title!=='string'||!input.title)throw new TypeError('View tab requires source id and title');
  const ord=typeof input.ord==='string'?input.ord:null;
- const tab={id:input.id,title:niagaraTabName(ord,input.navDisplayName||input.title),ord,pathLabel:typeof input.pathLabel==='string'?input.pathLabel:null,modified:input.modified===true,fault:typeof input.fault==='string'?input.fault:null,render:typeof input.render==='function'?input.render:null,content:input.content instanceof Node?input.content:null};
+ const existing=viewTabs.get(input.id);
+ const tab=existing||{id:input.id,renderedNode:null};
+ tab.title=niagaraTabName(ord,input.navDisplayName||input.title);tab.ord=ord;
+ tab.pathLabel=typeof input.pathLabel==='string'?input.pathLabel:null;
+ tab.modified=input.modified===true;tab.fault=typeof input.fault==='string'?input.fault:null;
+ tab.render=typeof input.render==='function'?input.render:null;
+ tab.content=input.content instanceof Node?input.content:null;
+ tab.onActivate=typeof input.onActivate==='function'?input.onActivate:null;
+ tab.onDeactivate=typeof input.onDeactivate==='function'?input.onDeactivate:null;
+ tab.beforeClose=typeof input.beforeClose==='function'?input.beforeClose:null;
  viewTabs.set(tab.id,tab);activateTab(tab.id);return tab;
 }
 function closeViewTab(id){
- if(!viewTabs.has(id))return false;
+ const tab=viewTabs.get(id);if(!tab)return false;
+ if(typeof tab.beforeClose==='function'&&tab.beforeClose()===false)return false;
+ const request=new CustomEvent('avic:view-tab-before-close',{cancelable:true,detail:{id,ord:tab.ord,modified:tab.modified}});
+ if(!document.dispatchEvent(request))return false;
  const ids=[...viewTabs.keys()],wasActive=activeViewTabId===id;
- if(wasActive&&ids.length)selectPreviousViewTab();
+ if(wasActive)notifyViewLifecycle(tab,'deactivated','tab-close');
+ if(wasActive&&ids.length>1){
+  const previous=ids[(ids.indexOf(id)-1+ids.length)%ids.length];
+  activeViewTabId=null;activateTab(previous);
+ }
  viewTabs.delete(id);
- if(wasActive){
-  if(viewTabs.has(activeViewTabId))activateTab(activeViewTabId);
-  else{activeViewTabId=null;$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs()}
- }else renderTabs();
+ if(wasActive&&!viewTabs.size){
+  activeViewTabId=null;$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs();
+ }else if(!wasActive)renderTabs();
+ document.dispatchEvent(new CustomEvent('avic:view-tab-stopped',{detail:{id,ord:tab.ord,reason:'tab-close'}}));
  document.dispatchEvent(new CustomEvent('avic:view-tab-closed',{detail:{id,remaining:[...viewTabs.keys()]}}));
  return true;
 }
