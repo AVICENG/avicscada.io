@@ -380,3 +380,26 @@ The browser port now follows that distinction:
 This corrects the earlier browser approximation: Refresh no longer discards a node's
 children before the Station has returned the authoritative refreshed list. The Rust
 Station adapter and live navigation transport remain to be connected.
+
+
+### NavEvent dispatch semantics — verified from bytecode
+
+The five source `NavEvent` IDs are dispatched by `NavTreeModel.navEvent`:
+1. added
+2. removed
+3. renamed
+4. reordered
+5. replaced
+
+The inspected implementations establish these distinctions:
+- **Added:** resolve the parent by `parentOrd`, fetch the child by `newChildName` from the parent's live `BINavNode`, create a node through `makeNavTreeNode`, then append it.
+- **Removed:** resolve the parent, find the already-materialized child by `oldChildName`, then remove that child and its subtree from the model/ORD map.
+- **Renamed:** resolve the parent and call `refresh(false)` on that parent.
+- **Reordered:** resolve the parent and call `refresh(false)` on that parent.
+- **Replaced:** only reconcile when the parent's child array is already materialized; resolve the replacement using the old child name, then remove, replace, or append according to whether the old and new child nodes exist. The `close` facet collapses the replaced child before replacement.
+
+The HTML adapter was corrected for the verified rename/reorder distinction: these events no
+longer locally rename or move a row. They request an authoritative reload of the parent
+children through `avic:navigator-children-needed`, matching the source parent's refresh
+path. This requires the Station adapter to return the current child list; no client-side
+guess is made about the renamed label or final order.
