@@ -486,3 +486,29 @@ Inspected the complete method bodies for BPathBar, HostController, ViewControlle
 The HTML port now preserves agent identity, icon, enabled state, ORD, menu kind, menu entries/groups, root/session filtering and command mode in validated path data. It renders separate main and menu-arrow hit areas, dispatches provider-backed hyperlink/menu events, supports host/view/agent menu categories and groups child entries in batches of 30, displays unresolved ORD state, and applies the source text-field URL normalization and recent-ORD matching. The source's dynamic navigation tree, host connection commands, NavMenuUtil view discovery and BOrd resolver remain Station/provider responsibilities; no client-side fake menu contents or fake resolution are generated. A menu event with no supplied entries emits avic:path-menu-needed so the Station can return authoritative commands.
 
 A final layout correction in this pass keeps the view-agent button in BPathBar's separate right-hand slot, not appended to the navigation-agent chain. The center chain and right view control are updated independently, and `showViewMenu=false` disables/suppresses the view menu as in the Java source. An empty agent array with a resolved target now enters the source error state rather than rendering a misleading empty breadcrumb. The path model also retains BPathBarAgent's base ORD, query and resolved-object type so the Station adapter can reproduce the distinction between navigation-node ORD and base-plus-query ORD.
+
+
+### Desktop theme correction — default Palladium source
+
+The archive's `bajaui-wb.jar!/com/tridium/ui/theme/Theme.class` calls
+`installDefaultTheme()`; for non-touchscreen Workbench this selects
+`com.tridium.ui.theme.palladium`. The HTML shell had incorrectly applied the
+separate `themeIQVision-ux.jar` HX palette (orange menu, charcoal context menus,
+rounded gray outer canvas) to the desktop Workbench.
+
+The desktop stylesheet was consolidated around the actual Palladium defaults
+read from `PalladiumWidgetTheme` and related classes:
+- font defaults: 11pt SansSerif; fixed-width console font: 12pt monospaced;
+- window background `#eee`, control background `#ccc`, shadow `#666`,
+  highlight `#fff`, foreground `#000`, auxiliary/header `#999`;
+- selection background `#669`, selection foreground `#fff`;
+- drop-OK background `#21a121`;
+- PathBar background `#a4a098`, white foreground, black shadow;
+- MenuBar item insets 2/7, MenuBar outer insets 1, Menu padding 3,
+  MenuItem insets 2/14/2/22, Toolbar insets 1, Tree insets 2/4 and
+  9x9 expander, TabbedPane tab insets 5 and content insets 2.
+
+This removes the IQVision orange/dark-HX presentation from the desktop shell.
+The HTML layout is still a web port, not a pixel-certified screenshot clone;
+the remaining desktop window/pane behavior and every icon mapping require
+continued component-by-component source verification.
