@@ -489,8 +489,11 @@ function appendContextItems(host,items){
   }
   if(Array.isArray(item.children)){
    row.classList.add('has-submenu');button.classList.add('submenu-trigger');
+   button.setAttribute('aria-haspopup','true');button.setAttribute('aria-expanded','false');
    const arrow=document.createElement('span');arrow.textContent='›';arrow.className='submenu-arrow';button.append(arrow);
-   const child=document.createElement('div');child.className='niagara-context-submenu';child.setAttribute('role','menu');
+   const child=document.createElement('div');child.className='niagara-context-submenu';child.setAttribute('role','menu');child.setAttribute('aria-label',item.label);
+   button.addEventListener('mouseenter',()=>button.setAttribute('aria-expanded','true'));
+   row.addEventListener('mouseleave',()=>button.setAttribute('aria-expanded','false'));
    appendContextItems(child,item.children);row.append(button,child);
   }else{
    button.addEventListener('click',()=>{
@@ -528,12 +531,36 @@ function showNavigatorContextMenu(model,position){
  menu.style.left=Math.max(0,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
  menu.style.top=Math.max(0,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
  contextMenuElement=menu;
+ menu.querySelector('.niagara-context-entry > button:not(:disabled)')?.focus();
  return true;
 }
 document.addEventListener('pointerdown',event=>{
  if(contextMenuElement&&!contextMenuElement.contains(event.target))closeNavigatorContextMenu();
 });
-document.addEventListener('keydown',event=>{if(event.key==='Escape')closeNavigatorContextMenu()});
+document.addEventListener('keydown',event=>{
+ if(!contextMenuElement)return;
+ if(event.key==='Escape'){event.preventDefault();closeNavigatorContextMenu();return}
+ const active=document.activeElement;
+ if(!contextMenuElement.contains(active))return;
+ const row=active.closest('.niagara-context-entry');
+ const parentMenu=active.closest('[role="menu"]');
+ const direct=[...parentMenu.querySelectorAll(':scope > .niagara-context-entry > button:not(:disabled)')];
+ const index=direct.indexOf(active);
+ if(event.key==='ArrowDown'||event.key==='ArrowUp'||event.key==='Home'||event.key==='End'){
+  event.preventDefault();
+  const next=event.key==='Home'?0:event.key==='End'?direct.length-1:
+   (index+(event.key==='ArrowDown'?1:-1)+direct.length)%direct.length;
+  direct[next]?.focus();return;
+ }
+ if(event.key==='ArrowRight'&&row?.classList.contains('has-submenu')){
+  event.preventDefault();row.querySelector(':scope > button')?.setAttribute('aria-expanded','true');
+  row.querySelector('.niagara-context-submenu button:not(:disabled)')?.focus();return;
+ }
+ if(event.key==='ArrowLeft'){
+  const submenu=active.closest('.niagara-context-submenu');
+  if(submenu){event.preventDefault();const owner=submenu.parentElement?.querySelector(':scope > button');owner?.setAttribute('aria-expanded','false');owner?.focus()}
+ }
+});
 window.AvicWorkbenchViews=Object.freeze({
  open:openViewTab,close:closeViewTab,activate:activateTab,reorder:reorderViewTab,
  next:selectNextViewTab,previous:selectPreviousViewTab,
