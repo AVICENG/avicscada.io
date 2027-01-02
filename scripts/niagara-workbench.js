@@ -384,7 +384,10 @@ document.addEventListener('pointerdown',event=>{
 document.addEventListener('keydown',event=>{if(event.key==='Escape')closeNavigatorContextMenu()});
 window.AvicWorkbenchViews=Object.freeze({
  open:openViewTab,close:closeViewTab,activate:activateTab,reorder:reorderViewTab,
- setModified:setViewTabModified,getTabs(){return [...viewTabs.values()].map(({id,title,ord,modified})=>({id,title,ord,modified}))},
+ next:selectNextViewTab,previous:selectPreviousViewTab,
+ setModified:setViewTabModified,
+ setFault(id,fault){const tab=viewTabs.get(id);if(!tab)return false;tab.fault=fault==null?null:String(fault);if(id===activeViewTabId)activateTab(id);return true;},
+ getTabs(){return [...viewTabs.values()].map(({id,title,ord,modified,fault})=>({id,title,ord,modified,fault}))},
  getActive(){return activeViewTabId?viewTabs.get(activeViewTabId)||null:null;}
 });
 window.AvicWorkbenchNavigator=Object.freeze({
@@ -439,6 +442,29 @@ window.AvicWorkbenchNavigator=Object.freeze({
 /* BViewTabbedPane port: tabs retain source identity, ORD, modified state and view payload.
    Tabs are created only from a Station/view provider; no sample tab is fabricated. */
 const viewTabs=new Map();let activeViewTabId=null;
+let draggedViewTabId=null,lastViewTabSwapId=null,lastViewTabSwapAt=0;
+function niagaraTabName(ord,navDisplayName){
+ let name=typeof navDisplayName==='string'&&navDisplayName?navDisplayName:null;
+ if(!name&&typeof ord==='string'&&ord){
+  const queries=ord.split('|');let query=queries[queries.length-1]||'';
+  if(query.startsWith('view:')&&queries.length>1){
+   const viewId=query.slice(5),colon=viewId.indexOf(':');
+   if(colon>0)name=viewId.slice(colon+1);
+   query=queries[queries.length-2]||'';
+  }
+  if(!name){const slash=query.indexOf('/');name=slash>0?query.slice(slash+1):query;}
+ }
+ if(!name)name=typeof ord==='string'&&ord?ord:'null';
+ return name.length>25?'...'+name.slice(-25):name;
+}
+function selectNextViewTab(){
+ const ids=[...viewTabs.keys()];if(!ids.length)return false;
+ const index=ids.indexOf(activeViewTabId);return activateTab(ids[(index+1+ids.length)%ids.length]);
+}
+function selectPreviousViewTab(){
+ const ids=[...viewTabs.keys()];if(!ids.length)return false;
+ const index=ids.indexOf(activeViewTabId);return activateTab(ids[(index-1+ids.length)%ids.length]);
+}
 function renderTabs(){
  const strip=$('#tab-strip');strip.replaceChildren();
  const left=document.createElement('button');left.type='button';left.className='tab-scroll tab-scroll-left';left.textContent='‹';left.title='Scroll tabs left';left.setAttribute('aria-label','Scroll tabs left');
@@ -463,9 +489,19 @@ function renderTabs(){
     activateTab(ids[next]);list.querySelector('[data-tab="'+CSS.escape(ids[next])+'"]')?.focus();
    }else if(event.key==='Delete'||(event.key==='w'&&(event.ctrlKey||event.metaKey))){event.preventDefault();closeViewTab(tab.id);}
   });
-  button.addEventListener('dragstart',event=>{event.dataTransfer.setData('text/plain',tab.id);event.dataTransfer.effectAllowed='move'});
-  button.addEventListener('dragover',event=>{event.preventDefault();event.dataTransfer.dropEffect='move'});
-  button.addEventListener('drop',event=>{event.preventDefault();reorderViewTab(event.dataTransfer.getData('text/plain'),tab.id)});
+  button.addEventListener('dragstart',event=>{
+   draggedViewTabId=tab.id;lastViewTabSwapId=null;event.dataTransfer.setData('text/plain',tab.id);event.dataTransfer.effectAllowed='move';
+  });
+  button.addEventListener('dragover',event=>{
+   event.preventDefault();event.dataTransfer.dropEffect='move';
+   const source=draggedViewTabId||event.dataTransfer.getData('text/plain');
+   if(!source||source===tab.id)return;
+   const now=Date.now();
+   if(lastViewTabSwapId===tab.id&&now-lastViewTabSwapAt<=1000)return;
+   if(reorderViewTab(source,tab.id,'swap')){draggedViewTabId=tab.id;lastViewTabSwapId=tab.id;lastViewTabSwapAt=now;}
+  });
+  button.addEventListener('drop',event=>{event.preventDefault();draggedViewTabId=null;lastViewTabSwapId=null});
+  button.addEventListener('dragend',()=>{draggedViewTabId=null;lastViewTabSwapId=null});
   list.append(button);
  }
  strip.append(left,list,right);
@@ -481,26 +517,43 @@ function activateTab(id){
  const tab=viewTabs.get(id);if(!tab)return false;
  activeViewTabId=id;renderTabs();$('#current-path').textContent=tab.pathLabel||tab.ord||tab.title;
  $('#view-host').replaceChildren();
- if(tab.render instanceof Function){const content=tab.render();if(content instanceof Node)$('#view-host').append(content)}
+ if(tab.fault){
+  const fault=document.createElement('div');fault.className='view-fault';
+  const icon=document.createElement('span');icon.className='view-fault-icon';icon.textContent='⚠';
+  const message=document.createElement('span');message.textContent=tab.fault;fault.append(icon,message);$('#view-host').append(fault);
+ }else if(tab.render instanceof Function){const content=tab.render();if(content instanceof Node)$('#view-host').append(content)}
  else if(tab.content instanceof Node)$('#view-host').append(tab.content.cloneNode(true));
- setStatus(tab.title);return true;
+ setStatus(tab.title);
+ document.dispatchEvent(new CustomEvent('avic:view-tab-selected',{detail:{id:tab.id,ord:tab.ord,modified:tab.modified}}));
+ return true;
 }
 function openViewTab(input){
  if(!input||typeof input.id!=='string'||!input.id||typeof input.title!=='string'||!input.title)throw new TypeError('View tab requires source id and title');
- const tab={id:input.id,title:input.title,ord:typeof input.ord==='string'?input.ord:null,pathLabel:typeof input.pathLabel==='string'?input.pathLabel:null,modified:input.modified===true,render:typeof input.render==='function'?input.render:null,content:input.content instanceof Node?input.content:null};
+ const ord=typeof input.ord==='string'?input.ord:null;
+ const tab={id:input.id,title:niagaraTabName(ord,input.navDisplayName||input.title),ord,pathLabel:typeof input.pathLabel==='string'?input.pathLabel:null,modified:input.modified===true,fault:typeof input.fault==='string'?input.fault:null,render:typeof input.render==='function'?input.render:null,content:input.content instanceof Node?input.content:null};
  viewTabs.set(tab.id,tab);activateTab(tab.id);return tab;
 }
 function closeViewTab(id){
  if(!viewTabs.has(id))return false;
- const ids=[...viewTabs.keys()],index=ids.indexOf(id);viewTabs.delete(id);
- if(activeViewTabId===id){activeViewTabId=null;const next=[...viewTabs.keys()][Math.max(0,index-1)];if(next)activateTab(next);else{$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs()}}
- else renderTabs();
+ const ids=[...viewTabs.keys()],index=ids.indexOf(id),wasActive=activeViewTabId===id;
+ if(wasActive&&ids.length>1)activateTab(ids[(index-1+ids.length)%ids.length]);
+ viewTabs.delete(id);
+ if(wasActive){
+  activeViewTabId=null;
+  const remaining=[...viewTabs.keys()];
+  if(remaining.length)activateTab(remaining[Math.max(0,index-1)]||remaining[remaining.length-1]);
+  else{$('#view-host').replaceChildren();$('#current-path').textContent='';renderTabs()}
+ }else renderTabs();
+ document.dispatchEvent(new CustomEvent('avic:view-tab-closed',{detail:{id,remaining:[...viewTabs.keys()]}}));
  return true;
 }
-function reorderViewTab(id,targetId){
+function reorderViewTab(id,targetId,mode='move'){
  const ids=[...viewTabs.keys()],from=ids.indexOf(id),to=ids.indexOf(targetId);if(from<0||to<0||from===to)return false;
- ids.splice(to,0,ids.splice(from,1)[0]);const ordered=ids.map(key=>[key,viewTabs.get(key)]);
- viewTabs.clear();ordered.forEach(([key,value])=>viewTabs.set(key,value));renderTabs();return true;
+ if(mode==='swap'){[ids[from],ids[to]]=[ids[to],ids[from]];}
+ else ids.splice(to,0,ids.splice(from,1)[0]);
+ const ordered=ids.map(key=>[key,viewTabs.get(key)]);
+ viewTabs.clear();ordered.forEach(([key,value])=>viewTabs.set(key,value));renderTabs();
+ document.dispatchEvent(new CustomEvent('avic:view-tabs-reordered',{detail:{ids:[...ids],mode}}));return true;
 }
 function setViewTabModified(id,modified){const tab=viewTabs.get(id);if(!tab)return false;tab.modified=modified===true;renderTabs();return true}
 function showHome(){$('#view-host').replaceChildren();renderPathBar([]);$('#tab-strip').replaceChildren();setStatus('Not connected');}
