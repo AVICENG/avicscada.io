@@ -502,7 +502,19 @@ function appendContextItems(host,items){
    button.setAttribute('aria-haspopup','true');button.setAttribute('aria-expanded','false');
    const arrow=document.createElement('span');arrow.textContent='›';arrow.className='submenu-arrow';button.append(arrow);
    const child=document.createElement('div');child.className='niagara-context-submenu';child.setAttribute('role','menu');child.setAttribute('aria-label',item.label);
-   button.addEventListener('mouseenter',()=>button.setAttribute('aria-expanded','true'));
+   button.addEventListener('click',event=>{
+    event.preventDefault();event.stopPropagation();
+    const opening=button.getAttribute('aria-expanded')!=='true';
+    host.querySelectorAll(':scope > .niagara-context-entry.has-submenu > button[aria-expanded="true"]')
+     .forEach(other=>{if(other!==button)other.setAttribute('aria-expanded','false')});
+    button.setAttribute('aria-expanded',String(opening));
+    if(opening)child.querySelector('button:not(:disabled)')?.focus();
+   });
+   button.addEventListener('mouseenter',()=>{
+    host.querySelectorAll(':scope > .niagara-context-entry.has-submenu > button[aria-expanded="true"]')
+     .forEach(other=>{if(other!==button)other.setAttribute('aria-expanded','false')});
+    button.setAttribute('aria-expanded','true');
+   });
    row.addEventListener('mouseleave',()=>button.setAttribute('aria-expanded','false'));
    appendContextItems(child,item.children);row.append(button,child);
   }else{
