@@ -23,7 +23,7 @@ const menuItems={
  ]};
 const menuProfile={
  kiosk:false,isFips:false,canHyperlinkFox:false,hasSideBar:false,
- sidebars:[],tools:[],connectionCommands:[]
+ sidebars:[],tools:[],connectionCommands:[],bookmarkItems:[],bookmarkHasTarget:false,bookmarkTabCount:0
 };
 function menuCommand(id,label,extra={}){
  return {id,label,...extra};
@@ -61,6 +61,18 @@ function rebuildSourceMenus(){
  file.push(menuCommand('logoff','Log Off'));
  if(!menuProfile.kiosk)file.push(menuCommand('close','Close'),menuCommand('exit','Exit'));
  menuItems.file=file;
+ menuItems.bookmarks=[
+  menuCommand('addBookmark','Add to Bookmarks',{enabled:menuProfile.bookmarkHasTarget}),
+  menuCommand('bookmarkAllTabs','Bookmark All Tabs',{enabled:menuProfile.bookmarkTabCount>1}),
+  menuCommand('manageBookmarks','Manage Bookmarks'),null,
+  ...menuProfile.bookmarkItems.map(x=>menuCommand(x.id,x.label,{
+   enabled:x.enabled!==false,icon:x.icon||null,
+   children:Array.isArray(x.children)?x.children.map(child=>child===null?null:menuCommand(child.id,child.label,{
+    enabled:child.enabled!==false,icon:child.icon||null,
+    children:Array.isArray(child.children)?child.children.map(grand=>grand===null?null:menuCommand(grand.id,grand.label,{enabled:grand.enabled!==false,icon:grand.icon||null})):null
+   })):null
+  }))
+ ];
  menuItems.tools=[menuCommand('options','Options…')];
  if(menuProfile.tools.length)menuItems.tools.push(null,...menuProfile.tools.map(x=>menuCommand(x.id,x.label,{enabled:x.enabled!==false,icon:x.icon||null})));
  menuItems.window=[];
@@ -859,6 +871,9 @@ window.AvicWorkbenchMenus=Object.freeze({
   menuProfile.sidebars=Array.isArray(profile.sidebars)?profile.sidebars:[];
   menuProfile.tools=Array.isArray(profile.tools)?profile.tools:[];
   menuProfile.connectionCommands=Array.isArray(profile.connectionCommands)?profile.connectionCommands:[];
+  menuProfile.bookmarkItems=Array.isArray(profile.bookmarkItems)?profile.bookmarkItems:[];
+  menuProfile.bookmarkHasTarget=profile.bookmarkHasTarget===true;
+  menuProfile.bookmarkTabCount=Number.isFinite(profile.bookmarkTabCount)?profile.bookmarkTabCount:0;
   rebuildSourceMenus();
   const active=$('.menu-trigger[aria-expanded="true"]')[0];
   if(active)showMenu(active.dataset.menu,active);
