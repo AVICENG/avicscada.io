@@ -310,8 +310,7 @@ window.AvicWorkbenchNavigator=Object.freeze({
  showContextMenu:showNavigatorContextMenu,closeContextMenu:closeNavigatorContextMenu,
  applySnapshot:applyNavigatorSnapshot,applyEvent:applyNavigatorEvent,
  refreshNode(nodeId){
-  const node=window.AvicNiagara2Model.resetNavigatorNodeSession(navigatorModel,nodeId);
-  renderTree();
+  const node=navigatorModel.nodes[nodeId];if(!node)return false;
   document.dispatchEvent(new CustomEvent('avic:navigator-refresh',{detail:{nodeId:node.id,ord:node.ord||null,sessionGeneration:navigatorModel.sessionGeneration}}));
   return true;
  },
