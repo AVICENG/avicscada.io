@@ -221,8 +221,15 @@ function applyNavigatorEvent(event){
  switch(event.kind){
   case'added':model.addNavigatorNode(navigatorModel,event.parentId||null,event.node,event.index);break;
   case'removed':model.removeNavigatorNode(navigatorModel,event.nodeId);break;
-  case'renamed':model.renameNavigatorNode(navigatorModel,event.nodeId,event.label);break;
-  case'reordered':model.reorderNavigatorNode(navigatorModel,event.nodeId,event.parentId||null,event.index);break;
+  case'renamed':
+  case'reordered':{
+   const parent=event.parentId? navigatorModel.nodes[event.parentId]:null;
+   if(!parent)break;
+   document.dispatchEvent(new CustomEvent('avic:navigator-children-needed',{detail:{
+    nodeId:parent.id,ord:parent.ord||null,reason:event.kind,sessionGeneration:navigatorModel.sessionGeneration
+   }}));
+   break;
+  }
   case'replaced':model.replaceNavigatorNode(navigatorModel,event.nodeId,event.node);break;
   case'children-loaded':{
    const parent=model.markNavigatorChildrenLoaded(navigatorModel,event.nodeId,event.children);
