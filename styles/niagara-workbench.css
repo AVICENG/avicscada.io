@@ -90,7 +90,7 @@ button{cursor:default}
 .tree-row.selected .tree-toggle{color:var(--niagara-selection-fg)}
 .tree-row.is-pending-move{color:#646464}
 .tree-row.is-drag-over{color:#fff;background:var(--niagara-drop)}
-.tree-toggle{width:9px;height:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;border:0;background:transparent;color:#000}.tree-toggle img{display:block;width:10px;height:10px;max-width:none;object-fit:contain;image-rendering:auto}
+.tree-toggle{position:relative;width:9px;height:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;border:0;background:transparent;color:#000}.tree-toggle::before{content:"";position:absolute;inset:0;border:1px solid #c0c0c0;background:var(--niagara-window)}.tree-toggle::after{content:"";position:absolute;left:2px;right:2px;top:4px;height:1px;background:#000}.tree-toggle[data-expanded="false"]{background-image:linear-gradient(#000,#000);background-repeat:no-repeat;background-size:1px 5px;background-position:center}
 .tree-toggle:disabled{visibility:hidden}
 .tree-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:none}
 .tree-icon img{width:16px;height:16px;object-fit:contain}
