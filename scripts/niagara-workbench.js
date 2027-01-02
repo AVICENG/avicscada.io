@@ -134,7 +134,8 @@ function renderNode(node,parent,depth,ancestors){
  toggle.setAttribute('aria-label',node.hasChildren?(navigatorModel.expandedNodeIds.includes(node.id)?'Collapse '+node.label:'Expand '+node.label):'');
  toggle.disabled=!node.hasChildren;
  const icon=document.createElement('span');icon.className='tree-icon';
- const iconName=iconFiles[node.icon]||iconFiles[node.type]||null;
+ const suppliedIcon=typeof node.icon==='string'?node.icon:(typeof node.type==='string'?node.type:'');
+ const iconName=iconFiles[suppliedIcon]||(/^[A-Za-z0-9_-]+$/.test(suppliedIcon)?suppliedIcon:null);
  if(iconName){const image=document.createElement('img');image.src='./assets/niagara/icons/x16/'+iconName+'.png';image.alt='';icon.append(image)}
  else if(node.icon){icon.textContent=node.icon}
  const label=document.createElement('span');label.className='tree-label';label.textContent=node.label;
