@@ -64,7 +64,7 @@
       </aside>
       <div class="splitter vertical" id="nav-splitter" role="separator" aria-orientation="vertical" aria-label="Resize Navigator"></div>
       <section class="center-pane">
-        <div class="pathbar"><span class="path-home">⌂</span><span class="path-sep">›</span><span id="current-path">No active navigation path</span><span class="pathbar-spacer"></span><button class="pane-icon" title="Path options">⌄</button></div>
+        <div class="pathbar"><span class="path-home">⌂</span><span class="path-sep">›</span><span id="current-path">No active navigation path</span><form class="path-edit" id="path-edit" hidden><input id="path-ord-input" type="text" spellcheck="false" autocomplete="off" aria-label="Enter Niagara ORD" placeholder="Enter ORD…"><button type="submit">Go</button></form><span class="pathbar-spacer"></span><button class="pane-icon" data-action="edit-path" title="Edit path (ORD)">⌄</button></div>
         <div class="tab-strip" id="tab-strip" role="tablist"></div>
         <div class="view-host" id="view-host"></div>
       </section>
@@ -72,7 +72,7 @@
     <div class="splitter horizontal" id="console-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize console"></div>
     <section class="console-pane" id="console-pane">
       <div class="console-heading"><span>CONSOLE</span><div><button class="pane-icon" data-action="clear-console" title="Clear console">⌫</button><button class="pane-icon" data-action="hide-console" title="Hide console">×</button></div></div>
-      <div class="console-output" id="console-output"><div><time>Ready</time><span>AVIC Workbench shell initialized.</span></div></div>
+      <div class="console-output" id="console-output"><div><time>Ready</time><span>AVIC Workbench shell initialized.</span></div></div><form class="console-entry" id="console-entry"><label for="console-command">›</label><input id="console-command" type="text" autocomplete="off" spellcheck="false" aria-label="Console command" disabled placeholder="Console is not connected"></form>
     </section>
     <footer class="statusbar"><span id="status-message">Ready</span><span class="statusbar-spacer"></span><span>No Station session</span><span class="status-separator"></span><span>EN</span></footer>
   </div>
