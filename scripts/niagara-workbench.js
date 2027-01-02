@@ -463,6 +463,16 @@ window.AvicWorkbenchConsole=Object.freeze({
  setBusy(value){consoleBusy=value===true;consoleCommand.disabled=consoleBusy;},
  focus(){if(!consoleCommand.disabled)consoleCommand.focus();}
 });
+function niagaraIconUrl(icon) {
+ const value = String(icon || '').replaceAll('\\', '/');
+ let relative;
+ if (value.startsWith('module://icons/')) relative = value.slice(15);
+ else if (value.startsWith('icons/')) relative = value.slice(6);
+ else if (value.startsWith('x16/')) relative = value;
+ else if (value.startsWith('module://')) relative = value.split('/').slice(-2).join('/');
+ else relative = 'x16/' + value.replace(/^\/+/, '');
+ return './assets/niagara/icons/' + relative.split('/').map(encodeURIComponent).join('/');
+}
 /* Context menus are provider-owned: BNavMenuAgent builds them per BObject/Subject.
    The browser accepts the normalized menu returned by the Station adapter only. */
 let contextMenuElement=null;
@@ -481,7 +491,7 @@ function appendContextItems(host,items){
   button.disabled=item.enabled===false;button.setAttribute('role','menuitem');button.dataset.command=item.id;
   if(typeof item.icon==='string'&&item.icon){
    const icon=document.createElement('img');icon.className='niagara-context-icon';
-   icon.src=item.icon.startsWith('module://')?'./assets/niagara/icons/'+item.icon.split('/').slice(-2).join('/'):'./assets/niagara/icons/x16/'+item.icon+'.png';
+   icon.src=niagaraIconUrl(item.icon);
    icon.alt='';icon.onerror=()=>icon.remove();button.prepend(icon);
   }
   if(typeof item.shortcut==='string'&&item.shortcut){
@@ -847,7 +857,7 @@ function renderMenuEntries(items,host){
   button.dataset.command=item.id;button.setAttribute('role','menuitem');
   button.disabled=item.enabled===false;
   if(item.shortcut){const shortcut=document.createElement('span');shortcut.className='menu-shortcut';shortcut.textContent=item.shortcut;button.append(shortcut)}
-  if(item.icon){const icon=document.createElement('img');icon.className='menu-item-icon';icon.src=item.icon.startsWith('module://')?'./assets/niagara/icons/'+item.icon.split('/').slice(-2).join('/'):'./assets/niagara/icons/x16/'+item.icon+'.png';icon.alt='';button.prepend(icon)}
+  if(item.icon){const icon=document.createElement('img');icon.className='menu-item-icon';icon.src=niagaraIconUrl(item.icon);icon.alt='';button.prepend(icon)}
   if(item.children){
    entry.classList.add('has-submenu');button.classList.add('submenu-trigger');
    const arrow=document.createElement('span');arrow.className='submenu-arrow';arrow.textContent='›';button.append(arrow);
